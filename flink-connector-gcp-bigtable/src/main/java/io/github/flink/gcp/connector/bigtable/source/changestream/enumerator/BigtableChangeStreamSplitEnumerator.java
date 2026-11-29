@@ -233,8 +233,9 @@ public final class BigtableChangeStreamSplitEnumerator
     private final Set<Integer> toldNoMoreSplits = new HashSet<>();
 
     /**
-     * How many reader attempts have registered for each subtask. An event deferred while the
-     * enumerator initializes is acknowledged only if the attempt that sent it is still the latest.
+     * How many reader attempts have registered for each subtask. A capacity report deferred while
+     * the enumerator initializes is applied, and a transition acknowledged, only if the attempt
+     * that sent it is still the latest.
      */
     private final Map<Integer, Integer> readerAttempts = new HashMap<>();
 
@@ -782,6 +783,11 @@ public final class BigtableChangeStreamSplitEnumerator
         // A new attempt of a subtask was told nothing yet, whatever its previous attempt was.
         toldNoMoreSplits.remove(subtaskId);
         readerAttempts.merge(subtaskId, 1, Integer::sum);
+        // The capacity the previous attempt reported and the splits sent to it describe that
+        // attempt. Flink's own reset of a failed subtask drops them in addSplitsBack, even when it
+        // returns nothing, but a HybridSource forwards addSplitsBack only with splits of this
+        // source, so the next attempt would inherit them (#2406).
+        readers.remove(subtaskId);
         // A newly registered attempt is running. A reader registers while its task initializes, and
         // Flink triggers a checkpoint only once every task runs, so an attempt this coordinator
         // learns of after a snapshot normally takes no part in it.
@@ -900,6 +906,12 @@ public final class BigtableChangeStreamSplitEnumerator
      */
     private void handleSourceEventInitialized(int subtaskId, int attempt, SourceEvent sourceEvent) {
         if (sourceEvent instanceof ReaderCapacityEvent) {
+            if (attempt != readerAttempt(subtaskId)) {
+                // Deferred while initializing from an attempt that has been replaced since: splits
+                // sent on it would count against state the next attempt does not hold. Flink's own
+                // reset already dropped it in addSplitsBack; a HybridSource may not call that.
+                return;
+            }
             ReaderCapacityEvent capacity = (ReaderCapacityEvent) sourceEvent;
             ReaderState reader = readers.computeIfAbsent(subtaskId, ignored -> new ReaderState());
             reader.freeSlots = capacity.getFreeSlots();
@@ -1620,7 +1632,9 @@ public final class BigtableChangeStreamSplitEnumerator
      * and the difference from {@code sentSplits} is in flight: the reader holds those already, and
      * has a slot fewer for each, whatever its report says. A failed reader's state is dropped,
      * because its next attempt counts from zero and its last report described splits it has
-     * returned.
+     * returned or its next attempt restored. A {@code HybridSource} starts the next attempt before
+     * adding the splits it restored, so that attempt counts them as received, and up to that many
+     * splits sent to it can go uncounted as in flight.
      */
     private static final class ReaderState {
 

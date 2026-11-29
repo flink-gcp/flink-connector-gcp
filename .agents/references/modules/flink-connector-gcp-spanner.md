@@ -320,8 +320,9 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   stop-with-savepoint's stopped readers. A newly registered reader is reached at once (making it wait
   stalls it for good after an ordinary savepoint, which Flink never announces as complete) and
   inherits no waiting request or acknowledgement; a finished reader reports nothing (`HybridSource`
-  forwards the other reader events to the current source's coordinator). A `HybridSource` switch is
-  outside the gate (#2406). Never
+  forwards the other reader events to the current source's coordinator). A `HybridSource` switch and
+  a restarted reader's catch-up through earlier sources are outside the gate (#2406); the fix
+  belongs in Flink (#2407), and a connector-side registration probe was declined (ADR-0099). Never
   send from `notifyCheckpointComplete` or a timer around that gate, and never send from inside
   `snapshotState` (Flink's assignment tracker already counts such a split toward the next checkpoint).
 - A finish is final only once a completed checkpoint covers it (#2204, ADR-0099): every finished

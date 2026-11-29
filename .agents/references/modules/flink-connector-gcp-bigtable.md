@@ -536,15 +536,19 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   acks a transition for a split it does not hold as assigned and ignores it, and acks only the
   attempt that sent it: an unguarded `sendEventToSourceReader` to a failed attempt fails the job,
   and a stale ack to the next attempt drops its own close. Registrations are counted per subtask
-  (Flink passes attempt numbers only under concurrent execution attempts). Readers release the
+  (Flink passes attempt numbers only under concurrent execution attempts). `addReader` also drops
+  the previous attempt's `ReaderState`, and a deferred capacity report counts only for the attempt
+  that sent it: a `HybridSource` skips `addSplitsBack` when it returns no split of this source
+  (#2406); for a plain source both are no-ops. Readers release the
   split output Flink creates for each restored closed split, or the source watermark stalls.
 - **Nothing goes to a reader that has not polled since the coordinator's latest snapshot** (#2404,
   ADR-0097, ADR-0099). Readers send `ReaderPolledEvent` from the first `pollNext` after each
   `snapshotState`; `assignAvailable`, the transition acknowledgement and `signalNoMoreSplits` go
   through `mayReach`, and `assignBeyondFreeSlots` gives each split to the least-loaded reader that
   passes it. The gating snapshot is the latest one not aborted and not a batch snapshot (id -1), and a
-  newly registered reader is reached at once, as in the Spanner module. A `HybridSource` switch is
-  outside the gate (#2406). A new
+  newly registered reader is reached at once, as in the Spanner module. A `HybridSource` switch and
+  a restarted reader's catch-up through earlier sources are outside the gate (#2406); the fix
+  belongs in Flink (#2407), and a connector-side registration probe was declined (ADR-0097). A new
   assignment path must go through the same gate; `notifyCheckpointComplete`,
   capacity reports, reconciliation and the first-checkpoint timer all reach the assignment routines.
 - **Positions arrive per completed checkpoint, not per heartbeat.** Readers send the floor entry
