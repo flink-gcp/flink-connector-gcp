@@ -293,12 +293,13 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   release under real use; the path itself calls no vendor change-stream API (plain SQL over the
   TVF).
 - The enumerator state is the only partition-lifecycle recovery record; do not add Beam's external
-  metadata table. Its version-4 state checkpoints the bound or its absence, only unfinished
-  entries, and split-id proofs for finished parents still named by `CREATED` children. Remove a
+  metadata table. Its version-5 state checkpoints the ledger generation, the bound or its absence,
+  only unfinished entries, and split-id proofs for finished parents still named by `CREATED` children. Remove a
   finished split immediately, remove each proof when its last child becomes schedulable, and keep
   the bound of an empty bounded ledger, which no partition is left to carry. Versions 1 and 2
   remain readable as validated complete ledgers and compact during restore; version 3 recorded
-  only boundedness, so its completed bounded ledger compares by boundedness alone.
+  only boundedness, so its completed bounded ledger compares by boundedness alone. Versions 1 to 4
+  read as ledger generation 0.
 - The enumerator owns one checkpointed source-watermark frontier: the minimum safe watermark across
   every `CREATED`, `SCHEDULED`, `RUNNING` and pending `FINISHED` ledger entry, built from the
   positions completed checkpoints recorded (Debezium's low watermark). Broadcast it to every reader,
@@ -342,10 +343,20 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   must keep applying a repeated finish or child report idempotent, including a child report for a
   compacted parent whose child has finished since. Do not add a periodic re-request: a lost
   reader-to-coordinator event fails the task. The split position and watermark stop before the
-  first child-partitions record, as Debezium's offset does, so a restored query meets it again. The
-  fallback's discard flag lasts only until a checkpoint completes.
+  first child-partitions record, as Debezium's offset does, so a restored query meets it again.
+- A whole-ledger fallback starts the next ledger generation (#2409, ADR-0099). Every split carries
+  its ledger's generation (split format 3), the initialization event names the coordinator's, and a
+  reader drops each restored split of another generation before it opens a query or re-reports a
+  finish; restore reports and each progress entry carry the generation, and the coordinator ignores
+  another generation's. Never replace this with an instruction that a completed checkpoint clears:
+  from Flink 2.1 an unaligned checkpoint's urgent trigger overtakes the queued initialization, so a
+  completed checkpoint can hold the discarded ledger's reader splits. Keep restored finished splits
+  in a list, not keyed by id, until the initialization: after rescaling, one reader can restore
+  two of them under one id. A stamp lost on any copy path (`with*`, child discovery) would drop a
+  live split at the next restore, so the enumerator state rejects an entry of another generation.
 - The reader releases the split output Flink creates for each restored finished split, and for
-  each restored split a fallback discards, on its next `pollNext` (#2238). It skips an id queued or
+  each restored split it drops, on its next `pollNext` (#2238). At the initialization only a dropped
+  queued split joins that release; a restored finished split's output is due already. It skips an id queued or
   running again (the fallback's replacement null-token split shares the initial id), because
   releasing an output Flink no longer holds fails the task in streaming execution (even with
   `noWatermarks()`). The coordinator's source watermark goes through the main output, so an
@@ -380,8 +391,8 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   effective settings and warn when an explicit column list will not follow later schema additions
   automatically.
 - Restored readers queue their splits until the coordinator's metadata and expiry check completes.
-  A valid restore releases them; a whole-ledger fallback discards them before the replacement
-  null-token split is requested. Do not let Flink's independently restored reader state bypass the
+  The initialization releases those of the coordinator's ledger generation and drops the rest, which
+  after a whole-ledger fallback is all of them. Do not let Flink's independently restored reader state bypass the
   coordinator decision.
 - A bounded ledger signals no more splits only after every partition is finished. Runtime queues
   and dependency indexes are rebuilt from the checkpointed ledger rather than serialized beside it.

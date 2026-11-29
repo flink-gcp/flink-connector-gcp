@@ -158,8 +158,9 @@ class ChangeStreamPartitionSplitSerializerTest {
                                 START)
                         .withFinishReport(java.util.Collections.emptyList());
         byte[] bytes = serializer.serialize(finished);
-        // The lifecycle tag precedes the twelve-byte watermark, the report flag and its count.
-        bytes[bytes.length - 18] = 2;
+        // The lifecycle tag precedes the twelve-byte watermark, the report flag, its count and the
+        // eight-byte ledger generation.
+        bytes[bytes.length - 26] = 2;
 
         assertThatThrownBy(() -> serializer.deserialize(serializer.getVersion(), bytes))
                 .isInstanceOf(java.io.IOException.class)
@@ -176,8 +177,9 @@ class ChangeStreamPartitionSplitSerializerTest {
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("version 99");
 
-        // The lifecycle tag precedes the twelve-byte watermark and the finish-report flag.
-        bytes[bytes.length - 14] = 99;
+        // The lifecycle tag precedes the twelve-byte watermark, the finish-report flag and the
+        // eight-byte ledger generation.
+        bytes[bytes.length - 22] = 99;
         assertThatThrownBy(() -> serializer.deserialize(serializer.getVersion(), bytes))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("lifecycle tag 99");
@@ -209,5 +211,88 @@ class ChangeStreamPartitionSplitSerializerTest {
                                         new DataInputDeserializer(corrupt.getCopyOfBuffer())))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("negative parent partition count -1");
+    }
+
+    @Test
+    void roundTripsTheLedgerGenerationOfAnUnfinishedAndAFinishedSplit() throws Exception {
+        ChangeStreamPartitionSplitSerializer serializer =
+                new ChangeStreamPartitionSplitSerializer();
+        ChangeStreamPartitionSplit running =
+                new ChangeStreamPartitionSplit(
+                                "token",
+                                Arrays.asList("parent-a"),
+                                START,
+                                null,
+                                2_000,
+                                START,
+                                PartitionLifecycleState.RUNNING,
+                                START)
+                        .withLedgerGeneration(2L);
+        ChangeStreamPartitionSplit finished =
+                running.withFinishReport(java.util.Collections.emptyList());
+
+        for (ChangeStreamPartitionSplit split : Arrays.asList(running, finished)) {
+            ChangeStreamPartitionSplit restored =
+                    serializer.deserialize(serializer.getVersion(), serializer.serialize(split));
+            assertThat(restored).isEqualTo(split);
+            assertThat(restored.getLedgerGeneration()).isEqualTo(2L);
+        }
+    }
+
+    @Test
+    void readsAVersionTwoSplitAsLedgerGenerationZero() throws Exception {
+        ChangeStreamPartitionSplit finished =
+                new ChangeStreamPartitionSplit(
+                                "token",
+                                Arrays.asList("parent-a"),
+                                START,
+                                null,
+                                2_000,
+                                START,
+                                PartitionLifecycleState.FINISHED,
+                                START)
+                        .withFinishReport(java.util.Collections.emptyList());
+        // The version-2 layout: the split, then its finish report, and no generation.
+        DataOutputSerializer versionTwo = new DataOutputSerializer(64);
+        versionTwo.writeBoolean(true);
+        versionTwo.writeUTF("token");
+        versionTwo.writeInt(1);
+        versionTwo.writeUTF("parent-a");
+        versionTwo.writeLong(START.getEpochSecond());
+        versionTwo.writeInt(START.getNano());
+        versionTwo.writeBoolean(false);
+        versionTwo.writeLong(2_000);
+        versionTwo.writeLong(START.getEpochSecond());
+        versionTwo.writeInt(START.getNano());
+        versionTwo.writeByte(3);
+        versionTwo.writeLong(START.getEpochSecond());
+        versionTwo.writeInt(START.getNano());
+        versionTwo.writeBoolean(true);
+        versionTwo.writeInt(0);
+
+        ChangeStreamPartitionSplit restored =
+                new ChangeStreamPartitionSplitSerializer()
+                        .deserialize(2, versionTwo.getCopyOfBuffer());
+
+        assertThat(restored).isEqualTo(finished);
+        assertThat(restored.getLedgerGeneration()).isZero();
+    }
+
+    @Test
+    void rejectsANegativeOrMissingLedgerGeneration() throws Exception {
+        ChangeStreamPartitionSplitSerializer serializer =
+                new ChangeStreamPartitionSplitSerializer();
+        byte[] bytes = serializer.serialize(ChangeStreamPartitionSplit.initial(START, null, 2_000));
+        byte[] negative = bytes.clone();
+        for (int i = negative.length - 8; i < negative.length; i++) {
+            negative[i] = (byte) 0xff;
+        }
+        byte[] missing = Arrays.copyOf(bytes, bytes.length - 8);
+
+        assertThatThrownBy(() -> serializer.deserialize(serializer.getVersion(), negative))
+                .isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("negative ledger generation -1");
+        assertThatThrownBy(() -> serializer.deserialize(serializer.getVersion(), missing))
+                .isInstanceOf(java.io.IOException.class);
     }
 }

@@ -19,26 +19,40 @@ package io.github.flink.gcp.connector.spanner.source.changestream;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.connector.source.SourceEvent;
 
-/** Releases readers after the coordinator has validated Change Stream metadata and restore age. */
+/**
+ * Releases readers after the coordinator has validated Change Stream metadata and restore age.
+ *
+ * <p>It names the generation of the coordinator's ledger, and a reader drops every restored split
+ * of another generation before it opens a query or reports a restored finish.
+ */
 @Internal
 public final class SpannerChangeStreamInitializationEvent implements SourceEvent {
 
     private static final long serialVersionUID = 1L;
 
-    private final boolean discardRestoredSplits;
+    private final long ledgerGeneration;
     private final long sourceWatermark;
 
-    public SpannerChangeStreamInitializationEvent(
-            boolean discardRestoredSplits, long sourceWatermark) {
-        this.discardRestoredSplits = discardRestoredSplits;
+    public SpannerChangeStreamInitializationEvent(long ledgerGeneration, long sourceWatermark) {
+        this.ledgerGeneration = ledgerGeneration;
         this.sourceWatermark = sourceWatermark;
     }
 
-    public boolean shouldDiscardRestoredSplits() {
-        return discardRestoredSplits;
+    /** Returns the generation of the coordinator's ledger. */
+    public long getLedgerGeneration() {
+        return ledgerGeneration;
     }
 
     public long getSourceWatermark() {
         return sourceWatermark;
+    }
+
+    @Override
+    public String toString() {
+        return "SpannerChangeStreamInitializationEvent{ledgerGeneration="
+                + ledgerGeneration
+                + ", sourceWatermark="
+                + sourceWatermark
+                + '}';
     }
 }

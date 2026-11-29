@@ -373,9 +373,10 @@ The boundary can therefore be delivered again; advancing past it could skip anot
 The coordinator checkpoint contains only unfinished partition entries.
 When an already-discovered child is still waiting for another parent, a completed parent remains only as a compact split-id proof until that child becomes schedulable.
 The proof then leaves the checkpoint too, so partition-lineage state follows the unfinished topology rather than all historical transitions.
-Enumerator-state versions 1 to 3 remain restorable, and versions 1 and 2 are compacted when read; new checkpoints use version 4, which also records the bound of a bounded source.
-A connector release that writes version 3 cannot restore a version-4 checkpoint, so rolling a job back across this change needs a checkpoint taken before it.
-Reader splits use format version 2, which can hold a finished split; a release that reads only version 1 cannot restore it, so rolling a job back across that change likewise needs a checkpoint taken before it.
+Enumerator-state versions 1 to 4 remain restorable, and versions 1 and 2 are compacted when read; new checkpoints use version 5.
+Version 4 added the bound of a bounded source, and version 5 the ledger generation described below.
+Reader splits use format version 3: version 2 added finished splits, and version 3 the ledger generation.
+Rolling a job back to an earlier connector release needs a checkpoint taken before the upgrade, because no release reads a format newer than the ones it writes.
 
 The source is **at least once**.
 Downstream state that requires uniqueness should deduplicate with a domain key that includes enough of the Spanner record identity, such as the server transaction id and record sequence, rather than assuming the commit timestamp is unique.
@@ -384,6 +385,8 @@ The start position is resolved once on the coordinator.
 A valid restored partition ledger takes precedence over the configured fresh start.
 The coordinator's positions are those the previous completed checkpoint recorded, so a restore within about one checkpoint interval of the stream's retention limit can be judged expired although its readers could still resume.
 If any unfinished restored position has expired, the default is to fail; configuring `resumeFallback` permits discarding the whole stale ledger and starting one new null-token query, which loses the unavailable interval and can repeat records at or after the fallback.
+The fallback starts a new generation of the ledger, every split carries the generation of the ledger it belongs to, and readers drop each restored split of a discarded generation instead of opening it.
+A checkpoint that a release before 1.5.0 took after such a fallback on Flink 2.1 or later with unaligned checkpoints can still hold the discarded ledger's reader splits, and it records no generation to tell them apart.
 An absent explicit retention row uses `absentRetentionFallback`, seven days by default.
 Readers do not open restored queries until this retention check finishes.
 That ordering prevents an expired token from reaching Spanner before the coordinator can fail the restore or replace the whole ledger with the explicit fallback.

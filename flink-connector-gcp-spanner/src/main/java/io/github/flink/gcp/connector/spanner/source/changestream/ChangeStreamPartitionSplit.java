@@ -58,6 +58,12 @@ import java.util.Objects;
  * state, so the restored reader reports it again. Flink CDC's MySQL source keeps finished snapshot
  * splits the same way, in {@code finishedUnackedSplits}.
  *
+ * <p>Every split carries the generation of the ledger that created it ({@link
+ * #getLedgerGeneration()}). A fresh start creates generation 0 and a whole-ledger fallback creates
+ * the next one, so a reader can tell a split of a ledger the coordinator discarded from one of the
+ * current ledger even when both have the same id. The generation is neither part of the id nor of
+ * the partition definition.
+ *
  * <p>{@link #toString} prints whether a token is present, never the token itself: it is an opaque
  * blob nothing can look up, and printing it would push the assignment being logged off the line.
  */
@@ -75,6 +81,7 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
     private final PartitionLifecycleState lifecycleState;
     private final Instant watermark;
     @Nullable private final List<ChildPartitionsEvent> finishReport;
+    private final long ledgerGeneration;
 
     public ChangeStreamPartitionSplit(
             @Nullable String partitionToken,
@@ -94,7 +101,8 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
                 currentPosition,
                 lifecycleState,
                 watermark,
-                null);
+                null,
+                0L);
     }
 
     private ChangeStreamPartitionSplit(
@@ -106,7 +114,8 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
             Instant currentPosition,
             PartitionLifecycleState lifecycleState,
             Instant watermark,
-            @Nullable List<ChildPartitionsEvent> finishReport) {
+            @Nullable List<ChildPartitionsEvent> finishReport,
+            long ledgerGeneration) {
         this.partitionToken = partitionToken;
         Preconditions.checkNotNull(parentPartitionIds, "parentPartitionIds must not be null");
         List<String> normalizedParents = new ArrayList<>(new LinkedHashSet<>(parentPartitionIds));
@@ -156,6 +165,11 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
             }
             this.finishReport = Collections.unmodifiableList(reports);
         }
+        Preconditions.checkArgument(
+                ledgerGeneration >= 0,
+                "ledgerGeneration must not be negative, but was %s",
+                ledgerGeneration);
+        this.ledgerGeneration = ledgerGeneration;
     }
 
     public static ChangeStreamPartitionSplit initial(
@@ -226,6 +240,11 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
         return finishReport;
     }
 
+    /** Returns the generation of the ledger that created this split. */
+    public long getLedgerGeneration() {
+        return ledgerGeneration;
+    }
+
     /** Returns whether a reader finished this split and still waits for the acknowledgement. */
     public boolean awaitsFinishAcknowledgement() {
         return finishReport != null;
@@ -233,6 +252,21 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
 
     public ChangeStreamPartitionSplit withLifecycleState(PartitionLifecycleState state) {
         return copy(currentPosition, state, watermark, finishReport);
+    }
+
+    /** Returns this split as one of the ledger of the given generation. */
+    public ChangeStreamPartitionSplit withLedgerGeneration(long ledgerGeneration) {
+        return new ChangeStreamPartitionSplit(
+                partitionToken,
+                parentPartitionIds,
+                startTimestamp,
+                endTimestamp,
+                heartbeatMillis,
+                currentPosition,
+                lifecycleState,
+                watermark,
+                finishReport,
+                ledgerGeneration);
     }
 
     public ChangeStreamPartitionSplit withProgress(Instant newPosition, Instant newWatermark) {
@@ -262,7 +296,8 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
                 position,
                 state,
                 newWatermark,
-                report);
+                report,
+                ledgerGeneration);
     }
 
     public boolean samePartitionDefinition(ChangeStreamPartitionSplit other) {
@@ -283,6 +318,7 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
         }
         ChangeStreamPartitionSplit other = (ChangeStreamPartitionSplit) o;
         return heartbeatMillis == other.heartbeatMillis
+                && ledgerGeneration == other.ledgerGeneration
                 && Objects.equals(partitionToken, other.partitionToken)
                 && parentPartitionIds.equals(other.parentPartitionIds)
                 && startTimestamp.equals(other.startTimestamp)
@@ -304,7 +340,8 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
                 currentPosition,
                 lifecycleState,
                 watermark,
-                finishReport);
+                finishReport,
+                ledgerGeneration);
     }
 
     @Override
@@ -322,6 +359,8 @@ public final class ChangeStreamPartitionSplit implements SourceSplit {
                 + ", watermark="
                 + watermark
                 + (finishReport == null ? "" : ", finishReport=" + finishReport.size())
+                + ", ledgerGeneration="
+                + ledgerGeneration
                 + '}';
     }
 }

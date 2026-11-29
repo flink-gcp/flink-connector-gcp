@@ -54,6 +54,7 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -117,12 +118,12 @@ import java.util.function.LongSupplier;
  *
  * <p>Flink creates a split output for every split a reader restores, finished ones included, and
  * this reader otherwise releases an output only when a query finishes. It therefore releases the
- * output of each restored finished split, and of each restored split a fallback discards, at the
- * top of the next {@link #pollNext(ReaderOutput)}, unless a split with the same id is queued or
- * running again by then: that split shares the output, and its own finish releases it. In streaming
- * execution, Flink fails the task on releasing an output it does not hold, so no output is released
- * twice. An output nothing emits to would otherwise stay registered for the task attempt and, under
- * a timestamp-based watermark strategy without idleness, hold the split-local watermark at {@code
+ * output of each restored finished split, and of each restored split it drops, at the top of the
+ * next {@link #pollNext(ReaderOutput)}, unless a split with the same id is queued or running again
+ * by then: that split shares the output, and its own finish releases it. In streaming execution,
+ * Flink fails the task on releasing an output it does not hold, so no output is released twice. An
+ * output nothing emits to would otherwise stay registered for the task attempt and, under a
+ * timestamp-based watermark strategy without idleness, hold the split-local watermark at {@code
  * Long.MIN_VALUE}; the coordinator's source watermark, which goes through the main output, is
  * unaffected.
  *
@@ -147,6 +148,17 @@ import java.util.function.LongSupplier;
  * <p>Queries do not open until the coordinator's initialization event arrives, because a restored
  * split must not reach Spanner before the coordinator has decided whether its position is still
  * within retention.
+ *
+ * <h2>Restored splits of a discarded ledger</h2>
+ *
+ * <p>Every split carries the generation of the ledger that created it, and the initialization event
+ * names the coordinator's. The reader drops each restored split of another generation, queued or
+ * finished, before it opens a query or reports a restored finish: the coordinator discarded that
+ * ledger when it fell back from expired positions. Until then it keeps every restored finished
+ * split in restore order, because after rescaling one reader can restore a discarded ledger's
+ * finished split and the current ledger's under the same id. Reports sent before the initialization
+ * name each split's generation, and so do the positions a snapshot records for a completion to
+ * report, since a snapshot can capture the restored splits before the initialization drops them.
  *
  * <p>See {@code docs/adr/0101} for the evidence behind these choices, and {@code docs/adr/0099} for
  * the coordinator protocol these events belong to.
@@ -175,6 +187,12 @@ public final class SpannerChangeStreamReader<T>
     /** Finished splits the coordinator has not acknowledged, in finish order. */
     private final Map<String, ChangeStreamPartitionSplit> finishedUnacknowledged =
             new LinkedHashMap<>();
+
+    /**
+     * Restored finished splits, in restore order, until the initialization keeps those of the
+     * coordinator's ledger generation; two can share an id, so they are not keyed by it.
+     */
+    private final List<ChangeStreamPartitionSplit> restoredFinished = new ArrayList<>();
 
     /** Restored splits no query will finish, whose outputs Flink created and nothing released. */
     private final Set<String> outputsToRelease = new LinkedHashSet<>();
@@ -318,9 +336,9 @@ public final class SpannerChangeStreamReader<T>
         started = true;
         lastLiveReportNanos = nanoTime.getAsLong();
         if (!queued.isEmpty()) {
-            List<String> restored = new ArrayList<>();
+            List<PartitionsRestoredEvent.RestoredSplit> restored = new ArrayList<>();
             for (ChangeStreamPartitionSplit split : queued) {
-                restored.add(split.splitId());
+                restored.add(PartitionsRestoredEvent.RestoredSplit.of(split));
             }
             context.sendSourceEventToCoordinator(new PartitionsRestoredEvent(restored));
         }
@@ -335,16 +353,7 @@ public final class SpannerChangeStreamReader<T>
             Preconditions.checkState(
                     !coordinatorInitialized,
                     "Spanner Change Streams reader received initialization more than once.");
-            if (initialization.shouldDiscardRestoredSplits()) {
-                // No query opened before initialization, so every queued split is a restored one.
-                for (ChangeStreamPartitionSplit split : queued) {
-                    outputsToRelease.add(split.splitId());
-                }
-                queued.clear();
-                finishedUnacknowledged.clear();
-                metrics.queued(queued);
-                signalAvailable();
-            }
+            keepRestoredSplitsOf(initialization.getLedgerGeneration());
             acceptSourceWatermark(initialization.getSourceWatermark());
             coordinatorInitialized = true;
             reportRestoredFinishes();
@@ -366,6 +375,40 @@ public final class SpannerChangeStreamReader<T>
         }
         throw new IllegalArgumentException(
                 "Unsupported Spanner Change Streams reader event " + sourceEvent + ".");
+    }
+
+    /**
+     * Drops the restored splits of a ledger generation other than the coordinator's. No query
+     * opened and no split was assigned before initialization, so every queued split is a restored
+     * one. A restored finished split's output is already due for release.
+     */
+    private void keepRestoredSplitsOf(long generation) {
+        int dropped = 0;
+        for (Iterator<ChangeStreamPartitionSplit> it = queued.iterator(); it.hasNext(); ) {
+            ChangeStreamPartitionSplit split = it.next();
+            if (split.getLedgerGeneration() != generation) {
+                it.remove();
+                outputsToRelease.add(split.splitId());
+                dropped++;
+            }
+        }
+        for (ChangeStreamPartitionSplit split : restoredFinished) {
+            if (split.getLedgerGeneration() == generation) {
+                finishedUnacknowledged.put(split.splitId(), split);
+            } else {
+                dropped++;
+            }
+        }
+        restoredFinished.clear();
+        if (dropped > 0) {
+            LOG.info(
+                    "Dropping {} restored Spanner Change Streams split(s) of a ledger generation"
+                            + " other than the coordinator's, {}.",
+                    dropped,
+                    generation);
+            metrics.queued(queued);
+            signalAvailable();
+        }
     }
 
     private void startAfterCoordinatorInitialization() {
@@ -482,6 +525,7 @@ public final class SpannerChangeStreamReader<T>
             checkpointProgress.pollFirstEntry();
         }
         state.addAll(finishedUnacknowledged.values());
+        state.addAll(restoredFinished);
         // Wakes an idle reader, so even one waiting for a split reports from its next poll.
         unreportedSnapshot = Math.max(unreportedSnapshot, checkpointId);
         signalAvailable();
@@ -602,7 +646,7 @@ public final class SpannerChangeStreamReader<T>
             if (split.awaitsFinishAcknowledgement()) {
                 // Only a restore hands this reader a finished split: the coordinator assigns
                 // unfinished ones. Flink created an output for it, which nothing will emit to.
-                finishedUnacknowledged.put(split.splitId(), split);
+                restoredFinished.add(split);
                 outputsToRelease.add(split.splitId());
             } else {
                 queued.add(split);
@@ -666,7 +710,8 @@ public final class SpannerChangeStreamReader<T>
         return noMoreSplits
                 && active.isEmpty()
                 && queued.isEmpty()
-                && finishedUnacknowledged.isEmpty();
+                && finishedUnacknowledged.isEmpty()
+                && restoredFinished.isEmpty();
     }
 
     private void signalAvailable() {
@@ -735,6 +780,7 @@ public final class SpannerChangeStreamReader<T>
         active.clear();
         queued.clear();
         finishedUnacknowledged.clear();
+        restoredFinished.clear();
         outputsToRelease.clear();
         checkpointProgress.clear();
         metrics.closed();

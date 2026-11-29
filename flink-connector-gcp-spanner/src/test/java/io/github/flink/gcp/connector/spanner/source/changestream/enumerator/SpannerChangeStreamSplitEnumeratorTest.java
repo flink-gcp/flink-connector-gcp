@@ -103,7 +103,7 @@ class SpannerChangeStreamSplitEnumeratorTest {
                 .isInstanceOfSatisfying(
                         SpannerChangeStreamInitializationEvent.class,
                         event -> {
-                            assertThat(event.shouldDiscardRestoredSplits()).isFalse();
+                            assertThat(event.getLedgerGeneration()).isZero();
                             assertThat(event.getSourceWatermark())
                                     .isEqualTo(
                                             SpannerChangeStreamWatermarks.beforeInstant(
@@ -649,7 +649,8 @@ class SpannerChangeStreamSplitEnumeratorTest {
                                 secondWaitingChild),
                         Collections.singleton(sharedProof),
                         null,
-                        Long.MIN_VALUE);
+                        Long.MIN_VALUE,
+                        0L);
         FakeSplitEnumeratorContext<ChangeStreamPartitionSplit> context = context(2);
         SpannerChangeStreamSplitEnumerator enumerator =
                 enumerator(context, new ScriptedClient(), restored);
@@ -874,7 +875,7 @@ class SpannerChangeStreamSplitEnumeratorTest {
                     .isInstanceOfSatisfying(
                             SpannerChangeStreamInitializationEvent.class,
                             event -> {
-                                assertThat(event.shouldDiscardRestoredSplits()).isTrue();
+                                assertThat(event.getLedgerGeneration()).isEqualTo(1L);
                                 assertThat(event.getSourceWatermark())
                                         .isEqualTo(fallback.toEpochMilli() - 1);
                             });
@@ -1831,7 +1832,7 @@ class SpannerChangeStreamSplitEnumeratorTest {
 
         SpannerChangeStreamEnumeratorState finishedBounded =
                 SpannerChangeStreamEnumeratorState.snapshotOfCoordinatorLedger(
-                        Collections.emptyList(), Collections.emptySet(), bound, Long.MIN_VALUE);
+                        Collections.emptyList(), Collections.emptySet(), bound, Long.MIN_VALUE, 0L);
         assertThat(restoreFailure(null, finishedBounded))
                 .hasMessageContaining(
                         "is bounded at " + bound + ", but the source is configured unbounded");
@@ -1850,7 +1851,8 @@ class SpannerChangeStreamSplitEnumeratorTest {
                         Collections.emptyList(),
                         Collections.emptySet(),
                         checkpointed,
-                        Long.MIN_VALUE);
+                        Long.MIN_VALUE,
+                        0L);
 
         assertThat(restoreFailure(configured, completed))
                 .hasMessageContaining("is bounded at " + checkpointed)
@@ -2311,7 +2313,8 @@ class SpannerChangeStreamSplitEnumeratorTest {
                         Collections.singletonList(parent),
                         Collections.<String>emptySet(),
                         null,
-                        Long.MIN_VALUE);
+                        Long.MIN_VALUE,
+                        0L);
         FakeSplitEnumeratorContext<ChangeStreamPartitionSplit> context = context(2);
         SpannerChangeStreamSplitEnumerator restored =
                 handOff(context, true, Duration.ofMinutes(10), checkpoint, new AtomicLong());
@@ -2344,9 +2347,7 @@ class SpannerChangeStreamSplitEnumeratorTest {
         lineage.finishParentAndRunC();
 
         lineage.enumerator.addSplitsBack(Collections.singletonList(lineage.assignedC), 0);
-        lineage.enumerator.handleSourceEvent(
-                0,
-                new PartitionsRestoredEvent(Collections.singletonList(lineage.parent.splitId())));
+        lineage.enumerator.handleSourceEvent(0, restoredEvent(0L, lineage.parent.splitId()));
 
         assertThat(lineage.enumerator.snapshotState(1).getPartitions())
                 .extracting(p -> p.getPartitionToken() + "=" + p.getLifecycleState())
@@ -2441,9 +2442,7 @@ class SpannerChangeStreamSplitEnumeratorTest {
                 .containsExactlyInAnyOrder("c=SCHEDULED", "d=SCHEDULED");
         pollAfter(lineage.enumerator, lineage.context, 1);
 
-        lineage.enumerator.handleSourceEvent(
-                0,
-                new PartitionsRestoredEvent(Collections.singletonList(lineage.parent.splitId())));
+        lineage.enumerator.handleSourceEvent(0, restoredEvent(0L, lineage.parent.splitId()));
 
         SpannerChangeStreamEnumeratorState rolledBack = lineage.enumerator.snapshotState(2);
         pollAfter(lineage.enumerator, lineage.context, 2);
@@ -2476,9 +2475,7 @@ class SpannerChangeStreamSplitEnumeratorTest {
         lineage.reportAndFinishParent();
         lineage.enumerator.handleSplitRequest(0, "localhost");
 
-        lineage.enumerator.handleSourceEvent(
-                0,
-                new PartitionsRestoredEvent(Collections.singletonList(lineage.parent.splitId())));
+        lineage.enumerator.handleSourceEvent(0, restoredEvent(0L, lineage.parent.splitId()));
         SpannerChangeStreamEnumeratorState checkpoint = lineage.enumerator.snapshotState(1);
 
         assertThat(checkpoint.getPartitions())
@@ -2526,9 +2523,7 @@ class SpannerChangeStreamSplitEnumeratorTest {
                 .extracting(ChangeStreamPartitionSplit::getPartitionToken)
                 .containsExactlyInAnyOrder("c", "d");
 
-        lineage.enumerator.handleSourceEvent(
-                0,
-                new PartitionsRestoredEvent(Collections.singletonList(lineage.parent.splitId())));
+        lineage.enumerator.handleSourceEvent(0, restoredEvent(0L, lineage.parent.splitId()));
         lineage.enumerator.handleSourceEvent(0, lineage.reported);
 
         assertThat(lineage.enumerator.snapshotState(2).getPartitions())
@@ -2598,8 +2593,9 @@ class SpannerChangeStreamSplitEnumeratorTest {
         Instant ahead = lineage.childStart.plusSeconds(60);
         List<PartitionProgressEvent.Progress> live =
                 Arrays.asList(
-                        new PartitionProgressEvent.Progress(lineage.other.splitId(), ahead, ahead),
-                        new PartitionProgressEvent.Progress(assignedC.splitId(), ahead, ahead));
+                        new PartitionProgressEvent.Progress(
+                                lineage.other.splitId(), ahead, ahead, 0L),
+                        new PartitionProgressEvent.Progress(assignedC.splitId(), ahead, ahead, 0L));
         lineage.enumerator.handleSourceEvent(0, PartitionProgressEvent.live(live));
         long live1 = lineage.enumerator.snapshotState(1).getSourceWatermark();
         pollAfter(lineage.enumerator, lineage.context, 1);
@@ -2617,11 +2613,12 @@ class SpannerChangeStreamSplitEnumeratorTest {
                 PartitionProgressEvent.live(
                         Arrays.asList(
                                 new PartitionProgressEvent.Progress(
-                                        assignedC.splitId(), ahead, ahead),
+                                        assignedC.splitId(), ahead, ahead, 0L),
                                 new PartitionProgressEvent.Progress(
                                         ChangeStreamPartitionSplit.idForToken("d"),
                                         ahead,
-                                        ahead))));
+                                        ahead,
+                                        0L))));
         assertThat(lineage.enumerator.snapshotState(2).getSourceWatermark())
                 .isEqualTo(SpannerChangeStreamWatermarks.beforeInstant(ahead));
         pollAfter(lineage.enumerator, lineage.context, 2);
@@ -2660,7 +2657,8 @@ class SpannerChangeStreamSplitEnumeratorTest {
                                 new PartitionProgressEvent.Progress(
                                         lineage.other.splitId(),
                                         ahead.plusSeconds(60),
-                                        ahead.plusSeconds(60)))));
+                                        ahead.plusSeconds(60),
+                                        0L))));
         lineage.clock.addAndGet(Duration.ofHours(1).toMillis());
         try (LogCapture capture = LogCapture.of(SpannerChangeStreamSplitEnumerator.class)) {
             lineage.context.runPeriodicAsyncCalls();
@@ -2707,12 +2705,14 @@ class SpannerChangeStreamSplitEnumeratorTest {
                         true));
         assertThat(enumerator.pendingFinishCount()).isEqualTo(1);
 
-        enumerator.handleSourceEvent(
-                1,
-                new PartitionsRestoredEvent(
-                        Arrays.asList(initial.splitId(), unfinished.splitId())));
+        enumerator.handleSourceEvent(1, restoredEvent(0L, initial.splitId(), unfinished.splitId()));
 
         assertThat(enumerator.pendingFinishCount()).isEqualTo(1);
+
+        // A reader that restored the fresh ledger's initial split does take its finish back.
+        enumerator.handleSourceEvent(1, restoredEvent(1L, initial.splitId()));
+
+        assertThat(enumerator.pendingFinishCount()).isZero();
         enumerator.close();
     }
 
@@ -2739,7 +2739,8 @@ class SpannerChangeStreamSplitEnumeratorTest {
                                 Arrays.asList(parent, other),
                                 Collections.<String>emptySet(),
                                 null,
-                                Long.MIN_VALUE),
+                                Long.MIN_VALUE,
+                                0L),
                         clock);
         private final ChildPartitionsEvent reported =
                 new ChildPartitionsEvent(
@@ -2765,8 +2766,8 @@ class SpannerChangeStreamSplitEnumeratorTest {
 
         private List<PartitionProgressEvent.Progress> progressOf(Instant position) {
             return Arrays.asList(
-                    new PartitionProgressEvent.Progress(parent.splitId(), position, position),
-                    new PartitionProgressEvent.Progress(other.splitId(), position, position));
+                    new PartitionProgressEvent.Progress(parent.splitId(), position, position, 0L),
+                    new PartitionProgressEvent.Progress(other.splitId(), position, position, 0L));
         }
 
         private void finishParentAndRunC() {
@@ -2780,49 +2781,15 @@ class SpannerChangeStreamSplitEnumeratorTest {
         }
     }
 
-    @Test
-    void aFallbackDiscardsReaderStateOnlyUntilACheckpointCompletes() throws Exception {
-        Instant expired = Instant.now().minus(Duration.ofDays(8));
-        ChangeStreamPartitionSplit initial = finishedInitial(expired.minusSeconds(1));
-        ChangeStreamPartitionSplit unfinished =
-                child("expired", expired, initial.splitId())
-                        .withLifecycleState(PartitionLifecycleState.RUNNING);
-        SpannerChangeStreamEnumeratorState checkpoint =
-                new SpannerChangeStreamEnumeratorState(Arrays.asList(initial, unfinished));
-        FakeSplitEnumeratorContext<ChangeStreamPartitionSplit> context = context(2);
-        SpannerChangeStreamSplitEnumerator enumerator =
-                configured(
-                        context,
-                        StartPosition.latest(),
-                        StartPosition.at(Instant.now().minus(Duration.ofHours(1))),
-                        null,
-                        checkpoint);
-        enumerator.start();
-        context.runAsyncCalls();
-
-        // A reader that fails before a checkpoint completes restores the discarded ledger's
-        // splits again, even after a checkpoint that was only snapshotted; one that fails after
-        // a completion restores the new checkpoint's.
-        enumerator.snapshotState(1);
-        context.unregisterReader(1);
-        context.registerReader(1);
-        enumerator.addReader(1);
-        enumerator.snapshotState(2);
-        enumerator.notifyCheckpointComplete(2);
-        context.unregisterReader(0);
-        context.registerReader(0);
-        enumerator.addReader(0);
-
-        assertThat(initializationEvents(context, 1))
-                .extracting(SpannerChangeStreamInitializationEvent::shouldDiscardRestoredSplits)
-                .containsExactly(true, true);
-        assertThat(initializationEvents(context, 0))
-                .extracting(SpannerChangeStreamInitializationEvent::shouldDiscardRestoredSplits)
-                .containsExactly(true, false);
-        enumerator.close();
+    static PartitionsRestoredEvent restoredEvent(long ledgerGeneration, String... splitIds) {
+        List<PartitionsRestoredEvent.RestoredSplit> splits = new java.util.ArrayList<>();
+        for (String splitId : splitIds) {
+            splits.add(new PartitionsRestoredEvent.RestoredSplit(splitId, ledgerGeneration));
+        }
+        return new PartitionsRestoredEvent(splits);
     }
 
-    private static List<SpannerChangeStreamInitializationEvent> initializationEvents(
+    static List<SpannerChangeStreamInitializationEvent> initializationEvents(
             FakeSplitEnumeratorContext<ChangeStreamPartitionSplit> context, int subtaskId) {
         List<SpannerChangeStreamInitializationEvent> events = new java.util.ArrayList<>();
         for (SourceEvent event : context.sourceEvents(subtaskId)) {
@@ -2869,14 +2836,14 @@ class SpannerChangeStreamSplitEnumeratorTest {
             ledger.add(child(parent + "-child", start.plusSeconds(1), running.splitId()));
         }
         return SpannerChangeStreamEnumeratorState.snapshotOfCoordinatorLedger(
-                ledger, Collections.emptySet(), null, Long.MIN_VALUE);
+                ledger, Collections.emptySet(), null, Long.MIN_VALUE, 0L);
     }
 
     static PartitionProgressEvent committedProgress(
             String splitId, Instant position, Instant watermark) {
         return PartitionProgressEvent.committed(
                 Collections.singletonList(
-                        new PartitionProgressEvent.Progress(splitId, position, watermark)));
+                        new PartitionProgressEvent.Progress(splitId, position, watermark, 0L)));
     }
 
     static PartitionFinishedEvent finished(String token, Instant start) {
@@ -3037,7 +3004,7 @@ class SpannerChangeStreamSplitEnumeratorTest {
         return new ChildPartitionsEvent(parent.splitId(), at, children);
     }
 
-    private static ChangeStreamPartitionSplit child(String token, Instant start, String parentId) {
+    static ChangeStreamPartitionSplit child(String token, Instant start, String parentId) {
         return new ChangeStreamPartitionSplit(
                 token,
                 Collections.singletonList(parentId),
@@ -3049,7 +3016,7 @@ class SpannerChangeStreamSplitEnumeratorTest {
                 start);
     }
 
-    private static ChangeStreamPartitionSplit finishedInitial(Instant start) {
+    static ChangeStreamPartitionSplit finishedInitial(Instant start) {
         return ChangeStreamPartitionSplit.initial(start, null, 2_000)
                 .withLifecycleState(PartitionLifecycleState.FINISHED);
     }

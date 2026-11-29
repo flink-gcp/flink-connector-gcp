@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.connector.source.SourceEvent;
 import org.apache.flink.util.Preconditions;
 
+import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -33,27 +34,57 @@ import java.util.List;
  * partition whose finish it has not yet seen covered by a completed checkpoint is being read again.
  * A reader sends it before the task reports {@code RUNNING}, so it precedes every checkpoint of
  * that attempt and cannot fall between a coordinator snapshot and a barrier.
+ *
+ * <p>It precedes the coordinator's initialization event too, so each split carries the generation
+ * of its ledger, and the coordinator ignores a split of another generation: the reader drops it.
  */
 @Internal
 public final class PartitionsRestoredEvent implements SourceEvent {
 
     private static final long serialVersionUID = 1L;
 
-    private final List<String> splitIds;
+    private final List<RestoredSplit> splits;
 
-    public PartitionsRestoredEvent(List<String> splitIds) {
-        Preconditions.checkNotNull(splitIds, "splitIds must not be null");
-        List<String> copy = new ArrayList<>(splitIds);
-        Preconditions.checkArgument(!copy.contains(null), "splitIds must not contain null");
-        this.splitIds = Collections.unmodifiableList(copy);
+    public PartitionsRestoredEvent(List<RestoredSplit> splits) {
+        Preconditions.checkNotNull(splits, "splits must not be null");
+        List<RestoredSplit> copy = new ArrayList<>(splits);
+        Preconditions.checkArgument(!copy.contains(null), "splits must not contain null");
+        this.splits = Collections.unmodifiableList(copy);
     }
 
-    public List<String> getSplitIds() {
-        return splitIds;
+    public List<RestoredSplit> getSplits() {
+        return splits;
     }
 
     @Override
     public String toString() {
-        return "PartitionsRestoredEvent{splitIds=" + splitIds.size() + '}';
+        return "PartitionsRestoredEvent{splits=" + splits.size() + '}';
+    }
+
+    /** One restored split's id and the generation of its ledger. */
+    @Internal
+    public static final class RestoredSplit implements Serializable {
+
+        private static final long serialVersionUID = 1L;
+
+        private final String splitId;
+        private final long ledgerGeneration;
+
+        public RestoredSplit(String splitId, long ledgerGeneration) {
+            this.splitId = Preconditions.checkNotNull(splitId, "splitId must not be null");
+            this.ledgerGeneration = ledgerGeneration;
+        }
+
+        public static RestoredSplit of(ChangeStreamPartitionSplit split) {
+            return new RestoredSplit(split.splitId(), split.getLedgerGeneration());
+        }
+
+        public String getSplitId() {
+            return splitId;
+        }
+
+        public long getLedgerGeneration() {
+            return ledgerGeneration;
+        }
     }
 }

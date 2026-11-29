@@ -184,6 +184,15 @@ import java.util.function.LongSupplier;
  * and starts one null-token query, since advancing a single stale token could skip the terminal
  * child record that would have completed the lineage.
  *
+ * <p>That fallback starts the ledger's next generation, which every split it creates carries. The
+ * initialization event names the generation, and a reader drops each restored split of another one.
+ * Reader state can hold the discarded ledger's splits after the fallback: from Flink 2.1 the
+ * trigger of an unaligned checkpoint is an urgent mail that overtakes a queued initialization, so a
+ * completed checkpoint can record the new ledger beside the discarded ledger's reader splits. The
+ * generation is checkpointed with them, so every restore drops them again. Restore and progress
+ * reports carry the generation of each split too, and the coordinator ignores those of another
+ * generation.
+ *
  * <p>A bounded source's bound travels with the ledger: the initial split carries it, every child
  * inherits its parent's, and the checkpoint records the bound even once no partition is left to
  * carry it. A restore whose configured bound differs therefore fails rather than reading to the
@@ -317,7 +326,7 @@ public final class SpannerChangeStreamSplitEnumerator
     @Nullable private Throwable unreportedInitializationFailure;
 
     private boolean initialized;
-    private boolean discardRestoredReaderSplits;
+    private long ledgerGeneration;
     private boolean boundedLedger;
     private int unfinishedPartitions;
     private long sourceWatermark = Long.MIN_VALUE;
@@ -483,7 +492,6 @@ public final class SpannerChangeStreamSplitEnumerator
             checkWithinBound("start position", startPosition, start);
             return Initialization.fresh(
                     ChangeStreamPartitionSplit.initial(start, endTimestamp, heartbeatMillis),
-                    false,
                     Long.MIN_VALUE);
         }
 
@@ -501,7 +509,8 @@ public final class SpannerChangeStreamSplitEnumerator
                     restoredState.getPartitions(),
                     restoredState.getFinishedParentProofs(),
                     restoredState.isBounded(),
-                    restoredState.getSourceWatermark());
+                    restoredState.getSourceWatermark(),
+                    restoredState.getLedgerGeneration());
         }
         if (resumeFallback == null) {
             FlinkRuntimeException expiry = expiries.get(0).asFailure();
@@ -531,8 +540,8 @@ public final class SpannerChangeStreamSplitEnumerator
                 requestedFallback,
                 resolvedFallback);
         return Initialization.fresh(
-                ChangeStreamPartitionSplit.initial(resolvedFallback, endTimestamp, heartbeatMillis),
-                true,
+                ChangeStreamPartitionSplit.initial(resolvedFallback, endTimestamp, heartbeatMillis)
+                        .withLedgerGeneration(restoredState.getLedgerGeneration() + 1),
                 Long.MIN_VALUE);
     }
 
@@ -812,7 +821,7 @@ public final class SpannerChangeStreamSplitEnumerator
         rebuildRuntimeIndexes();
         sourceWatermark = initialization.sourceWatermark;
         initializeSourceWatermark();
-        discardRestoredReaderSplits = initialization.discardRestoredReaderSplits;
+        ledgerGeneration = initialization.ledgerGeneration;
         initialized = true;
         for (Integer subtaskId : context.registeredReaders().keySet()) {
             sendInitializationEvent(subtaskId);
@@ -916,6 +925,17 @@ public final class SpannerChangeStreamSplitEnumerator
     private void addSplitsBackInitialized(List<ChangeStreamPartitionSplit> splits) {
         boolean rolledBack = false;
         for (ChangeStreamPartitionSplit returned : splits) {
+            if (returned.getLedgerGeneration() != ledgerGeneration) {
+                // Flink returns this coordinator's own assignments, all of its generation; a split
+                // of another generation belongs to a ledger this coordinator does not hold.
+                LOG.warn(
+                        "Ignoring returned split {} of ledger generation {}; the ledger's"
+                                + " generation is {}.",
+                        returned.splitId(),
+                        returned.getLedgerGeneration(),
+                        ledgerGeneration);
+                continue;
+            }
             ChangeStreamPartitionSplit current = ledger.get(returned.splitId());
             if (current == null) {
                 // A finish leaves the ledger once a completed checkpoint covers it, and Flink
@@ -956,12 +976,13 @@ public final class SpannerChangeStreamSplitEnumerator
      * reader reads it again from the restored checkpoint, so its children must wait again.
      */
     private void acceptRestoredPartitions(PartitionsRestoredEvent restored) {
-        if (discardRestoredReaderSplits) {
-            // The reader restored the discarded ledger's splits and is about to drop them.
-            return;
-        }
         boolean rolledBack = false;
-        for (String splitId : restored.getSplitIds()) {
+        for (PartitionsRestoredEvent.RestoredSplit split : restored.getSplits()) {
+            if (split.getLedgerGeneration() != ledgerGeneration) {
+                // A discarded ledger's split, which the reader drops on initialization.
+                continue;
+            }
+            String splitId = split.getSplitId();
             ChangeStreamPartitionSplit current = ledger.get(splitId);
             if (current == null
                     || current.getLifecycleState() != PartitionLifecycleState.FINISHED) {
@@ -1045,8 +1066,7 @@ public final class SpannerChangeStreamSplitEnumerator
         sentWatermarks.put(subtaskId, sourceWatermark);
         context.sendEventToSourceReader(
                 subtaskId,
-                new SpannerChangeStreamInitializationEvent(
-                        discardRestoredReaderSplits, sourceWatermark));
+                new SpannerChangeStreamInitializationEvent(ledgerGeneration, sourceWatermark));
     }
 
     /**
@@ -1182,6 +1202,10 @@ public final class SpannerChangeStreamSplitEnumerator
         }
         liveProgressApplied |= !progress.isCommitted();
         for (PartitionProgressEvent.Progress reported : progress.getPartitions()) {
+            if (reported.getLedgerGeneration() != ledgerGeneration) {
+                // A position a reader snapshotted for a discarded ledger's split.
+                continue;
+            }
             ChangeStreamPartitionSplit current = ledger.get(reported.getSplitId());
             if (current == null
                     || (current.getLifecycleState() != PartitionLifecycleState.RUNNING
@@ -1258,14 +1282,15 @@ public final class SpannerChangeStreamSplitEnumerator
             }
             ChangeStreamPartitionSplit discovered =
                     new ChangeStreamPartitionSplit(
-                            child.getToken(),
-                            child.getParentPartitionIds(),
-                            event.getStartTimestamp(),
-                            parent.getEndTimestamp(),
-                            parent.getHeartbeatMillis(),
-                            event.getStartTimestamp(),
-                            PartitionLifecycleState.CREATED,
-                            event.getStartTimestamp());
+                                    child.getToken(),
+                                    child.getParentPartitionIds(),
+                                    event.getStartTimestamp(),
+                                    parent.getEndTimestamp(),
+                                    parent.getHeartbeatMillis(),
+                                    event.getStartTimestamp(),
+                                    PartitionLifecycleState.CREATED,
+                                    event.getStartTimestamp())
+                            .withLedgerGeneration(ledgerGeneration);
             if (existing == null) {
                 ledger.put(childId, discovered);
                 trackLedgerWatermark(discovered);
@@ -1601,7 +1626,8 @@ public final class SpannerChangeStreamSplitEnumerator
                         unfinished,
                         finishedParentProofReferences.keySet(),
                         endTimestamp,
-                        checkpointedWatermark);
+                        checkpointedWatermark,
+                        ledgerGeneration);
         // A batch job's recovery snapshot (Flink's BATCH_CHECKPOINT_ID, -1), which a HybridSource
         // forwards, stops no task and has no reader snapshot to report.
         if (checkpointId >= 0) {
@@ -1625,9 +1651,6 @@ public final class SpannerChangeStreamSplitEnumerator
             releasingWithoutCheckpoint = false;
         }
         checkpointCompleted = true;
-        // A reader restores the splits of the latest completed checkpoint, so once one completes
-        // after a fallback, no reader can restore the discarded ledger's splits any more.
-        discardRestoredReaderSplits = false;
         if (frontierFromLiveProgress) {
             LOG.info(
                     "Checkpoint {} completed, so the source watermark follows committed reader"
@@ -1906,45 +1929,45 @@ public final class SpannerChangeStreamSplitEnumerator
         private final List<ChangeStreamPartitionSplit> partitions;
         private final Set<String> finishedParentProofs;
         private final boolean bounded;
-        private final boolean discardRestoredReaderSplits;
         private final long sourceWatermark;
+        private final long ledgerGeneration;
 
         private Initialization(
                 List<ChangeStreamPartitionSplit> partitions,
                 Set<String> finishedParentProofs,
                 boolean bounded,
-                boolean discardRestoredReaderSplits,
-                long sourceWatermark) {
+                long sourceWatermark,
+                long ledgerGeneration) {
             this.partitions = partitions;
             this.finishedParentProofs = finishedParentProofs;
             this.bounded = bounded;
-            this.discardRestoredReaderSplits = discardRestoredReaderSplits;
             this.sourceWatermark = sourceWatermark;
+            this.ledgerGeneration = ledgerGeneration;
         }
 
+        /** A new ledger of one initial split, which carries the ledger's generation. */
         private static Initialization fresh(
-                ChangeStreamPartitionSplit initial,
-                boolean discardRestoredReaderSplits,
-                long sourceWatermark) {
+                ChangeStreamPartitionSplit initial, long sourceWatermark) {
             return new Initialization(
                     Collections.singletonList(initial),
                     Collections.emptySet(),
                     initial.getEndTimestamp() != null,
-                    discardRestoredReaderSplits,
-                    sourceWatermark);
+                    sourceWatermark,
+                    initial.getLedgerGeneration());
         }
 
         private static Initialization restored(
                 List<ChangeStreamPartitionSplit> partitions,
                 Set<String> finishedParentProofs,
                 boolean bounded,
-                long sourceWatermark) {
+                long sourceWatermark,
+                long ledgerGeneration) {
             return new Initialization(
                     new ArrayList<>(partitions),
                     new LinkedHashSet<>(finishedParentProofs),
                     bounded,
-                    false,
-                    sourceWatermark);
+                    sourceWatermark,
+                    ledgerGeneration);
         }
     }
 
