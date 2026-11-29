@@ -60,6 +60,9 @@ import java.util.TreeSet;
  * versions recorded only the flag; their bound is read from the partitions that carry one, and is
  * unknown for a completed version-3 ledger.
  *
+ * <p>Version 5 records the ledger's generation, which a whole-ledger fallback increments, and every
+ * partition carries it. Earlier versions read as generation 0.
+ *
  * <p>The source frontier is stored rather than recomputed. A validating path rejects a frontier
  * ahead of any unfinished partition, but restore must replay the value readers actually saw rather
  * than a later value derived from current entries.
@@ -72,6 +75,7 @@ public final class SpannerChangeStreamEnumeratorState {
     private final boolean bounded;
     @Nullable private final Instant boundedTimestamp;
     private final long sourceWatermark;
+    private final long ledgerGeneration;
 
     /** Reads and compacts the complete-ledger shape used by serializer version 1. */
     public SpannerChangeStreamEnumeratorState(List<ChangeStreamPartitionSplit> partitions) {
@@ -96,36 +100,47 @@ public final class SpannerChangeStreamEnumeratorState {
                 bounded,
                 recordedBound(partitions),
                 sourceWatermark,
+                0L,
                 true);
     }
 
-    /** Reads the compact shape used by serializer version 4, which records the bound itself. */
-    static SpannerChangeStreamEnumeratorState versionFour(
+    /**
+     * Reads the compact shape used by serializer versions 4 and 5: version 4 records the bound
+     * itself, and version 5 the ledger generation, which version 4 reads as 0.
+     */
+    static SpannerChangeStreamEnumeratorState ofCompactShape(
             Collection<ChangeStreamPartitionSplit> partitions,
             Collection<String> finishedParentProofs,
             @Nullable Instant boundedTimestamp,
-            long sourceWatermark) {
+            long sourceWatermark,
+            long ledgerGeneration) {
         return new SpannerChangeStreamEnumeratorState(
                 partitions,
                 finishedParentProofs,
                 boundedTimestamp != null,
                 boundedTimestamp,
                 sourceWatermark,
+                ledgerGeneration,
                 true);
     }
 
-    /** Copies compact state whose invariants were enforced by coordinator mutation paths. */
+    /**
+     * Copies compact state whose graph invariants were enforced by coordinator mutation paths. It
+     * still rejects a partition of another ledger generation, which no mutation path checks.
+     */
     public static SpannerChangeStreamEnumeratorState snapshotOfCoordinatorLedger(
             Collection<ChangeStreamPartitionSplit> partitions,
             Collection<String> finishedParentProofs,
             @Nullable Instant boundedTimestamp,
-            long sourceWatermark) {
+            long sourceWatermark,
+            long ledgerGeneration) {
         return new SpannerChangeStreamEnumeratorState(
                 partitions,
                 finishedParentProofs,
                 boundedTimestamp != null,
                 boundedTimestamp,
                 sourceWatermark,
+                ledgerGeneration,
                 false);
     }
 
@@ -136,6 +151,7 @@ public final class SpannerChangeStreamEnumeratorState {
                 legacy.bounded,
                 legacy.boundedTimestamp,
                 legacy.sourceWatermark,
+                0L,
                 true);
     }
 
@@ -145,9 +161,24 @@ public final class SpannerChangeStreamEnumeratorState {
             boolean bounded,
             @Nullable Instant boundedTimestamp,
             long sourceWatermark,
+            long ledgerGeneration,
             boolean validate) {
         Preconditions.checkNotNull(partitions, "partitions must not be null");
         Preconditions.checkNotNull(finishedParentProofs, "finishedParentProofs must not be null");
+        Preconditions.checkArgument(
+                ledgerGeneration >= 0,
+                "ledgerGeneration must not be negative, but was %s",
+                ledgerGeneration);
+        // Checked on the snapshot path too: a partition that lost its generation would be dropped
+        // by every reader that restores it after the next fallback.
+        for (ChangeStreamPartitionSplit partition : partitions) {
+            Preconditions.checkArgument(
+                    partition.getLedgerGeneration() == ledgerGeneration,
+                    "partition %s belongs to ledger generation %s, not %s",
+                    partition.splitId(),
+                    partition.getLedgerGeneration(),
+                    ledgerGeneration);
+        }
         if (validate) {
             validateCompact(partitions, finishedParentProofs, bounded, boundedTimestamp);
             validateSourceWatermark(partitions, sourceWatermark);
@@ -158,6 +189,7 @@ public final class SpannerChangeStreamEnumeratorState {
         this.bounded = bounded;
         this.boundedTimestamp = boundedTimestamp;
         this.sourceWatermark = sourceWatermark;
+        this.ledgerGeneration = ledgerGeneration;
     }
 
     /** The bound a pre-version-4 ledger's partitions carry; a child inherits its parent's. */
@@ -404,6 +436,11 @@ public final class SpannerChangeStreamEnumeratorState {
         return sourceWatermark;
     }
 
+    /** Returns the generation of this ledger; a whole-ledger fallback starts the next one. */
+    public long getLedgerGeneration() {
+        return ledgerGeneration;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -416,6 +453,7 @@ public final class SpannerChangeStreamEnumeratorState {
         return bounded == other.bounded
                 && Objects.equals(boundedTimestamp, other.boundedTimestamp)
                 && sourceWatermark == other.sourceWatermark
+                && ledgerGeneration == other.ledgerGeneration
                 && partitions.equals(other.partitions)
                 && finishedParentProofs.equals(other.finishedParentProofs);
     }
@@ -423,7 +461,12 @@ public final class SpannerChangeStreamEnumeratorState {
     @Override
     public int hashCode() {
         return Objects.hash(
-                partitions, finishedParentProofs, bounded, boundedTimestamp, sourceWatermark);
+                partitions,
+                finishedParentProofs,
+                bounded,
+                boundedTimestamp,
+                sourceWatermark,
+                ledgerGeneration);
     }
 
     private static final class CompactedLegacyState {

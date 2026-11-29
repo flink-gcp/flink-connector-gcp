@@ -33,12 +33,17 @@ import java.util.List;
  * coordinator acknowledges it. A version-1 split never had one, so it reads as a split without a
  * report. The coordinator's ledger never holds a report, so {@link #writeSplit} keeps the shared
  * per-split layout and the enumerator state format is unchanged.
+ *
+ * <p>Version 3 appends the generation of the ledger that created the split. Versions 1 and 2 read
+ * as generation 0, the generation of every ledger written before it. The enumerator state writes
+ * its generation once rather than per split.
  */
 @Internal
 public final class ChangeStreamPartitionSplitSerializer
         implements SimpleVersionedSerializer<ChangeStreamPartitionSplit> {
 
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
+    private static final int VERSION_WITHOUT_GENERATION = 2;
     private static final int VERSION_WITHOUT_FINISH_REPORT = 1;
     private static final int INITIAL_BUFFER_SIZE = 512;
 
@@ -52,13 +57,16 @@ public final class ChangeStreamPartitionSplitSerializer
         DataOutputSerializer out = new DataOutputSerializer(INITIAL_BUFFER_SIZE);
         writeSplit(out, split);
         writeFinishReport(out, split.getFinishReport());
+        out.writeLong(split.getLedgerGeneration());
         return out.getCopyOfBuffer();
     }
 
     @Override
     public ChangeStreamPartitionSplit deserialize(int version, byte[] serialized)
             throws IOException {
-        if (version != VERSION && version != VERSION_WITHOUT_FINISH_REPORT) {
+        if (version != VERSION
+                && version != VERSION_WITHOUT_GENERATION
+                && version != VERSION_WITHOUT_FINISH_REPORT) {
             throw new IOException(
                     "Unsupported Spanner change-stream split serialization version "
                             + version
@@ -71,20 +79,33 @@ public final class ChangeStreamPartitionSplitSerializer
         if (version == VERSION_WITHOUT_FINISH_REPORT) {
             return split;
         }
-        if (!in.readBoolean()) {
+        if (in.readBoolean()) {
+            if (split.getLifecycleState() != PartitionLifecycleState.FINISHED) {
+                throw new IOException(
+                        "Corrupt Spanner change-stream split state: a "
+                                + split.getLifecycleState()
+                                + " split carries a finish report.");
+            }
+            try {
+                split = split.withFinishReport(readFinishReport(in, split.splitId()));
+            } catch (RuntimeException e) {
+                throw new IOException("Corrupt Spanner change-stream split state.", e);
+            }
+        }
+        if (version == VERSION_WITHOUT_GENERATION) {
             return split;
         }
-        if (split.getLifecycleState() != PartitionLifecycleState.FINISHED) {
+        return split.withLedgerGeneration(readGeneration(in));
+    }
+
+    static long readGeneration(DataInputDeserializer in) throws IOException {
+        long generation = in.readLong();
+        if (generation < 0) {
             throw new IOException(
-                    "Corrupt Spanner change-stream split state: a "
-                            + split.getLifecycleState()
-                            + " split carries a finish report.");
+                    "Corrupt Spanner change-stream state: negative ledger generation "
+                            + generation);
         }
-        try {
-            return split.withFinishReport(readFinishReport(in, split.splitId()));
-        } catch (RuntimeException e) {
-            throw new IOException("Corrupt Spanner change-stream split state.", e);
-        }
+        return generation;
     }
 
     private static void writeFinishReport(

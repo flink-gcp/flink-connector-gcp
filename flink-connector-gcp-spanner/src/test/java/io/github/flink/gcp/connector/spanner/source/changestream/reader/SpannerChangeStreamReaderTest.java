@@ -148,8 +148,7 @@ class SpannerChangeStreamReaderTest {
                 .extracting(ChangeStreamPartitionSplit::splitId)
                 .containsExactly("change-stream-token:a", "change-stream-token:b");
 
-        reader.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, Long.MIN_VALUE));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(0L, Long.MIN_VALUE));
 
         assertThat(client.openIds())
                 .containsExactly("change-stream-token:a", "change-stream-token:b");
@@ -164,7 +163,7 @@ class SpannerChangeStreamReaderTest {
         reader.addSplits(java.util.Arrays.asList(split("a"), split("b")));
         reader.start();
 
-        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(true, Long.MIN_VALUE));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(1L, Long.MIN_VALUE));
 
         assertThat(client.openIds()).isEmpty();
         assertThat(reader.snapshotState(1)).isEmpty();
@@ -245,11 +244,12 @@ class SpannerChangeStreamReaderTest {
                 .isInstanceOfSatisfying(
                         PartitionsRestoredEvent.class,
                         event ->
-                                assertThat(event.getSplitIds())
+                                assertThat(event.getSplits())
+                                        .extracting(
+                                                PartitionsRestoredEvent.RestoredSplit::getSplitId)
                                         .containsExactly("change-stream-token:b"));
 
-        reader.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, Long.MIN_VALUE));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(0L, Long.MIN_VALUE));
 
         assertThat(context.sourceEvents()).hasSize(3);
         assertThat(context.sourceEvents().get(1)).isEqualTo(forwarded);
@@ -286,7 +286,7 @@ class SpannerChangeStreamReaderTest {
                                 .withFinishReport(Collections.<ChildPartitionsEvent>emptyList())));
         reader.start();
 
-        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(true, Long.MIN_VALUE));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(1L, Long.MIN_VALUE));
 
         assertThat(context.sourceEvents()).isEmpty();
         assertThat(reader.snapshotState(1)).isEmpty();
@@ -313,8 +313,7 @@ class SpannerChangeStreamReaderTest {
         assertThat(reader.isAvailable()).isNotDone();
 
         long sourceWatermark = START.toEpochMilli();
-        reader.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, sourceWatermark));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(0L, sourceWatermark));
         reader.handleSourceEvents(new PartitionFinishedAckEvent(finished.splitId()));
         reader.pollNext(output);
 
@@ -340,7 +339,7 @@ class SpannerChangeStreamReaderTest {
         CompletableFuture<Void> held = reader.isAvailable();
         assertThat(held).isNotDone();
 
-        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(true, Long.MIN_VALUE));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(1L, Long.MIN_VALUE));
 
         assertThat(held).isDone();
         reader.pollNext(output);
@@ -358,7 +357,7 @@ class SpannerChangeStreamReaderTest {
         reader.addSplits(Collections.singletonList(restored));
         reader.start();
         TrackingOutput<String> output = TrackingOutput.withFlinkOutputs(restored.splitId());
-        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(true, Long.MIN_VALUE));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(1L, Long.MIN_VALUE));
         assertThat(context.splitRequests()).isEqualTo(1);
 
         // The fallback's replacement is a null-token split again, so it has the discarded one's
@@ -392,7 +391,7 @@ class SpannerChangeStreamReaderTest {
         reader.addSplits(Collections.singletonList(restored));
         reader.start();
         TrackingOutput<String> output = TrackingOutput.withFlinkOutputs(restored.splitId());
-        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(true, Long.MIN_VALUE));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(1L, Long.MIN_VALUE));
 
         // Behind another split at capacity, the replacement waits in the queue at the next poll.
         ChangeStreamPartitionSplit replacement =
@@ -413,6 +412,206 @@ class SpannerChangeStreamReaderTest {
 
         assertThat(output.releasedSplits)
                 .containsExactly("change-stream-token:a", replacement.splitId());
+    }
+
+    @Test
+    void initializationDropsOnlyTheRestoredSplitsOfAnotherLedgerGeneration() throws Exception {
+        // #2409: the coordinator fell back to ledger generation 1; a reader whose checkpoint was
+        // taken before it dropped the generation-0 splits restores them beside generation 1's.
+        reader =
+                new SpannerChangeStreamReader<>(
+                        context, DATABASE, new SequenceDeserializer(), 4, client);
+        ChangeStreamPartitionSplit staleQueued = split("a");
+        ChangeStreamPartitionSplit freshQueued = split("b").withLedgerGeneration(1L);
+        ChangeStreamPartitionSplit staleFinished =
+                split("c").withFinishReport(Collections.<ChildPartitionsEvent>emptyList());
+        ChangeStreamPartitionSplit freshFinished =
+                split("d")
+                        .withFinishReport(Collections.<ChildPartitionsEvent>emptyList())
+                        .withLedgerGeneration(1L);
+        reader.addSplits(
+                java.util.Arrays.asList(staleQueued, freshQueued, staleFinished, freshFinished));
+        reader.start();
+        assertThat(context.sourceEvents())
+                .singleElement()
+                .isInstanceOfSatisfying(
+                        PartitionsRestoredEvent.class,
+                        event ->
+                                assertThat(event.getSplits())
+                                        .extracting(
+                                                PartitionsRestoredEvent.RestoredSplit::getSplitId,
+                                                PartitionsRestoredEvent.RestoredSplit
+                                                        ::getLedgerGeneration)
+                                        .containsExactly(
+                                                org.assertj.core.groups.Tuple.tuple(
+                                                        staleQueued.splitId(), 0L),
+                                                org.assertj.core.groups.Tuple.tuple(
+                                                        freshQueued.splitId(), 1L)));
+        TrackingOutput<String> output =
+                TrackingOutput.withFlinkOutputs(
+                        staleQueued.splitId(),
+                        freshQueued.splitId(),
+                        staleFinished.splitId(),
+                        freshFinished.splitId());
+
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(1L, Long.MIN_VALUE));
+
+        assertThat(client.openIds()).containsExactly(freshQueued.splitId());
+        assertThat(context.sourceEvents())
+                .filteredOn(PartitionFinishedEvent.class::isInstance)
+                .extracting(event -> ((PartitionFinishedEvent) event).getSplitId())
+                .containsExactly(freshFinished.splitId());
+        assertThat(reader.snapshotState(1)).containsExactly(freshQueued, freshFinished);
+        reader.pollNext(output);
+        assertThat(output.releasedSplits)
+                .containsExactlyInAnyOrder(
+                        staleQueued.splitId(), staleFinished.splitId(), freshFinished.splitId());
+    }
+
+    @Test
+    void twoRestoredFinishedSplitsUnderOneIdKeepTheCurrentGenerationsInEitherOrder()
+            throws Exception {
+        // After rescaling, one reader can restore the discarded ledger's finished initial split
+        // and the current ledger's, which share an id.
+        ChangeStreamPartitionSplit initial =
+                ChangeStreamPartitionSplit.initial(START, null, 2_000)
+                        .withLifecycleState(PartitionLifecycleState.RUNNING);
+        ChildPartitionsEvent staleReport = childReport(initial, "stale-child");
+        ChildPartitionsEvent freshReport = childReport(initial, "fresh-child");
+        ChangeStreamPartitionSplit stale =
+                initial.withFinishReport(Collections.singletonList(staleReport));
+        ChangeStreamPartitionSplit fresh =
+                initial.withFinishReport(Collections.singletonList(freshReport))
+                        .withLedgerGeneration(1L);
+
+        for (List<ChangeStreamPartitionSplit> restored :
+                java.util.Arrays.asList(
+                        java.util.Arrays.asList(stale, fresh),
+                        java.util.Arrays.asList(fresh, stale))) {
+            FakeSourceReaderContext attempt = new FakeSourceReaderContext(metricGroup);
+            SpannerChangeStreamReader<String> restoredReader =
+                    new SpannerChangeStreamReader<>(
+                            attempt, DATABASE, new SequenceDeserializer(), 2, new ScriptedClient());
+            try {
+                restoredReader.addSplits(restored);
+                restoredReader.start();
+                TrackingOutput<String> output = TrackingOutput.withFlinkOutputs(initial.splitId());
+                assertThat(restoredReader.snapshotState(1))
+                        .containsExactlyInAnyOrderElementsOf(restored);
+
+                restoredReader.handleSourceEvents(
+                        new SpannerChangeStreamInitializationEvent(1L, Long.MIN_VALUE));
+
+                assertThat(attempt.sourceEvents()).hasSize(2);
+                assertThat(attempt.sourceEvents().get(0)).isEqualTo(freshReport);
+                assertThat(attempt.sourceEvents().get(1))
+                        .isInstanceOf(PartitionFinishedEvent.class);
+                assertThat(restoredReader.snapshotState(2)).containsExactly(fresh);
+                restoredReader.handleSourceEvents(new PartitionFinishedAckEvent(initial.splitId()));
+                assertThat(restoredReader.snapshotState(3)).isEmpty();
+                restoredReader.pollNext(output);
+                restoredReader.pollNext(output);
+                assertThat(output.releasedSplits).containsExactly(initial.splitId());
+            } finally {
+                restoredReader.close();
+            }
+        }
+    }
+
+    @Test
+    void aDroppedSplitAndAKeptOneUnderOneIdReleaseTheirSharedOutputOnce() throws Exception {
+        ChangeStreamPartitionSplit queued = split("a");
+        ChangeStreamPartitionSplit finished =
+                split("a").withFinishReport(Collections.<ChildPartitionsEvent>emptyList());
+        // The discarded ledger's split queued and the current one's finished, then the reverse,
+        // each with and without a poll before the initialization.
+        List<List<ChangeStreamPartitionSplit>> cases =
+                java.util.Arrays.asList(
+                        java.util.Arrays.asList(queued, finished.withLedgerGeneration(1L)),
+                        java.util.Arrays.asList(queued.withLedgerGeneration(1L), finished));
+        for (int index = 0; index < cases.size(); index++) {
+            List<ChangeStreamPartitionSplit> restored = cases.get(index);
+            // Only the second case keeps the queued split, whose own finish releases the output.
+            boolean keepsQueued = index == 1;
+            for (boolean pollFirst : new boolean[] {true, false}) {
+                ScriptedClient attemptClient = new ScriptedClient();
+                SpannerChangeStreamReader<String> restoredReader =
+                        new SpannerChangeStreamReader<>(
+                                new FakeSourceReaderContext(metricGroup),
+                                DATABASE,
+                                new SequenceDeserializer(),
+                                2,
+                                attemptClient);
+                try {
+                    restoredReader.addSplits(restored);
+                    restoredReader.start();
+                    TrackingOutput<String> output =
+                            TrackingOutput.withFlinkOutputs(queued.splitId());
+                    if (pollFirst) {
+                        restoredReader.pollNext(output);
+                    }
+
+                    restoredReader.handleSourceEvents(
+                            new SpannerChangeStreamInitializationEvent(1L, Long.MIN_VALUE));
+                    restoredReader.pollNext(output);
+                    assertThat(attemptClient.openIds())
+                            .as("restored %s, poll first %s", restored, pollFirst)
+                            .isEqualTo(
+                                    keepsQueued
+                                            ? Collections.singletonList(queued.splitId())
+                                            : Collections.emptyList());
+                    if (keepsQueued) {
+                        assertThat(output.releasedSplits).isEmpty();
+                        attemptClient.finish(queued.splitId());
+                        restoredReader.pollNext(output);
+                        restoredReader.pollNext(output);
+                    }
+
+                    assertThat(output.releasedSplits)
+                            .as("restored %s, poll first %s", restored, pollFirst)
+                            .containsExactly(queued.splitId());
+                } finally {
+                    restoredReader.close();
+                }
+            }
+        }
+    }
+
+    @Test
+    void aSnapshotBeforeInitializationReportsItsPositionsUnderTheirGeneration() throws Exception {
+        // From Flink 2.1 an unaligned checkpoint can snapshot the restored splits before the
+        // initialization drops them, and its completion reports what that snapshot recorded.
+        reader =
+                new SpannerChangeStreamReader<>(
+                        context, DATABASE, new SequenceDeserializer(), 2, client);
+        ChangeStreamPartitionSplit stale = split("a");
+        reader.addSplits(Collections.singletonList(stale));
+        reader.start();
+        assertThat(reader.snapshotState(1)).containsExactly(stale);
+
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(1L, Long.MIN_VALUE));
+        reader.notifyCheckpointComplete(1);
+
+        assertThat(client.openIds()).isEmpty();
+        assertThat(progressReports())
+                .singleElement()
+                .satisfies(
+                        report ->
+                                assertThat(report.getPartitions())
+                                        .extracting(
+                                                PartitionProgressEvent.Progress
+                                                        ::getLedgerGeneration)
+                                        .containsExactly(0L));
+    }
+
+    private static ChildPartitionsEvent childReport(
+            ChangeStreamPartitionSplit parent, String childToken) {
+        return new ChildPartitionsEvent(
+                parent.splitId(),
+                START.plusSeconds(2),
+                Collections.singletonList(
+                        new ChildPartitionsEvent.ChildPartition(
+                                childToken, Collections.singletonList(parent.splitId()))));
     }
 
     /**
@@ -516,8 +715,7 @@ class SpannerChangeStreamReaderTest {
                         1,
                         client,
                         clock::get);
-        reader.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, Long.MIN_VALUE));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(0L, Long.MIN_VALUE));
         reader.start();
         reader.addSplits(Collections.singletonList(split("a")));
         TrackingOutput<String> output = new TrackingOutput<>();
@@ -568,8 +766,7 @@ class SpannerChangeStreamReaderTest {
                         context, DATABASE, new SequenceDeserializer(), 2, client);
         reader.addSplits(java.util.Arrays.asList(split("a"), split("b")));
         reader.start();
-        reader.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, Long.MIN_VALUE));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(0L, Long.MIN_VALUE));
         reader.addSplits(Collections.singletonList(split("c")));
 
         assertThat(context.sourceEvents())
@@ -577,7 +774,9 @@ class SpannerChangeStreamReaderTest {
                 .singleElement()
                 .satisfies(
                         event ->
-                                assertThat(((PartitionsRestoredEvent) event).getSplitIds())
+                                assertThat(((PartitionsRestoredEvent) event).getSplits())
+                                        .extracting(
+                                                PartitionsRestoredEvent.RestoredSplit::getSplitId)
                                         .containsExactly(
                                                 "change-stream-token:a", "change-stream-token:b"));
     }
@@ -599,8 +798,7 @@ class SpannerChangeStreamReaderTest {
                 new SpannerChangeStreamReader<>(
                         context, DATABASE, new SequenceDeserializer(), 1, client);
         long initialWatermark = START.toEpochMilli() - 1;
-        reader.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, initialWatermark));
+        reader.handleSourceEvents(new SpannerChangeStreamInitializationEvent(0L, initialWatermark));
         reader.start();
         TrackingOutput<String> output = new TrackingOutput<>();
 
@@ -1053,7 +1251,7 @@ class SpannerChangeStreamReaderTest {
                         1,
                         firstClient);
         firstReader.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, Long.MIN_VALUE));
+                new SpannerChangeStreamInitializationEvent(0L, Long.MIN_VALUE));
         firstReader.addSplits(Collections.singletonList(split("a")));
         firstReader.start();
         firstClient.record(
@@ -1182,8 +1380,7 @@ class SpannerChangeStreamReaderTest {
             int maximum, SpannerChangeStreamDeserializationSchema<String> deserializer) {
         SpannerChangeStreamReader<String> created =
                 new SpannerChangeStreamReader<>(context, DATABASE, deserializer, maximum, client);
-        created.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, Long.MIN_VALUE));
+        created.handleSourceEvents(new SpannerChangeStreamInitializationEvent(0L, Long.MIN_VALUE));
         return created;
     }
 
@@ -1194,8 +1391,7 @@ class SpannerChangeStreamReaderTest {
         SpannerChangeStreamReader<String> created =
                 new SpannerChangeStreamReader<>(
                         context, DATABASE, deserializer, filter, maximum, client);
-        created.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, Long.MIN_VALUE));
+        created.handleSourceEvents(new SpannerChangeStreamInitializationEvent(0L, Long.MIN_VALUE));
         return created;
     }
 
@@ -1207,8 +1403,7 @@ class SpannerChangeStreamReaderTest {
         SpannerChangeStreamReader<String> created =
                 new SpannerChangeStreamReader<>(
                         context, DATABASE, deserializer, filter, filtersActive, maximum, client);
-        created.handleSourceEvents(
-                new SpannerChangeStreamInitializationEvent(false, Long.MIN_VALUE));
+        created.handleSourceEvents(new SpannerChangeStreamInitializationEvent(0L, Long.MIN_VALUE));
         return created;
     }
 

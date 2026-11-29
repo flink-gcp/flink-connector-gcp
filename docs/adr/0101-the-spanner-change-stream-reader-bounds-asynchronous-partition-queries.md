@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0101: The Spanner Change Streams reader bounds asynchronous partition queries
 
 - Status: Accepted
-- Date: 2026-08-12; revised 2026-08-14, by [#1053](https://github.com/flink-gcp/flink-connector-gcp/issues/1053) on 2026-08-23, by [#1141](https://github.com/flink-gcp/flink-connector-gcp/issues/1141) on 2026-08-29, by [#2205](https://github.com/flink-gcp/flink-connector-gcp/issues/2205) on 2026-11-20, by [#2204](https://github.com/flink-gcp/flink-connector-gcp/issues/2204) on 2026-11-21, and by [#2238](https://github.com/flink-gcp/flink-connector-gcp/issues/2238) on 2026-11-21
+- Date: 2026-08-12; revised 2026-08-14, by [#1053](https://github.com/flink-gcp/flink-connector-gcp/issues/1053) on 2026-08-23, by [#1141](https://github.com/flink-gcp/flink-connector-gcp/issues/1141) on 2026-08-29, by [#2205](https://github.com/flink-gcp/flink-connector-gcp/issues/2205) on 2026-11-20, by [#2204](https://github.com/flink-gcp/flink-connector-gcp/issues/2204) on 2026-11-21, by [#2238](https://github.com/flink-gcp/flink-connector-gcp/issues/2238) on 2026-11-21, and by [#2409](https://github.com/flink-gcp/flink-connector-gcp/issues/2409) on 2026-11-29
 - Issues: [#222](https://github.com/flink-gcp/flink-connector-gcp/issues/222),
   [#536](https://github.com/flink-gcp/flink-connector-gcp/issues/536),
   [#535](https://github.com/flink-gcp/flink-connector-gcp/issues/535),
@@ -30,7 +30,8 @@ limitations under the License.
   [#1141](https://github.com/flink-gcp/flink-connector-gcp/issues/1141),
   [#2205](https://github.com/flink-gcp/flink-connector-gcp/issues/2205),
   [#2204](https://github.com/flink-gcp/flink-connector-gcp/issues/2204),
-  [#2238](https://github.com/flink-gcp/flink-connector-gcp/issues/2238)
+  [#2238](https://github.com/flink-gcp/flink-connector-gcp/issues/2238),
+  [#2409](https://github.com/flink-gcp/flink-connector-gcp/issues/2409)
 - Modules: spanner (`source`, `source.changestream.reader`)
 - Current behavior: [Change Streams source](../content/docs/connectors/datastream/spanner.md#change-streams-source)
 
@@ -96,9 +97,10 @@ The reader checkpoints the greatest consumed record timestamp and watermark for 
 Restore uses that timestamp as the next query's inclusive start.
 This can repeat the boundary record and gives the source at-least-once delivery; advancing past it could skip another record with the same commit timestamp.
 On restore, the reader queues but does not open those splits until the coordinator has validated their positions against the effective retention.
-An explicit whole-ledger fallback tells the reader to discard that queue and request the replacement null-token split.
+The coordinator's initialization names its ledger generation, and the reader drops every restored split of another generation, which a whole-ledger fallback leaves behind, before it opens a query (ADR-0099).
+Until then it keeps restored finished splits in restore order rather than by id, because after rescaling one reader can restore a discarded ledger's finished split and the current ledger's under one id.
 A split whose query ended stays in the reader's checkpointed state until the coordinator acknowledges the finish, and a restored reader reports it again instead of opening it (ADR-0099).
-Flink creates a split output for every split a reader restores, and a query's finish is what releases one, so the reader releases on its next poll the output of each restored finished split and of each restored split a fallback discards.
+Flink creates a split output for every split a reader restores, and a query's finish is what releases one, so the reader releases on its next poll the output of each restored finished split and of each restored split it drops.
 It skips a split queued or running again under the same id, such as the fallback's replacement null-token split, whose own finish releases the shared output: in streaming execution, Flink fails the task on releasing an output it no longer holds.
 An unreleased output costs a split-local output for the task attempt and, under a timestamp-based watermark strategy without idleness, holds the split-local watermark at `Long.MIN_VALUE`; the coordinator's source watermark goes through the main output and is unaffected.
 

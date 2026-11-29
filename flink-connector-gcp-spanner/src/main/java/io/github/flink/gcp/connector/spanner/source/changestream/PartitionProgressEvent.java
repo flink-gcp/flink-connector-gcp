@@ -36,6 +36,11 @@ import java.util.List;
  * after them, so a frontier built from them never runs ahead of a record the restore re-reads. A
  * <b>live</b> report carries the current positions and stands in for committed ones in a job that
  * completes no checkpoint.
+ *
+ * <p>Each entry carries the generation of its split's ledger, because a reader can snapshot a
+ * restored split before the coordinator's initialization tells it to drop that split, and report
+ * those positions when the checkpoint completes. The coordinator ignores an entry of another
+ * generation.
  */
 @Internal
 public final class PartitionProgressEvent implements SourceEvent {
@@ -90,16 +95,23 @@ public final class PartitionProgressEvent implements SourceEvent {
         private final String splitId;
         private final Instant currentPosition;
         private final Instant watermark;
+        private final long ledgerGeneration;
 
-        public Progress(String splitId, Instant currentPosition, Instant watermark) {
+        public Progress(
+                String splitId, Instant currentPosition, Instant watermark, long ledgerGeneration) {
             this.splitId = Preconditions.checkNotNull(splitId, "splitId must not be null");
             this.currentPosition =
                     Preconditions.checkNotNull(currentPosition, "currentPosition must not be null");
             this.watermark = Preconditions.checkNotNull(watermark, "watermark must not be null");
+            this.ledgerGeneration = ledgerGeneration;
         }
 
         public static Progress of(ChangeStreamPartitionSplit split) {
-            return new Progress(split.splitId(), split.getCurrentPosition(), split.getWatermark());
+            return new Progress(
+                    split.splitId(),
+                    split.getCurrentPosition(),
+                    split.getWatermark(),
+                    split.getLedgerGeneration());
         }
 
         public String getSplitId() {
@@ -112,6 +124,11 @@ public final class PartitionProgressEvent implements SourceEvent {
 
         public Instant getWatermark() {
             return watermark;
+        }
+
+        /** Returns the generation of the ledger the split belongs to. */
+        public long getLedgerGeneration() {
+            return ledgerGeneration;
         }
     }
 }

@@ -27,12 +27,18 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Connector-owned checkpoint format for the Spanner Change Streams partition ledger. */
+/**
+ * Connector-owned checkpoint format for the Spanner Change Streams partition ledger.
+ *
+ * <p>Version 5 writes the ledger generation first and gives it to every partition it reads, so the
+ * shared per-partition layout carries no generation of its own. Versions 1 to 4 read as generation
+ * 0.
+ */
 @Internal
 public final class SpannerChangeStreamEnumeratorStateSerializer
         implements SimpleVersionedSerializer<SpannerChangeStreamEnumeratorState> {
 
-    private static final int VERSION = 4;
+    private static final int VERSION = 5;
     private static final int INITIAL_BUFFER_SIZE = 4096;
 
     @Override
@@ -48,6 +54,7 @@ public final class SpannerChangeStreamEnumeratorStateSerializer
                 !state.isBounded() || state.getBoundedTimestamp() != null,
                 "a bounded Spanner change-stream ledger must name its bound to be written");
         DataOutputSerializer out = new DataOutputSerializer(INITIAL_BUFFER_SIZE);
+        out.writeLong(state.getLedgerGeneration());
         ChangeStreamPartitionSplitSerializer.writeNullableInstant(out, state.getBoundedTimestamp());
         out.writeInt(state.getPartitions().size());
         for (ChangeStreamPartitionSplit partition : state.getPartitions()) {
@@ -81,6 +88,8 @@ public final class SpannerChangeStreamEnumeratorStateSerializer
 
     private static SpannerChangeStreamEnumeratorState deserializeCompact(
             int version, DataInputDeserializer in) throws IOException {
+        long generation =
+                version >= 5 ? ChangeStreamPartitionSplitSerializer.readGeneration(in) : 0L;
         boolean bounded;
         Instant boundedTimestamp = null;
         if (version == 3) {
@@ -92,7 +101,9 @@ public final class SpannerChangeStreamEnumeratorStateSerializer
         int count = ChangeStreamPartitionSplitSerializer.readCount(in, "partition");
         List<ChangeStreamPartitionSplit> partitions = new ArrayList<>(Math.min(count, 1024));
         for (int i = 0; i < count; i++) {
-            partitions.add(ChangeStreamPartitionSplitSerializer.readSplit(in));
+            partitions.add(
+                    ChangeStreamPartitionSplitSerializer.readSplit(in)
+                            .withLedgerGeneration(generation));
         }
         int proofCount =
                 ChangeStreamPartitionSplitSerializer.readCount(in, "finished parent proof");
@@ -104,8 +115,12 @@ public final class SpannerChangeStreamEnumeratorStateSerializer
             return version == 3
                     ? new SpannerChangeStreamEnumeratorState(
                             partitions, finishedParentProofs, bounded, in.readLong())
-                    : SpannerChangeStreamEnumeratorState.versionFour(
-                            partitions, finishedParentProofs, boundedTimestamp, in.readLong());
+                    : SpannerChangeStreamEnumeratorState.ofCompactShape(
+                            partitions,
+                            finishedParentProofs,
+                            boundedTimestamp,
+                            in.readLong(),
+                            generation);
         } catch (RuntimeException e) {
             throw new IOException("Corrupt Spanner change-stream enumerator state.", e);
         }

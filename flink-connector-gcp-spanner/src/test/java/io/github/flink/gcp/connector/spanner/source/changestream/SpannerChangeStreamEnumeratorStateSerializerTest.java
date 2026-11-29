@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SpannerChangeStreamEnumeratorStateSerializerTest {
 
-    private static final int SERIALIZER_VERSION = 4;
+    private static final int SERIALIZER_VERSION = 5;
     private static final int VERSION_THREE = 3;
 
     @Test
@@ -77,8 +77,8 @@ class SpannerChangeStreamEnumeratorStateSerializerTest {
     void roundTripsAnEmptyBoundedLedgerWithItsBound() throws Exception {
         Instant bound = Instant.parse("2026-08-12T00:00:00.123456789Z");
         SpannerChangeStreamEnumeratorState state =
-                SpannerChangeStreamEnumeratorState.versionFour(
-                        Collections.emptyList(), Collections.emptySet(), bound, 123L);
+                SpannerChangeStreamEnumeratorState.ofCompactShape(
+                        Collections.emptyList(), Collections.emptySet(), bound, 123L, 0L);
         SpannerChangeStreamEnumeratorStateSerializer serializer =
                 new SpannerChangeStreamEnumeratorStateSerializer();
 
@@ -136,7 +136,7 @@ class SpannerChangeStreamEnumeratorStateSerializerTest {
 
         assertThatThrownBy(
                         () ->
-                                SpannerChangeStreamEnumeratorState.versionFour(
+                                SpannerChangeStreamEnumeratorState.ofCompactShape(
                                         Collections.singletonList(
                                                 ChangeStreamPartitionSplit.initial(
                                                         Instant.EPOCH,
@@ -144,7 +144,8 @@ class SpannerChangeStreamEnumeratorStateSerializerTest {
                                                         2_000)),
                                         Collections.emptySet(),
                                         bound,
-                                        Long.MIN_VALUE))
+                                        Long.MIN_VALUE,
+                                        0L))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("not at the checkpointed bound " + bound);
     }
@@ -542,5 +543,86 @@ class SpannerChangeStreamEnumeratorStateSerializerTest {
 
     private static ChangeStreamPartitionSplit created(String token, String parentId) {
         return child(token, Instant.EPOCH, parentId);
+    }
+
+    @Test
+    void roundTripsTheLedgerGenerationOfALedgerAndOfAnEmptyBoundedLedger() throws Exception {
+        SpannerChangeStreamEnumeratorStateSerializer serializer =
+                new SpannerChangeStreamEnumeratorStateSerializer();
+        ChangeStreamPartitionSplit initial =
+                ChangeStreamPartitionSplit.initial(Instant.EPOCH, null, 2_000)
+                        .withLedgerGeneration(3L);
+        SpannerChangeStreamEnumeratorState ledger =
+                SpannerChangeStreamEnumeratorState.ofCompactShape(
+                        Collections.singletonList(initial),
+                        Collections.emptySet(),
+                        null,
+                        Long.MIN_VALUE,
+                        3L);
+        SpannerChangeStreamEnumeratorState emptyBounded =
+                SpannerChangeStreamEnumeratorState.ofCompactShape(
+                        Collections.emptyList(),
+                        Collections.emptySet(),
+                        Instant.parse("2026-08-12T00:00:00Z"),
+                        Long.MIN_VALUE,
+                        4L);
+
+        SpannerChangeStreamEnumeratorState restored =
+                serializer.deserialize(SERIALIZER_VERSION, serializer.serialize(ledger));
+        assertThat(restored).isEqualTo(ledger);
+        assertThat(restored.getPartitions())
+                .extracting(ChangeStreamPartitionSplit::getLedgerGeneration)
+                .containsExactly(3L);
+        assertThat(
+                        serializer
+                                .deserialize(SERIALIZER_VERSION, serializer.serialize(emptyBounded))
+                                .getLedgerGeneration())
+                .isEqualTo(4L);
+    }
+
+    @Test
+    void readsVersionFourStateAsLedgerGenerationZero() throws Exception {
+        ChangeStreamPartitionSplit initial =
+                ChangeStreamPartitionSplit.initial(Instant.EPOCH, null, 2_000);
+        // The version-4 layout: optional bound, partitions, proofs, then the frontier.
+        DataOutputSerializer versionFour = new DataOutputSerializer(128);
+        versionFour.writeBoolean(false);
+        versionFour.writeInt(1);
+        ChangeStreamPartitionSplitSerializer.writeSplit(versionFour, initial);
+        versionFour.writeInt(0);
+        versionFour.writeLong(Long.MIN_VALUE);
+
+        SpannerChangeStreamEnumeratorState restored =
+                new SpannerChangeStreamEnumeratorStateSerializer()
+                        .deserialize(4, versionFour.getCopyOfBuffer());
+
+        assertThat(restored.getLedgerGeneration()).isZero();
+        assertThat(restored.getPartitions()).containsExactly(initial);
+    }
+
+    @Test
+    void rejectsANegativeLedgerGenerationAndAPartitionOfAnotherGeneration() throws Exception {
+        DataOutputSerializer negative = new DataOutputSerializer(8);
+        negative.writeLong(-1L);
+        assertThatThrownBy(
+                        () ->
+                                new SpannerChangeStreamEnumeratorStateSerializer()
+                                        .deserialize(
+                                                SERIALIZER_VERSION, negative.getCopyOfBuffer()))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("negative ledger generation -1");
+
+        assertThatThrownBy(
+                        () ->
+                                SpannerChangeStreamEnumeratorState.snapshotOfCoordinatorLedger(
+                                        Collections.singletonList(
+                                                ChangeStreamPartitionSplit.initial(
+                                                        Instant.EPOCH, null, 2_000)),
+                                        Collections.emptySet(),
+                                        null,
+                                        Long.MIN_VALUE,
+                                        1L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("belongs to ledger generation 0, not 1");
     }
 }

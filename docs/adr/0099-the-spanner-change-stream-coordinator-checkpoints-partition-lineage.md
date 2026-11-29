@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0099: The Spanner Change Streams coordinator checkpoints partition lineage
 
 - Status: Accepted
-- Date: 2026-08-12; revised 2026-08-13, by [#1141](https://github.com/flink-gcp/flink-connector-gcp/issues/1141) on 2026-08-29, by [#1842](https://github.com/flink-gcp/flink-connector-gcp/issues/1842) on 2026-10-20, by [#2193](https://github.com/flink-gcp/flink-connector-gcp/issues/2193) on 2026-11-19, by [#2205](https://github.com/flink-gcp/flink-connector-gcp/issues/2205) on 2026-11-20, by [#2204](https://github.com/flink-gcp/flink-connector-gcp/issues/2204) on 2026-11-21, by [#2257](https://github.com/flink-gcp/flink-connector-gcp/issues/2257) on 2026-11-21, by [#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404) on 2026-11-28, and by [#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406) on 2026-11-29
+- Date: 2026-08-12; revised 2026-08-13, by [#1141](https://github.com/flink-gcp/flink-connector-gcp/issues/1141) on 2026-08-29, by [#1842](https://github.com/flink-gcp/flink-connector-gcp/issues/1842) on 2026-10-20, by [#2193](https://github.com/flink-gcp/flink-connector-gcp/issues/2193) on 2026-11-19, by [#2205](https://github.com/flink-gcp/flink-connector-gcp/issues/2205) on 2026-11-20, by [#2204](https://github.com/flink-gcp/flink-connector-gcp/issues/2204) on 2026-11-21, by [#2257](https://github.com/flink-gcp/flink-connector-gcp/issues/2257) on 2026-11-21, by [#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404) on 2026-11-28, by [#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406) on 2026-11-29, and by [#2409](https://github.com/flink-gcp/flink-connector-gcp/issues/2409) on 2026-11-29
 - Issues: [#222](https://github.com/flink-gcp/flink-connector-gcp/issues/222),
   [#534](https://github.com/flink-gcp/flink-connector-gcp/issues/534),
   [#535](https://github.com/flink-gcp/flink-connector-gcp/issues/535),
@@ -29,7 +29,8 @@ limitations under the License.
   [#2204](https://github.com/flink-gcp/flink-connector-gcp/issues/2204),
   [#2257](https://github.com/flink-gcp/flink-connector-gcp/issues/2257),
   [#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404),
-  [#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406)
+  [#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406),
+  [#2409](https://github.com/flink-gcp/flink-connector-gcp/issues/2409)
 - Modules: base, spanner (`source.changestream`)
 - Current behavior: `source.changestream.enumerator.SpannerChangeStreamSplitEnumerator`
 
@@ -150,14 +151,18 @@ The checkpoint records the bound itself, because a bounded ledger whose every pa
 The check is skipped for one case: the whole-ledger fallback is the one restore that starts under the configured bound, because it begins a new lineage.
 
 Readers wait for a coordinator initialization event before opening any restored split.
-The event preserves reader-owned splits after a valid restore and discards them after an explicit whole-ledger fallback.
-The discard applies until a checkpoint completes after the fallback: a reader that fails before then restores the discarded ledger's splits again, while one that fails later restores the new checkpoint's.
+The event names the generation of the coordinator's ledger, and a reader drops every restored split of another generation, queued or finished, before it opens a query or reports a restored finish.
+A fresh start creates generation 0, a valid restore keeps the checkpointed generation, and an explicit whole-ledger fallback starts the next one, which every split of the new ledger carries.
+Reader state can hold the discarded ledger's splits after a fallback ([#2409](https://github.com/flink-gcp/flink-connector-gcp/issues/2409)): Flink acknowledges an operator event once the task has queued it, and from Flink 2.1 the trigger of an unaligned checkpoint is an urgent mail that overtakes the queued initialization, so a completed checkpoint can pair the new ledger with the discarded ledger's reader splits.
+The generation is checkpointed on both sides, so a restore from that checkpoint, and a reader that a region failover restarts from it, drops those splits again.
+The restore report a reader sends before its initialization, and the positions a snapshot records for a checkpoint completion to report, name each split's generation, and the coordinator ignores those of another generation.
 This handshake is necessary because Flink restores reader state independently of the enumerator's asynchronous metadata check; without it an expired token can reach Spanner before the coordinator has decided whether to fail or fall back.
 
 Both checkpoint serializers use connector-owned versioned formats.
 Split format version 2 appends the finish report; a version-1 split reads as one without a report, and the enumerator state's per-split layout does not carry it.
+Split format version 3 appends the ledger generation, and versions 1 and 2 read as generation 0.
 They encode optional values and lifecycle states with explicit tags and reject unknown versions, tags, negative counts, and invalid timestamps.
-Enumerator state version 4 writes the bound or its absence, unfinished entries, finished-parent proof IDs, and the source-wide frontier.
+Enumerator state version 5 writes the ledger generation, the bound or its absence, unfinished entries, finished-parent proof IDs, and the source-wide frontier, and gives the generation to every entry it reads; version 4 wrote the same without the generation, and versions 1 to 4 read as generation 0.
 Version 3 wrote only whether the ledger was bounded, so a version-3 ledger's bound is read from its partitions and is unknown once every partition has finished.
 Versions 1 and 2 remain readable as complete ledgers; restore validates their full graphs before deriving the conservative version-1 frontier and compacting finished entries into only the proofs still needed by `CREATED` children.
 
@@ -230,6 +235,13 @@ Unit tests hold that a completed checkpoint, a committed progress report, a spli
   A watermark or a released child goes to readers other than the sender, which may have finished, and every reader can be idle with nothing more to send.
 - **Delay the sends with a timer** ([#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404)).
   A timer moves the race rather than removing it: a task that is slow to finish meets it again.
+- **Clear the discard instruction once a checkpoint completes after the fallback** (superseded by [#2409](https://github.com/flink-gcp/flink-connector-gcp/issues/2409)).
+  It assumed that a completed checkpoint holds only the readers' state after they handled the instruction, which an unaligned checkpoint from Flink 2.1 breaks, and a region failover after that checkpoint then reopened the discarded splits as well.
+- **Refuse a snapshot until every reader confirms the discard** ([#2409](https://github.com/flink-gcp/flink-connector-gcp/issues/2409)).
+  Every checkpoint fails until the slowest reader has handled the initialization, while a generation needs no confirmation at all.
+  The variant tried in [#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406) also made the initialization wait for an answer from a poll, which Flink can withhold from a reader.
+- **Drop each restored split whose id the new ledger does not hold** ([#2409](https://github.com/flink-gcp/flink-connector-gcp/issues/2409)).
+  The initial query's id is the same constant in every ledger, a new ledger can rediscover a discarded one's partition tokens, a finished split waiting for its acknowledgement is legitimately outside the ledger, and the coordinator initializes a reader before it can know that reader's restored splits.
 - **Make `IMMEDIATE` the default.**
   The reordering is silent, and an upsert sink then keeps a stale row; a delay of one checkpoint interval per partition split or merge is the cheaper default.
 - **Accept unknown partition modes as immutable.**
@@ -241,11 +253,12 @@ Unit tests hold that a completed checkpoint, a committed progress report, a spli
 - The source watermark trails the newest records by about one checkpoint interval plus that checkpoint's duration, and holds before the first checkpoint completes; a job without checkpointing sees it follow current positions once `firstCheckpointTimeout` has passed.
 - Each reader sends one small report per completed checkpoint, plus at most one a second until the first completes, instead of one coordinator event per record.
 - The coordinator checkpoints the positions the previous completed checkpoint recorded, so a restore within about one checkpoint interval of the stream's retention can be refused as expired, or, with `resumeFallback`, discard a ledger its readers could still resume.
+- A checkpoint that an earlier release took after a fallback on Flink 2.1 or later with unaligned checkpoints can hold the discarded ledger's reader splits, and it reads as generation 0 on both sides, so the generation cannot tell those splits apart.
 - A running child may outlive its parent's finish in the ledger: a region failover reads the parent again while another reader keeps reading the child, so restore validation accepts a running partition with an unfinished parent.
 - By default each partition split or merge delays its children until the next checkpoint completes, up to one checkpoint interval plus that checkpoint's duration, and the source watermark holds at the children's start meanwhile; once a checkpoint has completed, the children do not start while later checkpoints keep failing.
 - The order holds between failures and for operators that handle their input before the barrier; an unaligned checkpoint, an operator that stores pending elements, and a failover's replay are outside it.
 - Each reader sends one small report per coordinator snapshot ([#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404)). What a checkpoint releases goes to a reader once it has polled after the coordinator's latest snapshot, which normally happens while the checkpoint completes, so the hand-off and the watermark keep their delay. What waits goes out when a report from that reader names the gating snapshot or a later one, or when aborts lower the gate to or below a snapshot the reader has reported, or remove it, so a reader that is not polled, under backpressure or while watermark alignment holds it, waits longer, and one whose reports keep naming an older snapshot, under sustained backpressure with frequent checkpoints for instance, can keep waiting.
 - `changeStreamPartitionLedgerEntries` and `changeStreamFinishedParentProofs` expose those two bounded structures without partition-token labels.
-- Version-1 and version-2 restore pays one validation and compaction pass before subsequent checkpoints use version 4.
+- Version-1 and version-2 restore pays one validation and compaction pass before subsequent checkpoints use the current version.
 - The public source and reader can be added independently in #536 because the coordinator-facing split and event contracts are now fixed.
 - Real-service partition, checkpoint, savepoint, retention, and fallback behavior is covered by the gated acceptance in #535.
