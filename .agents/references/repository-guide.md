@@ -775,12 +775,48 @@ facts); the rules a session needs:
   raise it before the tag. A local rehearsal
   (`just rehearse-release <version> --unsigned -Dmaven.repo.local=<copy>`) checks the
   structure but counts no signatures; the script's docstring lists its other traps
+- **Every tag is preceded by E2E on the release candidate** (issue #2415): dispatch `e2e.yaml` on
+  `main` once the last change to code has merged; the run bills the real-GCP test projects. It
+  builds the 2.x line at the pinned floor only, so the 1.20 line's evidence remains the weekly
+  `lts` row. The docs coordinate bump that merges just before the tag changes only documentation
+  surfaces and their plan test, which E2E does not run, so a run on the bump's parent covers what
+  E2E exercises in the tagged commit. A failed gate holds the tag. It is released by showing the
+  failure to be a flake, which a passing re-run does not show: v1.5.0's Spanner gate failed once,
+  passed on its second attempt, and was the regression #2404. A regression holds the tag until its
+  fix has merged and E2E passes on the new candidate
+- **The release notes are the GitHub Release's body** (issue #2415): `release.yaml` publishes the
+  Release with generated notes, and the curated notes, drafted and corrected on the release
+  tracker, replace that body once it is published. The summary paragraph names the additions and
+  what changes for an ordinary job. Every behaviour change and fix names the conditions the
+  problem needed on the previous release (a non-default setting, a failure shape, a deployment, a
+  source parallelism) before what it did, and a fix that needed such conditions is not headlined
+  as a general one
+- **The post-publish check reads files, not listings** (issue #2415): repo1's version directory
+  listings can answer 404 for a while after Central publishes although every file serves, so the
+  check requests each expected file of both lines (the parent pom, and every other published
+  module's pom, jar, sources and javadoc jars, each file with its `.asc` and four checksums) and
+  compares each line's file count and byte total with the rehearsal's summary. The Central
+  artifact pages must link the repository root, and when the docs site keeps the release's minor
+  line (ADR-0159), its `versions.json` must name that line's newest published patch, which is
+  served at the minor path, such as `1.5/`
 - **Public API compatibility follows the Google Cloud libraries** (ADR-0199, issue #2068, which
   superseded ADR-0124's major-only freeze): a `@Public` or `@PublicEvolving` type may change
   incompatibly at a minor release, never at a patch, and the release notes name every such change.
   A `@Public` type changes only when a dependency or service forces it or it no longer does what it
   says; a patch release takes no `libraries-bom` update that changes a public signature.
-  No build check holds this; the release tracker's checklist carries the release-notes entry. Remove API that does nothing or can no longer be supported
+  No build check holds this, and japicmp is not run for it, not even by hand (issue #2415). The
+  release candidate reads what changed since the previous tag with one question: can code, a job,
+  a configuration or a dashboard that worked on the previous release stop compiling, restoring,
+  planning or reporting? Its starting points are the published modules' main sources
+  (`git diff --name-status v<previous>..<candidate> -- 'flink-*/src/main/*.java'
+  ':!flink-connector-gcp-test-utils'`), read for every type that is not `@Internal` and, among
+  the `@Internal` ones, for supertypes of public types, state serializers, metric registrations
+  and option parsers; the POMs, since a `libraries-bom` update or a shade relocation can change
+  the types a public signature names (ADR-0199); and the `docs/content` reference tables. They are
+  where to look, not a proof that nothing else changed. Between 1.4.0 and 1.5.0, 231 main sources
+  changed, 28 of them in types that are not `@Internal`. The release tracker's checklist carries
+  the entry, and the notes state the result without naming a tool.
+  Remove API that does nothing or can no longer be supported
   rather than deprecating it. The tiers remain user guidance, held present by
   `just check-declared-api-tiers`
 - **Which tier a surface gets is a rule, not taste** (ADR-0141, issue #783): a new or
