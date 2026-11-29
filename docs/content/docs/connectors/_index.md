@@ -116,6 +116,17 @@ Shipping the connector with the job instead of placing it in `lib/` (inside the 
 SQL Client's `--jar`, or with `ADD JAR`), or running in application mode, leaves one copy, so the
 question does not arise.
 
+## A split assigned just before an unaligned checkpoint
+
+On Flink 2.1 and later, a job restored from an unaligned checkpoint can lose a split that a source's
+coordinator assigned just before that checkpoint, and it reports no error
+([FLINK-41442](https://issues.apache.org/jira/browse/FLINK-41442)).
+Flink 1.20 is not affected.
+A checkpoint taken while `execution.checkpointing.aligned-checkpoint-timeout` is `1 s`, or while
+unaligned checkpoints are off, does not lose a split this way.
+FLINK-41442 plans the fix for Flink 2.2.3, 2.3.2 and 2.4.0, and
+[#2411]({{< param BookRepo >}}/issues/2411) tracks it here.
+
 ## gRPC threads and job shutdown
 
 When the connector ships with the job, its classes, the gRPC transport it bundles among them, belong
