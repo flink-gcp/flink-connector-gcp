@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0097: The Bigtable Change Streams coordinator checkpoints the partition ledger
 
 - Status: Accepted
-- Date: 2026-08-11 (revised 2026-08-14, 2026-08-17, 2026-11-21, 2026-11-28)
+- Date: 2026-08-11 (revised 2026-08-14, 2026-08-17, 2026-11-21, 2026-11-28, 2026-11-29)
 - Issues: [#35](https://github.com/flink-gcp/flink-connector-gcp/issues/35),
   [#510](https://github.com/flink-gcp/flink-connector-gcp/issues/510),
   [#532](https://github.com/flink-gcp/flink-connector-gcp/issues/532),
@@ -27,7 +27,8 @@ limitations under the License.
   [#2206](https://github.com/flink-gcp/flink-connector-gcp/issues/2206),
   [#2194](https://github.com/flink-gcp/flink-connector-gcp/issues/2194),
   [#2257](https://github.com/flink-gcp/flink-connector-gcp/issues/2257),
-  [#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404)
+  [#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404),
+  [#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406)
 - Modules: bigtable (`source.changestream`)
 - Current behavior: `source.changestream.BigtableChangeStreamSplitEnumerator`
 
@@ -165,7 +166,20 @@ subtask has registered and reported capacity, and then gives each split to the l
 that has polled since the gating snapshot, so one reader that has not cannot hold the excess back. A
 bounded run's end signal waits for each reader's report as well, a reader that has read all its
 input reports nothing, and a batch recovery snapshot gates nothing. The gate covers only snapshots
-this coordinator took; a `HybridSource` switch to this source is outside it (#2406).
+this coordinator took; a `HybridSource` switch to this source, and a reader that registers when it
+finishes replaying an earlier source, are outside it (#2406), and their fix belongs in Flink
+(#2407).
+
+A newly registered reader attempt starts with no reader state: `addReader` drops the capacity the
+subtask's previous attempt reported and the splits sent to it, and a capacity report deferred while
+the coordinator initializes is applied only if the attempt that sent it is still the latest. For a
+plain source this changes nothing, because Flink resets a failed subtask through `addSplitsBack`,
+even with no split to return, and that already drops both. A `HybridSource` forwards
+`addSplitsBack` only with splits of this source, so without the reset the next attempt's free slots
+would be reduced by splits sent to its predecessor that it never received (#2406). Because a
+`HybridSource` also starts the next attempt before adding the splits it restored, that attempt
+counts them as received, so up to that many splits sent to it can go uncounted as in flight; the
+reset bounds the error by the restored splits instead of the predecessor's sends.
 
 Initial partitions are generated only for a fresh start. A restored enumerator validates the
 checkpointed low watermarks no reader holds (unassigned splits, pending merges and missing
@@ -307,6 +321,11 @@ materializing the public mutation or any public entry/value/range object.
   run's end signal waits for each reader and goes out once; together they fail on the code before
   the revision, and targeted mutants of the hand-out, batch-snapshot, attempt and finished-reader
   rules are each killed.
+- The per-attempt reset (#2406) is held by two tests that drive Flink's own
+  `HybridSourceSplitEnumerator` or replay a deferred report without `addSplitsBack`: a replacement
+  whose predecessor was sent a split that closed before the restored checkpoint still receives a
+  split for a slot that frees later, and a replaced attempt's deferred capacity report is not
+  applied. Removing either guard fails its test, and every earlier test passes unedited.
 
 ## Alternatives declined
 
@@ -361,6 +380,13 @@ materializing the public mutation or any public entry/value/range object.
   are not completing, which Flink's checkpoint metrics show. A dedicated gauge was judged not worth
   its metric name, reference row and Spanner counterpart; it is worth reconsidering if users report
   unassigned lag they cannot attribute.
+- **Probe every newly registered reader and send it nothing else until it answers from a poll**
+  (#2406). It would keep this coordinator's sends from a reader that a `HybridSource` switch or a
+  restarted reader's catch-up hands it after a stop-with-savepoint stopped the task, but every
+  plain registration would pay a round trip, and until every reader answered, the hand-out beyond
+  free slots would have to wait or let the readers that answered first take the excess. It also adds a second send that can fail the stop right after Flink's own
+  `SwitchSourceEvent` and cannot route an event to the source that owns it, so the fix belongs in
+  Flink (#2407), as ADR-0099 explains.
 - **Keep one progress event per heartbeat.** It sends every partition's position to the
   JobManager every five seconds and lets the ledger run ahead of the restored checkpoint, while
   nothing the coordinator decides needs a position newer than the last completed checkpoint.

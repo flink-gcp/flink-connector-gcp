@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0099: The Spanner Change Streams coordinator checkpoints partition lineage
 
 - Status: Accepted
-- Date: 2026-08-12; revised 2026-08-13, by [#1141](https://github.com/flink-gcp/flink-connector-gcp/issues/1141) on 2026-08-29, by [#1842](https://github.com/flink-gcp/flink-connector-gcp/issues/1842) on 2026-10-20, by [#2193](https://github.com/flink-gcp/flink-connector-gcp/issues/2193) on 2026-11-19, by [#2205](https://github.com/flink-gcp/flink-connector-gcp/issues/2205) on 2026-11-20, by [#2204](https://github.com/flink-gcp/flink-connector-gcp/issues/2204) on 2026-11-21, by [#2257](https://github.com/flink-gcp/flink-connector-gcp/issues/2257) on 2026-11-21, and by [#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404) on 2026-11-28
+- Date: 2026-08-12; revised 2026-08-13, by [#1141](https://github.com/flink-gcp/flink-connector-gcp/issues/1141) on 2026-08-29, by [#1842](https://github.com/flink-gcp/flink-connector-gcp/issues/1842) on 2026-10-20, by [#2193](https://github.com/flink-gcp/flink-connector-gcp/issues/2193) on 2026-11-19, by [#2205](https://github.com/flink-gcp/flink-connector-gcp/issues/2205) on 2026-11-20, by [#2204](https://github.com/flink-gcp/flink-connector-gcp/issues/2204) on 2026-11-21, by [#2257](https://github.com/flink-gcp/flink-connector-gcp/issues/2257) on 2026-11-21, by [#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404) on 2026-11-28, and by [#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406) on 2026-11-29
 - Issues: [#222](https://github.com/flink-gcp/flink-connector-gcp/issues/222),
   [#534](https://github.com/flink-gcp/flink-connector-gcp/issues/534),
   [#535](https://github.com/flink-gcp/flink-connector-gcp/issues/535),
@@ -28,7 +28,8 @@ limitations under the License.
   [#2205](https://github.com/flink-gcp/flink-connector-gcp/issues/2205),
   [#2204](https://github.com/flink-gcp/flink-connector-gcp/issues/2204),
   [#2257](https://github.com/flink-gcp/flink-connector-gcp/issues/2257),
-  [#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404)
+  [#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404),
+  [#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406)
 - Modules: base, spanner (`source.changestream`)
 - Current behavior: `source.changestream.enumerator.SpannerChangeStreamSplitEnumerator`
 
@@ -127,7 +128,8 @@ A request, a finish acknowledgement or a watermark that waited for a failed atte
 A reader that has read all its input reports nothing: it needs nothing more, and under a `HybridSource`, whose coordinator forwards every reader event other than its own finish event to the current source's coordinator, the next source would receive the report.
 The wait is runtime state: a restored coordinator has snapshotted nothing yet and sends at once.
 The gate covers only snapshots this coordinator took.
-Under a `HybridSource` whose later source is this one, the switch between sources is outside it: Flink's `SwitchSourceEvent`, the initialization broadcast of a coordinator that has taken no snapshot yet, and a reader that registers when it finishes replaying the previous source can all reach a task a stop-with-savepoint stopped around the switch ([#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406)); schedule a planned stop after the change-stream source has become active.
+Under a `HybridSource` whose later source is this one, the switch between sources is outside it: Flink's `SwitchSourceEvent`, the initialization broadcast of a coordinator that has taken no snapshot yet, and a reader that registers when it finishes replaying the previous source can all reach a task that a stop-with-savepoint stopped, around the switch or while a reader that a failover restarted replays the previous source ([#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406)); schedule a planned stop after the change-stream source has become active, and not while a restarted reader is catching up.
+The connector does not close this from its side (see the declined registration probe below): the switch's own events are Flink's, and the fix belongs in Flink's runtime and `HybridSource` ([#2407](https://github.com/flink-gcp/flink-connector-gcp/issues/2407)).
 
 Fresh initialization resolves `StartPosition` once and creates exactly one null-token entry.
 Restore validates every unfinished entry against the one retained window from ADR-0094 and never creates an initial entry while the ledger remains valid.
@@ -218,6 +220,9 @@ Unit tests hold that a completed checkpoint, a committed progress report, a spli
   merge child waits for a parent still reading. As for the Bigtable source (ADR-0097), a hold that
   lasts most often means checkpoints are not completing, and a dedicated gauge was judged not
   worth its metric name and reference row.
+- **Probe every newly registered reader and send it nothing else until it answers from a poll** ([#2406](https://github.com/flink-gcp/flink-connector-gcp/issues/2406)).
+  It would keep this coordinator's own sends from a reader that a `HybridSource` switch or a restarted reader's catch-up hands it after a stop-with-savepoint stopped the task, but every plain registration would pay a round trip and the initialization would wait for the reader's first poll, which watermark alignment and Flink 2.3's `pipeline.sources.pause-until-first-checkpoint` can withhold.
+  It also adds a second send that can fail the stop right after Flink's own `SwitchSourceEvent`, and it cannot route an event to the source that owns it, so it does not make a `HybridSource` safe either; the fix belongs in Flink ([#2407](https://github.com/flink-gcp/flink-connector-gcp/issues/2407)).
 - **Send what checkpoint N released from the coordinator's snapshot of checkpoint N+1** ([#2404](https://github.com/flink-gcp/flink-connector-gcp/issues/2404)).
   A split assigned inside that snapshot reaches its reader before the barrier, but `SourceCoordinator` calls `context.onCheckpoint` before the enumerator's snapshot, so Flink's assignment tracker counts the split toward the following checkpoint, and a region failover to N+1 could return a split the restored reader also holds.
   It would also delay the watermark and the children by a checkpoint interval, or indefinitely when no later checkpoint comes.
