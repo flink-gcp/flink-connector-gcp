@@ -66,7 +66,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Propose emulator image updates
-        uses: renovatebot/github-action@2804199d260ad00c1fae0e9e842888369391c776 # v46.3.10
+        uses: renovatebot/github-action@1376d90bcd3a4d4e7393ae762eea56ac684aee38 # v48.0.0
         with:
           token: ${{ steps.app-token.outputs.token }}
         env:
@@ -103,7 +103,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Propose a libraries-bom update
-        uses: renovatebot/github-action@2804199d260ad00c1fae0e9e842888369391c776 # v46.3.10
+        uses: renovatebot/github-action@1376d90bcd3a4d4e7393ae762eea56ac684aee38 # v48.0.0
         with:
           token: ${{ steps.app-token.outputs.token }}
         env:
