@@ -73,7 +73,7 @@ jobs:
       # disabled: an unpinned reference turns the check red with "GitHub Actions
       # aren't pinned", which `just pin-actions` resolves. Losing the
       # credentials therefore costs the automatic fix, not the check.
-      - uses: suzuki-shunsuke/pinact-action@896d595f299e71d65b9d28349d6956abe144390a # v3.0.0
+      - uses: suzuki-shunsuke/pinact-action@b1a1f46bb10f2908950d95f626ca8cc109e2cf7d # v3.1.0
         with:
           app_id: ${{ secrets.BOT_APP_PRIVATE_KEY != '' && vars.BOT_APP_ID || '' }}
           app_private_key: ${{ vars.BOT_APP_ID != '' && secrets.BOT_APP_PRIVATE_KEY || '' }}
