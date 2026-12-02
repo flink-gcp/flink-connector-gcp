@@ -47,11 +47,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * FirestoreTableSinkITCase} holds on the emulator. Whether an array may hold an array depends on
  * the database's edition. An Enterprise-edition database stores one, and the docs claim support for
  * that edition only. Google's documentation says a Standard-edition database refuses one, as the
- * emulator does, but the service's answer there has changed twice: stored when measured on
- * 2026-10-10, refused with {@code INVALID_ARGUMENT} on 2026-10-17, stored again on 2026-10-24. This
- * class therefore holds the Enterprise edition's round trip and accepts either Standard-edition
- * answer. The unit tests cover the mapping, and this class is the one end-to-end check that a
- * column of that type survives a SQL write and read.
+ * emulator did up to google-cloud-cli 591.0.0-emulators, but the service's answer there has changed
+ * twice: stored when measured on 2026-10-10, refused with {@code INVALID_ARGUMENT} on 2026-10-17,
+ * stored again on 2026-10-24. This class therefore holds the Enterprise edition's round trip and
+ * accepts either Standard-edition answer. The unit tests cover the mapping, and this class is the
+ * one end-to-end check that a column of that type survives a SQL write and read.
  */
 @EnabledIfEnvironmentVariable(named = "FIRESTORE_IT_PROJECT", matches = ".+")
 @Tag("gated")
