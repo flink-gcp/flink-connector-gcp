@@ -24,8 +24,9 @@ limitations under the License.
   upstream as issues, without fix pull requests) and by [#1747] (a value the library encodes is
   no longer refused for the synchronous-refusal defect's sake), and 2026-10-17 by [#1819] (a
   Standard-edition database refuses nested arrays), and 2026-10-24 by [#1895] (it stores them
-  again), and 2026-10-27 by [#1556] (same-document order on opt-in, [ADR-0187])
-- Issues: [#1540], [#355], [#1556], [#1561], [#1606], [#1680], [#1706], [#1747], [#1819], [#1895]
+  again), and 2026-10-27 by [#1556] (same-document order on opt-in, [ADR-0187]), and 2026-12-02 by [#2421]
+  (the emulator stores nested arrays in `google-cloud-cli:594.0.1-emulators`)
+- Issues: [#1540], [#355], [#1556], [#1561], [#1606], [#1680], [#1706], [#1747], [#1819], [#1895], [#2421]
 - Modules: firestore (`sink`, `sink.writer`)
 - Current behavior: `docs/content/docs/connectors/datastream/firestore.md` § Sink, § Error handling
 
@@ -58,12 +59,12 @@ Measured against the emulator, each shape sent as the only write of its request;
 | `update` of a missing document | `NOT_FOUND` | the write |
 | `update` or `delete` with a stale update time, whether or not the document exists | `FAILED_PRECONDITION` | the write |
 | `delete` of a missing document | applied | |
-| a reserved field name or document id, a document over 1 MiB, nested arrays (Standard edition), a map nested past 20 levels | `INVALID_ARGUMENT` | **every write of the request** (measured for the reserved field name; the others alone only) |
+| a reserved field name or document id, a document over 1 MiB, nested arrays (Standard edition; up to `591.0.0-emulators`, applied in `594.0.1-emulators`), a map nested past 20 levels | `INVALID_ARGUMENT` | **every write of the request** (measured for the reserved field name; the others alone only) |
 | twelve documents of 900 KiB in one request (about 10.5 MiB) | applied | the emulator does not enforce the 10 MiB request limit |
 
 Measured against the service on 2026-10-10 by `FirestoreRejectionRealGcpITCase` (one run, Standard edition, google-cloud-firestore 3.49.0): every row above holds, including `FAILED_PRECONDITION` for a stale precondition on a missing document, with two exceptions.
 Every `INVALID_ARGUMENT` shape answers every write of its request, not the reserved field name alone, which is what confirming alone guards against.
-Nested arrays were stored, although Google's documentation says a Standard-edition database refuses them; the emulator refuses them.
+Nested arrays were stored, although Google's documentation says a Standard-edition database refuses them; the emulator refused them then.
 By 2026-10-17 the service refused them too, with `INVALID_ARGUMENT: Nested arrays are not allowed`, and answers every write of the request like the other shapes; an Enterprise-edition database stores them ([#1819], one run each).
 On 2026-10-24 the service stored them again in a Standard-edition database ([#1895], one run), so `FirestoreRejectionRealGcpITCase` accepts either answer: a refusal must name nested arrays, answer every write of its request and apply none of them, and a stored value must read back unchanged; nested arrays left the list of shapes it asserts are always refused.
 The request of about 10.5 MiB is applied by the service too, so the writer's 9 MiB budget rests on the documented limit rather than on a refusal anyone has seen.
@@ -148,6 +149,7 @@ The public types enter at `@PublicEvolving` (ADR-0170).
 [#1747]: https://github.com/flink-gcp/flink-connector-gcp/issues/1747
 [#1819]: https://github.com/flink-gcp/flink-connector-gcp/issues/1819
 [#1895]: https://github.com/flink-gcp/flink-connector-gcp/issues/1895
+[#2421]: https://github.com/flink-gcp/flink-connector-gcp/issues/2421
 [googleapis/google-cloud-java#14630]: https://github.com/googleapis/google-cloud-java/issues/14630
 [googleapis/google-cloud-java#14631]: https://github.com/googleapis/google-cloud-java/issues/14631
 [googleapis/google-cloud-java#14632]: https://github.com/googleapis/google-cloud-java/issues/14632

@@ -166,8 +166,9 @@ class FirestoreRejectionRealGcpITCase extends AbstractFirestoreRealGcpITCase {
     @Test
     void anArrayInsideAnArrayIsStoredOrRefusedForTheWholeRequest() throws Exception {
         // Google's documentation says that "in Standard edition databases, an array cannot contain
-        // another array value as one of its elements", and the emulator refuses one with
-        // INVALID_ARGUMENT. The service's answer in the class's Standard-edition database has
+        // another array value as one of its elements", and the emulator refused one with
+        // INVALID_ARGUMENT up to google-cloud-cli 591.0.0-emulators (594.0.1-emulators stores one).
+        // The service's answer in the class's Standard-edition database has
         // changed twice: stored when measured on 2026-10-10, refused with "Nested arrays are not
         // allowed" on 2026-10-17, stored again on 2026-10-24. Asserting either answer alone turned
         // the weekly run red at each change, so the test accepts both and holds what the writer

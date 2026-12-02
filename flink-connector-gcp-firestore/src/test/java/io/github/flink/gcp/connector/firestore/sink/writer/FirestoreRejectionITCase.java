@@ -111,10 +111,24 @@ class FirestoreRejectionITCase extends AbstractFirestoreEmulatorITCase {
                 .isEqualTo(StatusCode.Code.INVALID_ARGUMENT);
         assertThat(solo(FirestoreWrite.set(path("big"), Map.of("v", "x".repeat(1024 * 1024)))))
                 .isEqualTo(StatusCode.Code.INVALID_ARGUMENT);
-        assertThat(solo(FirestoreWrite.set(path("na"), Map.of("v", List.of(List.of(1L))))))
-                .isEqualTo(StatusCode.Code.INVALID_ARGUMENT);
         assertThat(solo(FirestoreWrite.set(path("deep"), Map.of("v", deep))))
                 .isEqualTo(StatusCode.Code.INVALID_ARGUMENT);
+    }
+
+    @Test
+    void anArrayInsideAnArrayIsStored() throws Exception {
+        // Refused with INVALID_ARGUMENT up to google-cloud-cli 591.0.0-emulators, stored in
+        // 594.0.1-emulators. The service has both stored and refused one in a Standard-edition
+        // database, and FirestoreRejectionRealGcpITCase accepts either answer from that edition;
+        // an Enterprise-edition database stores one. The failure itself is asserted absent, since
+        // solo() reports a failure that carries no status as applied.
+        List<List<Long>> nested = List.of(List.of(1L, 2L), List.of(3L));
+
+        assertThat(
+                        RejectionProbes.soloFailure(
+                                access, FirestoreWrite.set(path("nested"), Map.of("v", nested))))
+                .isNull();
+        assertThat(read(path("nested")).get("v")).isEqualTo(nested);
     }
 
     @Test

@@ -20,8 +20,9 @@ limitations under the License.
 - Date: 2026-10-10; revised 2026-10-11 by [#1707] (the Datastore-mode harness), 2026-10-17 by
   [#1819] (an Enterprise-edition database for the array inside an array) and 2026-10-24 by [#1895]
   (either Standard-edition answer accepted), and 2026-11-08 by [#2079] (writes that arrange data
-  retried while throttled)
-- Issues: [#1546], [#1705], [#1706], [#1707], [#1819], [#1895], [#2079]
+  retried while throttled), and 2026-12-02 by [#2421] (the emulator stores an array inside
+  an array)
+- Issues: [#1546], [#1705], [#1706], [#1707], [#1819], [#1895], [#2079], [#2421]
 - Modules: firestore (tests), `opentofu/`, `scripts/`
 - Current behavior: `docs/content/docs/connectors/datastream/firestore.md` § Testing; the
   `just e2e` entry of `.agents/references/repository-guide.md` § Build
@@ -88,12 +89,13 @@ finer than a microsecond is refused with `INVALID_ARGUMENT`, version times are w
 and a timestamp value is floored to the microsecond.
 
 **Where the service and the emulator disagree.** The service stored an array inside an array in a
-Standard-edition database on 2026-10-10, which the emulator refuses with `INVALID_ARGUMENT` and
+Standard-edition database on 2026-10-10, which the emulator refused with `INVALID_ARGUMENT` and
 Google's documentation allows only in Enterprise edition. By 2026-10-17 a Standard-edition
 database refused one too, in either mode, and an Enterprise-edition database stores one ([#1819]).
 On 2026-10-24 a Standard-edition database stored one again, in either mode ([#1895]), so the
 gated classes accept either Standard-edition answer, log which one they saw, and hold what the
-connector relies on under each.
+connector relies on under each. The emulator stores one in
+`google-cloud-cli:594.0.1-emulators` ([#2421]).
 The `firestore` table keeps mapping `ARRAY<ARRAY<…>>` for that edition ([ADR-0179]'s revisions),
 so `EphemeralDatabases` takes the edition as an argument and a gated class writes and reads one
 through SQL in an Enterprise-edition database of its own. Only a Native-mode database can be
@@ -152,6 +154,7 @@ fixed warm-up after creation that a wait could cover. What triggers it was not e
 [#1707]: https://github.com/flink-gcp/flink-connector-gcp/issues/1707
 [#1819]: https://github.com/flink-gcp/flink-connector-gcp/issues/1819
 [#1895]: https://github.com/flink-gcp/flink-connector-gcp/issues/1895
+[#2421]: https://github.com/flink-gcp/flink-connector-gcp/issues/2421
 [#2079]: https://github.com/flink-gcp/flink-connector-gcp/issues/2079
 [ADR-0044]: 0044-the-e2e-suite-creates-an-ephemeral-bigtable-instance-per-gated-class.md
 [ADR-0088]: 0088-the-spanner-e2e-suite-creates-an-ephemeral-standard-edition-instance-per-gated-class.md
