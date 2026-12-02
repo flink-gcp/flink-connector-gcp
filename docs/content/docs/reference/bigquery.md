@@ -259,6 +259,7 @@ particular for why an unmatched *path* is an error while an unmatched *option nu
 
 | Option | Default | What it does |
 |---|---|---|
+| `columnNaming` | `FIELD_NAME`, each column named as its field is declared | `JSON_NAME` names each column by its field's JSON name, such as `customerId` for `customer_id`; see [Columns named by JSON name]({{< relref "docs/connectors/datastream/bigquery" >}}#columns-named-by-json-name) |
 | `deriveRequiredColumns` | off, every non-repeated column `NULLABLE` | Derives `REQUIRED` from each field's presence instead |
 | `jsonFieldPath` / `jsonFieldPaths` | no JSON columns | Maps the message or string field at a dotted path to a `JSON` column |
 | `jsonFieldOption` | no JSON columns | Maps every field carrying the given `bool` extension, wherever it appears |

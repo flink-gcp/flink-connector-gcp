@@ -993,7 +993,7 @@ message into the protobuf row the Storage Write API accepts.
 | `FloatValue`, `DoubleValue` | `DOUBLE`, `NULLABLE` |
 | `BoolValue`, `StringValue`, `BytesValue` | `BOOL` / `STRING` / `BYTES`, `NULLABLE` |
 | `google.protobuf.Struct`, `Value`, `ListValue` | `JSON`, with no configuration |
-| `google.protobuf.Any` | `STRUCT<type_url, value>`, not unpacked |
+| `google.protobuf.Any` | `STRUCT` of its `type_url` and `value` fields, not unpacked |
 | message | `STRUCT`, recursively |
 | `map<K, V>` | `REPEATED STRUCT<key, value>` |
 | message or string marked by `ProtoSchemaOptions` | `JSON`, see [JSON columns](#json-columns) |
@@ -1003,11 +1003,48 @@ Each column takes its field's name as declared, upper-case letters included, so 
 writes the column `hasNext`. BigQuery matches column names case-insensitively, so the field also
 writes an existing column spelled in another case, such as `hasnext`, and the column keeps that
 spelling unless the write replaces the schema, as `FILE_LOADS` with `WRITE_TRUNCATE` does.
+[Columns named by JSON name](#columns-named-by-json-name) describes the option that names a column
+by its field's JSON name instead.
 
 A recursive message is rejected — BigQuery schemas cannot represent one — as are sibling fields
-whose names differ only by case, which the Storage API cannot tell apart because it lowercases
-descriptor field names, and a message with no fields at all, `google.protobuf.Empty` among them,
-since a BigQuery `STRUCT` must have at least one column.
+whose column names differ only by case, which the Storage API cannot tell apart because it
+lowercases descriptor field names, and a message with no fields at all, `google.protobuf.Empty`
+among them, since a BigQuery `STRUCT` must have at least one column.
+
+#### Columns named by JSON name
+
+A table first created from JSON or Avro data usually has lowerCamelCase columns, such as
+`customerId`.
+A `.proto` that follows the protobuf style guide names the same field `customer_id`, and `buf
+lint` rejects a lowerCamelCase field name.
+`ProtoSchemaOptions.builder().columnNaming(ProtoSchemaOptions.ColumnNaming.JSON_NAME)` names each
+column by its field's JSON name, the key protobuf's JSON mapping prints the field under, so the
+field `customer_id` writes the column `customerId` and the `.proto` keeps its style.
+
+protoc derives the JSON name by dropping each underscore and upper-casing the letter after it.
+It changes no other character, so the field `Customer_id` becomes `CustomerId`, not `customerId`.
+A field that declares a `json_name` option takes that value instead, case included.
+
+The naming reaches every column the message derives: nested message fields, map entries and
+expanded [well-known types](#well-known-types) are named the same way, so the `type_url` of a
+`google.protobuf.Any` becomes the column `typeUrl`.
+Types and modes do not change, and neither do the paths `jsonFieldPath` and `geographyFieldPath`
+take: a path names fields as the `.proto` declares them, so `shipping_address.postal_code` selects
+the column `shippingAddress.postalCode`.
+
+Two fields of one message whose JSON names are equal, or differ only by case, are rejected when the
+schema is derived, the error naming both fields.
+protobuf-java accepts a descriptor holding two equal JSON names, such as `user_id` beside `userId`,
+so the connector does not rely on the descriptor to refuse them.
+The connector does not check a `json_name` for characters BigQuery does not accept in a column
+name.
+
+Switching an existing pipeline from one naming to the other is a column rename for every field that
+maps to a column and whose two names differ by more than case: such a field's values target a
+different column afterwards.
+The table therefore meets the derived schema as it would after any rename, and
+[Schema evolution](#schema-evolution) describes what each write method does with a column the
+table lacks.
 
 #### Unsigned integers
 
@@ -1055,7 +1092,7 @@ is the type's canonical protobuf JSON, so a `Value` holding a string comes out a
 holding `null_value` as the JSON literal `null` — distinct from the field being unset, which leaves
 the column NULL. `repeated Struct` gives a `REPEATED JSON` column.
 
-**`Any` is deliberately left as `STRUCT<type_url, value>`.** Expanding the payload needs the
+**`Any` is deliberately left as the `STRUCT` of its `type_url` and `value`.** Expanding the payload needs the
 descriptor its type URL names, which the connector has no way to obtain; the packed bytes are
 preserved as they are. Marking an `Any` field as a JSON column is not a way around this — the
 printer then fails on every record with `Cannot find type for url`.

@@ -322,6 +322,25 @@ class ProtoSchemaOptionsTest {
     }
 
     @Test
+    void namesColumnsByFieldNameByDefault() {
+        assertThat(ProtoSchemaOptions.builder().build().getColumnNaming())
+                .isEqualTo(ProtoSchemaOptions.ColumnNaming.FIELD_NAME);
+        assertThat(
+                        ProtoSchemaOptions.builder()
+                                .columnNaming(ProtoSchemaOptions.ColumnNaming.JSON_NAME)
+                                .build()
+                                .getColumnNaming())
+                .isEqualTo(ProtoSchemaOptions.ColumnNaming.JSON_NAME);
+    }
+
+    @Test
+    void rejectsANullColumnNaming() {
+        assertThatThrownBy(() -> ProtoSchemaOptions.builder().columnNaming(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("naming must not be null");
+    }
+
+    @Test
     void wellKnownTypesAsMessagesAccumulateAcrossCalls() {
         ProtoSchemaOptions options =
                 ProtoSchemaOptions.builder()
@@ -372,11 +391,13 @@ class ProtoSchemaOptionsTest {
                         .deriveRequiredColumns()
                         .wellKnownTypesAsMessages(ProtoSchemaOptions.WellKnownType.DURATION)
                         .unsignedIntegersAsSigned()
+                        .columnNaming(ProtoSchemaOptions.ColumnNaming.JSON_NAME)
                         .build();
 
         ProtoSchemaOptions copy = InstantiationUtil.clone(options);
 
         assertThat(copy.isUnsignedIntegersAsSigned()).isTrue();
+        assertThat(copy.getColumnNaming()).isEqualTo(ProtoSchemaOptions.ColumnNaming.JSON_NAME);
 
         assertThat(copy.getWellKnownTypesAsMessages())
                 .containsExactly(ProtoSchemaOptions.WellKnownType.DURATION);

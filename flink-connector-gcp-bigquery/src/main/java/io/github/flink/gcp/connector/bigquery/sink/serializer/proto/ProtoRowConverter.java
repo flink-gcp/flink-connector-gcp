@@ -34,6 +34,7 @@ import com.google.protobuf.util.Timestamps;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Rewrites protobuf messages into {@link DynamicMessage}s conforming to a BigQuery-storage
@@ -51,7 +52,9 @@ import java.util.List;
  * which {@code RowDescriptors.derive} does under {@code Locale.ROOT} while the client library alone
  * uses the default locale, giving the column name {@code userıd} for {@code userId} under {@code
  * tr_TR}; position holds either way. The column keeps the name as written, and BigQuery matches
- * column names case-insensitively.
+ * column names case-insensitively. The name is the field's column name, its JSON name under {@link
+ * ProtoSchemaOptions.ColumnNaming#JSON_NAME}, so position also spares a name lookup from repeating
+ * that choice.
  *
  * <p>Value conversions mirror the schema mapping: {@code google.protobuf.Timestamp} fields are
  * flattened to validated epoch microseconds ({@link Timestamps#toMicros}, an invalid timestamp
@@ -152,15 +155,27 @@ public final class ProtoRowConverter {
             Descriptors.FieldDescriptor sourceField = sourceFields.get(i);
             Descriptors.FieldDescriptor targetField = targetFields.get(i);
             // A guard on the pairing, not its key. equalsIgnoreCase folds each character without a
-            // locale, so the dotless i of a tr_TR lower-casing still equals the I it came from.
+            // locale, so the dotless i of a tr_TR lower-casing still equals the I it came from. The
+            // target is named after the column, so it is compared with the field's column name.
+            // The Locale.ROOT spelling is accepted too, being the one RowDescriptors gave it: a
+            // declared json_name may hold a character whose lower case is longer, such as İ,
+            // which equalsIgnoreCase cannot match.
             String targetName = BigQuerySchemaUtil.getFieldName(targetField);
-            Preconditions.checkState(
-                    targetName.equalsIgnoreCase(sourceField.getName()),
-                    "Row descriptor field %s does not match field %s of %s at %s",
-                    targetName,
-                    sourceField.getName(),
-                    source.getFullName(),
-                    at);
+            String columnName = options.columnName(sourceField);
+            if (!targetName.equalsIgnoreCase(columnName)
+                    && !targetName.equals(columnName.toLowerCase(Locale.ROOT))) {
+                // The column is named only where it is not the field's own name, so a mismatch
+                // under the default reads as it always has.
+                throw new IllegalStateException(
+                        String.format(
+                                "Row descriptor field %s does not match field %s of %s at %s",
+                                targetName,
+                                columnName.equals(sourceField.getName())
+                                        ? columnName
+                                        : sourceField.getName() + " (column " + columnName + ")",
+                                source.getFullName(),
+                                at));
+            }
             String path =
                     parentPath.isEmpty()
                             ? sourceField.getName()

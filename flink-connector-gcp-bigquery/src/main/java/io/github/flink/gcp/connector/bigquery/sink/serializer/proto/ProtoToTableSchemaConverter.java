@@ -23,8 +23,10 @@ import com.google.cloud.bigquery.storage.v1.TableFieldSchema;
 import com.google.cloud.bigquery.storage.v1.TableSchema;
 import com.google.protobuf.Descriptors;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -61,8 +63,9 @@ import java.util.Set;
  *   <li>a {@code Timestamp}, {@code Duration}, {@code FieldMask} or wrapper whose type {@link
  *       ProtoSchemaOptions#getWellKnownTypesAsMessages} lists → {@code STRUCT}, expanded as the
  *       ordinary message it is, to match a table another writer created
- *   <li>{@code google.protobuf.Any} → {@code STRUCT<type_url, value>}, deliberately not unpacked:
- *       the payload cannot be expanded without the descriptor its type URL names
+ *   <li>{@code google.protobuf.Any} → the {@code STRUCT} of its {@code type_url} and {@code value}
+ *       fields, deliberately not unpacked: the payload cannot be expanded without the descriptor
+ *       its type URL names
  *   <li>message → {@code STRUCT}, recursively; map fields → {@code REPEATED STRUCT<key, value>}
  *   <li>message and string fields selected by {@link ProtoSchemaOptions#isJsonField} → {@code JSON}
  *       (a message is not expanded into a {@code STRUCT}; a string is taken to be JSON text
@@ -73,6 +76,10 @@ import java.util.Set;
  *       JSON marking: no protobuf message means a geography to BigQuery
  * </ul>
  *
+ * <p>Column names: a column takes its field's name as declared, or its JSON name under {@link
+ * ProtoSchemaOptions.ColumnNaming#JSON_NAME}, at every nesting depth ({@code
+ * ProtoSchemaOptions.columnName}). Configured field paths name fields as declared either way.
+ *
  * <p>Column modes: repeated fields (including maps) are {@code REPEATED}, and everything else is
  * {@code NULLABLE} — unless {@link ProtoSchemaOptions.Builder#deriveRequiredColumns()} is set,
  * which derives {@code REQUIRED} for a field that {@linkplain
@@ -82,11 +89,12 @@ import java.util.Set;
  * value), never as NULL.
  *
  * <p>Recursive message types are rejected (BigQuery schemas cannot represent them), as are sibling
- * fields whose names differ only by case (the Storage API lowercases descriptor field names) and
- * messages with no fields at all, {@code google.protobuf.Empty} among them (a BigQuery {@code
- * STRUCT} must have at least one column). Configured JSON and geography field paths that match no
- * field are rejected, as is a field marked as both; a configured JSON or geography field option
- * number that matches no field is not, since a message need not have columns of either kind.
+ * fields whose column names are equal or differ only by case (the Storage API lowercases descriptor
+ * field names) and messages with no fields at all, {@code google.protobuf.Empty} among them (a
+ * BigQuery {@code STRUCT} must have at least one column). Configured JSON and geography field paths
+ * that match no field are rejected, as is a field marked as both; a configured JSON or geography
+ * field option number that matches no field is not, since a message need not have columns of either
+ * kind.
  */
 @Internal
 public final class ProtoToTableSchemaConverter {
@@ -166,7 +174,7 @@ public final class ProtoToTableSchemaConverter {
         Set<String> ancestors = new HashSet<>();
         ancestors.add(descriptor.getFullName());
         Set<String> matchedMarkedPaths = new HashSet<>();
-        checkCaseCollisions(descriptor, "");
+        checkCaseCollisions(descriptor, "", options);
         for (Descriptors.FieldDescriptor field : descriptor.getFields()) {
             builder.addFields(convertField(field, "", options, ancestors, matchedMarkedPaths));
         }
@@ -201,7 +209,7 @@ public final class ProtoToTableSchemaConverter {
         TableFieldSchema.Type marked = markedType(field, path, options);
         TableFieldSchema.Builder builder =
                 TableFieldSchema.newBuilder()
-                        .setName(field.getName())
+                        .setName(options.columnName(field))
                         .setMode(modeOf(field, options, marked != null));
 
         if (marked != null) {
@@ -346,23 +354,59 @@ public final class ProtoToTableSchemaConverter {
                 path);
         ancestors.add(messageType.getFullName());
         builder.setType(TableFieldSchema.Type.STRUCT);
-        checkCaseCollisions(messageType, path);
+        checkCaseCollisions(messageType, path, options);
         for (Descriptors.FieldDescriptor sub : messageType.getFields()) {
             builder.addFields(convertField(sub, path, options, ancestors, matchedMarkedPaths));
         }
         ancestors.remove(messageType.getFullName());
     }
 
-    private static void checkCaseCollisions(Descriptors.Descriptor descriptor, String path) {
-        Set<String> seen = new HashSet<>();
+    /**
+     * Rejects two fields of one message whose column names are equal or differ only by case.
+     *
+     * <p>Under {@link ProtoSchemaOptions.ColumnNaming#FIELD_NAME} two equal names cannot reach
+     * here, since a descriptor refuses them, and the message names the one field it found. Under
+     * {@link ProtoSchemaOptions.ColumnNaming#JSON_NAME} two different fields can share a JSON name
+     * exactly ({@code user_id} and {@code userId}), and a descriptor accepts that, so the message
+     * names both fields and the column they meet in.
+     */
+    private static void checkCaseCollisions(
+            Descriptors.Descriptor descriptor, String path, ProtoSchemaOptions options) {
+        Map<String, Descriptors.FieldDescriptor> seen = new HashMap<>();
         for (Descriptors.FieldDescriptor field : descriptor.getFields()) {
-            Preconditions.checkArgument(
-                    seen.add(field.getName().toLowerCase(Locale.ROOT)),
-                    "Fields of %s differ only by case (%s), which the BigQuery Storage API cannot"
-                            + " distinguish (at %s)",
-                    descriptor.getFullName(),
-                    field.getName(),
-                    path.isEmpty() ? "<root>" : path);
+            String column = options.columnName(field);
+            Descriptors.FieldDescriptor earlier =
+                    seen.putIfAbsent(column.toLowerCase(Locale.ROOT), field);
+            if (earlier != null) {
+                throw collision(descriptor, path, options, earlier, field);
+            }
         }
+    }
+
+    private static IllegalArgumentException collision(
+            Descriptors.Descriptor descriptor,
+            String path,
+            ProtoSchemaOptions options,
+            Descriptors.FieldDescriptor earlier,
+            Descriptors.FieldDescriptor field) {
+        String at = path.isEmpty() ? "<root>" : path;
+        if (options.getColumnNaming() == ProtoSchemaOptions.ColumnNaming.FIELD_NAME) {
+            return new IllegalArgumentException(
+                    String.format(
+                            "Fields of %s differ only by case (%s), which the BigQuery Storage API"
+                                    + " cannot distinguish (at %s)",
+                            descriptor.getFullName(), field.getName(), at));
+        }
+        return new IllegalArgumentException(
+                String.format(
+                        "Fields %s and %s of %s have JSON names %s and %s, which name one column"
+                                + " to BigQuery, since it matches column names case-insensitively"
+                                + " (at %s)",
+                        earlier.getName(),
+                        field.getName(),
+                        descriptor.getFullName(),
+                        options.columnName(earlier),
+                        options.columnName(field),
+                        at));
     }
 }

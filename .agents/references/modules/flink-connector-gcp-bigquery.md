@@ -58,7 +58,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `TimePartitioning.Builder.setField` are method-level `@BetaApi` — internal calls,
   tier-irrelevant; reread them on a BOM bump.
 
-## Facade and serializers (`docs/adr/0016`, `0023`–`0027`, `0140`)
+## Facade and serializers (`docs/adr/0016`, `0023`–`0027`, `0140`, `0211`)
 
 - One builder, per-write-method SinkV2 implementations; connection multiplexing is the SDK
   pool's, never a self-built writer pool (`docs/adr/0016`). Write-method-only options live in
@@ -122,6 +122,11 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `hasNext`, and position does not depend on how they were lower-cased. `ProtoToAvroConverter` is
   not one of them: it reads any serializer's own descriptor, whose order it cannot assume, and
   pairs by `Locale.ROOT` name.
+- **A protobuf field becomes a column name only through `ProtoSchemaOptions.columnName`**
+  (`docs/adr/0211`): schema derivation, its case-collision check and `ProtoRowConverter`'s pairing
+  guard all ask it, so `ColumnNaming.JSON_NAME` cannot reach one and miss another. Configured
+  `jsonFieldPath`/`geographyFieldPath` paths keep the declared field names under either naming; do
+  not switch them to column names without engaging ADR-0211.
 - **The protobuf mapping is normative for every serializer**; `NULLABLE` is the default mode and
   `deriveRequiredColumns()` the opt-in on both proto and Avro sides — neither default is to be
   flipped per format again, and the method name went through two rejected candidates
