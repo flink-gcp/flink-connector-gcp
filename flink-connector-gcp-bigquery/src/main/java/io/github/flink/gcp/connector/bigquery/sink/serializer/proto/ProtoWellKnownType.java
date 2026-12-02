@@ -61,9 +61,9 @@ import java.util.Map;
  * its value conversion — is derived from the wrapper's {@code value} sub-field by the very code
  * that maps a bare scalar of that type, so a wrapper and the scalar it wraps can never drift apart.
  *
- * <p>{@code google.protobuf.Any} is absent on purpose. It stays a {@code STRUCT<type_url, value>},
- * which is faithful: the payload cannot be expanded without the descriptor its type URL names, and
- * the connector has no way to obtain one.
+ * <p>{@code google.protobuf.Any} is absent on purpose. It stays the {@code STRUCT} of its {@code
+ * type_url} and {@code value} fields, which is faithful: the payload cannot be expanded without the
+ * descriptor its type URL names, and the connector has no way to obtain one.
  */
 @Internal
 enum ProtoWellKnownType {

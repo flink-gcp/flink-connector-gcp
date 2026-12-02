@@ -36,7 +36,7 @@ import java.util.Set;
 
 /**
  * Options controlling how protobuf descriptors are mapped to BigQuery schemas and how their values
- * are written. Five things can be adjusted:
+ * are written. Six things can be adjusted:
  *
  * <ul>
  *   <li><b>JSON columns.</b> The Storage Write API carries a {@code JSON} column as a string, so
@@ -69,6 +69,10 @@ import java.util.Set;
  *       {@code INT64} has no room for the unsigned one. {@link Builder#unsignedIntegersAsSigned()}
  *       writes a uint32 or fixed32 by its bits too, so the sink can write to a table that another
  *       writer filled that way.
+ *   <li><b>Column names.</b> A column takes its field's name as declared by default. {@link
+ *       Builder#columnNaming(ColumnNaming)} names it by the field's JSON name instead, so a {@code
+ *       .proto} that follows the protobuf style guide can write to a table whose columns are
+ *       lowerCamelCase.
  * </ul>
  *
  * <p>Two reasons {@code NULLABLE} is the default. A proto3 field without presence is the spelling
@@ -119,6 +123,8 @@ public final class ProtoSchemaOptions implements Serializable {
 
     private final boolean unsignedIntegersAsSigned;
 
+    private final ColumnNaming columnNaming;
+
     private ProtoSchemaOptions(Builder builder) {
         this.jsonFieldPaths = Collections.unmodifiableSet(new HashSet<>(builder.jsonFieldPaths));
         this.jsonFieldOptions =
@@ -131,6 +137,7 @@ public final class ProtoSchemaOptions implements Serializable {
         this.wellKnownTypesAsMessages =
                 Collections.unmodifiableSet(EnumSet.copyOf(builder.wellKnownTypesAsMessages));
         this.unsignedIntegersAsSigned = builder.unsignedIntegersAsSigned;
+        this.columnNaming = builder.columnNaming;
     }
 
     /**
@@ -174,6 +181,31 @@ public final class ProtoSchemaOptions implements Serializable {
      */
     public boolean isUnsignedIntegersAsSigned() {
         return unsignedIntegersAsSigned;
+    }
+
+    /** Returns how a field's column is named; {@link ColumnNaming#FIELD_NAME} by default. */
+    public ColumnNaming getColumnNaming() {
+        return columnNaming;
+    }
+
+    /**
+     * Returns the name of the column the given field becomes, under {@link #getColumnNaming()}.
+     *
+     * <p>The one place a field becomes a column name, so schema derivation, its duplicate check and
+     * the row plan's pairing guard cannot disagree about it.
+     *
+     * @param field the field descriptor
+     * @return the column name
+     */
+    String columnName(Descriptors.FieldDescriptor field) {
+        switch (columnNaming) {
+            case FIELD_NAME:
+                return field.getName();
+            case JSON_NAME:
+                return field.getJsonName();
+            default:
+                throw new IllegalStateException("Unknown column naming " + columnNaming);
+        }
     }
 
     /**
@@ -280,8 +312,8 @@ public final class ProtoSchemaOptions implements Serializable {
      *
      * <p>{@code Struct}, {@code Value} and {@code ListValue} are not listed. They are mutually
      * recursive, so a BigQuery schema cannot hold them expanded, and they stay {@code JSON}
-     * columns. {@code Any} is not listed either: it is always expanded as {@code STRUCT<type_url,
-     * value>}.
+     * columns. {@code Any} is not listed either: it is always expanded as the {@code STRUCT} of its
+     * {@code type_url} and {@code value} fields, named as {@link ColumnNaming} names them.
      */
     @Public
     public enum WellKnownType {
@@ -311,6 +343,32 @@ public final class ProtoSchemaOptions implements Serializable {
         WRAPPERS
     }
 
+    /**
+     * How a field's column is named, set by {@link Builder#columnNaming(ColumnNaming)}.
+     *
+     * <p>Configured field paths are not affected: {@link Builder#jsonFieldPath(String)} and {@link
+     * Builder#geographyFieldPath(String)} name fields as the {@code .proto} declares them under
+     * either naming.
+     */
+    @Public
+    public enum ColumnNaming {
+
+        /**
+         * The field's name as declared, upper-case letters included: the field {@code customer_id}
+         * writes the column {@code customer_id}. The default.
+         */
+        FIELD_NAME,
+
+        /**
+         * The field's JSON name, the key protobuf's JSON mapping prints it under: the field {@code
+         * customer_id} writes the column {@code customerId}. protoc derives it by dropping each
+         * underscore and upper-casing the letter after it, leaving every other character as it is,
+         * so a field {@code Customer_id} becomes {@code CustomerId}; a {@code json_name} option on
+         * the field replaces it.
+         */
+        JSON_NAME
+    }
+
     /** Builder for {@link ProtoSchemaOptions}. */
     @Public
     public static final class Builder {
@@ -323,8 +381,36 @@ public final class ProtoSchemaOptions implements Serializable {
         private final EnumSet<WellKnownType> wellKnownTypesAsMessages =
                 EnumSet.noneOf(WellKnownType.class);
         private boolean unsignedIntegersAsSigned;
+        private ColumnNaming columnNaming = ColumnNaming.FIELD_NAME;
 
         Builder() {}
+
+        /**
+         * Sets how each column is named; {@link ColumnNaming#FIELD_NAME} by default.
+         *
+         * <p>{@link ColumnNaming#JSON_NAME} names a column by its field's JSON name, so a {@code
+         * .proto} whose fields follow the style guide's lower_snake_case can write to a table whose
+         * columns are lowerCamelCase, such as one first created from JSON or Avro data: the field
+         * {@code customer_id} writes the column {@code customerId}. Nested message fields, map
+         * entries and expanded well-known types are named the same way, so the {@code type_url} of
+         * a {@code google.protobuf.Any} becomes {@code typeUrl}.
+         *
+         * <p>Two fields of one message whose column names are equal, or differ only by case, are
+         * rejected when the schema is derived, since BigQuery matches column names
+         * case-insensitively. protobuf-java accepts a descriptor holding two equal JSON names, so
+         * the check does not rely on it.
+         *
+         * <p>Configured field paths keep naming fields as the {@code .proto} declares them, under
+         * either setting. The connector does not check a {@code json_name} for characters BigQuery
+         * does not accept in a column name.
+         *
+         * @param naming how each column is named
+         * @return this builder
+         */
+        public Builder columnNaming(ColumnNaming naming) {
+            this.columnNaming = Preconditions.checkNotNull(naming, "naming must not be null");
+            return this;
+        }
 
         /**
          * Expands the given well-known types as the ordinary messages they are, instead of mapping
