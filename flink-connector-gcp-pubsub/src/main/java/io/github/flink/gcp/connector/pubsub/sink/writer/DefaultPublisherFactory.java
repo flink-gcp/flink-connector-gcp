@@ -155,6 +155,12 @@ public final class DefaultPublisherFactory implements PublisherFactory {
         if (options.hasRetryOverrides()) {
             builder.setRetrySettings(retrySettings(options));
         }
+        if (options.isEnableCompression()) {
+            builder.setEnableCompression(true);
+            if (options.getCompressionBytesThreshold() != null) {
+                builder.setCompressionBytesThreshold(options.getCompressionBytesThreshold());
+            }
+        }
     }
 
     /**

@@ -58,6 +58,10 @@ class PublisherOptionsMapperTest {
                 PubSubConnectorOptions.SINK_BATCHING_REQUEST_BYTE_THRESHOLD);
         SETTER_TO_OPTION.put(
                 "batchDelayThreshold", PubSubConnectorOptions.SINK_BATCHING_DELAY_THRESHOLD);
+        SETTER_TO_OPTION.put("enableCompression", PubSubConnectorOptions.SINK_COMPRESSION_ENABLED);
+        SETTER_TO_OPTION.put(
+                "compressionBytesThreshold",
+                PubSubConnectorOptions.SINK_COMPRESSION_BYTES_THRESHOLD);
         SETTER_TO_OPTION.put("retryTotalTimeout", PubSubConnectorOptions.SINK_RETRY_TOTAL_TIMEOUT);
         SETTER_TO_OPTION.put("retryInitialDelay", PubSubConnectorOptions.SINK_RETRY_INITIAL_DELAY);
         SETTER_TO_OPTION.put(
@@ -144,6 +148,8 @@ class PublisherOptionsMapperTest {
         options.put("sink.batching.element-count-threshold", "17");
         options.put("sink.batching.request-byte-threshold", "3 kb");
         options.put("sink.batching.delay-threshold", "40 ms");
+        options.put("sink.compression.enabled", "true");
+        options.put("sink.compression.bytes-threshold", "2 kb");
         options.put("sink.retry.initial-delay", "7 s");
         options.put("sink.retry.delay-multiplier", "1.5");
         options.put("sink.retry.max-delay", "9 s");
@@ -168,6 +174,8 @@ class PublisherOptionsMapperTest {
         assertThat(mapped.getBatchElementCountThreshold()).isEqualTo(17L);
         assertThat(mapped.getBatchRequestByteThreshold()).isEqualTo(3L * 1024);
         assertThat(mapped.getBatchDelayThreshold()).isEqualTo(Duration.ofMillis(40));
+        assertThat(mapped.isEnableCompression()).isTrue();
+        assertThat(mapped.getCompressionBytesThreshold()).isEqualTo(2L * 1024);
         assertThat(mapped.getRetryInitialDelay()).isEqualTo(Duration.ofSeconds(7));
         assertThat(mapped.getRetryDelayMultiplier()).isEqualTo(1.5);
         assertThat(mapped.getRetryMaxDelay()).isEqualTo(Duration.ofSeconds(9));
@@ -287,6 +295,50 @@ class PublisherOptionsMapperTest {
                 .hasMessageContaining(
                         "retryTotalTimeout must be at least PT10S, the Pub/Sub publisher's"
                                 + " minimum");
+    }
+
+    /**
+     * The builder's threshold-without-compression check in the keys a {@code WITH} clause spells:
+     * the builder's own sentence would name {@code compressionBytesThreshold(...)}.
+     */
+    @Test
+    void aCompressionThresholdWithoutCompressionIsRejectedInDdlVocabulary() {
+        Configuration config =
+                Configuration.fromMap(
+                        java.util.Collections.singletonMap(
+                                "sink.compression.bytes-threshold", "1 kb"));
+
+        assertThatThrownBy(() -> PublisherOptionsMapper.map(config))
+                .isInstanceOf(ValidationException.class)
+                .hasMessage(
+                        "'sink.compression.bytes-threshold' has no effect without"
+                                + " 'sink.compression.enabled' = 'true'. Enable compression, or"
+                                + " remove 'sink.compression.bytes-threshold'.");
+    }
+
+    @Test
+    void aCompressionThresholdBesideCompressionDisabledExplicitlyIsRejected() {
+        Map<String, String> options = new HashMap<>();
+        options.put("sink.compression.bytes-threshold", "1 kb");
+        options.put("sink.compression.enabled", "false");
+
+        assertThatThrownBy(() -> PublisherOptionsMapper.map(Configuration.fromMap(options)))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(
+                        "'sink.compression.bytes-threshold' has no effect without"
+                                + " 'sink.compression.enabled' = 'true'.");
+    }
+
+    @Test
+    void aZeroCompressionThresholdIsAccepted() {
+        Map<String, String> options = new HashMap<>();
+        options.put("sink.compression.enabled", "true");
+        options.put("sink.compression.bytes-threshold", "0 b");
+
+        PubSubPublisherOptions mapped = PublisherOptionsMapper.map(Configuration.fromMap(options));
+
+        assertThat(mapped.isEnableCompression()).isTrue();
+        assertThat(mapped.getCompressionBytesThreshold()).isZero();
     }
 
     @Test

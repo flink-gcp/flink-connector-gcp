@@ -50,6 +50,8 @@ class PubSubPublisherOptionsTest {
                 .batchElementCountThreshold(5)
                 .batchRequestByteThreshold(1_000)
                 .batchDelayThreshold(Duration.ofMillis(20))
+                .enableCompression(true)
+                .compressionBytesThreshold(512)
                 .enableMessageOrdering(true)
                 .maxInFlightBytes(1_048_576)
                 .retryInitialDelay(Duration.ofMillis(50))
@@ -91,6 +93,8 @@ class PubSubPublisherOptionsTest {
         assertThat(defaults.getBatchElementCountThreshold()).isNull();
         assertThat(defaults.getBatchRequestByteThreshold()).isNull();
         assertThat(defaults.getBatchDelayThreshold()).isNull();
+        assertThat(defaults.isEnableCompression()).isFalse();
+        assertThat(defaults.getCompressionBytesThreshold()).isNull();
         assertThat(defaults.getRetryTotalTimeout()).isNull();
         assertThat(defaults.getRetryInitialDelay()).isNull();
         assertThat(defaults.getRetryDelayMultiplier()).isNull();
@@ -146,6 +150,8 @@ class PubSubPublisherOptionsTest {
         assertThat(options.getBatchElementCountThreshold()).isEqualTo(5);
         assertThat(options.getBatchRequestByteThreshold()).isEqualTo(1_000);
         assertThat(options.getBatchDelayThreshold()).isEqualTo(Duration.ofMillis(20));
+        assertThat(options.isEnableCompression()).isTrue();
+        assertThat(options.getCompressionBytesThreshold()).isEqualTo(512);
         assertThat(options.getRetryInitialDelay()).isEqualTo(Duration.ofMillis(50));
         assertThat(options.getRetryDelayMultiplier()).isEqualTo(2.0);
         assertThat(options.getRetryMaxDelay()).isEqualTo(Duration.ofSeconds(5));
@@ -547,6 +553,11 @@ class PubSubPublisherOptionsTest {
                 .isNotEqualTo(fullyPopulated());
         assertThat(variedBy(builder -> builder.batchDelayThreshold(Duration.ofMillis(21))))
                 .isNotEqualTo(fullyPopulated());
+        assertThat(variedBy(builder -> builder.compressionBytesThreshold(513)))
+                .isNotEqualTo(fullyPopulated());
+        // The fixture's threshold needs compression on, so the flag is varied on its own.
+        assertThat(PubSubPublisherOptions.builder().enableCompression(true).build())
+                .isNotEqualTo(PubSubPublisherOptions.defaults());
         assertThat(variedBy(builder -> builder.retryInitialDelay(Duration.ofMillis(51))))
                 .isNotEqualTo(fullyPopulated());
         assertThat(variedBy(builder -> builder.retryDelayMultiplier(2.5)))
@@ -653,6 +664,48 @@ class PubSubPublisherOptionsTest {
         assertThat(options.isEnableMessageOrdering()).isTrue();
         assertThat(options.hasRetryOverrides()).isTrue();
         assertThat(options.getRetryMaxDelay()).isEqualTo(Duration.ofSeconds(5));
+    }
+
+    @Test
+    void rejectsANegativeCompressionThreshold() {
+        assertThatThrownBy(() -> PubSubPublisherOptions.builder().compressionBytesThreshold(-1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("compressionBytesThreshold must not be negative");
+    }
+
+    @Test
+    void aZeroCompressionThresholdIsAccepted() {
+        PubSubPublisherOptions options =
+                PubSubPublisherOptions.builder()
+                        .enableCompression(true)
+                        .compressionBytesThreshold(0)
+                        .build();
+
+        assertThat(options.getCompressionBytesThreshold()).isZero();
+    }
+
+    /**
+     * The SDK reads the threshold only while compression is on, so a threshold set alone is refused
+     * rather than accepted and ignored. Both an unset flag and an explicit {@code false}.
+     */
+    @Test
+    void rejectsACompressionThresholdWithoutCompression() {
+        assertThatThrownBy(
+                        () -> PubSubPublisherOptions.builder().compressionBytesThreshold(1).build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "compressionBytesThreshold(...) has no effect without"
+                                + " enableCompression(true). Enable compression, or remove"
+                                + " compressionBytesThreshold(...).");
+        assertThatThrownBy(
+                        () ->
+                                PubSubPublisherOptions.builder()
+                                        .enableCompression(true)
+                                        .compressionBytesThreshold(1)
+                                        .enableCompression(false)
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("compressionBytesThreshold(...) has no effect");
     }
 
     @Test
