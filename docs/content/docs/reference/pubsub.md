@@ -47,9 +47,9 @@ The `WITH` options of the `pubsub` table connector are a separate surface, docum
 
 ## `PubSubPublisherOptions`
 
-Set through `publisherOptions(...)`. The batching and retry knobs are handed to the SDK publisher
-and left unset by default, so `defaults()` is equivalent to passing no options at all; the in-flight
-caps and the recovery budget are the connector's own. See
+Set through `publisherOptions(...)`. The batching, compression and retry knobs are handed to the SDK
+publisher and left unset by default, so `defaults()` is equivalent to passing no options at all;
+the in-flight caps and the recovery budget are the connector's own. See
 [Publisher options]({{< relref "docs/connectors/datastream/pubsub" >}}#publisher-options) for why
 the SDK's flow controller is deliberately not exposed, and
 [Backpressure]({{< relref "docs/connectors/datastream/pubsub" >}}#delivery-guarantees-and-state)
@@ -62,6 +62,15 @@ for how the caps are sized.
 | `batchElementCountThreshold` | *unset ⇒ SDK default (100)* | Messages batched into one publish request |
 | `batchRequestByteThreshold` | *unset ⇒ SDK default (1000 B)* | Bytes batched into one publish request. Keep below `maxInFlightBytes` |
 | `batchDelayThreshold` | *unset ⇒ SDK default (1 ms)* | How long a publisher waits for a batch to fill |
+
+**SDK request compression.**
+See [Publisher options]({{< relref "docs/connectors/datastream/pubsub" >}}#publisher-options) for
+how the threshold meets the batching knobs.
+
+| Option | Default | What it does |
+|---|---|---|
+| `enableCompression` | `false` | Gzip-compresses each publish request that reaches `compressionBytesThreshold`, spending publisher CPU to send fewer bytes. It does not lower Pub/Sub charges |
+| `compressionBytesThreshold` | *unset ⇒ SDK default (240 B)* | Uncompressed request size from which a request is compressed; `0` compresses every request. Requires `enableCompression(true)`. Keep it below `batchRequestByteThreshold` |
 
 **SDK publish retries.**
 

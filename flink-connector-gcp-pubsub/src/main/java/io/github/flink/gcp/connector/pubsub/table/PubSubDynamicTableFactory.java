@@ -130,6 +130,8 @@ public class PubSubDynamicTableFactory
                         PubSubConnectorOptions.SINK_BATCHING_ELEMENT_COUNT_THRESHOLD,
                         PubSubConnectorOptions.SINK_BATCHING_REQUEST_BYTE_THRESHOLD,
                         PubSubConnectorOptions.SINK_BATCHING_DELAY_THRESHOLD,
+                        PubSubConnectorOptions.SINK_COMPRESSION_ENABLED,
+                        PubSubConnectorOptions.SINK_COMPRESSION_BYTES_THRESHOLD,
                         PubSubConnectorOptions.SINK_RETRY_TOTAL_TIMEOUT,
                         PubSubConnectorOptions.SINK_RETRY_INITIAL_DELAY,
                         PubSubConnectorOptions.SINK_RETRY_DELAY_MULTIPLIER,

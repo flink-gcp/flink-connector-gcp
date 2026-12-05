@@ -999,6 +999,32 @@ batch can never fill under the writer cap, so batches leave only on the delay th
 `flush()`). That is latency, not deadlock — the delay alarm always fires — but keep the batch
 threshold below the in-flight cap.
 
+**Request compression is off by default.**
+`enableCompression(true)` has a publisher gzip a publish request whose uncompressed size reaches
+`compressionBytesThreshold` (240 B, the SDK's, when unset).
+It spends publisher CPU to send fewer bytes over the network, which Google presents as a way to
+save networking costs.
+It does not lower the Pub/Sub bill: Google's
+[compression guide](https://cloud.google.com/pubsub/docs/compress-messages) states that gRPC
+compression does not contribute to Pub/Sub cost savings.
+The same guide recommends batching alongside compression.
+It adds that the ratio improves as a payload grows from a few hundred bytes to many kilobytes, and
+that text such as JSON or XML compresses better than binary data such as images.
+The guide recommends no threshold.
+
+The threshold is compared with the whole request, not with each message, so the batching knobs
+decide what it sees.
+Messages that are each below the threshold are compressed once enough of them share a request.
+A publisher sends a batch of several messages before it reaches `batchRequestByteThreshold`, so a
+threshold at or above that size is reached only by a request that carries a single message; keep
+the threshold below the batch threshold, whose SDK default is 1000 B.
+Under light load the delay threshold sends batches before they fill, so requests are smaller than
+the batch threshold suggests.
+`build()` rejects a `compressionBytesThreshold` without `enableCompression(true)`, because the SDK
+ignores the threshold while compression is off.
+The writer's `maxInFlightBytes` counts uncompressed bytes, so compression does not change how much
+the writer holds in flight.
+
 ### Publisher lifecycle
 
 Publishers are created lazily per destination topic and owned by the writer.

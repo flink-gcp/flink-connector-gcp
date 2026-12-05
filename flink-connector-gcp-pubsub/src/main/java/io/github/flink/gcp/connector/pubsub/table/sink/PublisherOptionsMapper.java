@@ -38,16 +38,17 @@ import java.util.List;
  * of its own, each bound stays in the builder's own {@code Preconditions}, and a rejected value is
  * renamed to the option key the SQL caller wrote (issue #1030).
  *
- * <p><b>Two cross-checks are worded here in DDL vocabulary</b>, and that is deliberate rather than
- * duplication. A {@code Preconditions} failure inside {@code createDynamicTableSink} is wrapped by
- * Flink's {@code FactoryUtil} into a {@code ValidationException} whose own message says only
- * "Unable to create a sink for writing table ...", leaving the actionable sentence in the cause —
- * and that sentence would name {@code retryTotalTimeout(...)}, which appears nowhere in the user's
- * {@code WITH} clause. {@code TopicCreateOptionsMapper} restates its builder's create-disposition
- * check for the same reason. The ordering-versus-retry-budget check is restated here; the retry
- * pair check is called with the option keys as its names instead, because it compares against the
- * SDK defaults that {@code DefaultPublisherFactory} mirrors and a restatement would need a second
- * copy of them. A check whose message needs no translation stays in the builder alone.
+ * <p><b>Three cross-checks are worded here in DDL vocabulary</b>, and that is deliberate rather
+ * than duplication. A {@code Preconditions} failure inside {@code createDynamicTableSink} is
+ * wrapped by Flink's {@code FactoryUtil} into a {@code ValidationException} whose own message says
+ * only "Unable to create a sink for writing table ...", leaving the actionable sentence in the
+ * cause — and that sentence would name {@code retryTotalTimeout(...)}, which appears nowhere in the
+ * user's {@code WITH} clause. {@code TopicCreateOptionsMapper} restates its builder's
+ * create-disposition check for the same reason. The ordering-versus-retry-budget check and the
+ * compression-threshold-without-compression check are restated here; the retry pair check is called
+ * with the option keys as its names instead, because it compares against the SDK defaults that
+ * {@code DefaultPublisherFactory} mirrors and a restatement would need a second copy of them. A
+ * check whose message needs no translation stays in the builder alone.
  */
 @Internal
 public final class PublisherOptionsMapper {
@@ -63,6 +64,7 @@ public final class PublisherOptionsMapper {
      */
     public static PubSubPublisherOptions map(ReadableConfig config) {
         rejectBoundedRetriesWithMessageOrdering(config);
+        rejectCompressionThresholdWithoutCompression(config);
         PubSubPublisherOptions.Builder builder = PubSubPublisherOptions.builder();
 
         OptionSetters.apply(
@@ -77,6 +79,15 @@ public final class PublisherOptionsMapper {
                 config,
                 PubSubConnectorOptions.SINK_BATCHING_DELAY_THRESHOLD,
                 builder::batchDelayThreshold);
+
+        OptionSetters.apply(
+                config,
+                PubSubConnectorOptions.SINK_COMPRESSION_ENABLED,
+                builder::enableCompression);
+        OptionSetters.apply(
+                config,
+                PubSubConnectorOptions.SINK_COMPRESSION_BYTES_THRESHOLD,
+                size -> builder.compressionBytesThreshold(size.getBytes()));
 
         OptionSetters.apply(
                 config,
@@ -182,6 +193,25 @@ public final class PublisherOptionsMapper {
 
     private static String quoted(ConfigOption<?> option) {
         return "'" + option.key() + "'";
+    }
+
+    /**
+     * The builder's threshold-without-compression check, in the keys the DDL spells. The builder
+     * still owns it for a DataStream user; this fires first only to name {@code sink.compression.*}
+     * rather than {@code compressionBytesThreshold(...)}.
+     */
+    private static void rejectCompressionThresholdWithoutCompression(ReadableConfig config) {
+        if (config.getOptional(PubSubConnectorOptions.SINK_COMPRESSION_BYTES_THRESHOLD).isPresent()
+                && !config.getOptional(PubSubConnectorOptions.SINK_COMPRESSION_ENABLED)
+                        .orElse(false)) {
+            throw new ValidationException(
+                    String.format(
+                            "'%s' has no effect without '%s' = 'true'. Enable compression, or"
+                                    + " remove '%s'.",
+                            PubSubConnectorOptions.SINK_COMPRESSION_BYTES_THRESHOLD.key(),
+                            PubSubConnectorOptions.SINK_COMPRESSION_ENABLED.key(),
+                            PubSubConnectorOptions.SINK_COMPRESSION_BYTES_THRESHOLD.key()));
+        }
     }
 
     /**
