@@ -103,11 +103,13 @@ public final class BigQueryQueryRunner implements QueryRunner {
      *
      * <p>The polling carries <b>no attempt bound</b>, matching {@code BigQueryLoadJobRunner}, and
      * here the service is what makes that terminate: BigQuery ends a query job at its own execution
-     * limit, so the job reaches {@code DONE} — successfully or not — without anything on this side
-     * counting. A bound short enough to be useful would be short enough to abandon a legitimately
-     * long query, which is the opposite of the problem ADR-0084 solved for {@code ReadRows}, where
-     * the client would have retried for a day without the service ever ending anything. The
-     * schedule's own {@code maxAttempts} is therefore unread; the type requires one.
+     * limit, and bounds the time one waits in its query queue with the project's queue timeout — a
+     * {@code BATCH} job can wait there far longer than an interactive one — so the job reaches
+     * {@code DONE}, successfully or not, without anything on this side counting. A bound short
+     * enough to be useful would be short enough to abandon a legitimately long query, which is the
+     * opposite of the problem ADR-0084 solved for {@code ReadRows}, where the client would have
+     * retried for a day without the service ever ending anything. The schedule's own {@code
+     * maxAttempts} is therefore unread; the type requires one.
      */
     private static final RetrySchedule POLL_SCHEDULE =
             new RetrySchedule(500, 10_000, Integer.MAX_VALUE, RetrySchedule.DEFAULT_JITTER_RATIO);
@@ -229,7 +231,7 @@ public final class BigQueryQueryRunner implements QueryRunner {
 
     static QueryJobConfiguration configuration(QuerySpec spec, String queryJobId) {
         QueryJobConfiguration.Builder configuration =
-                QueryJobConfiguration.newBuilder(spec.getSql());
+                QueryJobConfiguration.newBuilder(spec.getSql()).setPriority(priority(spec));
         if (spec.getResultDataset() != null) {
             configuration
                     .setDestinationTable(
@@ -243,6 +245,23 @@ public final class BigQueryQueryRunner implements QueryRunner {
                     BigQueryTableAdmin.encryptionConfiguration(spec.getResultKmsKeyName()));
         }
         return configuration.build();
+    }
+
+    /**
+     * Maps the specification's priority onto the client's.
+     *
+     * <p>Stated on every job, {@code INTERACTIVE} included, although BigQuery applies that one to a
+     * job stating none: the job's configuration then says what it ran at, whoever reads it.
+     */
+    private static QueryJobConfiguration.Priority priority(QuerySpec spec) {
+        switch (spec.getPriority()) {
+            case BATCH:
+                return QueryJobConfiguration.Priority.BATCH;
+            case INTERACTIVE:
+                return QueryJobConfiguration.Priority.INTERACTIVE;
+            default:
+                throw new IllegalStateException("Unknown query priority " + spec.getPriority());
+        }
     }
 
     /**

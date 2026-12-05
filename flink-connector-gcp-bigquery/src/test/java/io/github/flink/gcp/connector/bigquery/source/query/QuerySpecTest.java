@@ -17,12 +17,15 @@
 package io.github.flink.gcp.connector.bigquery.source.query;
 
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Collections;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The one query this connector writes rather than forwards.
@@ -62,6 +65,23 @@ class QuerySpecTest {
         // column; leaving it unescaped would end the quoted identifier early.
         assertThat(spec(Collections.singletonList("we`ird")).getSql())
                 .isEqualTo("SELECT `we\\`ird` FROM `my-project.ds.v`");
+    }
+
+    @Test
+    void refusesTheKeyOrThePriorityOnceTheIdentityIsSet() {
+        // The identity's digest covers both, so either set after it would reuse a job submitted
+        // under another setting.
+        QuerySpec spec = new QuerySpec("SELECT 1", "p", null, null);
+        QuerySpec identified =
+                spec.withJobIdentity(
+                        QueryJobIdentity.of("pipeline", spec, Duration.ofHours(1), 0L));
+
+        assertThatThrownBy(() -> identified.withPriority(QueryPriority.BATCH))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("The priority must be set before the job identity");
+        assertThatThrownBy(() -> identified.withResultKmsKeyName("k"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("The result key must be set before the job identity");
     }
 
     @Test

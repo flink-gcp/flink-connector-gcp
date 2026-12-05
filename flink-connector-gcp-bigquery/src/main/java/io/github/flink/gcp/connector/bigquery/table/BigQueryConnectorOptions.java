@@ -30,6 +30,7 @@ import io.github.flink.gcp.connector.bigquery.sink.WriteMethod;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.AvroCompression;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.ParquetCompression;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.StagingFormat;
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
 
 import java.time.Duration;
 import java.util.List;
@@ -215,6 +216,21 @@ public final class BigQueryConnectorOptions {
                             "The Cloud KMS key that encrypts a source query's result table, as its"
                                     + " resource name"
                                     + " projects/PROJECT/locations/LOCATION/keyRings/RING/cryptoKeys/KEY.");
+
+    /**
+     * The priority a source query job runs at, 'interactive' or 'batch'. A batch query may wait in
+     * BigQuery's query queue longer than an interactive one, up to the project's batch queue
+     * timeout.
+     */
+    public static final ConfigOption<QueryPriority> SCAN_QUERY_PRIORITY =
+            ConfigOptions.key("scan.query-priority")
+                    .enumType(QueryPriority.class)
+                    .noDefaultValue()
+                    .withDescription(
+                            "The priority a source query job runs at, 'interactive' or 'batch'. A"
+                                    + " batch query may wait in BigQuery's query queue longer than"
+                                    + " an interactive one, up to the project's batch queue"
+                                    + " timeout.");
 
     /**
      * How long a re-planned source may reattach to the same query job. Requires

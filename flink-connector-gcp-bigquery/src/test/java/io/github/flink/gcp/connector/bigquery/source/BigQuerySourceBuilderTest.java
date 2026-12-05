@@ -356,6 +356,28 @@ class BigQuerySourceBuilderTest {
     }
 
     @Test
+    void aQuerySourceRunsInteractiveUnlessAskedForBatch() {
+        assertThat(TestSources.queryConfig(builder -> builder).getQueryPriority())
+                .isEqualTo(QueryPriority.INTERACTIVE);
+        assertThat(
+                        TestSources.queryConfig(
+                                        builder -> builder.queryPriority(QueryPriority.BATCH))
+                                .getQueryPriority())
+                .isEqualTo(QueryPriority.BATCH);
+        assertThat(
+                        TestSources.config(
+                                        builder ->
+                                                builder.materializeViews()
+                                                        .queryPriority(QueryPriority.BATCH))
+                                .getQueryPriority())
+                .as("a view is materialized through the same query job")
+                .isEqualTo(QueryPriority.BATCH);
+        assertThatThrownBy(() -> builder().queryPriority(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("queryPriority must not be null");
+    }
+
+    @Test
     void shipsAQuerySourceThroughTheJobGraph() throws Exception {
         // Everything a query source adds travels with it: the query, where its result goes, and the
         // runner. A non-serializable field here fails at job submission and nowhere earlier, which
@@ -366,6 +388,7 @@ class BigQuerySourceBuilderTest {
                                 .query("SELECT 1 AS id")
                                 .parentProject("p")
                                 .queryResultDataset("scratch")
+                                .queryPriority(QueryPriority.BATCH)
                                 .deserializer(deserializer())
                                 .emulatorEndpoint("localhost:1")
                                 .emulatorRestEndpoint("localhost:1")
@@ -375,6 +398,7 @@ class BigQuerySourceBuilderTest {
 
         assertThat(copy.getConfig().getQuery()).isEqualTo("SELECT 1 AS id");
         assertThat(copy.getConfig().getQueryResultDataset()).isEqualTo("scratch");
+        assertThat(copy.getConfig().getQueryPriority()).isEqualTo(QueryPriority.BATCH);
         assertThat(copy.getConfig().getQueryRunner()).isNotNull();
     }
 
@@ -424,6 +448,12 @@ class BigQuerySourceBuilderTest {
                 .hasMessageContaining(
                         "queryResultKmsKeyName(...) applies to query(...) or materializeViews()"
                                 + " only");
+        // Interactive included: the default stated on a source that runs no query is as much a
+        // misconfiguration as batch.
+        assertThatThrownBy(() -> builder().queryPriority(QueryPriority.INTERACTIVE).build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "queryPriority(...) applies to query(...) or materializeViews() only");
         // Silently ignoring it would leave a test pointing half its traffic at the emulator and
         // half at BigQuery, which is the shape that reads as a flake rather than as
         // misconfiguration.

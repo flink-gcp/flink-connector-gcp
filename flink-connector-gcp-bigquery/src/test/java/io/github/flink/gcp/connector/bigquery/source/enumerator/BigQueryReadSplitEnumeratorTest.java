@@ -24,6 +24,7 @@ import org.apache.flink.metrics.groups.SplitEnumeratorMetricGroup;
 import org.apache.flink.util.FlinkRuntimeException;
 
 import io.github.flink.gcp.connector.bigquery.source.BigQuerySourceConfig;
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
 import io.github.flink.gcp.connector.bigquery.source.TestRows;
 import io.github.flink.gcp.connector.bigquery.source.TestSources;
 import io.github.flink.gcp.connector.bigquery.source.query.ScriptedQueryRunner;
@@ -249,6 +250,26 @@ class BigQueryReadSplitEnumeratorTest {
                                 .getJobIdentity()
                                 .getCurrentJobId())
                 .isNotEqualTo(reusedSpec(builder -> builder).getJobIdentity().getCurrentJobId());
+    }
+
+    @Test
+    void thePriorityRidesOnTheSpecAndInTheReuseIdentity() throws Exception {
+        // Set before the identity too: a job switched back to interactive must not re-attach to
+        // the batch job still waiting in BigQuery's queue.
+        assertThat(reusedSpec(builder -> builder.queryPriority(QueryPriority.BATCH)).getPriority())
+                .isEqualTo(QueryPriority.BATCH);
+        // The ids end in the clock's bucket, so compare what precedes it: two runs that straddle a
+        // bucket boundary would otherwise differ without the priority being digested at all.
+        assertThat(withoutBucket(reusedSpec(builder -> builder.queryPriority(QueryPriority.BATCH))))
+                .isNotEqualTo(withoutBucket(reusedSpec(builder -> builder)));
+        assertThat(reusedSpec(builder -> builder).getPriority())
+                .isEqualTo(QueryPriority.INTERACTIVE);
+    }
+
+    private static String withoutBucket(
+            io.github.flink.gcp.connector.bigquery.source.query.QuerySpec spec) {
+        String id = spec.getJobIdentity().getCurrentJobId();
+        return id.substring(0, id.lastIndexOf('_'));
     }
 
     private static io.github.flink.gcp.connector.bigquery.source.query.QuerySpec reusedSpec(

@@ -58,6 +58,7 @@ import io.github.flink.gcp.connector.bigquery.sink.storage.BigQueryDefaultStream
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
 import io.github.flink.gcp.connector.bigquery.source.BigQuerySourceConfig;
 import io.github.flink.gcp.connector.bigquery.source.BigQueryStorageReadSource;
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
 import io.github.flink.gcp.connector.bigquery.source.query.QuerySpec;
 import io.github.flink.gcp.connector.bigquery.source.reader.ReadClientRowStreamOpener;
 import io.github.flink.gcp.connector.bigquery.table.sink.BigQueryDynamicSink;
@@ -1471,6 +1472,40 @@ class BigQueryDynamicTableFactoryTest {
         assertThatThrownBy(() -> sourceConfig(options))
                 .hasStackTraceContaining("Option 'scan.query-result-kms-key-name' is invalid")
                 .hasStackTraceContaining("queryResultKmsKeyName must not be blank");
+    }
+
+    @Test
+    void theQueryPriorityReachesTheSourceAndAnUnknownOneNamesItsOptionKey() {
+        Map<String, String> options = minimalOptions();
+        options.remove("dataset");
+        options.remove("table");
+        options.put("scan.query", "SELECT id FROM `p.d.t`");
+
+        assertThat(sourceConfig(options).getQueryPriority()).isEqualTo(QueryPriority.INTERACTIVE);
+
+        // The DDL spelling is the lower-case one QueryPriority#toString defines.
+        options.put("scan.query-priority", "batch");
+        assertThat(sourceConfig(options).getQueryPriority()).isEqualTo(QueryPriority.BATCH);
+
+        options.put("scan.query-priority", "urgent");
+        assertThatThrownBy(() -> sourceConfig(options))
+                .hasStackTraceContaining(
+                        "Could not parse value 'urgent' for key 'scan.query-priority'");
+    }
+
+    @Test
+    void theQueryPriorityReachesAMaterializedViewAndIsRefusedOnADirectTableRead() {
+        Map<String, String> view = minimalOptions();
+        view.put("scan.materialize-views", "true");
+        view.put("scan.query-priority", "batch");
+        assertThat(sourceConfig(view).getQueryPriority()).isEqualTo(QueryPriority.BATCH);
+
+        // A cross-field check, so it keeps the builder's sentence (ADR-0133).
+        Map<String, String> table = minimalOptions();
+        table.put("scan.query-priority", "batch");
+        assertThatThrownBy(() -> sourceConfig(table))
+                .hasStackTraceContaining(
+                        "queryPriority(...) applies to query(...) or materializeViews() only");
     }
 
     @Test
