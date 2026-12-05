@@ -96,6 +96,7 @@ public class BigQuerySourceBuilder<T> {
     @Nullable private String queryLocation;
     @Nullable private String queryResultDataset;
     @Nullable private String queryResultKmsKeyName;
+    @Nullable private QueryPriority queryPriority;
     @Nullable private Duration reuseQueryResultWithin;
     private boolean materializeViews;
     private String parentProject;
@@ -261,6 +262,32 @@ public class BigQuerySourceBuilder<T> {
     }
 
     /**
+     * Sets the priority the query job runs at.
+     *
+     * <p>Optional; {@link QueryPriority#INTERACTIVE} if unset. {@link QueryPriority#BATCH} suits a
+     * pipeline that can wait for its input while sharing a project or reservation with interactive
+     * work: a batch query may wait in BigQuery's query queue longer than an interactive one, and
+     * the source plans no splits until it has run, so its read starts that much later. A query
+     * reading the current version of its tables reads them as they are when it starts. BigQuery
+     * bounds the wait with the project's batch queue timeout; this connector adds no bound of its
+     * own.
+     *
+     * <p>Nothing on the Flink side cancels a queued job. {@link #reuseQueryResultWithin(Duration)}
+     * treats a job submitted at another priority as a different job, so a waiting pipeline switched
+     * back to interactive never attaches to the queued one, which may still start, and be billed,
+     * unless it is cancelled in BigQuery. The reuse window counts from submission, so the time a
+     * batch query waits uses it up.
+     *
+     * @param queryPriority the priority
+     * @return this builder
+     */
+    public BigQuerySourceBuilder<T> queryPriority(QueryPriority queryPriority) {
+        this.queryPriority =
+                Preconditions.checkNotNull(queryPriority, "queryPriority must not be null");
+        return this;
+    }
+
+    /**
      * Lets a re-planned job reuse a previous attempt's query job instead of running the query
      * again, for attempts within the given window.
      *
@@ -274,12 +301,12 @@ public class BigQuerySourceBuilder<T> {
      *
      * <p><b>What it treats as "the same job" is the Flink job name</b>, because the name is the
      * identifier the user controls: rename the job and nothing is reused. The rest of the id is
-     * derived — a digest over the query, project, location, result dataset and this window — so two
-     * pipelines can only ever share a job when they would run the identical query to the identical
-     * place, in which case sharing it is correct. The flip side is deliberate: attempts of the
-     * <em>same</em> name and query inside one window reuse each other's result even across an
-     * intentional redeploy, so the result can be up to a window old. Size the window to how stale a
-     * result the pipeline can read, or rename the job to force a fresh one.
+     * derived — a digest over the query, project, location, result dataset, result key, priority
+     * and this window — so two pipelines can only ever share a job when they would run the
+     * identical query to the identical place, in which case sharing it is correct. The flip side is
+     * deliberate: attempts of the <em>same</em> name and query inside one window reuse each other's
+     * result even across an intentional redeploy, so the result can be up to a window old. Size the
+     * window to how stale a result the pipeline can read, or rename the job to force a fresh one.
      *
      * <p>At most 24 hours, because both places a result can land expire at about a day: past that
      * there is nothing left to reuse — an adoption whose table has expired falls back to running
@@ -638,6 +665,10 @@ public class BigQuerySourceBuilder<T> {
                 "queryResultKmsKeyName(...) applies to query(...) or materializeViews() only;"
                         + " reading a table materializes nothing.");
         Preconditions.checkState(
+                runsAQuery || queryPriority == null,
+                "queryPriority(...) applies to query(...) or materializeViews() only; a table"
+                        + " source runs no query job.");
+        Preconditions.checkState(
                 runsAQuery || reuseQueryResultWithin == null,
                 "reuseQueryResultWithin(...) applies to query(...) or materializeViews() only; a"
                         + " table source runs no query job to reuse.");
@@ -688,6 +719,7 @@ public class BigQuerySourceBuilder<T> {
                         .queryLocation(queryLocation)
                         .queryResultDataset(queryResultDataset)
                         .queryResultKmsKeyName(queryResultKmsKeyName)
+                        .queryPriority(queryPriority)
                         .reuseQueryResultWithin(reuseQueryResultWithin)
                         .materializeViews(materializeViews)
                         .parentProject(parentProject == null ? table.getProject() : parentProject)

@@ -271,8 +271,10 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `WRITE_TRUNCATE` job and on no other job — `LoadJobOrchestrator.jobKmsKeyName` is the one place.
   Stating a key on an append fails against a table with another key, and a `WRITE_TRUNCATE` job
   with no key resets a CMEK table to the default (measured); do not "simplify" either way.
-- The query job identity digests `resultKmsKeyName` only when set, so pre-key ids stay stable;
-  `QueryJobIdentityTest` pins one. GCS staging uses the bucket default key, by owner decision.
+- The query job identity digests `resultKmsKeyName` only when set, and the query priority only
+  when it is not `INTERACTIVE`, so pre-key ids stay stable; `QueryJobIdentityTest` pins one. The
+  queued wait of a `BATCH` query has no connector-side bound: BigQuery's queue timeout ends the
+  job (`docs/adr/0087`, revision for #2014). GCS staging uses the bucket default key, by owner decision.
 
 ## FILE_LOADS (`docs/adr/0018`–`0021`, `0070`, `0071`, `0183`)
 
