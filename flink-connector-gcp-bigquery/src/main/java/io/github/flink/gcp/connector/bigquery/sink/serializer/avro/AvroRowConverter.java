@@ -33,6 +33,8 @@ import org.apache.avro.generic.GenericEnumSymbol;
 import org.apache.avro.generic.GenericFixed;
 import org.apache.avro.generic.IndexedRecord;
 
+import javax.annotation.Nullable;
+
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -56,7 +58,9 @@ import java.util.UUID;
  *
  * <p>All schema-dependent decisions — Avro/proto field pairing, conversion kinds, decimal scales,
  * nested plans — are resolved once into a conversion plan at construction time; per-record
- * conversion is a flat loop over the plan.
+ * conversion is a flat loop over the plan. The plan follows the derived table schema, so a
+ * recursive field that {@link AvroSchemaOptions.Builder#dropRecursiveFields()} left out has no
+ * column and is not read.
  *
  * <p>Values are read defensively, because the same Avro schema yields two different Java
  * representations: a {@code GenericRecord} decoded without conversions carries the raw base value
@@ -227,12 +231,12 @@ public final class AvroRowConverter {
                 field.getFieldsList().stream()
                         .filter(f -> "value".equals(f.getName()))
                         .findFirst()
-                        .orElseThrow(
-                                () ->
-                                        new IllegalStateException(
-                                                "The map entry schema of "
-                                                        + path
-                                                        + " has no value field"));
+                        .orElse(null);
+        if (valueSchema == null) {
+            // The value is a recursive field that dropRecursiveFields() left out, and the entry
+            // carries its key alone.
+            return new MapPlan(entry, keyField, null, path);
+        }
         Descriptors.FieldDescriptor valueField = entry.findFieldByName("value");
         Preconditions.checkState(
                 valueField != null, "The map entry descriptor of %s has no value field", path);
@@ -330,13 +334,16 @@ public final class AvroRowConverter {
 
         private final Descriptors.Descriptor entryDescriptor;
         private final Descriptors.FieldDescriptor keyField;
-        private final FieldPlan valuePlan;
+
+        /** {@code null} where the value is a recursive field left out. */
+        @Nullable private final FieldPlan valuePlan;
+
         private final String path;
 
         MapPlan(
                 Descriptors.Descriptor entryDescriptor,
                 Descriptors.FieldDescriptor keyField,
-                FieldPlan valuePlan,
+                @Nullable FieldPlan valuePlan,
                 String path) {
             this.entryDescriptor = entryDescriptor;
             this.keyField = keyField;
@@ -344,10 +351,13 @@ public final class AvroRowConverter {
             this.path = path;
         }
 
-        DynamicMessage convert(Object key, Object value) throws IOException {
+        DynamicMessage convert(Map.Entry<?, ?> source) throws IOException {
             DynamicMessage.Builder entry = DynamicMessage.newBuilder(entryDescriptor);
-            entry.setField(keyField, toStringValue(key, path + ".key"));
-            valuePlan.apply(value, entry);
+            entry.setField(keyField, toStringValue(source.getKey(), path + ".key"));
+            // A value left out is not read at all, not merely not written.
+            if (valuePlan != null) {
+                valuePlan.apply(source.getValue(), entry);
+            }
             return entry.build();
         }
     }
@@ -404,8 +414,7 @@ public final class AvroRowConverter {
             if (kind == Kind.MAP) {
                 if (value != null) {
                     for (Map.Entry<?, ?> entry : asMap(value, path).entrySet()) {
-                        target.addRepeatedField(
-                                protoField, map.convert(entry.getKey(), entry.getValue()));
+                        target.addRepeatedField(protoField, map.convert(entry));
                     }
                 }
                 return;

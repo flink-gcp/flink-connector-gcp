@@ -392,10 +392,12 @@ class ProtoSchemaOptionsTest {
                         .wellKnownTypesAsMessages(ProtoSchemaOptions.WellKnownType.DURATION)
                         .unsignedIntegersAsSigned()
                         .columnNaming(ProtoSchemaOptions.ColumnNaming.JSON_NAME)
+                        .dropRecursiveFields()
                         .build();
 
         ProtoSchemaOptions copy = InstantiationUtil.clone(options);
 
+        assertThat(copy.isDropRecursiveFields()).isTrue();
         assertThat(copy.isUnsignedIntegersAsSigned()).isTrue();
         assertThat(copy.getColumnNaming()).isEqualTo(ProtoSchemaOptions.ColumnNaming.JSON_NAME);
 

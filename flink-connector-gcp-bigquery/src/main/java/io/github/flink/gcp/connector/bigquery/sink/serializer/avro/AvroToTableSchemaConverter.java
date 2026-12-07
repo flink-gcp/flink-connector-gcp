@@ -24,7 +24,12 @@ import com.google.cloud.bigquery.storage.v1.TableSchema;
 import org.apache.avro.LogicalType;
 import org.apache.avro.LogicalTypes;
 import org.apache.avro.Schema;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nullable;
+
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -69,16 +74,19 @@ import java.util.Set;
  * <p>Rejected as configuration errors, because writing something plausible instead would be worse
  * than failing at job start: unions with more than one non-null branch (BigQuery has no union
  * type), a bare {@code null} field, arrays of nullable elements and arrays of arrays or maps
- * (BigQuery {@code REPEATED} fields hold no NULLs and do not nest), recursive record types, sibling
- * fields whose names differ only by case (the Storage API lowercases descriptor field names), a
- * decimal wider than {@code BIGNUMERIC}, the logical types BigQuery cannot store without silently
- * losing information ({@code timestamp-nanos}, {@code local-timestamp-nanos}, {@code duration},
- * {@code big-decimal}, and {@code uuid} on a {@code fixed}), a marker path matching no field or a
- * field that is not a {@code string}, and a path marked as both a {@code JSON} and a {@code
- * GEOGRAPHY} column.
+ * (BigQuery {@code REPEATED} fields hold no NULLs and do not nest), recursive record types unless
+ * {@link AvroSchemaOptions.Builder#dropRecursiveFields()} leaves their recursive fields out,
+ * sibling fields whose names differ only by case (the Storage API lowercases descriptor field
+ * names), a decimal wider than {@code BIGNUMERIC}, the logical types BigQuery cannot store without
+ * silently losing information ({@code timestamp-nanos}, {@code local-timestamp-nanos}, {@code
+ * duration}, {@code big-decimal}, and {@code uuid} on a {@code fixed}), a marker path matching no
+ * field or a field that is not a {@code string}, and a path marked as both a {@code JSON} and a
+ * {@code GEOGRAPHY} column.
  */
 @Internal
 public final class AvroToTableSchemaConverter {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AvroToTableSchemaConverter.class);
 
     /**
      * BigQuery constrains a parameterized decimal by its <em>integer</em> digits, not by its total
@@ -113,12 +121,22 @@ public final class AvroToTableSchemaConverter {
                 avroSchema.getType());
 
         Set<String> ancestors = new HashSet<>();
-        ancestors.add(avroSchema.getFullName());
+        // The root is an ancestor for the rejection, so a record holding a field of its own type is
+        // rejected at that field. It is not one for leaving fields out: BigQuery's Avro load
+        // expands a field of the root's type once, and dropRecursiveFields() derives what it does.
+        if (!options.isDropRecursiveFields()) {
+            ancestors.add(avroSchema.getFullName());
+        }
         Set<String> matchedMarkedPaths = new HashSet<>();
+        List<String> dropped = new ArrayList<>();
         TableSchema.Builder builder = TableSchema.newBuilder();
         checkCaseCollisions(avroSchema, "");
         for (Schema.Field field : avroSchema.getFields()) {
-            builder.addFields(convertField(field, "", options, ancestors, matchedMarkedPaths));
+            TableFieldSchema column =
+                    convertField(field, "", options, ancestors, matchedMarkedPaths, dropped);
+            if (column != null) {
+                builder.addFields(column);
+            }
         }
 
         Set<String> unmatched = new HashSet<>(options.getJsonFieldPaths());
@@ -126,30 +144,57 @@ public final class AvroToTableSchemaConverter {
         unmatched.removeAll(matchedMarkedPaths);
         Preconditions.checkArgument(
                 unmatched.isEmpty(),
-                "JSON or GEOGRAPHY field paths matching no field of %s: %s",
+                "JSON or GEOGRAPHY field paths matching no field of %s: %s%s",
                 avroSchema.getFullName(),
-                unmatched);
+                unmatched,
+                dropped.isEmpty()
+                        ? ""
+                        : "; no path under a recursive field left out matches one, and these were"
+                                + " left out: "
+                                + dropped);
+        if (!dropped.isEmpty()) {
+            LOG.info(
+                    "Left out the recursive fields {} of {}, which have no column and whose values"
+                            + " are not written (dropRecursiveFields)",
+                    dropped,
+                    avroSchema.getFullName());
+        }
         return builder.build();
     }
 
+    /** Converts one field, or returns {@code null} for a recursive field left out. */
+    @Nullable
     private static TableFieldSchema convertField(
             Schema.Field field,
             String parentPath,
             AvroSchemaOptions options,
             Set<String> ancestors,
-            Set<String> matchedMarkedPaths) {
+            Set<String> matchedMarkedPaths,
+            List<String> dropped) {
         String path = parentPath.isEmpty() ? field.name() : parentPath + "." + field.name();
         return convertValue(
-                field.name(), field.schema(), path, options, ancestors, matchedMarkedPaths);
+                field.name(),
+                field.schema(),
+                path,
+                options,
+                ancestors,
+                matchedMarkedPaths,
+                dropped);
     }
 
+    /**
+     * Converts one field or map value, or returns {@code null} for a recursive one left out,
+     * recording its path in {@code dropped}.
+     */
+    @Nullable
     private static TableFieldSchema convertValue(
             String name,
             Schema schema,
             String path,
             AvroSchemaOptions options,
             Set<String> ancestors,
-            Set<String> matchedMarkedPaths) {
+            Set<String> matchedMarkedPaths,
+            List<String> dropped) {
         boolean nullable = false;
         Schema base = schema;
         if (schema.getType() == Schema.Type.UNION) {
@@ -163,6 +208,12 @@ public final class AvroToTableSchemaConverter {
         // per field. The proto converter resolves its marking once in convertField for the same
         // reason.
         TableFieldSchema.Type marked = options.markedType(path);
+        // A marked field is never left out, so a marking on a recursive record is rejected below as
+        // a marking on any record is, rather than disappearing with the field.
+        if (marked == null && isRecursive(base, path, options, ancestors)) {
+            dropped.add(path);
+            return null;
+        }
         switch (base.getType()) {
             case ARRAY:
                 // A collection is REPEATED whether or not the union around it admitted null: a
@@ -175,7 +226,8 @@ public final class AvroToTableSchemaConverter {
                         marked,
                         options,
                         ancestors,
-                        matchedMarkedPaths);
+                        matchedMarkedPaths,
+                        dropped);
                 break;
             case MAP:
                 // Checked here rather than left to the unmatched-path rejection: a map field does
@@ -188,11 +240,19 @@ public final class AvroToTableSchemaConverter {
                         marked,
                         path);
                 builder.setMode(TableFieldSchema.Mode.REPEATED);
-                applyMapEntry(builder, base, path, options, ancestors, matchedMarkedPaths);
+                applyMapEntry(builder, base, path, options, ancestors, matchedMarkedPaths, dropped);
                 break;
             default:
                 builder.setMode(modeOf(nullable, options, marked != null));
-                applyType(builder, base, path, marked, options, ancestors, matchedMarkedPaths);
+                applyType(
+                        builder,
+                        base,
+                        path,
+                        marked,
+                        options,
+                        ancestors,
+                        matchedMarkedPaths,
+                        dropped);
                 break;
         }
         return builder.build();
@@ -229,6 +289,26 @@ public final class AvroToTableSchemaConverter {
         return TableFieldSchema.Mode.REQUIRED;
     }
 
+    /**
+     * Returns whether a field of the given type, its nullable union already unwrapped, is a
+     * recursive field {@link AvroSchemaOptions#isDropRecursiveFields()} leaves out: a record, or an
+     * array of one, whose record is among the enclosing records. A map is not one, since its
+     * entries are a column of their own; its value is asked separately, under the {@code value}
+     * path.
+     *
+     * <p>An array's element is unwrapped by {@code elementOf}, so an array of nullable elements or
+     * of a multi-branch union is rejected whether or not its record encloses it, as it would be
+     * without the option.
+     */
+    private static boolean isRecursive(
+            Schema base, String path, AvroSchemaOptions options, Set<String> ancestors) {
+        if (!options.isDropRecursiveFields()) {
+            return false;
+        }
+        Schema record = base.getType() == Schema.Type.ARRAY ? elementOf(base, path) : base;
+        return record.getType() == Schema.Type.RECORD && ancestors.contains(record.getFullName());
+    }
+
     /** Returns the element type of an array, rejecting the shapes BigQuery cannot repeat. */
     private static Schema elementOf(Schema array, String path) {
         Schema element = array.getElementType();
@@ -263,7 +343,8 @@ public final class AvroToTableSchemaConverter {
             String path,
             AvroSchemaOptions options,
             Set<String> ancestors,
-            Set<String> matchedMarkedPaths) {
+            Set<String> matchedMarkedPaths,
+            List<String> dropped) {
         builder.setType(TableFieldSchema.Type.STRUCT)
                 .addFields(
                         TableFieldSchema.newBuilder()
@@ -272,15 +353,21 @@ public final class AvroToTableSchemaConverter {
                                 // An Avro map key is never a union and can carry no marking, so it
                                 // is never nullable of its own accord — the option alone decides.
                                 .setMode(modeOf(false, options, false))
-                                .build())
-                .addFields(
-                        convertValue(
-                                "value",
-                                map.getValueType(),
-                                path + ".value",
-                                options,
-                                ancestors,
-                                matchedMarkedPaths));
+                                .build());
+        // A value of an enclosing record's type is left out and the entry keeps its key, as
+        // BigQuery's Avro load leaves it.
+        TableFieldSchema value =
+                convertValue(
+                        "value",
+                        map.getValueType(),
+                        path + ".value",
+                        options,
+                        ancestors,
+                        matchedMarkedPaths,
+                        dropped);
+        if (value != null) {
+            builder.addFields(value);
+        }
     }
 
     private static void applyType(
@@ -290,7 +377,8 @@ public final class AvroToTableSchemaConverter {
             TableFieldSchema.Type marked,
             AvroSchemaOptions options,
             Set<String> ancestors,
-            Set<String> matchedMarkedPaths) {
+            Set<String> matchedMarkedPaths,
+            List<String> dropped) {
         if (marked != null) {
             // Both markings accept a string and nothing else, so one check serves them: a JSON
             // column carries its text and a GEOGRAPHY column its geometry literal, and Avro has no
@@ -342,7 +430,7 @@ public final class AvroToTableSchemaConverter {
                 builder.setType(TableFieldSchema.Type.BOOL);
                 break;
             case RECORD:
-                applyRecord(builder, schema, path, options, ancestors, matchedMarkedPaths);
+                applyRecord(builder, schema, path, options, ancestors, matchedMarkedPaths, dropped);
                 break;
             default:
                 throw new IllegalArgumentException(
@@ -399,7 +487,8 @@ public final class AvroToTableSchemaConverter {
             String path,
             AvroSchemaOptions options,
             Set<String> ancestors,
-            Set<String> matchedMarkedPaths) {
+            Set<String> matchedMarkedPaths,
+            List<String> dropped) {
         Preconditions.checkArgument(
                 !ancestors.contains(record.getFullName()),
                 "Recursive record types are not supported by BigQuery: %s (field %s)",
@@ -409,8 +498,20 @@ public final class AvroToTableSchemaConverter {
         builder.setType(TableFieldSchema.Type.STRUCT);
         checkCaseCollisions(record, path);
         for (Schema.Field field : record.getFields()) {
-            builder.addFields(convertField(field, path, options, ancestors, matchedMarkedPaths));
+            TableFieldSchema column =
+                    convertField(field, path, options, ancestors, matchedMarkedPaths, dropped);
+            if (column != null) {
+                builder.addFields(column);
+            }
         }
+        // Checked only where fields were left out, so a record declared with no fields is handled
+        // as it was. BigQuery's Avro load adds a placeholder column here instead.
+        Preconditions.checkArgument(
+                builder.getFieldsCount() > 0 || record.getFields().isEmpty(),
+                "BigQuery cannot represent a STRUCT with no columns, but every field of %s is a"
+                        + " recursive field left out by dropRecursiveFields() (field %s)",
+                record.getFullName(),
+                path);
         ancestors.remove(record.getFullName());
     }
 

@@ -31,7 +31,7 @@ import java.util.Set;
 /**
  * Options controlling how Avro schemas are mapped to BigQuery schemas.
  *
- * <p>Three mappings can be adjusted:
+ * <p>Four mappings can be adjusted:
  *
  * <ul>
  *   <li><b>JSON columns.</b> An Avro {@code string} field selected by its dotted path becomes a
@@ -50,6 +50,10 @@ import java.util.Set;
  *       REPEATED}, a marked {@code JSON} or {@code GEOGRAPHY} column stays {@code NULLABLE}, and
  *       the synthesized map {@code key} column, which corresponds to no Avro field at all, becomes
  *       {@code REQUIRED} with the rest.
+ *   <li><b>Recursive fields.</b> A record whose fields lead back to a record already on the path is
+ *       rejected by default, since a BigQuery schema cannot nest without bound. {@link
+ *       Builder#dropRecursiveFields()} leaves such fields out instead, as BigQuery's own Avro load
+ *       does.
  * </ul>
  *
  * <p>Two reasons {@code NULLABLE} is the default. {@code REQUIRED} is the mode BigQuery cannot walk
@@ -73,12 +77,14 @@ public final class AvroSchemaOptions implements Serializable {
     private final Set<String> jsonFieldPaths;
     private final Set<String> geographyFieldPaths;
     private final boolean deriveRequiredColumns;
+    private final boolean dropRecursiveFields;
 
     private AvroSchemaOptions(Builder builder) {
         this.jsonFieldPaths = Collections.unmodifiableSet(new HashSet<>(builder.jsonFieldPaths));
         this.geographyFieldPaths =
                 Collections.unmodifiableSet(new HashSet<>(builder.geographyFieldPaths));
         this.deriveRequiredColumns = builder.deriveRequiredColumns;
+        this.dropRecursiveFields = builder.dropRecursiveFields;
     }
 
     /**
@@ -106,6 +112,15 @@ public final class AvroSchemaOptions implements Serializable {
     /** Returns whether column modes are derived from the Avro schema. */
     public boolean isDeriveRequiredColumns() {
         return deriveRequiredColumns;
+    }
+
+    /**
+     * Returns whether a field whose record type is already among the records enclosing it below the
+     * root is left out of the derived schema and the written row, rather than rejected; off by
+     * default.
+     */
+    public boolean isDropRecursiveFields() {
+        return dropRecursiveFields;
     }
 
     /**
@@ -166,8 +181,41 @@ public final class AvroSchemaOptions implements Serializable {
         private final Set<String> jsonFieldPaths = new HashSet<>();
         private final Set<String> geographyFieldPaths = new HashSet<>();
         private boolean deriveRequiredColumns;
+        private boolean dropRecursiveFields;
 
         Builder() {}
+
+        /**
+         * Leaves out each field whose record type is already among the records enclosing it,
+         * instead of rejecting the schema. This is what BigQuery itself does when a load job reads
+         * Avro files with such a schema, so the sink leaves out the fields that load job leaves
+         * out. Which column every other field becomes is decided by the rest of this mapping, as
+         * without the option.
+         *
+         * <p>A field is recursive when its type, after an optional {@code ["null", T]} union and an
+         * array, is a record on its path below the root record. The root does not count: a field of
+         * the root's type is expanded once, and only the same field inside that expansion is left
+         * out. A map whose value type encloses it keeps its {@code key} column and loses its {@code
+         * value} column. A field of the same type as a sibling, or as a record elsewhere in the
+         * tree, is not recursive and is kept.
+         *
+         * <p>A field left out has no column, and its value is not written on any write method, even
+         * where a record sets it. A configured path under a field left out matches no field and is
+         * rejected, as any unmatched path is. A record every field of which is left out would be a
+         * {@code STRUCT} with no columns and is rejected; BigQuery's Avro load adds a placeholder
+         * column there instead. The paths left out are logged at {@code INFO} when the schema is
+         * derived.
+         *
+         * <p>Named as on the protobuf side ({@link
+         * io.github.flink.gcp.connector.bigquery.sink.serializer.proto.ProtoSchemaOptions.Builder#dropRecursiveFields()
+         * ProtoSchemaOptions.Builder.dropRecursiveFields()}), which applies the same rule.
+         *
+         * @return this builder
+         */
+        public Builder dropRecursiveFields() {
+            this.dropRecursiveFields = true;
+            return this;
+        }
 
         /**
          * Derives each column's mode from the Avro schema, instead of deriving every non-repeated

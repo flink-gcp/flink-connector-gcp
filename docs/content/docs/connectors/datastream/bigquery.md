@@ -1006,7 +1006,9 @@ spelling unless the write replaces the schema, as `FILE_LOADS` with `WRITE_TRUNC
 [Columns named by JSON name](#columns-named-by-json-name) describes the option that names a column
 by its field's JSON name instead.
 
-A recursive message is rejected — BigQuery schemas cannot represent one — as are sibling fields
+A recursive message is rejected, since a BigQuery schema cannot nest without bound, unless
+[`dropRecursiveFields()`](#recursive-fields) leaves its recursive fields out. Rejected as well are
+sibling fields
 whose column names differ only by case, which the Storage API cannot tell apart because it
 lowercases descriptor field names, and a message with no fields at all, `google.protobuf.Empty`
 among them, since a BigQuery `STRUCT` must have at least one column.
@@ -1214,6 +1216,83 @@ Three things to weigh before enabling it:
   only ever created together with the table. See
   [Table auto-creation](#table-auto-creation), [Schema evolution](#schema-evolution) and
   [File loads](#file-loads) for what that means afterwards.
+
+#### Recursive fields
+
+A message that reuses a tree-shaped type cannot be written by default.
+A node holding its parent, or a list of child nodes, makes the message's fields lead back to a
+message already on the path, and the schema derivation rejects it, because a BigQuery schema cannot
+nest without bound.
+
+BigQuery itself has a rule for this case.
+A load job reading Avro files whose schema refers back to an enclosing record does not fail: it
+derives the table schema with the recursive fields left out.
+`ProtoSchemaOptions.builder().dropRecursiveFields()` applies the same rule, so the sink leaves out
+the fields such a load job leaves out, except a field marked as a `JSON` column, which it keeps (see
+below).
+The option decides only that.
+Every field it keeps becomes the column the rest of this mapping makes of it, so a field whose
+mapping differs from the Avro file's, such as a [wrapper](#well-known-types), differs here as it
+does without the option.
+The modes follow [Nullability](#nullability): a map's `key` and `value` are `NULLABLE` where the load
+job made them `REQUIRED`.
+With schema updates off, the default, every write method still appends to such a table without
+changing it.
+With `allowFieldRelaxation()` those map columns are treated as any `REQUIRED` column the derived schema has as
+`NULLABLE`; see [Schema evolution](#schema-evolution).
+A `FILE_LOADS` write with `WRITE_TRUNCATE` replaces the table's schema with the derived one, as it
+does for any table.
+For example, these two messages
+
+```proto
+message Tree {
+  string id = 1;
+  repeated Node nodes = 2;
+}
+
+message Node {
+  string node_id = 1;
+  Tree parent = 2;
+  repeated Node children = 3;
+  bool leaf = 4;
+}
+```
+
+derive the columns below, which are the columns a load job derives from the Avro form of the same
+records:
+
+```text
+id                 STRING
+nodes              STRUCT, REPEATED
+nodes.node_id      STRING
+nodes.parent       STRUCT
+nodes.parent.id    STRING
+nodes.leaf         BOOL
+```
+
+A field is left out when its message type is one of the messages enclosing it below the root.
+The root message does not count, so `nodes.parent`, whose type is the root's, is expanded once; the
+same field inside that expansion, `nodes.parent.nodes`, is left out, as is `nodes.children`.
+A map field is not a message of its own in this sense: a map whose value type encloses it keeps its
+`key` column and loses only its `value` column.
+A field whose type merely repeats a sibling's, or a message elsewhere in the tree, is not recursive
+and is kept.
+
+A field left out has no column, and no write method writes its value, even where a record sets it.
+The paths left out are logged at `INFO` when the schema is derived.
+Three cases interact with the other options:
+
+- A field marked as a [`JSON` column](#json-columns), by path, by field option or automatically as a
+  `Struct`, `Value` or `ListValue` is, is not left out.
+  A marked message is printed as JSON rather than expanded, so marking a recursive field keeps its
+  value as JSON text.
+- A `jsonFieldPath` or `geographyFieldPath` under a field left out matches no field and is rejected,
+  as any unmatched path is.
+- A message every field of which is left out would be a `STRUCT` with no columns and is rejected,
+  as `google.protobuf.Empty` is, where the load job adds a placeholder column named
+  `string_field_for_empty_message`.
+
+[`AvroSchemaOptions`](#avro-records) has the same option under the same name.
 
 ### JSON columns
 
@@ -1498,10 +1577,25 @@ value passed through unvalidated, never `REQUIRED`. As with JSON columns there i
 annotation-driven equivalent of `ProtoSchemaOptions`' field options: Avro has no field-option
 mechanism to key off, which is the reason for both. A path claimed by both markers is rejected.
 
+**Recursive fields.** `AvroSchemaOptions.builder().dropRecursiveFields()` leaves out each field
+whose record type, after an optional `["null", T]` union and an array, is one of the records
+enclosing it below the root. This is the rule a BigQuery load job applies to the same Avro schema,
+described with an example under [Recursive fields](#recursive-fields).
+It decides only which fields are left out; every other field is mapped as it is without the option.
+For the shapes
+[ADR-0212]({{< param BookRepo >}}/blob/main/docs/adr/0212-recursive-message-fields-can-be-left-out-by-bigquerys-avro-load-rule.md)
+measured, with `deriveRequiredColumns()` also set, the derived schema equals
+the load job's, modes included, except that a record every field of which is left out is rejected
+rather than given the load job's placeholder column.
+An array of nullable elements, or of a union with more than one non-null branch, is rejected whether
+or not its record encloses it, as it is without the option.
+A path marked as a `JSON` or `GEOGRAPHY` column on a recursive record is rejected as a marking on
+any record is, rather than disappearing with the field.
+
 **Rejected at job start**, because writing something plausible instead would be worse than failing
 early: unions with more than one non-null branch (BigQuery has no union type), a bare `null` field,
 arrays of nullable elements and arrays of arrays or maps (a `REPEATED` column holds no NULLs and
-does not nest), recursive record types, sibling fields whose names differ only by case (the Storage
+does not nest), recursive record types unless `dropRecursiveFields()` is set, sibling fields whose names differ only by case (the Storage
 API lowercases descriptor field names), a decimal wider than `BIGNUMERIC`, and the logical types
 BigQuery cannot store without losing information — `timestamp-nanos`, `local-timestamp-nanos`,
 `duration`, `big-decimal`, and `uuid` on a `fixed`. A logical type Avro itself rejects as invalid is
