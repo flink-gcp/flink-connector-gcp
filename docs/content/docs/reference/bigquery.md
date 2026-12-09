@@ -261,6 +261,7 @@ particular for why an unmatched *path* is an error while an unmatched *option nu
 |---|---|---|
 | `columnNaming` | `FIELD_NAME`, each column named as its field is declared | `JSON_NAME` names each column by its field's JSON name, such as `customerId` for `customer_id`; see [Columns named by JSON name]({{< relref "docs/connectors/datastream/bigquery" >}}#columns-named-by-json-name) |
 | `deriveRequiredColumns` | off, every non-repeated column `NULLABLE` | Derives `REQUIRED` from each field's presence instead |
+| `dropRecursiveFields` | off, a recursive message is rejected | Leaves out each field whose type encloses it, as a BigQuery Avro load does; see [Recursive fields]({{< relref "docs/connectors/datastream/bigquery" >}}#recursive-fields) |
 | `jsonFieldPath` / `jsonFieldPaths` | no JSON columns | Maps the message or string field at a dotted path to a `JSON` column |
 | `jsonFieldOption` | no JSON columns | Maps every field carrying the given `bool` extension, wherever it appears |
 | `jsonFieldOptionNumber` | no JSON columns | The same by extension number, when the generated class is unavailable |
@@ -283,6 +284,7 @@ because Avro has no field-option mechanism to key off. See
 | Option | Default | What it does |
 |---|---|---|
 | `deriveRequiredColumns` | off, every non-repeated column `NULLABLE` | Derives `REQUIRED` for any field that is not a `["null", T]` union |
+| `dropRecursiveFields` | off, a recursive record is rejected | Leaves out each field whose record type encloses it, as a BigQuery Avro load does; see [Recursive fields]({{< relref "docs/connectors/datastream/bigquery" >}}#recursive-fields) |
 | `jsonFieldPath` / `jsonFieldPaths` | no JSON columns | Maps the string field at a dotted path to a `JSON` column |
 | `geographyFieldPath` / `geographyFieldPaths` | no geography columns | Maps the string field at a dotted path to a `GEOGRAPHY` column |
 

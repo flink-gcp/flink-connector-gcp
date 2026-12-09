@@ -36,7 +36,7 @@ import java.util.Set;
 
 /**
  * Options controlling how protobuf descriptors are mapped to BigQuery schemas and how their values
- * are written. Six things can be adjusted:
+ * are written. Seven things can be adjusted:
  *
  * <ul>
  *   <li><b>JSON columns.</b> The Storage Write API carries a {@code JSON} column as a string, so
@@ -73,6 +73,10 @@ import java.util.Set;
  *       Builder#columnNaming(ColumnNaming)} names it by the field's JSON name instead, so a {@code
  *       .proto} that follows the protobuf style guide can write to a table whose columns are
  *       lowerCamelCase.
+ *   <li><b>Recursive fields.</b> A message whose fields lead back to a message already on the path
+ *       is rejected by default, since a BigQuery schema cannot nest without bound. {@link
+ *       Builder#dropRecursiveFields()} leaves such fields out instead, by the rule BigQuery applies
+ *       when it loads Avro data with a recursive schema.
  * </ul>
  *
  * <p>Two reasons {@code NULLABLE} is the default. A proto3 field without presence is the spelling
@@ -125,6 +129,8 @@ public final class ProtoSchemaOptions implements Serializable {
 
     private final ColumnNaming columnNaming;
 
+    private final boolean dropRecursiveFields;
+
     private ProtoSchemaOptions(Builder builder) {
         this.jsonFieldPaths = Collections.unmodifiableSet(new HashSet<>(builder.jsonFieldPaths));
         this.jsonFieldOptions =
@@ -138,6 +144,7 @@ public final class ProtoSchemaOptions implements Serializable {
                 Collections.unmodifiableSet(EnumSet.copyOf(builder.wellKnownTypesAsMessages));
         this.unsignedIntegersAsSigned = builder.unsignedIntegersAsSigned;
         this.columnNaming = builder.columnNaming;
+        this.dropRecursiveFields = builder.dropRecursiveFields;
     }
 
     /**
@@ -186,6 +193,15 @@ public final class ProtoSchemaOptions implements Serializable {
     /** Returns how a field's column is named; {@link ColumnNaming#FIELD_NAME} by default. */
     public ColumnNaming getColumnNaming() {
         return columnNaming;
+    }
+
+    /**
+     * Returns whether a field whose message type is already among the messages enclosing it below
+     * the root is left out of the derived schema and the written row, rather than rejected; off by
+     * default.
+     */
+    public boolean isDropRecursiveFields() {
+        return dropRecursiveFields;
     }
 
     /**
@@ -382,8 +398,42 @@ public final class ProtoSchemaOptions implements Serializable {
                 EnumSet.noneOf(WellKnownType.class);
         private boolean unsignedIntegersAsSigned;
         private ColumnNaming columnNaming = ColumnNaming.FIELD_NAME;
+        private boolean dropRecursiveFields;
 
         Builder() {}
+
+        /**
+         * Leaves out each message field whose type is already among the messages enclosing it,
+         * instead of rejecting the message. Use it to write a message that reuses a tree-shaped
+         * type, such as a node holding its parent or a list of child nodes. The fields left out are
+         * those a BigQuery load job leaves out of Avro files with the same recursive schema, less
+         * any marked as a {@code JSON} column, which are kept (below); which column every other
+         * field becomes is decided by the rest of this mapping, as without the option.
+         *
+         * <p>The rule is the one BigQuery applies when it loads Avro data whose schema refers back
+         * to an enclosing record. The enclosing messages of a field are those on its path below the
+         * root message, so the root does not count: a field whose type is the root message is
+         * expanded once, and only the same field inside that expansion is left out. A map whose
+         * value type encloses it keeps its {@code key} column and loses its {@code value} column. A
+         * field of the same type as a sibling, or as a message elsewhere in the tree, is not
+         * recursive and is kept.
+         *
+         * <p>A field left out has no column, and its value is not written on any write method, even
+         * where a record sets it. A marked field, by path or by field option, is not left out: the
+         * marking wins, so marking a recursive field as a {@code JSON} column keeps its value as
+         * JSON text. A configured {@code jsonFieldPath} or {@code geographyFieldPath} under a field
+         * left out matches no field and is rejected, as any unmatched path is. A message every
+         * field of which is left out would be a {@code STRUCT} with no columns and is rejected;
+         * BigQuery's Avro load adds a placeholder column there instead.
+         *
+         * <p>The paths left out are logged at {@code INFO} when the schema is derived.
+         *
+         * @return this builder
+         */
+        public Builder dropRecursiveFields() {
+            this.dropRecursiveFields = true;
+            return this;
+        }
 
         /**
          * Sets how each column is named; {@link ColumnNaming#FIELD_NAME} by default.

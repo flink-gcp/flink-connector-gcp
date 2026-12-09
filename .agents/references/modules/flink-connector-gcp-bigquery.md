@@ -131,6 +131,12 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `deriveRequiredColumns()` the opt-in on both proto and Avro sides — neither default is to be
   flipped per format again, and the method name went through two rejected candidates
   (`docs/adr/0026`).
+- `dropRecursiveFields()` leaves out a field whose type is among the types enclosing it below the
+  root, BigQuery's Avro load rule, under the same name on proto and Avro (`docs/adr/0212`). On the
+  proto side `ProtoToTableSchemaConverter.isDroppedAsRecursive` is the only decision, and
+  `ProtoRowConverter` asks it with the same enclosing types; a map entry type is never an enclosing
+  type (`enclosesItsFields`), and the root is one only for the default rejection. Do not count the
+  root or a map entry for dropping, and do not add a placeholder column for a STRUCT left empty.
 - `JSON`/`GEOGRAPHY` are schema-derivation markers decided in the single
   `ProtoToTableSchemaConverter.markedType` point; a field claimed by both is rejected there, one
   extension number as both markers in `build()` (`docs/adr/0023`). Well-known types are

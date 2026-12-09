@@ -41,16 +41,18 @@ import java.io.IOException;
  * {@code Struct}/{@code Value}/{@code ListValue} always become a {@code JSON} column) and enums
  * become their value names.
  *
- * <p>{@link ProtoSchemaOptions} adjusts five things about the derived schema: which fields become
+ * <p>{@link ProtoSchemaOptions} adjusts six things about the derived schema: which fields become
  * {@code JSON} columns, which become {@code GEOGRAPHY} columns, whether column modes come from
  * field presence instead of every non-repeated column being {@code NULLABLE} (see {@link
  * ProtoSchemaOptions.Builder#deriveRequiredColumns()}), which well-known types are expanded as
  * ordinary messages instead of one flat column (see {@link
- * ProtoSchemaOptions.Builder#wellKnownTypesAsMessages(ProtoSchemaOptions.WellKnownType...)}), and
+ * ProtoSchemaOptions.Builder#wellKnownTypesAsMessages(ProtoSchemaOptions.WellKnownType...)}),
  * whether a column is named by its field's name or its JSON name (see {@link
- * ProtoSchemaOptions.Builder#columnNaming(ProtoSchemaOptions.ColumnNaming)}). It also decides one
- * thing about the written values alone: whether a uint32 or fixed32 is written by its bits rather
- * than as its unsigned value (see {@link ProtoSchemaOptions.Builder#unsignedIntegersAsSigned()}).
+ * ProtoSchemaOptions.Builder#columnNaming(ProtoSchemaOptions.ColumnNaming)}), and whether a
+ * recursive field is left out rather than rejected (see {@link
+ * ProtoSchemaOptions.Builder#dropRecursiveFields()}). It also decides one thing about the written
+ * values alone: whether a uint32 or fixed32 is written by its bits rather than as its unsigned
+ * value (see {@link ProtoSchemaOptions.Builder#unsignedIntegersAsSigned()}).
  *
  * <p>All destinations share the schema of {@code T}; the message class (not its non-serializable
  * descriptor) is stored, so instances survive Flink's job-graph serialization and rebuild their

@@ -33,8 +33,10 @@ import com.google.protobuf.util.Timestamps;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Rewrites protobuf messages into {@link DynamicMessage}s conforming to a BigQuery-storage
@@ -47,12 +49,14 @@ import java.util.Locale;
  * building or name comparisons.
  *
  * <p>Fields are paired by position, never by name. The target descriptor holds one field per source
- * field, in the same order, but its field names are lower-cased: a field {@code hasNext} is the
- * target field {@code hasnext}. A name lookup would also have to repeat how they were lower-cased,
- * which {@code RowDescriptors.derive} does under {@code Locale.ROOT} while the client library alone
- * uses the default locale, giving the column name {@code userıd} for {@code userId} under {@code
- * tr_TR}; position holds either way. The column keeps the name as written, and BigQuery matches
- * column names case-insensitively. The name is the field's column name, its JSON name under {@link
+ * field the schema keeps (every one, unless {@link
+ * ProtoSchemaOptions.Builder#dropRecursiveFields()} leaves some out), in the same order, but its
+ * field names are lower-cased: a field {@code hasNext} is the target field {@code hasnext}. A name
+ * lookup would also have to repeat how they were lower-cased, which {@code RowDescriptors.derive}
+ * does under {@code Locale.ROOT} while the client library alone uses the default locale, giving the
+ * column name {@code userıd} for {@code userId} under {@code tr_TR}; position holds either way. The
+ * column keeps the name as written, and BigQuery matches column names case-insensitively. The name
+ * is the field's column name, its JSON name under {@link
  * ProtoSchemaOptions.ColumnNaming#JSON_NAME}, so position also spares a name lookup from repeating
  * that choice.
  *
@@ -73,6 +77,9 @@ import java.util.Locale;
  * does not validate either, and BigQuery rejects a malformed one as a row-level error, with the
  * sole exception of the empty string on a field without presence, which is left unset rather than
  * written), and nested/repeated fields (including maps) are converted recursively.
+ *
+ * <p>A recursive field that {@link ProtoSchemaOptions.Builder#dropRecursiveFields()} leaves out has
+ * no target field and is not read, so a value a record sets in it is not written.
  *
  * <p>A well-known type that {@link ProtoSchemaOptions#getWellKnownTypesAsMessages} lists takes the
  * ordinary message path instead: its sub-fields are converted as any message's are, so a {@code
@@ -104,7 +111,8 @@ public final class ProtoRowConverter {
         Preconditions.checkNotNull(sourceDescriptor, "sourceDescriptor must not be null");
         Preconditions.checkNotNull(targetDescriptor, "targetDescriptor must not be null");
         Preconditions.checkNotNull(options, "options must not be null");
-        this.plan = buildMessagePlan(sourceDescriptor, targetDescriptor, options, "");
+        this.plan =
+                buildMessagePlan(sourceDescriptor, targetDescriptor, options, "", new HashSet<>());
     }
 
     /**
@@ -138,9 +146,26 @@ public final class ProtoRowConverter {
             Descriptors.Descriptor source,
             Descriptors.Descriptor target,
             ProtoSchemaOptions options,
-            String parentPath) {
-        // Paired by position, never by name; the class Javadoc says why.
-        List<Descriptors.FieldDescriptor> sourceFields = source.getFields();
+            String parentPath,
+            Set<String> ancestors) {
+        // Paired by position, never by name; the class Javadoc says why. A recursive field left out
+        // has no target field, so the pairing runs over the fields that remain, in their order.
+        // ProtoToTableSchemaConverter.isDroppedAsRecursive is the one decision both sides ask, with
+        // the same enclosing types, so the remaining fields are the ones the schema has columns
+        // for.
+        List<Descriptors.FieldDescriptor> sourceFields = new ArrayList<>();
+        List<String> paths = new ArrayList<>();
+        for (Descriptors.FieldDescriptor sourceField : source.getFields()) {
+            String path =
+                    parentPath.isEmpty()
+                            ? sourceField.getName()
+                            : parentPath + "." + sourceField.getName();
+            if (!ProtoToTableSchemaConverter.isDroppedAsRecursive(
+                    sourceField, path, options, ancestors)) {
+                sourceFields.add(sourceField);
+                paths.add(path);
+            }
+        }
         List<Descriptors.FieldDescriptor> targetFields = target.getFields();
         String at = parentPath.isEmpty() ? "<root>" : parentPath;
         Preconditions.checkState(
@@ -176,11 +201,8 @@ public final class ProtoRowConverter {
                                 source.getFullName(),
                                 at));
             }
-            String path =
-                    parentPath.isEmpty()
-                            ? sourceField.getName()
-                            : parentPath + "." + sourceField.getName();
-            fieldPlans.add(buildFieldPlan(sourceField, targetField, options, path));
+            fieldPlans.add(
+                    buildFieldPlan(sourceField, targetField, options, paths.get(i), ancestors));
         }
         return new MessagePlan(target, fieldPlans.toArray(new FieldPlan[0]));
     }
@@ -189,7 +211,8 @@ public final class ProtoRowConverter {
             Descriptors.FieldDescriptor sourceField,
             Descriptors.FieldDescriptor targetField,
             ProtoSchemaOptions options,
-            String path) {
+            String path,
+            Set<String> ancestors) {
         // A marked string already holds the text the column wants and its target field is a proto
         // string, so it converts as IDENTITY; only the empty-value rule is its own, and that is
         // decided here rather than per record. Which fields may be marked at all is validated once,
@@ -242,11 +265,23 @@ public final class ProtoRowConverter {
             case NONE:
             default:
                 // JSON cannot arrive here: the branch above returns for it, in this same method.
-                return FieldPlan.struct(
-                        sourceField,
-                        targetField,
-                        path,
-                        buildMessagePlan(messageType, targetField.getMessageType(), options, path));
+                // The expanded type encloses its fields exactly where it does in the schema
+                // derivation, so both ask isDroppedAsRecursive with the same ancestors.
+                boolean encloses = ProtoToTableSchemaConverter.enclosesItsFields(sourceField);
+                if (encloses) {
+                    ancestors.add(messageType.getFullName());
+                }
+                MessagePlan nested =
+                        buildMessagePlan(
+                                messageType,
+                                targetField.getMessageType(),
+                                options,
+                                path,
+                                ancestors);
+                if (encloses) {
+                    ancestors.remove(messageType.getFullName());
+                }
+                return FieldPlan.struct(sourceField, targetField, path, nested);
         }
     }
 

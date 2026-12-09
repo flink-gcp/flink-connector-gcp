@@ -148,10 +148,12 @@ class AvroSchemaOptionsTest {
                         .jsonFieldPath("a.b")
                         .geographyFieldPath("c.d")
                         .deriveRequiredColumns()
+                        .dropRecursiveFields()
                         .build();
 
         AvroSchemaOptions copy = InstantiationUtil.clone(options);
 
+        assertThat(copy.isDropRecursiveFields()).isTrue();
         assertThat(copy.getJsonFieldPaths()).containsExactly("a.b");
         assertThat(copy.getGeographyFieldPaths()).containsExactly("c.d");
         assertThat(copy.isDeriveRequiredColumns()).isTrue();

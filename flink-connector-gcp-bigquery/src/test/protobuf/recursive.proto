@@ -1,0 +1,91 @@
+// Copyright 2026 The flink-gcp authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package recursive;
+
+option java_package = "io.github.flink.gcp.connector.bigquery.testproto";
+option java_multiple_files = true;
+// test.proto already generates a class named Recursive in this package.
+option java_outer_classname = "RecursiveSchemas";
+
+// Recursive shapes for ProtoSchemaOptions.Builder#dropRecursiveFields (#2426),
+// each the protobuf counterpart of an Avro schema loaded into BigQuery to
+// measure which fields its load job leaves out.
+
+// A node holding its parent tree and its child nodes. BigQuery keeps
+// nodes.parent, a field of the root's type, and leaves out nodes.children and
+// nodes.parent.nodes.
+message Tree {
+  string id = 1;
+  repeated Node nodes = 2;
+}
+
+message Node {
+  string node_id = 1;
+  Tree parent = 2;
+  repeated Node children = 3;
+  bool leaf = 4;
+}
+
+// The root holding its own type: child is expanded once.
+message SelfRef {
+  string id = 1;
+  SelfRef child = 2;
+}
+
+// Mutual recursion below the root: a.b.a and a.b.c.b are left out.
+message MutualRoot {
+  MutualA a = 1;
+}
+
+message MutualA {
+  int64 x = 1;
+  MutualB b = 2;
+}
+
+message MutualB {
+  int64 y = 1;
+  MutualA a = 2;
+  MutualC c = 3;
+}
+
+message MutualC {
+  int64 z = 1;
+  MutualB b = 2;
+}
+
+// A type reused by siblings is not recursive; a map whose value type encloses
+// it keeps only its key.
+message Top {
+  Part p = 1;
+  Part q = 2;
+  map<string, Part> m = 3;
+}
+
+message Part {
+  int64 v = 1;
+  Top top = 2;
+}
+
+// A message whose only field is recursive is left with no columns.
+message OnlySelfRoot {
+  string id = 1;
+  OnlySelf e = 2;
+}
+
+message OnlySelf {
+  OnlySelf e = 1;
+}

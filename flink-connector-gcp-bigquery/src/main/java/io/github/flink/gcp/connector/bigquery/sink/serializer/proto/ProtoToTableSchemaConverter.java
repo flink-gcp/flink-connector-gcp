@@ -22,9 +22,15 @@ import org.apache.flink.util.Preconditions;
 import com.google.cloud.bigquery.storage.v1.TableFieldSchema;
 import com.google.cloud.bigquery.storage.v1.TableSchema;
 import com.google.protobuf.Descriptors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nullable;
+
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -88,18 +94,70 @@ import java.util.Set;
  * presence either way: unset values materialize as protobuf defaults (0, empty string, first enum
  * value), never as NULL.
  *
- * <p>Recursive message types are rejected (BigQuery schemas cannot represent them), as are sibling
- * fields whose column names are equal or differ only by case (the Storage API lowercases descriptor
- * field names) and messages with no fields at all, {@code google.protobuf.Empty} among them (a
- * BigQuery {@code STRUCT} must have at least one column). Configured JSON and geography field paths
- * that match no field are rejected, as is a field marked as both; a configured JSON or geography
- * field option number that matches no field is not, since a message need not have columns of either
- * kind.
+ * <p>Recursive message types are rejected (BigQuery schemas cannot represent them), unless {@link
+ * ProtoSchemaOptions.Builder#dropRecursiveFields()} leaves their recursive fields out ({@code
+ * isDroppedAsRecursive}). Rejected as well are sibling fields whose column names are equal or
+ * differ only by case (the Storage API lowercases descriptor field names) and messages with no
+ * fields at all, {@code google.protobuf.Empty} among them (a BigQuery {@code STRUCT} must have at
+ * least one column). Configured JSON and geography field paths that match no field are rejected, as
+ * is a field marked as both; a configured JSON or geography field option number that matches no
+ * field is not, since a message need not have columns of either kind.
  */
 @Internal
 public final class ProtoToTableSchemaConverter {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ProtoToTableSchemaConverter.class);
+
     private ProtoToTableSchemaConverter() {}
+
+    /**
+     * Returns whether expanding the given message field makes its type an ancestor of the fields
+     * inside it: every expanded message field except a map field.
+     *
+     * <p>A map entry type is synthesized for its one field, so the only way back to it is through
+     * the message declaring the map, which is an ancestor already and catches the recursion there.
+     * Counting the entry too would leave out, or reject, a map that only appears again under a
+     * field of the root's type, where BigQuery's Avro load keeps it.
+     */
+    static boolean enclosesItsFields(Descriptors.FieldDescriptor field) {
+        return !field.isMapField();
+    }
+
+    /**
+     * Returns whether the given field is left out as a recursive field: {@link
+     * ProtoSchemaOptions#isDropRecursiveFields()} is set, the field is an unmarked message field,
+     * and its type is among the given enclosing message types.
+     *
+     * <p>The single decision point, called by {@link ProtoRowConverter} as well as from here, so
+     * the row plan leaves out exactly the fields the schema has no column for. Both walk the
+     * descriptor the same way and add a message type to {@code ancestors} as they expand it,
+     * starting from an empty set: the root message is not an ancestor, as it is not in BigQuery's
+     * Avro load, which expands a field of the root's type once.
+     *
+     * <p>A marked field is never left out, since a marked message is a {@code JSON} column rather
+     * than an expansion, and so recursion is no obstacle to it. A map field is never left out
+     * either, because a map entry type is never an ancestor ({@link
+     * #enclosesItsFields(Descriptors.FieldDescriptor)}): only its {@code value} field is asked
+     * about, so a map whose value type encloses it keeps its {@code key} column, as an Avro map,
+     * which is no record at all, does in BigQuery's load (measured). A well-known type that becomes
+     * one flat column needs no clause: it is never expanded, so its type is never an ancestor.
+     *
+     * @param field the field descriptor
+     * @param path the dotted path of the field from the root message
+     * @param options the schema mapping options
+     * @param ancestors the full names of the message types enclosing the field, root excluded
+     * @return whether the field has no column and its value is not written
+     */
+    static boolean isDroppedAsRecursive(
+            Descriptors.FieldDescriptor field,
+            String path,
+            ProtoSchemaOptions options,
+            Set<String> ancestors) {
+        return options.isDropRecursiveFields()
+                && field.getJavaType() == Descriptors.FieldDescriptor.JavaType.MESSAGE
+                && ancestors.contains(field.getMessageType().getFullName())
+                && markedType(field, path, options) == null;
+    }
 
     /**
      * Returns the BigQuery type the given field is marked with, or {@code null} where it is marked
@@ -172,30 +230,61 @@ public final class ProtoToTableSchemaConverter {
             Descriptors.Descriptor descriptor, ProtoSchemaOptions options) {
         TableSchema.Builder builder = TableSchema.newBuilder();
         Set<String> ancestors = new HashSet<>();
-        ancestors.add(descriptor.getFullName());
+        // The root is an ancestor for the rejection, so a message holding a field of its own type
+        // is rejected at that field. It is not one for leaving fields out (isDroppedAsRecursive).
+        if (!options.isDropRecursiveFields()) {
+            ancestors.add(descriptor.getFullName());
+        }
         Set<String> matchedMarkedPaths = new HashSet<>();
+        List<String> dropped = new ArrayList<>();
         checkCaseCollisions(descriptor, "", options);
         for (Descriptors.FieldDescriptor field : descriptor.getFields()) {
-            builder.addFields(convertField(field, "", options, ancestors, matchedMarkedPaths));
+            TableFieldSchema column =
+                    convertField(field, "", options, ancestors, matchedMarkedPaths, dropped);
+            if (column != null) {
+                builder.addFields(column);
+            }
         }
         Set<String> unmatched = new HashSet<>(options.getJsonFieldPaths());
         unmatched.addAll(options.getGeographyFieldPaths());
         unmatched.removeAll(matchedMarkedPaths);
         Preconditions.checkArgument(
                 unmatched.isEmpty(),
-                "JSON or GEOGRAPHY field paths matching no field of %s: %s",
+                "JSON or GEOGRAPHY field paths matching no field of %s: %s%s",
                 descriptor.getFullName(),
-                unmatched);
+                unmatched,
+                dropped.isEmpty()
+                        ? ""
+                        : "; no path under a recursive field left out matches one, and these were"
+                                + " left out: "
+                                + dropped);
+        if (!dropped.isEmpty()) {
+            LOG.info(
+                    "Left out the recursive fields {} of {}, which have no column and whose values"
+                            + " are not written (dropRecursiveFields)",
+                    dropped,
+                    descriptor.getFullName());
+        }
         return builder.build();
     }
 
+    /**
+     * Converts one field, or returns {@code null} for a recursive field left out, recording its
+     * path in {@code dropped}.
+     */
+    @Nullable
     private static TableFieldSchema convertField(
             Descriptors.FieldDescriptor field,
             String parentPath,
             ProtoSchemaOptions options,
             Set<String> ancestors,
-            Set<String> matchedMarkedPaths) {
+            Set<String> matchedMarkedPaths,
+            List<String> dropped) {
         String path = parentPath.isEmpty() ? field.getName() : parentPath + "." + field.getName();
+        if (isDroppedAsRecursive(field, path, options, ancestors)) {
+            dropped.add(path);
+            return null;
+        }
         // Asked once and reused: the single marker decision point. It walks the descriptor's
         // file-dependency graph for every configured field option, and it decides the mode as well
         // as the type.
@@ -242,7 +331,8 @@ public final class ProtoToTableSchemaConverter {
         }
 
         if (field.getJavaType() == Descriptors.FieldDescriptor.JavaType.MESSAGE) {
-            expandMessageField(field, path, options, ancestors, matchedMarkedPaths, builder);
+            expandMessageField(
+                    field, path, options, ancestors, matchedMarkedPaths, dropped, builder);
         } else {
             builder.setType(scalarType(field, path));
         }
@@ -334,6 +424,7 @@ public final class ProtoToTableSchemaConverter {
             ProtoSchemaOptions options,
             Set<String> ancestors,
             Set<String> matchedMarkedPaths,
+            List<String> dropped,
             TableFieldSchema.Builder builder) {
         Descriptors.Descriptor messageType = field.getMessageType();
         // A sibling of the recursion rejection below, and stated about columns rather than about
@@ -352,13 +443,31 @@ public final class ProtoToTableSchemaConverter {
                 "Recursive message types are not supported by BigQuery: %s (field %s)",
                 messageType.getFullName(),
                 path);
-        ancestors.add(messageType.getFullName());
+        boolean encloses = enclosesItsFields(field);
+        if (encloses) {
+            ancestors.add(messageType.getFullName());
+        }
         builder.setType(TableFieldSchema.Type.STRUCT);
         checkCaseCollisions(messageType, path, options);
         for (Descriptors.FieldDescriptor sub : messageType.getFields()) {
-            builder.addFields(convertField(sub, path, options, ancestors, matchedMarkedPaths));
+            TableFieldSchema column =
+                    convertField(sub, path, options, ancestors, matchedMarkedPaths, dropped);
+            if (column != null) {
+                builder.addFields(column);
+            }
         }
-        ancestors.remove(messageType.getFullName());
+        // Reached only by leaving every field out, the check above having seen at least one.
+        // BigQuery's Avro load adds a placeholder column here; this sink rejects a STRUCT with no
+        // columns as it does google.protobuf.Empty.
+        Preconditions.checkArgument(
+                builder.getFieldsCount() > 0,
+                "BigQuery cannot represent a STRUCT with no columns, but every field of %s is a"
+                        + " recursive field left out by dropRecursiveFields() (field %s)",
+                messageType.getFullName(),
+                path);
+        if (encloses) {
+            ancestors.remove(messageType.getFullName());
+        }
     }
 
     /**
