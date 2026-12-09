@@ -265,7 +265,8 @@ public final class BigQueryQueryRunner implements QueryRunner {
     }
 
     /**
-     * Reads the table the completed job's result landed in, and backstops its expiration.
+     * Reads the table the completed job's result landed in, and backstops its expiration when that
+     * table is in a named result dataset.
      *
      * <p>The expiration is set on a reused job's table too, not only on a fresh submission's: the
      * attempt that submitted the job may have died before setting one, and re-applying it merely
