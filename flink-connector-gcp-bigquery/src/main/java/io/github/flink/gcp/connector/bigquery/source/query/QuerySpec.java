@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
 
 import javax.annotation.Nullable;
 
@@ -40,6 +41,7 @@ public final class QuerySpec {
     @Nullable private final String location;
     @Nullable private final String resultDataset;
     @Nullable private final String resultKmsKeyName;
+    private final QueryPriority priority;
     @Nullable private final QueryJobIdentity jobIdentity;
 
     /**
@@ -54,7 +56,7 @@ public final class QuerySpec {
      */
     public QuerySpec(
             String sql, String project, @Nullable String location, @Nullable String resultDataset) {
-        this(sql, project, location, resultDataset, null, null);
+        this(sql, project, location, resultDataset, null, QueryPriority.INTERACTIVE, null);
     }
 
     private QuerySpec(
@@ -63,12 +65,14 @@ public final class QuerySpec {
             @Nullable String location,
             @Nullable String resultDataset,
             @Nullable String resultKmsKeyName,
+            QueryPriority priority,
             @Nullable QueryJobIdentity jobIdentity) {
         this.sql = Preconditions.checkNotNull(sql, "sql must not be null");
         this.project = Preconditions.checkNotNull(project, "project must not be null");
         this.location = location;
         this.resultDataset = resultDataset;
         this.resultKmsKeyName = resultKmsKeyName;
+        this.priority = Preconditions.checkNotNull(priority, "priority must not be null");
         this.jobIdentity = jobIdentity;
     }
 
@@ -85,7 +89,25 @@ public final class QuerySpec {
         Preconditions.checkState(
                 jobIdentity == null,
                 "The result key must be set before the job identity, whose digest covers it.");
-        return new QuerySpec(sql, project, location, resultDataset, resultKmsKeyName, jobIdentity);
+        return new QuerySpec(
+                sql, project, location, resultDataset, resultKmsKeyName, priority, jobIdentity);
+    }
+
+    /**
+     * Returns a copy whose job runs at {@code priority}.
+     *
+     * <p>Refused once an identity is set, for the result key's reason: the identity's digest covers
+     * the priority, so a priority set after it would reuse a job submitted at another one.
+     *
+     * @param priority the priority
+     * @return the copy
+     */
+    public QuerySpec withPriority(QueryPriority priority) {
+        Preconditions.checkState(
+                jobIdentity == null,
+                "The priority must be set before the job identity, whose digest covers it.");
+        return new QuerySpec(
+                sql, project, location, resultDataset, resultKmsKeyName, priority, jobIdentity);
     }
 
     /**
@@ -105,6 +127,7 @@ public final class QuerySpec {
                 location,
                 resultDataset,
                 resultKmsKeyName,
+                priority,
                 Preconditions.checkNotNull(identity, "identity must not be null"));
     }
 
@@ -212,6 +235,11 @@ public final class QuerySpec {
         return resultKmsKeyName;
     }
 
+    /** Returns the priority the job runs at. */
+    public QueryPriority getPriority() {
+        return priority;
+    }
+
     /**
      * Returns the identity a reusable job is submitted and looked up under, or {@code null} for a
      * random id with no reuse — the default, and the fallback where no job name was readable.
@@ -230,6 +258,7 @@ public final class QuerySpec {
                 + ", resultDataset="
                 + (resultDataset == null ? "<anonymous>" : resultDataset)
                 + (resultKmsKeyName == null ? "" : ", resultKmsKeyName=" + resultKmsKeyName)
+                + (priority == QueryPriority.INTERACTIVE ? "" : ", priority=" + priority.name())
                 + ", sql="
                 + sql
                 + "}";

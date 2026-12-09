@@ -49,6 +49,7 @@ public final class BigQuerySourceConfig<T> implements Serializable {
     @Nullable private final String queryLocation;
     @Nullable private final String queryResultDataset;
     @Nullable private final String queryResultKmsKeyName;
+    private final QueryPriority queryPriority;
     @Nullable private final Duration reuseQueryResultWithin;
     private final boolean materializeViews;
     @Nullable private final QueryRunner queryRunner;
@@ -70,6 +71,8 @@ public final class BigQuerySourceConfig<T> implements Serializable {
         this.queryLocation = builder.queryLocation;
         this.queryResultDataset = builder.queryResultDataset;
         this.queryResultKmsKeyName = builder.queryResultKmsKeyName;
+        this.queryPriority =
+                builder.queryPriority == null ? QueryPriority.INTERACTIVE : builder.queryPriority;
         this.reuseQueryResultWithin = builder.reuseQueryResultWithin;
         this.materializeViews = builder.materializeViews;
         this.queryRunner = builder.queryRunner;
@@ -136,6 +139,11 @@ public final class BigQuerySourceConfig<T> implements Serializable {
     @Nullable
     public String getQueryResultKmsKeyName() {
         return queryResultKmsKeyName;
+    }
+
+    /** Returns the priority the query job runs at; {@link QueryPriority#INTERACTIVE} if unset. */
+    public QueryPriority getQueryPriority() {
+        return queryPriority;
     }
 
     /**
@@ -261,6 +269,7 @@ public final class BigQuerySourceConfig<T> implements Serializable {
         @Nullable private String queryLocation;
         @Nullable private String queryResultDataset;
         @Nullable private String queryResultKmsKeyName;
+        @Nullable private QueryPriority queryPriority;
         @Nullable private Duration reuseQueryResultWithin;
         private boolean materializeViews;
         @Nullable private QueryRunner queryRunner;
@@ -305,6 +314,12 @@ public final class BigQuerySourceConfig<T> implements Serializable {
         /** Sets the key that encrypts the query's result, or {@code null} for the default. */
         Builder<T> queryResultKmsKeyName(@Nullable String queryResultKmsKeyName) {
             this.queryResultKmsKeyName = queryResultKmsKeyName;
+            return this;
+        }
+
+        /** Sets the priority the query job runs at, or {@code null} for the default. */
+        Builder<T> queryPriority(@Nullable QueryPriority queryPriority) {
+            this.queryPriority = queryPriority;
             return this;
         }
 

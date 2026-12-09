@@ -45,6 +45,7 @@ import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.source.BigQuerySource;
 import io.github.flink.gcp.connector.bigquery.source.BigQuerySourceBuilder;
 import io.github.flink.gcp.connector.bigquery.source.BigQueryStorageReadSource;
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
 import io.github.flink.gcp.connector.bigquery.table.BigQueryConnectorOptions;
 import io.github.flink.gcp.connector.bigquery.table.BigQueryLookupConfig;
 
@@ -84,6 +85,7 @@ public final class BigQueryDynamicSource
     @Nullable private final String queryLocation;
     @Nullable private final String queryResultDataset;
     @Nullable private final String queryResultKmsKeyName;
+    @Nullable private final QueryPriority queryPriority;
     @Nullable private final Duration reuseQueryResultWithin;
     @Nullable private final String rowRestriction;
     @Nullable private final Instant snapshotTime;
@@ -115,6 +117,7 @@ public final class BigQueryDynamicSource
         this.queryLocation = builder.queryLocation;
         this.queryResultDataset = builder.queryResultDataset;
         this.queryResultKmsKeyName = builder.queryResultKmsKeyName;
+        this.queryPriority = builder.queryPriority;
         this.reuseQueryResultWithin = builder.reuseQueryResultWithin;
         this.rowRestriction = builder.rowRestriction;
         this.snapshotTime = builder.snapshotTime;
@@ -303,6 +306,10 @@ public final class BigQueryDynamicSource
                 queryResultKmsKeyName,
                 builder::queryResultKmsKeyName);
         OptionSetters.accept(
+                BigQueryConnectorOptions.SCAN_QUERY_PRIORITY.key(),
+                queryPriority,
+                builder::queryPriority);
+        OptionSetters.accept(
                 BigQueryConnectorOptions.SCAN_REUSE_QUERY_RESULT_WITHIN.key(),
                 reuseQueryResultWithin,
                 builder::reuseQueryResultWithin);
@@ -383,6 +390,7 @@ public final class BigQueryDynamicSource
                 .queryLocation(queryLocation)
                 .queryResultDataset(queryResultDataset)
                 .queryResultKmsKeyName(queryResultKmsKeyName)
+                .queryPriority(queryPriority)
                 .reuseQueryResultWithin(reuseQueryResultWithin)
                 .rowRestriction(rowRestriction)
                 .snapshotTime(snapshotTime)
@@ -425,6 +433,7 @@ public final class BigQueryDynamicSource
                 && Objects.equals(queryLocation, that.queryLocation)
                 && Objects.equals(queryResultDataset, that.queryResultDataset)
                 && Objects.equals(queryResultKmsKeyName, that.queryResultKmsKeyName)
+                && queryPriority == that.queryPriority
                 && Objects.equals(reuseQueryResultWithin, that.reuseQueryResultWithin)
                 && Objects.equals(rowRestriction, that.rowRestriction)
                 && Objects.equals(snapshotTime, that.snapshotTime)
@@ -455,6 +464,7 @@ public final class BigQueryDynamicSource
                 queryLocation,
                 queryResultDataset,
                 queryResultKmsKeyName,
+                queryPriority,
                 reuseQueryResultWithin,
                 rowRestriction,
                 snapshotTime,
@@ -498,6 +508,7 @@ public final class BigQueryDynamicSource
         @Nullable private String queryLocation;
         @Nullable private String queryResultDataset;
         @Nullable private String queryResultKmsKeyName;
+        @Nullable private QueryPriority queryPriority;
         @Nullable private Duration reuseQueryResultWithin;
         @Nullable private String rowRestriction;
         @Nullable private Instant snapshotTime;
@@ -605,6 +616,17 @@ public final class BigQueryDynamicSource
          */
         public Builder queryResultKmsKeyName(@Nullable String queryResultKmsKeyName) {
             this.queryResultKmsKeyName = queryResultKmsKeyName;
+            return this;
+        }
+
+        /**
+         * Sets the priority the query job runs at, or {@code null} for the default.
+         *
+         * @param queryPriority the priority, or {@code null}
+         * @return this builder
+         */
+        public Builder queryPriority(@Nullable QueryPriority queryPriority) {
+            this.queryPriority = queryPriority;
             return this;
         }
 

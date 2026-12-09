@@ -18,8 +18,8 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-08-10 (the Flink measurements ran the same day); retry ids uncapped by [#2181]
-  (2026-11-19)
-- Issues: [#477], [#392], [#2181]
+  (2026-11-19); the window cap's rationale restated by [#2014] (2026-12-10)
+- Issues: [#477], [#392], [#2181], [#2014]
 - Modules: bigquery (`source`, `source.query`), test-utils
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § Source
 
@@ -73,12 +73,13 @@ nothing left to reuse — the adoption's existence check ([#485]) refuses a job 
 **Reuse is opt-in, one knob: `reuseQueryResultWithin(Duration)`.** Unset — the default — the id
 stays random and every plan runs the query, which is always correct and merely sometimes paid
 twice. The knob is bounded at the setter (ADR-0068's rule applied) to positive and **at most 24
-hours**, for the expiration fact above — and it **requires `queryLocation(...)`**, measured rather
-than reasoned: BigQuery scopes a job to (project, location, id), a `jobs.get` naming no location
-sees only the US multi-region, and against the gated suite's us-central1 dataset the first version
-of this path found nothing to reuse and then hit the SDK's own conflict absorber NPE-ing on its
-location-less re-fetch (google-cloud-bigquery 2.68.0, `BigQueryImpl.create` line 611; measured
-2026-08-10, first gated run of the reuse case). Requiring the location where the knob is typed is
+hours**, for the expiration fact above, whose reasoning the 2026-12-10 revision restates — and
+it **requires `queryLocation(...)`**, measured rather than reasoned: BigQuery scopes a job to
+(project, location, id), a `jobs.get` naming no location sees only the US multi-region, and
+against the gated suite's us-central1 dataset the first version of this path found nothing to
+reuse and then hit the SDK's own conflict absorber NPE-ing on its location-less re-fetch
+(google-cloud-bigquery 2.68.0, `BigQueryImpl.create` line 611; measured 2026-08-10, first gated
+run of the reuse case). Requiring the location where the knob is typed is
 what keeps both failures unreachable.
 
 **The id is `flink_bigquery_source_<name>_<digest>_<bucket>`.** The sanitised job name is the
@@ -166,7 +167,23 @@ BigQuery's error instead of being probed past, since the next id would be refuse
 and, without a cap, the walk would submit refused jobs for as long as the attempt lasted.
 A failed job behind a conflict is still probed past within the attempt.
 
+## Revision: the cap matches the result table's nominal retention (2026-12-10)
+
+The context above says that past a day there is nothing left to reuse.
+That is not exact, because the window counts from the job's creation time and a result table's
+expiration does not.
+A long-running query, or a batch-priority query that waited in BigQuery's query queue ([#2014]),
+writes its table later than its job was created, and a cached result can come back in a table an
+earlier identical query wrote.
+So a result table can outlive a 24-hour window, and it can also be gone inside one.
+
+The cap stays at 24 hours, the nominal one-day retention of a result table in either place it can
+land.
+It matches that figure and guarantees nothing about any one table's lifetime; adopting a finished
+job checks that its table still exists ([#485]).
+
 [#392]: https://github.com/flink-gcp/flink-connector-gcp/issues/392
 [#477]: https://github.com/flink-gcp/flink-connector-gcp/issues/477
 [#485]: https://github.com/flink-gcp/flink-connector-gcp/issues/485
+[#2014]: https://github.com/flink-gcp/flink-connector-gcp/issues/2014
 [#2181]: https://github.com/flink-gcp/flink-connector-gcp/issues/2181

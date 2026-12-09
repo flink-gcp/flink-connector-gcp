@@ -19,6 +19,8 @@ package io.github.flink.gcp.connector.bigquery.source.query;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.util.Preconditions;
 
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
+
 import javax.annotation.Nullable;
 
 import java.nio.charset.StandardCharsets;
@@ -156,10 +158,15 @@ public final class QueryJobIdentity {
      * distinctly from every string including the empty one. Sixteen hex characters follows {@code
      * CommitPlanner}'s choice for its deterministic load-job ids.
      *
-     * <p>The result's key is appended only when one is set, so a specification without one keeps
-     * the digest it had before the key was digested and a job submitted by an earlier version of
-     * the connector is still reused. The trailing field stays unambiguous: every field before it is
-     * length-prefixed.
+     * <p>The result's key is appended only when one is set, and the priority only when it is not
+     * {@link QueryPriority#INTERACTIVE}, so a specification without either keeps the digest it had
+     * before they were digested and a job submitted by an earlier version of the connector is still
+     * reused. The two optional fields stay unambiguous: every field is length-prefixed, and the
+     * priority carries a tag of its own, which no length prefix starts with.
+     *
+     * <p>The priority changes only when the query starts, but it is digested all the same: a job
+     * switched back to interactive because its batch query sat in BigQuery's queue would otherwise
+     * attach to that same queued job.
      */
     private static String digest(String jobName, QuerySpec spec, long windowMillis) {
         String material =
@@ -171,7 +178,10 @@ public final class QueryJobIdentity {
                         + encode(Long.toString(windowMillis))
                         + (spec.getResultKmsKeyName() == null
                                 ? ""
-                                : encode(spec.getResultKmsKeyName()));
+                                : encode(spec.getResultKmsKeyName()))
+                        + (spec.getPriority() == QueryPriority.INTERACTIVE
+                                ? ""
+                                : "priority=" + encode(spec.getPriority().name()));
         return sha256Hex(material).substring(0, 16);
     }
 

@@ -194,9 +194,47 @@ argument for requiring a project id is one paragraph that would otherwise be res
 - Not done, and deliberately: a `queryResultProject`, so the result dataset must live in
   `parentProject`; and any Table API surface, which follows the [#57] pattern when it comes.
 
+## Revision: the query job's priority is configurable, and BigQuery bounds the wait (2026-12-05)
+
+[#2014] adds `queryPriority(QueryPriority)` and `scan.query-priority`, so the query job can run at
+`BATCH` priority as well as the `INTERACTIVE` priority every job ran at before.
+`INTERACTIVE` stays the default, because a batch query waits in BigQuery's query queue while the
+project or reservation is busy, and the source plans no splits until its query has run.
+Apache Beam's `BigQueryIO.TypedRead.withQueryPriority` defaults to `BATCH`; the connector does not
+follow it, since that default could delay any query source that never asked for one.
+The runner states the priority on every job, `INTERACTIVE` included, so the job's configuration says
+what it ran at.
+
+The connector adds no bound on the queued wait.
+BigQuery times out a query that has not started within the project's queue timeout, 24 hours for a
+batch query unless the project's `default_batch_query_queue_timeout_ms` says otherwise, at most 48
+hours (BigQuery's default-configuration and query-queue documentation, read 2026-12-05).
+That ends the job, and the runner's polling already reports a job that ends with an error as a
+failed query; the timeout itself was not measured.
+Older BigQuery pages say instead that a batch query not started within 24 hours is switched to
+interactive priority; under either reading the wait is bounded by the service.
+This is the same argument the poll schedule makes for the execution time: the service ends the job,
+so nothing on this side counts.
+A bound of the connector's own would either sit above the project's timeout and never fire, or cut
+off a query the project allows to wait; and a project that wants a shorter wait sets it in one place
+for every client.
+The FILE_LOADS terminal query keeps its explicit `INTERACTIVE` priority: it runs on the commit path,
+where a queued wait would delay the commit.
+
+ADR-0089's digest covers the priority, appended only when it is not `INTERACTIVE`, so a job
+submitted before this revision keeps its id and is still reused.
+The priority changes only when the query starts, but leaving it out of the digest would let a
+pipeline switched back to interactive, because its batch query sat in the queue, attach to that same
+queued job.
+Nothing cancels the queued job, as nothing cancels a running one, so the docs tell the user to
+cancel it in BigQuery; and since the reuse window counts from submission, the queue wait uses it up.
+ADR-0089's 24-hour cap on the window is unchanged; a batch query that waits past it is the cost the
+docs state, not a reason to raise it here.
+
 [#57]: https://github.com/flink-gcp/flink-connector-gcp/issues/57
 [#64]: https://github.com/flink-gcp/flink-connector-gcp/issues/64
 [#390]: https://github.com/flink-gcp/flink-connector-gcp/issues/390
 [#392]: https://github.com/flink-gcp/flink-connector-gcp/issues/392
 [#477]: https://github.com/flink-gcp/flink-connector-gcp/issues/477
 [#1555]: https://github.com/flink-gcp/flink-connector-gcp/issues/1555
+[#2014]: https://github.com/flink-gcp/flink-connector-gcp/issues/2014

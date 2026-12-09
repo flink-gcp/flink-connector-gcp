@@ -125,6 +125,7 @@ public class BigQueryDynamicTableFactory
                         BigQueryConnectorOptions.SCAN_QUERY_LOCATION,
                         BigQueryConnectorOptions.SCAN_QUERY_RESULT_DATASET,
                         BigQueryConnectorOptions.SCAN_QUERY_RESULT_KMS_KEY_NAME,
+                        BigQueryConnectorOptions.SCAN_QUERY_PRIORITY,
                         BigQueryConnectorOptions.SCAN_REUSE_QUERY_RESULT_WITHIN,
                         BigQueryConnectorOptions.SCAN_ROW_RESTRICTION,
                         BigQueryConnectorOptions.SCAN_SNAPSHOT_TIME,
@@ -449,6 +450,9 @@ public class BigQueryDynamicTableFactory
                                 .orElse(null))
                 .queryResultKmsKeyName(
                         config.getOptional(BigQueryConnectorOptions.SCAN_QUERY_RESULT_KMS_KEY_NAME)
+                                .orElse(null))
+                .queryPriority(
+                        config.getOptional(BigQueryConnectorOptions.SCAN_QUERY_PRIORITY)
                                 .orElse(null))
                 .reuseQueryResultWithin(
                         config.getOptional(BigQueryConnectorOptions.SCAN_REUSE_QUERY_RESULT_WITHIN)
