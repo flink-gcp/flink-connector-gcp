@@ -111,7 +111,7 @@ no-hoist decision stands; the shape is shared, the code is not). `RUNNING` is at
 polled — the concurrent-scan case, the one the anonymous dataset's cache cannot help, since a
 cache serves only completed results. `DONE` without error spends one `getTable` on the result
 table its metadata names — the metadata answers whether or not the table still exists, so a
-vanished one is probed past exactly like a failed job and the query runs fresh ([#485]) — then
+vanished one is probed past exactly like a failed job ([#485]) — then
 adopts the table, with the expiration backstop re-applied. `DONE` with error is probed past to
 `_rN` — underscore, not the load runner's hyphen, because the id doubles as the result table's
 name and a hyphen is illegal there. A create that loses a race answers HTTP 409, and the
@@ -142,9 +142,8 @@ keeps meaning "the query was billed".
   version relies on.
 - A result table vanished *early* — deleted by hand, or an anonymous cache table dropped inside
   its nominal day — no longer crash-loops at session creation ([#485]): the adoption's `getTable`
-  probes past the job like a failed link, the query is submitted fresh under the next retry id,
-  and `queryJobsSubmitted` reports the re-bill. The check reaches every `DONE` adoption — the
-  current window's id, the previous window's chain, and a conflict's winner — while `RUNNING`
+  probes past the job like a failed link. The check reaches every `DONE` adoption — the current
+  window's id, the previous window's chain, and a conflict's winner — while `RUNNING`
   jobs are exempt, their table being created only at completion. Its tests needed a
   vendor-package `Table` mint: `TestJobs` reaches the package-private `Table.Builder(BigQuery,
   TableId, TableDefinition)` constructor, recorded in its javadoc per ADR-0067 (decided with the

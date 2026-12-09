@@ -473,9 +473,10 @@ query configuration, and the window, so a re-plan finds the first attempt's job 
 and adopts it. It requires `queryLocation(...)`: BigQuery scopes a job to (project, location, id),
 and a look-up naming no location sees only jobs in the US multi-region — anywhere else the
 previous attempt's job would never be found (measured against a regional dataset) — a running job
-is waited for, a finished one has its result table checked and read, a failed one is probed past
-to a fresh retry id. `queryJobsReattached` reports each reuse. A query BigQuery refuses as this
-attempt submits it fails the attempt with BigQuery's error, and the retry probes past it.
+is waited for, a finished one has its result table checked and read if it still exists, a failed
+one is probed past to the next retry id. `queryJobsReattached` reports each reuse. A query BigQuery
+refuses as this attempt submits it fails the attempt with BigQuery's error, and the retry probes
+past it.
 
 Its contract is worth stating precisely: **attempts of the same Flink job name and the same query
 configuration inside one window share one query job.** That covers the failover above, and it
@@ -489,8 +490,7 @@ stand on. The window is capped at 24 hours to match the nominal retention of a f
 result table, in either place it can land. A table can also vanish *early* —
 deleted by hand, or a cached-results table Google dropped inside its nominal day — which is why
 adopting a finished job spends one `getTable` on the table its metadata names: a table that is
-gone is probed past like a failed job, and the query runs again under a fresh retry id, which
-`queryJobsSubmitted` reports ([#485]({{< param BookRepo >}}/issues/485)).
+gone is probed past like a failed job ([#485]({{< param BookRepo >}}/issues/485)).
 
 A batch-priority query interacts with the window in two ways.
 Because the digest covers the priority, a pipeline switched back to interactive, because its batch
