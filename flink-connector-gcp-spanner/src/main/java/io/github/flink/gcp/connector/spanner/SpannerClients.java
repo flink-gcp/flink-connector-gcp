@@ -165,11 +165,13 @@ public final class SpannerClients {
             settings.setEmulatorHost(emulatorEndpoint.getTarget()).setBuiltInMetricsEnabled(false);
             if (emulatorModeBypassed) {
                 // build() turns the emulator host into the host, a plaintext channel and no
-                // credentials, and a rebuilt copy keeps all three; clearing the emulator host is
-                // what leaves the emulator mode. The copy is a plain builder, but the configurator
-                // it carries is the composed one, and without an emulator host its build() keeps
-                // it.
-                settings = settings.build().toBuilder().setEmulatorHost(null);
+                // credentials, and a rebuilt copy keeps the last two; clearing the emulator host
+                // is what leaves the emulator mode. Since 6.129.0 the copy keeps only a host set
+                // explicitly and would otherwise fall back to the service's, so the host build()
+                // derived is set again. The copy is a plain builder, but the configurator it
+                // carries is the composed one, and without an emulator host its build() keeps it.
+                SpannerOptions emulated = settings.build();
+                settings = emulated.toBuilder().setEmulatorHost(null).setHost(emulated.getHost());
             }
         } else if (credentialsOverride != null) {
             settings.setCredentials(credentialsOverride);
