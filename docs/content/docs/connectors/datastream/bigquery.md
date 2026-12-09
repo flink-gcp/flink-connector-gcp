@@ -435,6 +435,28 @@ run's cached result, and a re-run with the same key is.
 Without it, a result in `queryResultDataset` takes that dataset's default key, and an anonymous result
 takes the project's default key if one is set.
 
+`queryPriority(QueryPriority.BATCH)` submits the query job at batch priority instead of interactive.
+BigQuery caps how many batch queries a project or reservation runs at once, and once that cap is
+reached it starts interactive queries before queued batch ones, so a batch query can wait in the
+query queue longer than an interactive one.
+A batch query suits a pipeline that can wait for its input while sharing a project or reservation with
+interactive work, at the cost of a later start: the source plans no splits until the query has run.
+Once a batch query starts, BigQuery runs it the same way as an interactive one.
+A query that reads the current version of its tables reads them as they are when it starts, which
+can be well after the source submitted it.
+
+The connector sets no bound of its own on the wait.
+BigQuery bounds it with the project's batch queue timeout, 24 hours unless the project's
+`default_batch_query_queue_timeout_ms` setting says otherwise, after which BigQuery times the query
+out.
+A bound on this side would either sit above that timeout and never fire, or cut off a query that the
+project allows to wait.
+
+A queued query is a BigQuery job like any other, and nothing on the Flink side cancels it, as for a
+running one above.
+Switching a waiting pipeline back to interactive does not cancel it either; cancel the queued job in
+BigQuery, or it may still start later and be billed as well.
+
 #### Reusing the query job across a failover
 
 By default the query job's id is random and a previous attempt is never re-attached to: a
@@ -461,15 +483,21 @@ equally covers an intentional redeploy under the same name inside the window —
 cannot tell the two apart, so a redeployed pipeline reads the previous run's result even if the
 source data moved meanwhile. Size the window to how stale a result the pipeline may read, or
 rename the job to force a fresh query. Two unrelated pipelines do not collide: the digest covers
-the query, project, location, result dataset and window, so ids only meet when the jobs they name
-are identical — up to a sixteen-hex digest, the same footing the sink's deterministic load-job ids
-stand on. The window is capped at 24 hours, because both places a result can land expire
-after about a day: past that there is nothing left to reuse, so a longer window could only ever
-pay for the query again while appearing to deduplicate it. A table can also vanish *early* —
+the query, project, location, result dataset, result key, priority and window, so ids only meet when
+the jobs they name are identical — up to a sixteen-hex digest, the same footing the sink's deterministic load-job ids
+stand on. The window is capped at 24 hours to match the nominal retention of a finished query's
+result table, in either place it can land. A table can also vanish *early* —
 deleted by hand, or a cached-results table Google dropped inside its nominal day — which is why
 adopting a finished job spends one `getTable` on the table its metadata names: a table that is
 gone is probed past like a failed job, and the query runs again under a fresh retry id, which
 `queryJobsSubmitted` reports ([#485]({{< param BookRepo >}}/issues/485)).
+
+A batch-priority query interacts with the window in two ways.
+Because the digest covers the priority, a pipeline switched back to interactive, because its batch
+query sat in the queue, never attaches to the queued one.
+And the window counts from when a job was submitted, so the time a batch query waits in the queue
+uses it up: a failover after the window has passed submits the query again, beside the one still
+waiting.
 
 ### Deserialization
 

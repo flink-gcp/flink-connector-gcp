@@ -24,6 +24,7 @@ import org.apache.flink.table.functions.BuiltInFunctionDefinitions;
 import org.apache.flink.table.types.DataType;
 
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
 import io.github.flink.gcp.connector.bigquery.table.BigQueryLookupConfig;
 import org.junit.jupiter.api.Test;
 
@@ -243,6 +244,7 @@ class BigQueryDynamicSourceTest {
         varied.put("queryLocation", args -> args.queryLocation = "US");
         varied.put("queryResultDataset", args -> args.queryResultDataset = "scratch");
         varied.put("queryResultKmsKeyName", args -> args.queryResultKmsKeyName = "k");
+        varied.put("queryPriority", args -> args.queryPriority = QueryPriority.BATCH);
         varied.put(
                 "reuseQueryResultWithin",
                 args -> args.reuseQueryResultWithin = Duration.ofMinutes(10));
@@ -287,6 +289,7 @@ class BigQueryDynamicSourceTest {
         @Nullable String queryLocation;
         @Nullable String queryResultDataset;
         @Nullable String queryResultKmsKeyName;
+        @Nullable QueryPriority queryPriority;
         @Nullable Duration reuseQueryResultWithin;
         @Nullable String rowRestriction;
         @Nullable Instant snapshotTime;
@@ -312,6 +315,7 @@ class BigQueryDynamicSourceTest {
                     .queryLocation(queryLocation)
                     .queryResultDataset(queryResultDataset)
                     .queryResultKmsKeyName(queryResultKmsKeyName)
+                    .queryPriority(queryPriority)
                     .reuseQueryResultWithin(reuseQueryResultWithin)
                     .rowRestriction(rowRestriction)
                     .snapshotTime(snapshotTime)

@@ -28,6 +28,7 @@ import io.github.flink.gcp.connector.bigquery.StubBigQuery;
 import io.github.flink.gcp.connector.bigquery.StubBigQuery.TableAnswer;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -114,6 +115,24 @@ class BigQueryQueryRunnerTest {
                                         new QuerySpec(SQL, "p", null, null), "job")
                                 .getDestinationEncryptionConfiguration())
                 .isNull();
+    }
+
+    @Test
+    void submitsTheJobAtTheConfiguredPriorityAndStatesTheDefaultToo() throws Exception {
+        StubBigQuery batch = landingAnonymously();
+        new BigQueryQueryRunner(batch)
+                .run(new QuerySpec(SQL, "p", null, null).withPriority(QueryPriority.BATCH));
+        assertThat(((QueryJobConfiguration) batch.created.get(0).getConfiguration()).getPriority())
+                .isEqualTo(QueryJobConfiguration.Priority.BATCH);
+
+        // Stated rather than left to BigQuery's default, so the job's own configuration says
+        // what it ran at.
+        StubBigQuery interactive = landingAnonymously();
+        new BigQueryQueryRunner(interactive).run(new QuerySpec(SQL, "p", null, null));
+        assertThat(
+                        ((QueryJobConfiguration) interactive.created.get(0).getConfiguration())
+                                .getPriority())
+                .isEqualTo(QueryJobConfiguration.Priority.INTERACTIVE);
     }
 
     @Test

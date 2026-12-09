@@ -464,7 +464,7 @@ A scan of the same table ignores `lookup.cache`, although `'FULL'` still needs a
 The full cache loads the table into memory through the scan's own read and answers every lookup from that copy, so a cache hit reads nothing from BigQuery.
 A load reads the columns the join uses and applies `scan.row-restriction`, `scan.parent-project`, `scan.max-records-per-fetch`, `scan.max-bytes-per-fetch` and `scan.retry.max-attempts` as a scan of the same table would.
 It reads a table's storage directly: a table that sets `scan.query`, or `scan.materialize-views` to `true`, is refused as a lookup table, because every reload would otherwise run the query, or check for a view and materialize it, again.
-A table that is not a view is looked up with `scan.materialize-views` left at `false` and without `scan.query-location`, `scan.query-result-dataset`, `scan.query-result-kms-key-name` and `scan.reuse-query-result-within`, which apply only to an explicit query or to view materialization and are refused on a direct table read.
+A table that is not a view is looked up with `scan.materialize-views` left at `false` and without `scan.query-location`, `scan.query-result-dataset`, `scan.query-result-kms-key-name`, `scan.query-priority` and `scan.reuse-query-result-within`, which apply only to an explicit query or to view materialization and are refused on a direct table read.
 
 Each load creates one read session and reads it to the end, so every row of one load comes from one snapshot, the table as it was when the session was created, and the next load reads a newer one.
 `scan.snapshot-time` is refused with `'FULL'`: every load would read the same instant until it left the table's time travel window, and the load would then fail.
@@ -946,6 +946,7 @@ or SDK already uses. The full list of defaults is in the
 | `scan.query-location` | String | `queryLocation(...)`; query or view materialization only |
 | `scan.query-result-dataset` | String | `queryResultDataset(...)`; query or view materialization only. Absent uses BigQuery's anonymous dataset |
 | `scan.query-result-kms-key-name` | String | `queryResultKmsKeyName(...)`; query or view materialization only. The Cloud KMS key that encrypts the result, in the result dataset or the anonymous one |
+| `scan.query-priority` | Enum | `queryPriority(...)` — `interactive` (default) or `batch`; query or view materialization only |
 | `scan.reuse-query-result-within` | Duration | `reuseQueryResultWithin(...)`; requires `scan.query-location` |
 | `scan.row-restriction` | String | `rowRestriction(...)`; a BigQuery filter expression without the `WHERE` keyword. Combined with a translated SQL predicate using parenthesized `AND` |
 | `scan.snapshot-time` | String | `snapshotTime(...)`; an ISO-8601 instant for a direct table read, incompatible with query or view materialization |

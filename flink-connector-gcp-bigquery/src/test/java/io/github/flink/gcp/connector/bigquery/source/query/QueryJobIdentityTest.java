@@ -16,9 +16,11 @@
 
 package io.github.flink.gcp.connector.bigquery.source.query;
 
+import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -44,6 +46,45 @@ class QueryJobIdentityTest {
         // submitted is still found and reused after an upgrade.
         assertThat(QueryJobIdentity.of("pipeline", SPEC, DAY, NOW).getCurrentJobId())
                 .isEqualTo("flink_bigquery_source_pipeline_1573c3801f74c33d_20000");
+    }
+
+    @Test
+    void anInteractiveSpecKeepsTheIdItHadBeforeThePriorityWasDigested() {
+        // The same pinned id as above: stating the default priority must not move it, so a job
+        // submitted before the priority existed is still reused.
+        assertThat(
+                        QueryJobIdentity.of(
+                                        "pipeline",
+                                        SPEC.withPriority(QueryPriority.INTERACTIVE),
+                                        DAY,
+                                        NOW)
+                                .getCurrentJobId())
+                .isEqualTo("flink_bigquery_source_pipeline_1573c3801f74c33d_20000");
+    }
+
+    @Test
+    void theKeyAndThePriorityAreDigestedApart() {
+        // Each optional field is appended only when set, so a key alone, a priority alone and
+        // both must derive three ids. A key spelled BATCH encodes as 5:BATCH, which is what an
+        // untagged BATCH priority would encode as too: the tag is what keeps those two apart.
+        String keyed =
+                QueryJobIdentity.of("pipeline", SPEC.withResultKmsKeyName("k"), DAY, NOW)
+                        .getCurrentJobId();
+        String batch =
+                QueryJobIdentity.of("pipeline", SPEC.withPriority(QueryPriority.BATCH), DAY, NOW)
+                        .getCurrentJobId();
+        String both =
+                QueryJobIdentity.of(
+                                "pipeline",
+                                SPEC.withResultKmsKeyName("k").withPriority(QueryPriority.BATCH),
+                                DAY,
+                                NOW)
+                        .getCurrentJobId();
+        String tagAsKey =
+                QueryJobIdentity.of("pipeline", SPEC.withResultKmsKeyName("BATCH"), DAY, NOW)
+                        .getCurrentJobId();
+
+        assertThat(List.of(keyed, batch, both, tagAsKey)).doesNotHaveDuplicates();
     }
 
     @Test
@@ -103,6 +144,15 @@ class QueryJobIdentityTest {
                         QueryJobIdentity.of("pipeline", SPEC.withResultKmsKeyName("k"), DAY, NOW)
                                 .getCurrentJobId())
                 .as("the result's key")
+                .isNotEqualTo(base);
+        assertThat(
+                        QueryJobIdentity.of(
+                                        "pipeline",
+                                        SPEC.withPriority(QueryPriority.BATCH),
+                                        DAY,
+                                        NOW)
+                                .getCurrentJobId())
+                .as("the priority")
                 .isNotEqualTo(base);
         // Two windows whose buckets coincide at this instant (12h / 10h = 12h / 11h = bucket 1),
         // so the digest is the only thing keeping the two configurations apart — a bucket-only
