@@ -535,6 +535,8 @@ setting any of them alongside an explicit `create-never` is rejected.
 | `sink.batching.element-count-threshold` | Long | `batchElementCountThreshold` |
 | `sink.batching.request-byte-threshold` | MemorySize | `batchRequestByteThreshold` |
 | `sink.batching.delay-threshold` | Duration | `batchDelayThreshold` |
+| `sink.compression.enabled` | Boolean | `enableCompression` |
+| `sink.compression.bytes-threshold` | MemorySize | `compressionBytesThreshold` |
 | `sink.retry.total-timeout` | Duration | `retryTotalTimeout` |
 | `sink.retry.initial-delay` | Duration | `retryInitialDelay` |
 | `sink.retry.delay-multiplier` | Double | `retryDelayMultiplier` |
@@ -573,6 +575,14 @@ when the table is used as a sink, and its message names both keys and marks whic
 default. Separately, `sink.retry.total-timeout` must be at least 10 s, and
 `sink.retry.initial-rpc-timeout` and `sink.retry.max-rpc-timeout` at least 10 ms, the SDK
 publisher's own minimums; a shorter value, zero included, is rejected under its key.
+
+`sink.compression.bytes-threshold` is **rejected** unless `sink.compression.enabled` = `true`,
+because the SDK ignores the threshold while compression is off. Like the checks above, it runs when
+the table is used as a sink, not at `CREATE TABLE`.
+The threshold is compared with the uncompressed size of a whole publish request, so keep it below
+`sink.batching.request-byte-threshold`.
+See [Publisher options]({{< relref "docs/connectors/datastream/pubsub" >}}#publisher-options) for
+how it meets the batching options and what compression saves.
 
 ## Delivery guarantees
 

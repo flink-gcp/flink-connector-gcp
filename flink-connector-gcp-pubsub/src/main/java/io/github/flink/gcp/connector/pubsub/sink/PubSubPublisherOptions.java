@@ -33,9 +33,9 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Tuning options for the sink's Pub/Sub publishers and its writer: SDK batching and publish-retry
- * settings, message ordering, the writer's in-flight caps, the backoff budget of the topic
- * auto-creation recovery, and the writer's shutdown budget.
+ * Tuning options for the sink's Pub/Sub publishers and its writer: SDK batching, request
+ * compression and publish-retry settings, message ordering, the writer's in-flight caps, the
+ * backoff budget of the topic auto-creation recovery, and the writer's shutdown budget.
  *
  * <p>Set via {@link PubSubSinkBuilder#publisherOptions(PubSubPublisherOptions)}; optional — every
  * knob left unset keeps the SDK's (or the sink's) default behavior, so {@link #defaults()} is
@@ -88,6 +88,8 @@ public final class PubSubPublisherOptions implements Serializable {
     @Nullable private final Long batchElementCountThreshold;
     @Nullable private final Long batchRequestByteThreshold;
     @Nullable private final Duration batchDelayThreshold;
+    private final boolean enableCompression;
+    @Nullable private final Long compressionBytesThreshold;
     @Nullable private final Duration retryTotalTimeout;
     @Nullable private final Duration retryInitialDelay;
     @Nullable private final Double retryDelayMultiplier;
@@ -113,6 +115,8 @@ public final class PubSubPublisherOptions implements Serializable {
         this.batchElementCountThreshold = builder.batchElementCountThreshold;
         this.batchRequestByteThreshold = builder.batchRequestByteThreshold;
         this.batchDelayThreshold = builder.batchDelayThreshold;
+        this.enableCompression = builder.enableCompression;
+        this.compressionBytesThreshold = builder.compressionBytesThreshold;
         this.retryTotalTimeout = builder.retryTotalTimeout;
         this.retryInitialDelay = builder.retryInitialDelay;
         this.retryDelayMultiplier = builder.retryDelayMultiplier;
@@ -173,6 +177,20 @@ public final class PubSubPublisherOptions implements Serializable {
     @Nullable
     public Duration getBatchDelayThreshold() {
         return batchDelayThreshold;
+    }
+
+    /** Returns whether publishers gzip-compress publish requests. */
+    public boolean isEnableCompression() {
+        return enableCompression;
+    }
+
+    /**
+     * Returns the request size from which an enabled compression applies, or {@code null} for the
+     * SDK default.
+     */
+    @Nullable
+    public Long getCompressionBytesThreshold() {
+        return compressionBytesThreshold;
     }
 
     /** Returns the publish-retry total timeout, or {@code null} for the SDK default. */
@@ -342,6 +360,8 @@ public final class PubSubPublisherOptions implements Serializable {
                 && Objects.equals(batchElementCountThreshold, that.batchElementCountThreshold)
                 && Objects.equals(batchRequestByteThreshold, that.batchRequestByteThreshold)
                 && Objects.equals(batchDelayThreshold, that.batchDelayThreshold)
+                && enableCompression == that.enableCompression
+                && Objects.equals(compressionBytesThreshold, that.compressionBytesThreshold)
                 && Objects.equals(retryTotalTimeout, that.retryTotalTimeout)
                 && Objects.equals(retryInitialDelay, that.retryInitialDelay)
                 && Objects.equals(retryDelayMultiplier, that.retryDelayMultiplier)
@@ -362,6 +382,8 @@ public final class PubSubPublisherOptions implements Serializable {
                 batchElementCountThreshold,
                 batchRequestByteThreshold,
                 batchDelayThreshold,
+                enableCompression,
+                compressionBytesThreshold,
                 retryTotalTimeout,
                 retryInitialDelay,
                 retryDelayMultiplier,
@@ -392,6 +414,10 @@ public final class PubSubPublisherOptions implements Serializable {
                 + batchRequestByteThreshold
                 + ", batchDelayThreshold="
                 + batchDelayThreshold
+                + ", enableCompression="
+                + enableCompression
+                + ", compressionBytesThreshold="
+                + compressionBytesThreshold
                 + ", retryTotalTimeout="
                 + retryTotalTimeout
                 + ", retryInitialDelay="
@@ -442,6 +468,8 @@ public final class PubSubPublisherOptions implements Serializable {
         @Nullable private Long batchElementCountThreshold;
         @Nullable private Long batchRequestByteThreshold;
         @Nullable private Duration batchDelayThreshold;
+        private boolean enableCompression;
+        @Nullable private Long compressionBytesThreshold;
         @Nullable private Duration retryTotalTimeout;
         @Nullable private Duration retryInitialDelay;
         @Nullable private Double retryDelayMultiplier;
@@ -504,6 +532,46 @@ public final class PubSubPublisherOptions implements Serializable {
         public Builder batchDelayThreshold(Duration batchDelayThreshold) {
             this.batchDelayThreshold =
                     OptionChecks.checkPositive(batchDelayThreshold, "batchDelayThreshold");
+            return this;
+        }
+
+        /**
+         * Sets whether publishers gzip-compress publish requests. Defaults to {@code false}.
+         *
+         * <p>A publisher compresses a request whose uncompressed size reaches {@link
+         * #compressionBytesThreshold(long)}. The size is that of the whole request, so it is the
+         * batching knobs that decide how large a request gets: compression pays off when batches
+         * carry kilobytes of compressible data, such as JSON. It spends publisher CPU to send fewer
+         * bytes over the network; it does not lower Pub/Sub charges.
+         *
+         * @param enableCompression whether to compress publish requests
+         * @return this builder
+         */
+        public Builder enableCompression(boolean enableCompression) {
+            this.enableCompression = enableCompression;
+            return this;
+        }
+
+        /**
+         * Sets the uncompressed size from which a publish request is compressed. Optional; defaults
+         * to the SDK's threshold. {@code 0} compresses every request.
+         *
+         * <p><b>Requires {@link #enableCompression(boolean) enableCompression(true)}</b>, which
+         * {@link #build()} checks: the SDK ignores the threshold while compression is off.
+         *
+         * <p>A request holds one batch, so keep the threshold below {@link
+         * #batchRequestByteThreshold(long)}, set or the SDK's. A publisher sends a batch of several
+         * messages before it reaches that size, so at or above it only a request that carries a
+         * single message can reach the threshold.
+         *
+         * @param compressionBytesThreshold the threshold in bytes, non-negative
+         * @return this builder
+         */
+        public Builder compressionBytesThreshold(long compressionBytesThreshold) {
+            Preconditions.checkArgument(
+                    compressionBytesThreshold >= 0,
+                    "compressionBytesThreshold must not be negative");
+            this.compressionBytesThreshold = compressionBytesThreshold;
             return this;
         }
 
@@ -931,6 +999,12 @@ public final class PubSubPublisherOptions implements Serializable {
             Preconditions.checkState(
                     recoveryMaxBackoff.compareTo(recoveryInitialBackoff) >= 0,
                     "recoveryMaxBackoff must be at least recoveryInitialBackoff.");
+            // Rejected rather than ignored: the SDK reads the threshold only when compression is
+            // on, so a threshold set alone would promise a compression nothing performs.
+            Preconditions.checkState(
+                    compressionBytesThreshold == null || enableCompression,
+                    "compressionBytesThreshold(...) has no effect without enableCompression(true)."
+                            + " Enable compression, or remove compressionBytesThreshold(...).");
             // Rejected rather than ignored: the SDK publisher's constructor replaces both of these
             // with "retry forever" whenever ordering is on, so a budget set here would silently
             // not be one. Only an explicitly set knob is a conflict — the SDK's own defaults are

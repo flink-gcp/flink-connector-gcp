@@ -677,6 +677,41 @@ public final class PubSubConnectorOptions {
                             "How long a publisher waits for a batch to fill before sending it.");
 
     // ------------------------------------------------------------------------
+    //  Sink — request compression
+    // ------------------------------------------------------------------------
+
+    /**
+     * Whether publishers gzip-compress publish requests, spending publisher CPU to send fewer bytes
+     * over the network. It does not lower Pub/Sub charges.
+     */
+    public static final ConfigOption<Boolean> SINK_COMPRESSION_ENABLED =
+            ConfigOptions.key("sink.compression.enabled")
+                    .booleanType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Whether publishers gzip-compress publish requests, spending publisher"
+                                    + " CPU to send fewer bytes over the network. It does not lower"
+                                    + " Pub/Sub charges.");
+
+    /**
+     * The uncompressed size from which a publish request is compressed; 0 compresses every request.
+     * Requires 'sink.compression.enabled' = 'true'. Keep it below
+     * 'sink.batching.request-byte-threshold', set or the SDK's, or only a request carrying a single
+     * large message reaches it.
+     */
+    public static final ConfigOption<MemorySize> SINK_COMPRESSION_BYTES_THRESHOLD =
+            ConfigOptions.key("sink.compression.bytes-threshold")
+                    .memoryType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The uncompressed size from which a publish request is compressed; 0"
+                                    + " compresses every request. Requires"
+                                    + " 'sink.compression.enabled' = 'true'. Keep it below"
+                                    + " 'sink.batching.request-byte-threshold', set or the SDK's,"
+                                    + " or only a request carrying a single large message reaches"
+                                    + " it.");
+
+    // ------------------------------------------------------------------------
     //  Sink — publish retries
     // ------------------------------------------------------------------------
 
