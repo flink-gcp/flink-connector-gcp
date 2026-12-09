@@ -347,11 +347,10 @@ public class SpannerSourceBuilder<T> {
      * client's built-in export of client-side metrics to Cloud Monitoring. Optional; on by default,
      * unless the {@code SPANNER_DISABLE_BUILTIN_METRICS} environment variable turns the export off.
      *
-     * <p>The client exports through one exporter per class loader, which the first client that
-     * takes part starts and which stays until the JVM exits. Off, this source's clients neither
-     * start it nor record into it; an exporter another client started keeps running. It is
-     * independent of {@link #exportClientMetricsToFlink(boolean)}, which neither needs nor stops
-     * this export.
+     * <p>Each client that takes part exports through an exporter of its own, which closing the
+     * client stops after a final export, waiting at most ten seconds for it. Off, this source's
+     * clients take no part in the export. It is independent of {@link
+     * #exportClientMetricsToFlink(boolean)}, which neither needs nor stops this export.
      *
      * @param exportClientMetricsToCloudMonitoring whether the clients export to Cloud Monitoring
      * @return this builder

@@ -1477,14 +1477,13 @@ The sources' enumerators never keep it: they open a client for each call on the 
 Their series in Flink are unaffected.
 Off Google Cloud it also removes a stall: when a client closes, the exporter detects the platform by connecting to the metadata server's address with no timeout, and where nothing answers there, a close can wait for the operating system's connect timeout (75 seconds, measured on [#1815]({{< param BookRepo >}}/issues/1815) and again on [#1902]({{< param BookRepo >}}/issues/1902), where a client without the exporter closed in under a millisecond).
 
-**Single-row operations can take another path, and with the Cloud Monitoring export off, report nothing.**
+**Single-row operations can take another path, where a scan's single-key reads go unreported.**
 The Bigtable client can serve single-row reads, `MutateRow`, `CheckAndMutateRow` and `ReadModifyWriteRow` over a newer, session-based path, which the service enables through the session diversion in its client configuration, for all four at once or per method, and which is off by default.
 A lookup's `ReadRow` can take it, and so can a scan whose only range is one row key (a SQL `WHERE` on one row key), which the client then records as `ReadRow` rather than `ReadRows`.
 So can the conditional writes of the exactly-once committer and the conditional sink, and the calls of the read-modify-write sink, async helpers and SQL functions, which keep their own method names there.
-On that path the client hands the connector's recorder nothing when its built-in exporter is absent (`MetricsImpl.newTableTracer`), so `exportClientMetricsToCloudMonitoring(false)` leaves those operations unreported.
-With the exporter on, a scan reader's single-key reads arrive under `ReadRow`, which the reader does not register, and are logged once and dropped.
+On that path the client records into the connector's recorder whether or not its built-in exporter is present (`MetricsImpl.newTableTracer`), so the Cloud Monitoring option does not change what reaches Flink.
+A scan reader's single-key reads arrive under `ReadRow`, which the reader does not register, so they are logged once and dropped.
 No component calls `MutateRow`.
-The connector does not work around the client here; keep the Cloud Monitoring export on where these series must be complete.
 
 Every component that owns a Bigtable data client takes both options: the sink in either delivery guarantee, the single-row sinks and async helpers, the SQL async functions (as `client-metrics.export-to-flink` and `client-metrics.export-to-cloud-monitoring` in their settings), both sources, and the lookups.
 The `FULL` lookup cache takes only the Cloud Monitoring one in effect, for the reason in the table above.

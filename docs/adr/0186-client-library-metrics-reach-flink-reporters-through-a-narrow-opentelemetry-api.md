@@ -23,6 +23,7 @@ limitations under the License.
 - Updated: 2026-10-28 (every component that builds a Spanner client takes both options, [#712])
 - Updated: 2026-10-28 (an enumerator's client metrics belong to its metric group, not its source object; [ADR-0188], [#1908])
 - Updated: 2026-11-11 (google-cloud-bigtable 2.88.0 decides the session path from the session diversion alone, [#2134])
+- Updated: 2026-12-10 (google-cloud-bigtable 2.90.0 records the session path into the user recorder, and google-cloud-spanner 6.129.0 gives each client its own exporter, [#2428])
 - Issues: [#713], [#1902], [#1903], [#1908], [#712], [#715], [#714], [#1815]
 - Modules: base, bigtable, cloudtasks, spanner, `scripts/`, root POM
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md` and
@@ -165,7 +166,8 @@ divergence rests on. Pub/Sub has no adapter and no issue.
   option exists. The two are independent on the classic stub path that `MutateRows` takes. The
   session (vRPC) path that serves `ReadRow` and `MutateRow` is not: `MetricsImpl.newTableTracer`
   returns a no-op tracer when internal metrics are off, so the user recorder sees none of those
-  RPCs then; the refinement below records how far that reaches. [#1815]'s first note named `NoopMetricsProvider` as the
+  RPCs then; the refinement below records how far that reaches, and the 2026-12-10 refinement
+  records that 2.90.0 no longer does it. [#1815]'s first note named `NoopMetricsProvider` as the
   switch; the issue carries the correction.
 - **Turning the export off removes the close stall; the Flink export alone does not.** On 2026-10-25, on a
   host where `metadata.google.internal` resolves to an address nothing answers, a client built
@@ -207,7 +209,8 @@ divergence rests on. Pub/Sub has no adapter and no issue.
   `setBuiltInMetricsEnabled(false)` removes only the Cloud Monitoring tracer; a custom provider adds
   its own beside it (`CompositeTracerFactory`). The export goes through
   `BuiltInMetricsProvider.INSTANCE`, one per class loader, which registers a JVM shutdown hook when
-  the first client takes part and which no client's close removes. The connector only ever turns the
+  the first client takes part and which no client's close removes (6.124.0 to 6.128.0; the
+  2026-12-10 refinement records 6.129.0's exporter per client). The connector only ever turns the
   export off, so `SPANNER_DISABLE_BUILTIN_METRICS` keeps working when the option is left alone.
 - **The checker needed one change.** Its inventory rule demands a `*MetricNames` constant for every
   `.counter(`/`.gauge(` in a mapped module, so an adapter inside a connector module failed it; the
@@ -289,7 +292,9 @@ metric group. Four findings shaped it.
   `open(split)` on it, with no runtime context. The format applies the Cloud Monitoring option and
   exports nothing to Flink. The owner chose to accept and document the option there rather than
   refuse it, because one `CREATE TABLE` serves the scan and the lookup alike.
-- **The session path is the client's to fix, not the connector's.** Single-row reads can take the
+- **The session path is the client's to fix, not the connector's** (superseded in part by the
+  2026-12-10 refinement: from 2.90.0 the session path records whether or not the exporter is on).
+  Single-row reads can take the
   session path that ignores the user recorder when the built-in exporter is off: the lookups'
   `ReadRow`, and a scan whose range is one row key, because `readRowsCallable` hands a single-point
   query to `createPointReadCallable`, which the session shim decorates and records as `ReadRow`.
@@ -361,6 +366,29 @@ found again through the identity of a subgroup it holds. `EnumeratorClientMetric
 `SpannerEnumeratorClientMetrics` are gone; the Bigtable and Spanner sources call their adapters'
 `registerForEnumerators`. The counters still continue across resets, as this ADR chose for them.
 
+## Refinement (2026-12-10): the client releases in libraries-bom 26.95.0
+
+[#2428] moved `google-cloud-bigtable` to 2.90.0 and `google-cloud-spanner` to 6.129.0, and both
+changed a fact this ADR recorded. Both were read from source, not measured.
+
+- **Bigtable's session path records into the user recorder with the exporter off.** In 2.90.0,
+  `MetricsImpl.newTableTracer` adds a tracer for the internal recorder only when there is one, and
+  one for the user recorder whenever there is one; 2.89.0 returned a no-op tracer as soon as the
+  internal recorder was absent. So `exportClientMetricsToCloudMonitoring(false)` no longer hides
+  session-path operations from the Flink export: the lookups' `ReadRow` and the conditional and
+  read-modify-write components' calls report on that path either way. A scan's single-row-key reads
+  still arrive as `ReadRow`, which the scan reader does not register, and are dropped with one
+  `WARN` whatever the option says.
+- **Each Spanner client owns its Cloud Monitoring exporter and stops it when it closes.** 6.129.0
+  removed `BuiltInMetricsProvider.INSTANCE`: every `SpannerOptions` holds a provider of its own,
+  which starts the exporter, with its own `client_uid`, when its client first takes part, and
+  registers the JVM shutdown hook then. `Spanner.close()` now calls `closeBuiltInMetrics()`, which
+  removes the hook and shuts the meter provider down on a daemon thread, waiting at most ten seconds
+  for the final export. The connector builds one `SpannerOptions` per client, so turning the option
+  off keeps exactly that client out of the export, and no exporter outlives the clients that started
+  it. The exporter's own `MetricServiceClient` is still built from settings no `SpannerOptions`
+  setting reaches, so its channel runs on gRPC's group while its client is open ([ADR-0208]).
+
 [#712]: https://github.com/flink-gcp/flink-connector-gcp/issues/712
 [#713]: https://github.com/flink-gcp/flink-connector-gcp/issues/713
 [#714]: https://github.com/flink-gcp/flink-connector-gcp/issues/714
@@ -370,8 +398,10 @@ found again through the identity of a subgroup it holds. `EnumeratorClientMetric
 [#1903]: https://github.com/flink-gcp/flink-connector-gcp/issues/1903
 [#1908]: https://github.com/flink-gcp/flink-connector-gcp/issues/1908
 [#2134]: https://github.com/flink-gcp/flink-connector-gcp/pull/2134
+[#2428]: https://github.com/flink-gcp/flink-connector-gcp/pull/2428
 [ADR-0010]: 0010-pubsub-sink-metric-placements.md
 [ADR-0128]: 0128-an-enumerators-closeable-seam-is-minted-per-enumerator.md
 [ADR-0038]: 0038-metric-names-are-per-connector-inventories-in-one-shape-without-flinks-num-prefix.md
 [ADR-0139]: 0139-an-option-description-never-restates-a-default.md
 [ADR-0188]: 0188-enumerator-metrics-register-once-per-enumerator-metric-group.md
+[ADR-0208]: 0208-grpc-channels-run-on-a-connector-owned-event-loop-group.md

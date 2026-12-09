@@ -926,8 +926,7 @@ The client's gRPC-layer metrics record only into an OpenTelemetry SDK instance, 
 **Exporting to Flink does not stop the export to Cloud Monitoring.**
 The client keeps its built-in Cloud Monitoring tracer beside the one this option adds.
 `exportClientMetricsToCloudMonitoring(false)` (`client-metrics.export-to-cloud-monitoring = 'false'`) removes it from the components' clients, whether or not anything is exported to Flink.
-The export runs through one exporter per class loader that loads the client, which the first client taking part starts and which stays until the JVM exits; turning the option off keeps the components' clients from starting it or recording into it, but does not stop one another client started.
-The exporter registers a JVM shutdown hook that holds it, so where the client is loaded by a job's user-code class loader, as in a session cluster, that hook can keep the class loader reachable after the job ends.
+Each client that takes part runs an exporter of its own, and closing the client stops it after a final export, waiting at most 10 seconds for it; turning the option off keeps the components' clients out of the export.
 The option only ever turns the export off, so the client's own `SPANNER_DISABLE_BUILTIN_METRICS` environment variable still applies when the option is left alone.
 
 ## Testing
