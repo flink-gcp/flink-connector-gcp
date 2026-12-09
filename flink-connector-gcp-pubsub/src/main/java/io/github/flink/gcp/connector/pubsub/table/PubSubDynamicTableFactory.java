@@ -35,6 +35,7 @@ import org.apache.flink.table.factories.SerializationFormatFactory;
 
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
+import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSource;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
@@ -88,6 +89,7 @@ public class PubSubDynamicTableFactory
                 Arrays.asList(
                         PubSubConnectorOptions.EMULATOR_ENDPOINT,
                         PubSubConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
+                        PubSubConnectorOptions.OPENTELEMETRY_TRACING_ENABLED,
                         PubSubConnectorOptions.SUBSCRIPTION,
                         PubSubConnectorOptions.SCAN_ORDERING_MODE,
                         PubSubConnectorOptions.SCAN_DESERIALIZATION_FAILURE_POLICY,
@@ -164,6 +166,7 @@ public class PubSubDynamicTableFactory
 
         ReadableConfig config = helper.getOptions();
         validateCredentialsMode(config);
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         String topic =
                 config.getOptional(PubSubConnectorOptions.TOPIC)
                         .orElseThrow(
@@ -186,6 +189,7 @@ public class PubSubDynamicTableFactory
                 PublisherOptionsMapper.map(config),
                 config.getOptional(PubSubConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
                 config.getOptional(PubSubConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
+                openTelemetryTracing,
                 config.getOptional(FactoryUtil.SINK_PARALLELISM).orElse(null));
     }
 
@@ -200,6 +204,7 @@ public class PubSubDynamicTableFactory
 
         ReadableConfig config = helper.getOptions();
         validateCredentialsMode(config);
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         List<String> subscriptionNames =
                 config.getOptional(PubSubConnectorOptions.SUBSCRIPTION)
                         .orElseThrow(
@@ -239,6 +244,7 @@ public class PubSubDynamicTableFactory
                         config.getOptional(PubSubConnectorOptions.SERVICE_ACCOUNT_KEY_FILE)
                                 .orElse(null),
                         config.getOptional(PubSubConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
+                        openTelemetryTracing,
                         config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null));
         // A separate class rather than a flag: the planner pushes a watermark into any source
         // implementing the ability, and pushing one has costs a table must opt into (#1837).
@@ -314,6 +320,26 @@ public class PubSubDynamicTableFactory
                             PubSubConnectorOptions.SERVICE_ACCOUNT_KEY_FILE.key(),
                             PubSubConnectorOptions.EMULATOR_ENDPOINT.key()));
         }
+    }
+
+    /**
+     * Reads whether the client library's OpenTelemetry tracing is on, refusing it in the SQL
+     * connector jar, where nothing outside the jar can supply the instance the client would record
+     * into (ADR-0214). The builders refuse it too, but under their method's name, and only at
+     * plan-to-runtime translation.
+     */
+    private static boolean openTelemetryTracing(ReadableConfig config) {
+        boolean enabled =
+                config.getOptional(PubSubConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
+                        .orElse(false);
+        if (enabled && PubSubTracing.isApiRelocated()) {
+            throw new ValidationException(
+                    PubSubTracing.relocatedApiMessage(
+                            String.format(
+                                    "Option '%s' = 'true'",
+                                    PubSubConnectorOptions.OPENTELEMETRY_TRACING_ENABLED.key())));
+        }
+        return enabled;
     }
 
     /**

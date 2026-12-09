@@ -71,6 +71,7 @@ class PubSubWatermarkPushDownSourceTest {
                 null,
                 null,
                 "localhost:8085",
+                false,
                 4);
     }
 

@@ -22,11 +22,13 @@ import org.apache.flink.api.connector.source.Source;
 import org.apache.flink.util.InstantiationUtil;
 
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubEnumeratorState;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubStreamingPullSource;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.SubscriptionSplit;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -197,6 +199,53 @@ class PubSubSourceBuilderTest {
         assertThatThrownBy(() -> PubSubSource.<String>builder().subscriberOptions(null))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("subscriberOptions must not be null");
+    }
+
+    @Test
+    void openTelemetryTracingIsOffByDefault() {
+        assertThat(config(builder().subscription(SUB_A).build()).getOpenTelemetrySupplier())
+                .isNull();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void openTelemetryTracingWithoutASupplierRecordsIntoTheGlobalInstance() throws Exception {
+        Source<String, SubscriptionSplit, PubSubEnumeratorState> source =
+                builder().subscription(SUB_A).enableOpenTelemetryTracing().build();
+
+        Object restored =
+                InstantiationUtil.deserializeObject(
+                        InstantiationUtil.serializeObject(source), getClass().getClassLoader());
+
+        assertThat(config((PubSubStreamingPullSource<String>) restored).getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void anOpenTelemetrySupplierSurvivesJavaSerialization() throws Exception {
+        Source<String, SubscriptionSplit, PubSubEnumeratorState> source =
+                builder()
+                        .subscription(SUB_A)
+                        .enableOpenTelemetryTracing(OpenTelemetry::noop)
+                        .build();
+
+        Object restored =
+                InstantiationUtil.deserializeObject(
+                        InstantiationUtil.serializeObject(source), getClass().getClassLoader());
+
+        assertThat(
+                        config((PubSubStreamingPullSource<String>) restored)
+                                .getOpenTelemetrySupplier()
+                                .get())
+                .isSameAs(OpenTelemetry.noop());
+    }
+
+    @Test
+    void rejectsANullOpenTelemetrySupplier() {
+        assertThatThrownBy(() -> PubSubSource.<String>builder().enableOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("openTelemetrySupplier must not be null");
     }
 
     @Test

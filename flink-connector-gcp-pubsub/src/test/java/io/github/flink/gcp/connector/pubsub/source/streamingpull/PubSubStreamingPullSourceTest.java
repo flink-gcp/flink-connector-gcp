@@ -20,13 +20,18 @@ import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.api.connector.source.Source;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
+import org.apache.flink.metrics.groups.UnregisteredMetricsGroup;
 
+import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSource;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSubscriberOptions;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
 import io.github.flink.gcp.connector.testutils.FakeSourceReaderContext;
 import io.github.flink.gcp.connector.testutils.FakeSplitEnumeratorContext;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -34,6 +39,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -80,6 +86,38 @@ class PubSubStreamingPullSourceTest {
                                         new FakeSplitEnumeratorContext<>(1), checkpoint))
                 .isInstanceOf(IOException.class)
                 .hasMessage("Failed to load the configured Pub/Sub service-account key file.");
+    }
+
+    @Test
+    void aReaderWhoseInstanceCannotRecordFailsToStart() {
+        Source<String, SubscriptionSplit, PubSubEnumeratorState> source =
+                tracingSource(OpenTelemetry::noop);
+
+        assertThatThrownBy(() -> source.createReader(readerContext()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
+    }
+
+    /** The configured supplier, not the global one, and once per reader rather than per split. */
+    @Test
+    void eachReaderCallsTheConfiguredSupplierOnce() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        try (OpenTelemetrySdk sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build()) {
+            Source<String, SubscriptionSplit, PubSubEnumeratorState> source =
+                    tracingSource(
+                            () -> {
+                                calls.incrementAndGet();
+                                return sdk;
+                            });
+
+            source.createReader(readerContext()).close();
+            source.createReader(readerContext()).close();
+
+            assertThat(calls).hasValue(2);
+        }
     }
 
     @Test
@@ -162,6 +200,21 @@ class PubSubStreamingPullSourceTest {
         Configuration configuration = new Configuration();
         configuration.set(CheckpointingOptions.CHECKPOINTING_INTERVAL, interval);
         return configuration;
+    }
+
+    private static Source<String, SubscriptionSplit, PubSubEnumeratorState> tracingSource(
+            OpenTelemetrySupplier supplier) {
+        return PubSubSource.<String>builder()
+                .subscription(SubscriptionDestination.of("test-project", "test-subscription"))
+                .deserializer(PubSubDeserializationSchema.payload(new SimpleStringSchema()))
+                .emulatorEndpoint("localhost:8085")
+                .enableOpenTelemetryTracing(supplier)
+                .build();
+    }
+
+    private static FakeSourceReaderContext readerContext() {
+        return new FakeSourceReaderContext(
+                UnregisteredMetricsGroup.createSourceReaderMetricGroup());
     }
 
     private Source<String, SubscriptionSplit, PubSubEnumeratorState> sourceWithMissingKeyFile() {

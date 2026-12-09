@@ -23,7 +23,9 @@ import org.apache.flink.util.InstantiationUtil;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -325,6 +327,56 @@ class PubSubSinkBuilderTest {
         assertThat(copy.getConfig().getFailedMessageHandler())
                 .isSameAs(FailureHandler.logAndDrop());
         assertThat(copy.getConfig().getPublisherOptions().isEnableMessageOrdering()).isTrue();
+    }
+
+    @Test
+    void openTelemetryTracingIsOffByDefault() {
+        PubSubPublisherSink<String> sink =
+                (PubSubPublisherSink<String>)
+                        PubSubSink.<String>builder().topic(TOPIC).serializer(serializer()).build();
+
+        assertThat(sink.getConfig().getOpenTelemetrySupplier()).isNull();
+    }
+
+    @Test
+    void openTelemetryTracingWithoutASupplierRecordsIntoTheGlobalInstance() throws Exception {
+        Sink<String> sink =
+                PubSubSink.<String>builder()
+                        .topic(TOPIC)
+                        .serializer(serializer())
+                        .enableOpenTelemetryTracing()
+                        .build();
+
+        PubSubPublisherSink<String> copy =
+                InstantiationUtil.deserializeObject(
+                        InstantiationUtil.serializeObject(sink), getClass().getClassLoader());
+
+        assertThat(copy.getConfig().getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+    }
+
+    @Test
+    void anOpenTelemetrySupplierSurvivesJavaSerialization() throws Exception {
+        Sink<String> sink =
+                PubSubSink.<String>builder()
+                        .topic(TOPIC)
+                        .serializer(serializer())
+                        .enableOpenTelemetryTracing(OpenTelemetry::noop)
+                        .build();
+
+        PubSubPublisherSink<String> copy =
+                InstantiationUtil.deserializeObject(
+                        InstantiationUtil.serializeObject(sink), getClass().getClassLoader());
+
+        assertThat(copy.getConfig().getOpenTelemetrySupplier().get())
+                .isSameAs(OpenTelemetry.noop());
+    }
+
+    @Test
+    void rejectsANullOpenTelemetrySupplier() {
+        assertThatThrownBy(() -> PubSubSink.<String>builder().enableOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("openTelemetrySupplier must not be null");
     }
 
     @Test

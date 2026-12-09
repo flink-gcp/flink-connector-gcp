@@ -34,6 +34,7 @@ import io.github.flink.gcp.connector.pubsub.PubSubShutdownResidue;
 import io.github.flink.gcp.connector.pubsub.PubSubTransports;
 import io.github.flink.gcp.connector.pubsub.sink.PubSubPublisherOptions;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -49,7 +50,8 @@ import java.time.Duration;
  * <p>Every publisher runs on a {@link PubSubTransports} transport, with its channels on the
  * connector's gRPC event-loop group (ADR-0208); its teardown releases the transport once the
  * publisher has shut down or been given up on. With an emulator endpoint the publisher connects
- * over a plaintext channel with no credentials.
+ * over a plaintext channel with no credentials. Given an {@link OpenTelemetry} instance, every
+ * publisher records the client library's spans into it (ADR-0214).
  */
 @Internal
 public final class DefaultPublisherFactory implements PublisherFactory {
@@ -77,6 +79,8 @@ public final class DefaultPublisherFactory implements PublisherFactory {
     private final PubSubPublisherOptions options;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
+
+    @Nullable private final OpenTelemetry openTelemetry;
 
     /**
      * Creates a factory connecting to production Pub/Sub with application-default credentials.
@@ -110,9 +114,28 @@ public final class DefaultPublisherFactory implements PublisherFactory {
             PubSubPublisherOptions options,
             @Nullable EmulatorEndpoint emulatorEndpoint,
             @Nullable CredentialsProvider credentialsOverride) {
+        this(options, emulatorEndpoint, credentialsOverride, null);
+    }
+
+    /**
+     * Creates the factory with an optional production credentials override and OpenTelemetry
+     * tracing.
+     *
+     * @param options the publisher tuning options
+     * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Pub/Sub
+     * @param credentialsOverride credentials to use in production, or {@code null} for ADC
+     * @param openTelemetry the instance every publisher records the client library's spans into, or
+     *     {@code null} to leave the client's tracing off
+     */
+    public DefaultPublisherFactory(
+            PubSubPublisherOptions options,
+            @Nullable EmulatorEndpoint emulatorEndpoint,
+            @Nullable CredentialsProvider credentialsOverride,
+            @Nullable OpenTelemetry openTelemetry) {
         this.options = options;
         this.emulatorEndpoint = emulatorEndpoint;
         this.credentialsOverride = credentialsOverride;
+        this.openTelemetry = openTelemetry;
     }
 
     @Override
@@ -131,7 +154,10 @@ public final class DefaultPublisherFactory implements PublisherFactory {
         }
     }
 
-    /** Starts the SDK builder on the given transport, with the configured credentials mode. */
+    /**
+     * Starts the SDK builder on the given transport, with the configured credentials mode and
+     * tracing.
+     */
     @VisibleForTesting
     Publisher.Builder newBuilder(
             TopicDestination destination, TransportChannelProvider channelProvider) {
@@ -141,6 +167,10 @@ public final class DefaultPublisherFactory implements PublisherFactory {
             builder.setCredentialsProvider(NoCredentialsProvider.create());
         } else if (credentialsOverride != null) {
             builder.setCredentialsProvider(credentialsOverride);
+        }
+        if (openTelemetry != null) {
+            // The client traces only when both are set.
+            builder.setOpenTelemetry(openTelemetry).setEnableOpenTelemetryTracing(true);
         }
         return builder;
     }

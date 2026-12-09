@@ -74,6 +74,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
     private final PubSubPublisherOptions publisherOptions;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final String emulatorEndpoint;
+    private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
 
     /** Metadata keys the planner selected, in {@link WritableMetadata#listAll()} order. */
@@ -97,6 +98,8 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
      * @param serviceAccountKeyFile the service-account JSON key path each writer loads, or {@code
      *     null} for application-default credentials
      * @param emulatorEndpoint the emulator to use instead of the service, or {@code null}
+     * @param openTelemetryTracing whether the client library records OpenTelemetry spans into the
+     *     global instance
      * @param parallelism the sink operator's parallelism, or {@code null} for the job's
      */
     public PubSubDynamicSink(
@@ -109,6 +112,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
             PubSubPublisherOptions publisherOptions,
             @Nullable String serviceAccountKeyFile,
             @Nullable String emulatorEndpoint,
+            boolean openTelemetryTracing,
             @Nullable Integer parallelism) {
         this.lineageTableName = Objects.requireNonNull(lineageTableName, "lineageTableName");
         this.physicalDataType =
@@ -122,6 +126,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
                 Preconditions.checkNotNull(publisherOptions, "publisherOptions must not be null");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.emulatorEndpoint = emulatorEndpoint;
+        this.openTelemetryTracing = openTelemetryTracing;
         this.parallelism = parallelism;
     }
 
@@ -179,6 +184,9 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         Sink<RowData> sink =
                 ((PubSubPublisherSink<RowData>) builder.build()).withTableLineage(lineageTableName);
         if (metadataKeys.contains(WritableMetadata.ORDERING_KEY.getKey())) {
@@ -203,6 +211,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
                         publisherOptions,
                         serviceAccountKeyFile,
                         emulatorEndpoint,
+                        openTelemetryTracing,
                         parallelism);
         copy.metadataKeys = metadataKeys;
         return copy;
@@ -231,6 +240,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
                 && publisherOptions.equals(that.publisherOptions)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(parallelism, that.parallelism)
                 && metadataKeys.equals(that.metadataKeys);
     }
@@ -247,6 +257,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
                 publisherOptions,
                 serviceAccountKeyFile,
                 emulatorEndpoint,
+                openTelemetryTracing,
                 parallelism,
                 metadataKeys);
     }

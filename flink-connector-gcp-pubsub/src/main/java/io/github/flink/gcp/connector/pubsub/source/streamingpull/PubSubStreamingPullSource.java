@@ -42,6 +42,7 @@ import io.github.flink.gcp.connector.base.lineage.ResourceIdentifier;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageIdentifiers;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageMetadata;
 import io.github.flink.gcp.connector.pubsub.PubSubCredentials;
+import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSourceConfig;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSubscriberOptions;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
@@ -57,6 +58,7 @@ import io.github.flink.gcp.connector.pubsub.source.streamingpull.reader.Restored
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.reader.SubscriberFactory;
 import io.github.flink.gcp.connector.pubsub.source.subscriptions.PubSubSubscriptionAdmin;
 import io.github.flink.gcp.connector.pubsub.source.subscriptions.SubscriptionAdmin;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -149,6 +151,9 @@ public class PubSubStreamingPullSource<T>
 
         PubSubSubscriberOptions options = config.getSubscriberOptions();
         CredentialsProvider credentials = PubSubCredentials.load(config.getServiceAccountKeyFile());
+        // Resolved once per reader, so every split's subscriber, and every one rebuilt after a
+        // pause, records into the same instance.
+        OpenTelemetry openTelemetry = PubSubTracing.resolve(config.getOpenTelemetrySupplier());
         String ackExtensionWarning =
                 ackExtensionHeadroomWarning(context.getConfiguration(), options);
         if (ackExtensionWarning != null) {
@@ -174,7 +179,8 @@ public class PubSubStreamingPullSource<T>
                         options,
                         config.getOrderingMode(),
                         config.getEmulatorEndpoint(),
-                        credentials);
+                        credentials,
+                        openTelemetry);
         Supplier<SplitReader<PubsubMessage, SubscriptionSplit>> splitReaderSupplier =
                 () ->
                         new PubSubSplitReader(

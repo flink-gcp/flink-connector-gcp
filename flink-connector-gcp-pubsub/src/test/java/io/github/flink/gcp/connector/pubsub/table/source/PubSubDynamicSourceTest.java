@@ -164,6 +164,7 @@ class PubSubDynamicSourceTest {
                 null,
                 null,
                 null,
+                false,
                 null);
     }
 
@@ -184,6 +185,7 @@ class PubSubDynamicSourceTest {
                         null,
                         null,
                         null,
+                        false,
                         null);
         assertThat(source()).isNotEqualTo(other);
         assertThat(other.copy()).isEqualTo(other).hasSameHashCodeAs(other);
@@ -295,6 +297,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         source(
@@ -318,6 +321,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSource(
@@ -334,6 +338,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSource(
@@ -350,6 +355,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSource(
@@ -366,6 +372,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSource(
@@ -382,6 +389,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSource(
@@ -398,6 +406,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                false,
                                 null))
                 // The field this test left null on both sides until #786: a mutant dropping it from
                 // equals passed the whole module suite. A field outside a table source's identity
@@ -417,6 +426,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 "/keys/sa.json",
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSource(
@@ -433,6 +443,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 "localhost:8085",
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSource(
@@ -449,6 +460,24 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                true,
+                                null))
+                .isNotEqualTo(
+                        new PubSubDynamicSource(
+                                "catalog.db.source",
+                                PHYSICAL_DATA_TYPE,
+                                TestDecodingFormat.plain(),
+                                SUBSCRIPTIONS,
+                                Collections.emptyMap(),
+                                null,
+                                null,
+                                null,
+                                defaults,
+                                false,
+                                null,
+                                null,
+                                null,
+                                false,
                                 4));
     }
 
@@ -480,6 +509,7 @@ class PubSubDynamicSourceTest {
                 null,
                 null,
                 null,
+                false,
                 null);
     }
 
@@ -506,6 +536,7 @@ class PubSubDynamicSourceTest {
                                         null,
                                         null,
                                         null,
+                                        false,
                                         null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("keyed by every subscription");
@@ -538,6 +569,7 @@ class PubSubDynamicSourceTest {
                         null,
                         null,
                         "localhost:8085",
+                        false,
                         4);
         source.applyReadableMetadata(Collections.singletonList("subscription"), PRODUCED_DATA_TYPE);
 
@@ -577,6 +609,7 @@ class PubSubDynamicSourceTest {
                         null,
                         null,
                         null,
+                        false,
                         null);
 
         Source<RowData, ?, ?> built =
@@ -621,6 +654,7 @@ class PubSubDynamicSourceTest {
                         null,
                         null,
                         null,
+                        false,
                         null);
 
         Source<RowData, ?, ?> built =
@@ -652,6 +686,7 @@ class PubSubDynamicSourceTest {
                                                 null,
                                                 null,
                                                 null,
+                                                false,
                                                 null)
                                         .getScanRuntimeProvider(
                                                 ScanRuntimeProviderContext.INSTANCE))
@@ -686,6 +721,7 @@ class PubSubDynamicSourceTest {
                         null,
                         null,
                         null,
+                        false,
                         null);
 
         assertThatThrownBy(() -> source.getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE))
@@ -710,6 +746,7 @@ class PubSubDynamicSourceTest {
                         null,
                         null,
                         null,
+                        false,
                         null);
 
         ScanTableSource.ScanRuntimeProvider provider =

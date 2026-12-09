@@ -29,6 +29,7 @@ import org.apache.flink.table.factories.utils.FactoryMocks;
 import org.apache.flink.table.runtime.connector.sink.SinkRuntimeProviderContext;
 import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContext;
 
+import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.PubSubPublisherSink;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSourceConfig;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubStreamingPullSource;
@@ -441,6 +442,39 @@ class PubSubDynamicTableFactoryTest {
 
         assertThat(sink.getConfig().getServiceAccountKeyFile()).isEqualTo(SERVICE_ACCOUNT_KEY_FILE);
         assertThat(sourceConfig.getServiceAccountKeyFile()).isEqualTo(SERVICE_ACCOUNT_KEY_FILE);
+    }
+
+    /**
+     * The option reaches both builders as the global supplier, and only when it is {@code true};
+     * the watermark-pushdown source copies it with the rest of the table source.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"true", "false", ""})
+    void mapsOpenTelemetryTracingIntoBothBuilders(String value) {
+        Map<String, String> sinkOptions = minimalSinkOptions();
+        Map<String, String> sourceOptions = minimalSourceOptions();
+        Map<String, String> pushDownOptions = minimalSourceOptions();
+        pushDownOptions.put("scan.watermark-push-down.enabled", "true");
+        if (!value.isEmpty()) {
+            sinkOptions.put("opentelemetry-tracing.enabled", value);
+            sourceOptions.put("opentelemetry-tracing.enabled", value);
+            pushDownOptions.put("opentelemetry-tracing.enabled", value);
+        }
+        OpenTelemetrySupplier expected =
+                value.equals("true") ? OpenTelemetrySupplier.global() : null;
+
+        SinkV2Provider sinkProvider =
+                (SinkV2Provider)
+                        FactoryMocks.createTableSink(SCHEMA, sinkOptions)
+                                .getSinkRuntimeProvider(new SinkRuntimeProviderContext(false));
+        assertThat(
+                        ((PubSubPublisherSink<?>) sinkProvider.createSink())
+                                .getConfig()
+                                .getOpenTelemetrySupplier())
+                .isSameAs(expected);
+        assertThat(builtSourceConfig(sourceOptions).getOpenTelemetrySupplier()).isSameAs(expected);
+        assertThat(builtSourceConfig(pushDownOptions).getOpenTelemetrySupplier())
+                .isSameAs(expected);
     }
 
     @Test

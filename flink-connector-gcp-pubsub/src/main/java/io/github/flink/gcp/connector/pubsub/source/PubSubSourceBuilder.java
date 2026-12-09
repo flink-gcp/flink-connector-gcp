@@ -22,6 +22,8 @@ import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.options.OptionChecks;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubEnumeratorState;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubStreamingPullSource;
@@ -69,6 +71,7 @@ public class PubSubSourceBuilder<T> {
     private PubSubStartPosition startPosition = PubSubStartPosition.continueFromSubscription();
     @Nullable private String serviceAccountKeyFile;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
     private boolean restoreDeduplication;
     @Nullable private Duration restoreDeduplicationTtl;
 
@@ -264,6 +267,41 @@ public class PubSubSourceBuilder<T> {
     }
 
     /**
+     * Enables the Pub/Sub client library's OpenTelemetry tracing, recording into the global
+     * OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public PubSubSourceBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables the Pub/Sub client library's OpenTelemetry tracing, recording into the instance the
+     * supplier returns. Optional; when unset the client records no spans.
+     *
+     * <p>The client starts a span for each message it receives, as a child of the publisher's span
+     * when the message carries the {@code googclient_traceparent} attribute a tracing publisher
+     * writes. This source acknowledges a message only after a checkpoint covering it completes, so
+     * the span usually lasts until then. The trace context is not carried into the records the
+     * source emits.
+     *
+     * <p>Each reader calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public PubSubSourceBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Keeps a completed checkpoint's acknowledgements across a restart. Optional; off by default.
      *
      * <p>The source acknowledges a checkpoint's messages when the checkpoint's completion
@@ -378,6 +416,7 @@ public class PubSubSourceBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        PubSubTracing.checkAvailable(openTelemetrySupplier);
         Preconditions.checkState(
                 restoreDeduplication || restoreDeduplicationTtl == null,
                 "restoreDeduplicationTtl(%s) is set but restoreDeduplication is off. Set"
@@ -420,6 +459,7 @@ public class PubSubSourceBuilder<T> {
                         startPosition,
                         serviceAccountKeyFile,
                         emulatorEndpoint,
+                        openTelemetrySupplier,
                         restoreDeduplication ? resolveRestoreDeduplicationTtl() : null));
     }
 

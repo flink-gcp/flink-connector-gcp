@@ -69,6 +69,63 @@ Dynamic resource discovery and manual lineage declarations are not supported.
 > Mounting several job-specific keys into one shared session cluster weakens isolation because co-located jobs share the cluster environment.
 > Prefer an application/per-job cluster with Workload Identity when jobs require separate identities.
 
+## OpenTelemetry tracing
+
+The Pub/Sub client library can record OpenTelemetry spans for the messages it publishes and receives.
+`enableOpenTelemetryTracing()` on `PubSubSink.builder()` or `PubSubSource.builder()` turns that on, and so does `'opentelemetry-tracing.enabled' = 'true'` on a [table]({{< relref "docs/connectors/table/pubsub" >}}#shared).
+Left unset, the client records no spans and writes nothing into the messages.
+
+### Where the instance comes from
+
+Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
+An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs, for example through `env.java.opts.taskmanager`, provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Pub/Sub sources and sinks start.
+Such code must run in the class loader the connector loads the OpenTelemetry API from, which is the job's own when the job jar bundles the API, as the plain artifact's dependencies do; a global registered from a `lib/` jar with its own copy of the API is not the one the connector reads.
+A global the job's `main()` registers does not reach a TaskManager in another JVM, because `main()` runs on the client or the JobManager.
+
+`enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead.
+The supplier is serialized with the job and called on the TaskManager, once for each sink writer or source reader as it starts, and every publisher or subscriber that writer or reader creates shares the instance.
+It must return an instance that outlives the writer or reader, such as one held in a static field, because the connector never closes it; building a new SDK on each call would leave one exporter running for every writer and reader that ever started.
+A static field in the job jar lives as long as the job's class loader, and on a session cluster that loader is released when the job ends while an export thread the SDK started, such as a batch span processor's, keeps running, so every later run of the job adds another.
+Shut such an SDK down on each TaskManager that created one, when that TaskManager releases the job's class loader, or use an agent, whose SDK belongs to the TaskManager process.
+
+A writer or reader whose instance has a no-op tracer provider fails to start, naming the cause.
+That is what the global instance is when no agent is attached and nothing registered one, and tracing that was asked for and then records nothing would otherwise go unnoticed.
+Reading the global while it is unset also fixes it to the no-op instance for the rest of that class loader's life, so a `GlobalOpenTelemetry.set(...)` that runs afterwards throws; register the global before the job's Pub/Sub sources and sinks start.
+
+The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
+The option and both builder methods are refused there when the job is planned; use the plain `flink-connector-gcp-pubsub` artifact with its dependencies for tracing.
+
+### What the client records
+
+The spans are the client library's, and the library warns that their names and attributes may change.
+The publisher starts a `<topic> create` span for each message, of kind `PRODUCER`, with a child for the time the message waits in a batch, and a `<topic> publish` span for each publish request, linked to the messages it carries.
+The subscriber starts a `<subscription> subscribe` span for each message it receives, of kind `CONSUMER`, with children for the client's own scheduling and a `<subscription> process` span that ends when the source acknowledges or nacks the message; acknowledgement and deadline-extension requests get spans of their own.
+The sampler of the instance decides which of these are recorded and exported.
+
+The source acknowledges a message only after a checkpoint covering it completes, so its `subscribe` and `process` spans usually last from receipt until that checkpoint.
+A message the source settles at once, such as a redelivery [restore deduplication](#restore-deduplication) suppresses or a message nacked on shutdown, ends them sooner.
+The SDK keeps a recorded span in memory until it ends, so the recorded spans of every message the source holds unacknowledged stay in memory until the message is settled.
+
+The dead-letter queue's publisher and the topic and subscription administration are not traced.
+
+### Trace context in the message
+
+The publisher writes the context of each message's `create` span into the message, as the `googclient_traceparent` attribute and, when the trace state is not empty, `googclient_tracestate`.
+A subscriber with tracing enabled reads it and starts its `subscribe` span as a child of the publisher's span, so one trace covers both clients.
+
+The attribute is written whenever the client's `create` span has a valid context, which includes a span the sampler does not record, so a published message carries it even when its span is never exported.
+`googclient_traceparent` adds about 80 bytes to a message.
+It counts toward Pub/Sub's [limits](https://cloud.google.com/pubsub/quotas) on the number of attributes and the size of a message, so a message that was already at a limit can be pushed past it.
+The writer's `maxInFlightBytes` budget counts a message before the client adds the attribute.
+On the source side the attribute reaches the deserialization schema with the others, and the table source's `attributes` column passes it through as it does `googclient_deliveryattempt`.
+
+The context does not travel through the job itself.
+The source does not make a received message's context current while it emits records, and Flink carries no per-record context between operators.
+The publisher's `create` span takes the context that is current on the writer's thread at each publish attempt, which is none unless user code in the same operator chain made one current around emitting a record, so a published message normally starts a new trace.
+An attempt is not always made while its own record is written: a message republished after its missing topic is created, or after a failed ordering key resumes, is published during a later record's write or a flush, and takes whatever context is current then.
+A job that copies a received message's attributes onto the message it publishes copies `googclient_traceparent` and `googclient_tracestate` too, and the publisher overwrites a copied attribute only where it writes its own, so a downstream subscriber can continue the upstream trace or read a stale trace state.
+A job that wants the publisher's context alone drops both attributes when it copies the others.
+
 ## Source
 
 {{< java-snippet file="PubSubConnectorSource.java" tag="pubsub-connector-source" >}}
@@ -1828,13 +1885,9 @@ than the service's response time — a missing number beats a wrong one. There i
 either (the sink is single-phase), so Flink's committer metrics do not apply.
 
 **The SDK contributes nothing to these numbers**: `Publisher` exposes no metric or statistics
-accessor, and its only telemetry surface is `setEnableOpenTelemetryTracing`/`setOpenTelemetry`,
-which emits **spans** — not meters — into an OpenTelemetry instance a Flink job need not have
-configured. A Kafka-style passthrough of client-native metrics therefore has nothing to read. The
-connector does not enable that tracing, and it offers no switch to do so: the SDK emits no spans
-until `setEnableOpenTelemetryTracing(true)` is called, so an OpenTelemetry instance configured by the
-job alone produces none from this sink. [#2013]({{< param BookRepo >}}/issues/2013) decides on
-such a switch.
+accessor, and its only telemetry surface is OpenTelemetry tracing, which emits **spans**, not
+meters. A Kafka-style passthrough of client-native metrics therefore has nothing to read.
+[OpenTelemetry tracing](#opentelemetry-tracing) describes how to enable those spans.
 
 ## Testing
 

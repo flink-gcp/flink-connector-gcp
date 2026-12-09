@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.pubsub.sql;
 
+import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.RestartStrategyOptions;
 import org.apache.flink.table.api.EnvironmentSettings;
@@ -27,6 +28,12 @@ import org.apache.flink.util.CloseableIterator;
 import com.google.pubsub.v1.PushConfig;
 import com.google.pubsub.v1.SubscriptionName;
 import com.google.pubsub.v1.TopicName;
+import io.github.flink.gcp.connector.pubsub.sink.PubSubSink;
+import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
+import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
+import io.github.flink.gcp.connector.pubsub.source.PubSubSource;
+import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
+import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
 import io.github.flink.gcp.connector.testutils.pubsub.PubSubEmulatorContainers;
 import io.github.flink.gcp.connector.testutils.pubsub.PubSubTestClients;
 import io.github.flink.gcp.connector.testutils.sql.AbstractSqlConnectorSmokeITCase;
@@ -48,6 +55,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
@@ -167,6 +175,72 @@ class PubSubSqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
                             assertThat(row.getField("message_id")).asString().isNotEmpty();
                             assertThat(row.getField("attrs")).isEqualTo(Map.of("source", "sql"));
                         });
+    }
+
+    /**
+     * The jar relocates the OpenTelemetry API, so nothing outside it can supply the instance the
+     * client would record into, and the option is refused when the job is planned rather than
+     * accepted and left producing nothing. Only this jar can show it: the check reads the relocated
+     * class name, which the connector module's own tests never see.
+     */
+    @Test
+    void openTelemetryTracingIsRefusedWhenTheJobIsPlanned() {
+        TableEnvironment tEnv = TableEnvironment.create(EnvironmentSettings.inStreamingMode());
+        tEnv.executeSql(
+                "CREATE TABLE traced (id STRING) "
+                        + withOptions(
+                                "topic",
+                                "sql-tracing",
+                                "subscription",
+                                "sql-tracing",
+                                "format",
+                                "json",
+                                "opentelemetry-tracing.enabled",
+                                "true"));
+        String refusal =
+                "Option 'opentelemetry-tracing.enabled' = 'true' cannot be used with the"
+                        + " flink-sql-connector-gcp-pubsub jar.";
+
+        assertThatThrownBy(() -> tEnv.executeSql("INSERT INTO traced VALUES ('a')"))
+                .hasStackTraceContaining(refusal);
+        assertThatThrownBy(() -> tEnv.executeSql("SELECT * FROM traced"))
+                .hasStackTraceContaining(refusal);
+    }
+
+    /**
+     * A DataStream job built against this jar meets the same refusal from the builders. The
+     * connector's own packages are not relocated, so the builders are reachable here without naming
+     * an OpenTelemetry type.
+     */
+    @Test
+    void openTelemetryTracingIsRefusedByTheBuilders() {
+        String refusal =
+                "enableOpenTelemetryTracing(...) cannot be used with the"
+                        + " flink-sql-connector-gcp-pubsub jar.";
+
+        assertThatThrownBy(
+                        () ->
+                                PubSubSink.<String>builder()
+                                        .topic(TopicDestination.of(PROJECT, "sql-tracing"))
+                                        .serializer(
+                                                PubSubSerializationSchema.payload(
+                                                        new SimpleStringSchema()))
+                                        .enableOpenTelemetryTracing()
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(refusal);
+        assertThatThrownBy(
+                        () ->
+                                PubSubSource.<String>builder()
+                                        .subscription(
+                                                SubscriptionDestination.of(PROJECT, "sql-tracing"))
+                                        .deserializer(
+                                                PubSubDeserializationSchema.payload(
+                                                        new SimpleStringSchema()))
+                                        .enableOpenTelemetryTracing()
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(refusal);
     }
 
     /**
