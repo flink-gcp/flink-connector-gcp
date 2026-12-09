@@ -295,9 +295,9 @@ public class BigQuerySourceBuilder<T> {
      * With it, the job id is derived from the <b>Flink job name</b>, a digest of the query
      * configuration, and the window, so a JobManager failover before the first checkpoint — the one
      * failure that re-plans a source — finds the first attempt's job and adopts it: a job still
-     * running is waited for instead of racing it with a second scan, and a finished one has its
-     * result table checked and read — a table that vanished meanwhile makes the attempt run the
-     * query again instead. {@code queryJobsReattached} reports each reuse.
+     * running is waited for instead of racing it with a second scan, and one that finished
+     * successfully has its result table checked, and is read only if that table still exists.
+     * {@code queryJobsReattached} reports each reuse.
      *
      * <p><b>What it treats as "the same job" is the Flink job name</b>, because the name is the
      * identifier the user controls: rename the job and nothing is reused. The rest of the id is

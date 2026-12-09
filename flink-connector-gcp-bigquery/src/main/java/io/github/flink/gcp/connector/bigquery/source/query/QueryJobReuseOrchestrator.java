@@ -131,8 +131,7 @@ final class QueryJobReuseOrchestrator {
      * <em>early</em> — deleted by hand from a named dataset, or an anonymous cached-results table
      * BigQuery dropped inside its nominal day — would otherwise surface only at session creation,
      * and the restarted job would re-plan into the same adoption until the bucket rolled. A
-     * vanished table is treated exactly like a failed link: probed past, so the query is submitted
-     * fresh under the next retry id.
+     * vanished table is treated exactly like a failed link: probed past to the next retry id.
      */
     @Nullable
     private QueryResult adopt(String queryJobId, Job existing) throws IOException {
