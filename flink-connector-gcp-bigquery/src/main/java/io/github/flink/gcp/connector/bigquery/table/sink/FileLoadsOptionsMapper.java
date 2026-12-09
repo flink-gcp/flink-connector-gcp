@@ -64,6 +64,7 @@ public final class FileLoadsOptionsMapper {
                     BigQueryConnectorOptions.SINK_FILE_LOADS_WRITE_DISPOSITION,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_MIN_CHECKPOINT_INTERVAL,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_STAGING_FILE_BYTES,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_LOAD_JOB_BYTES,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_OPEN_DESTINATIONS,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_PENDING_FILES,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_UPLOAD_CHUNK_BYTES,
@@ -145,6 +146,10 @@ public final class FileLoadsOptionsMapper {
                 config,
                 BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_STAGING_FILE_BYTES,
                 size -> builder.maxStagingFileBytes(size.getBytes()));
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_LOAD_JOB_BYTES,
+                size -> builder.maxLoadJobBytes(size.getBytes()));
         OptionSetters.apply(
                 config,
                 BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_OPEN_DESTINATIONS,

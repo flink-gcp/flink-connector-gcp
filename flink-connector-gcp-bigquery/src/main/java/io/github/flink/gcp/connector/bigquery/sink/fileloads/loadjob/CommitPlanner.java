@@ -102,9 +102,6 @@ import java.util.TreeMap;
 @Internal
 final class CommitPlanner {
 
-    /** Per-load-job byte budget: 11 TiB, a safety margin under BigQuery's 15 TB limit. */
-    private static final long MAX_BYTES_PER_JOB = 11L * (1L << 40);
-
     private final BigQuerySinkConfig<?> config;
     private final FileLoadsOptions options;
     private final String flinkJobId;
@@ -140,7 +137,11 @@ final class CommitPlanner {
         // new committables never share a checkpoint.
         boolean olderNames = committables.get(0).isStagedByOlderVersion();
         Map<TableDestination, String> tempDatasets = tempDatasets(committables, olderNames);
-        List<DestinationLoad> destinationLoads = groupByDestinationAndFormat(committables);
+        // The budget the files were staged under, never the configured one: the committer refuses
+        // a batch that mixes budgets, and a restored commit must be partitioned as its earlier
+        // attempt partitioned it.
+        List<DestinationLoad> destinationLoads =
+                groupByDestinationAndFormat(committables, committables.get(0).getMaxLoadJobBytes());
         Map<TableDestination, Integer> formatsPerDestination = new HashMap<>();
         Set<TableDestination> overflowingDestinations = new HashSet<>();
         for (DestinationLoad load : destinationLoads) {
@@ -328,7 +329,9 @@ final class CommitPlanner {
                             + loadJobs
                             + " load jobs, but one commit may plan at most "
                             + limits.maxLoadJobsPerCommit
-                            + "; increase maxStagingFileBytes or reduce the volume per commit");
+                            + "; raising maxStagingFileBytes or maxLoadJobBytes, or reducing the"
+                            + " volume per commit, applies only to files staged after the"
+                            + " change, not to this commit's");
         }
         if (copyJobs > limits.maxCopyJobsPerCommit) {
             throw new IOException(
@@ -336,7 +339,9 @@ final class CommitPlanner {
                             + copyJobs
                             + " copy jobs, but one commit may plan at most "
                             + limits.maxCopyJobsPerCommit
-                            + "; increase maxStagingFileBytes or reduce the volume per commit");
+                            + "; raising maxStagingFileBytes or maxLoadJobBytes, or reducing the"
+                            + " volume per commit, applies only to files staged after the"
+                            + " change, not to this commit's");
         }
     }
 
@@ -362,7 +367,7 @@ final class CommitPlanner {
      * formats' files are different objects, so their ids already differ.
      */
     private List<DestinationLoad> groupByDestinationAndFormat(
-            List<FileLoadsCommittable> committables) {
+            List<FileLoadsCommittable> committables, long maxBytesPerJob) {
         Map<DestinationFormat, List<FileLoadsCommittable>> byDestination =
                 new TreeMap<>(
                         Comparator.comparing((DestinationFormat k) -> k.destination.toTablePath())
@@ -384,7 +389,7 @@ final class CommitPlanner {
                     new DestinationLoad(
                             entry.getKey().destination,
                             entry.getKey().format,
-                            partition(files, limits.maxFilesPerJob)));
+                            partition(files, limits.maxFilesPerJob, maxBytesPerJob)));
         }
         return loads;
     }
@@ -408,20 +413,15 @@ final class CommitPlanner {
     }
 
     @VisibleForTesting
-    static List<List<FileLoadsCommittable>> partition(List<FileLoadsCommittable> sortedFiles) {
-        return partition(sortedFiles, Limits.MAX_FILES_PER_JOB);
-    }
-
-    @VisibleForTesting
     static List<List<FileLoadsCommittable>> partition(
-            List<FileLoadsCommittable> sortedFiles, int maxFilesPerJob) {
+            List<FileLoadsCommittable> sortedFiles, int maxFilesPerJob, long maxBytesPerJob) {
         List<List<FileLoadsCommittable>> partitions = new ArrayList<>();
         List<FileLoadsCommittable> current = new ArrayList<>();
         long currentBytes = 0;
         for (FileLoadsCommittable file : sortedFiles) {
             if (!current.isEmpty()
                     && (current.size() >= maxFilesPerJob
-                            || currentBytes + file.getByteCount() > MAX_BYTES_PER_JOB)) {
+                            || currentBytes + file.getByteCount() > maxBytesPerJob)) {
                 partitions.add(current);
                 current = new ArrayList<>();
                 currentBytes = 0;

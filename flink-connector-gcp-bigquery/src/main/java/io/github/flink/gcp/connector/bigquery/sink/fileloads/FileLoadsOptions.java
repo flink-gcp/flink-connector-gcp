@@ -119,6 +119,19 @@ public final class FileLoadsOptions implements Serializable {
      */
     public static final long DEFAULT_MAX_STAGING_FILE_BYTES = 16L * 1024 * 1024;
 
+    /** Default for {@link Builder#maxLoadJobBytes(long)}: 11 TiB, the most it accepts. */
+    public static final long DEFAULT_MAX_LOAD_JOB_BYTES = 11L << 40;
+
+    // The least maxLoadJobBytes accepts. Measured against real BigQuery on 2026-12-10 (#2429): even
+    // the fastest 1 GiB load of a commit still ran 8-12 s in the shared slot pool, and the commit
+    // creates every temporary table and submits every load one after another, about 0.3 s and
+    // 0.4 s each, so a smaller budget adds jobs that cost more than they gain.
+    private static final long MIN_LOAD_JOB_BYTES = 1L << 30;
+
+    // The most maxLoadJobBytes accepts: a margin under BigQuery's 15 TB limit on one load job's
+    // input.
+    private static final long MAX_LOAD_JOB_BYTES = 11L << 40;
+
     /** Default for {@link Builder#maxOpenDestinations(int)}. */
     public static final int DEFAULT_MAX_OPEN_DESTINATIONS = 16;
 
@@ -209,6 +222,7 @@ public final class FileLoadsOptions implements Serializable {
     private final WriteDisposition writeDisposition;
     private final Duration minCheckpointInterval;
     private final long maxStagingFileBytes;
+    private final long maxLoadJobBytes;
     private final int maxOpenDestinations;
     private final int maxPendingFiles;
     private final int maxConcurrentCheckpointFinalizations;
@@ -241,6 +255,7 @@ public final class FileLoadsOptions implements Serializable {
         this.writeDisposition = builder.writeDisposition;
         this.minCheckpointInterval = builder.minCheckpointInterval;
         this.maxStagingFileBytes = builder.maxStagingFileBytes;
+        this.maxLoadJobBytes = builder.maxLoadJobBytes;
         this.maxOpenDestinations = builder.maxOpenDestinations;
         this.maxPendingFiles = builder.maxPendingFiles;
         this.maxConcurrentCheckpointFinalizations = builder.maxConcurrentCheckpointFinalizations;
@@ -310,6 +325,11 @@ public final class FileLoadsOptions implements Serializable {
     /** Returns the size at which an open staging file is finished and the next one opened. */
     public long getMaxStagingFileBytes() {
         return maxStagingFileBytes;
+    }
+
+    /** Returns the most staged bytes one load job of a commit takes. */
+    public long getMaxLoadJobBytes() {
+        return maxLoadJobBytes;
     }
 
     /** Returns the maximum number of destination files held open by each writer subtask. */
@@ -454,6 +474,7 @@ public final class FileLoadsOptions implements Serializable {
                 && writeDisposition == that.writeDisposition
                 && minCheckpointInterval.equals(that.minCheckpointInterval)
                 && maxStagingFileBytes == that.maxStagingFileBytes
+                && maxLoadJobBytes == that.maxLoadJobBytes
                 && maxOpenDestinations == that.maxOpenDestinations
                 && maxPendingFiles == that.maxPendingFiles
                 && maxConcurrentCheckpointFinalizations == that.maxConcurrentCheckpointFinalizations
@@ -484,6 +505,7 @@ public final class FileLoadsOptions implements Serializable {
                 writeDisposition,
                 minCheckpointInterval,
                 maxStagingFileBytes,
+                maxLoadJobBytes,
                 maxOpenDestinations,
                 maxPendingFiles,
                 maxConcurrentCheckpointFinalizations,
@@ -519,6 +541,8 @@ public final class FileLoadsOptions implements Serializable {
                 + minCheckpointInterval
                 + ", maxStagingFileBytes="
                 + maxStagingFileBytes
+                + ", maxLoadJobBytes="
+                + maxLoadJobBytes
                 + ", maxOpenDestinations="
                 + maxOpenDestinations
                 + ", maxPendingFiles="
@@ -570,6 +594,7 @@ public final class FileLoadsOptions implements Serializable {
         private WriteDisposition writeDisposition = WriteDisposition.WRITE_APPEND;
         private Duration minCheckpointInterval = DEFAULT_MIN_CHECKPOINT_INTERVAL;
         private long maxStagingFileBytes = DEFAULT_MAX_STAGING_FILE_BYTES;
+        private long maxLoadJobBytes = DEFAULT_MAX_LOAD_JOB_BYTES;
         private int maxOpenDestinations = DEFAULT_MAX_OPEN_DESTINATIONS;
         private int maxPendingFiles = DEFAULT_MAX_PENDING_FILES;
         private int maxConcurrentCheckpointFinalizations =
@@ -724,6 +749,48 @@ public final class FileLoadsOptions implements Serializable {
                     "maxStagingFileBytes must be positive: %s",
                     maxStagingFileBytes);
             this.maxStagingFileBytes = maxStagingFileBytes;
+            return this;
+        }
+
+        /**
+         * Sets the most staged bytes a commit groups into one load job, from 1 GiB through 11 TiB,
+         * a margin under BigQuery's 15 TB limit on one load job's input. Defaults to {@link
+         * FileLoadsOptions#DEFAULT_MAX_LOAD_JOB_BYTES}. The commit groups whole files, so a staged
+         * file larger than it still loads alone.
+         *
+         * <p>When a destination's files of one staging format take more than one load job in one
+         * commit, they are loaded through temporary tables, whose loads run concurrently, and one
+         * final copy, or under {@code WRITE_TRUNCATE_DATA} one query, into the destination, which
+         * still counts as one modification of that table. Lower it where one load job per
+         * destination cannot keep up with the volume a commit brings. Concurrent load jobs were
+         * given more slots than one job, both in the shared slot pool and in a reservation, which
+         * one load job did not fill: measured against real BigQuery on 2026-12-10 (#2429),
+         * splitting 32 GiB into eight 4 GiB jobs cut the temporary-table preparation, loads and
+         * copy from 69 s to 24 s in the shared pool (median of five rounds), and from 109 s to 59 s
+         * in a 100-slot reservation (median of three); schema reconciliation and cleanup were not
+         * timed. Smaller budgets gained less, because the commit creates the temporary tables and
+         * submits the jobs one after another, and even the fastest 1 GiB load of a commit still
+         * took 8-12 s.
+         *
+         * <p>Each commit records the budget its files were staged under and is planned with that
+         * value, so changing it applies to files staged after the change, and a restored commit
+         * re-attaches to the jobs its earlier attempt ran.
+         *
+         * @param maxLoadJobBytes the budget in bytes, from 1 GiB through 11 TiB
+         * @return this builder
+         */
+        public Builder maxLoadJobBytes(long maxLoadJobBytes) {
+            Preconditions.checkArgument(
+                    maxLoadJobBytes >= MIN_LOAD_JOB_BYTES,
+                    "maxLoadJobBytes must be at least %s (1 GiB): %s",
+                    MIN_LOAD_JOB_BYTES,
+                    maxLoadJobBytes);
+            Preconditions.checkArgument(
+                    maxLoadJobBytes <= MAX_LOAD_JOB_BYTES,
+                    "maxLoadJobBytes must be at most %s (11 TiB): %s",
+                    MAX_LOAD_JOB_BYTES,
+                    maxLoadJobBytes);
+            this.maxLoadJobBytes = maxLoadJobBytes;
             return this;
         }
 

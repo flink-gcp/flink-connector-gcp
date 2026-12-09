@@ -402,6 +402,16 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   compares the record's presence across a batch, never its value. Do not reintroduce a
   naming-scheme enum or derive the marker from the serializer version (ADR-0018 records both
   declined), and retire the older names only by the record's absence.
+- **The load-job byte budget travels in the committable** (`docs/adr/0018`, revision for #2429).
+  `maxLoadJobBytes` (1 GiB through 11 TiB, default 11 TiB) splits a destination's commit into
+  concurrent temporary-table loads and one final copy or query; the writer stamps it on every finished file and
+  `CommitPlanner` partitions with the recorded value, never the configured one, because the
+  partitions decide every temporary name and job id that a restored commit must find again. The
+  committer refuses a batch mixing budgets. Serializer v6 writes it; v2-v5 read as
+  `FileLoadsCommittableSerializer.UNRECORDED_MAX_LOAD_JOB_BYTES`, the fixed 11 TiB every release
+  before #2429 partitioned at. Never change that value or derive it from the default or the
+  accepted maximum, which may move: another value can re-plan a restored commit under other
+  temporary names and job ids, which would miss its earlier attempt's jobs.
 - **Staging files default to zstandard level 3, and the reason is CPU — never size.** Measured
   with this writer: deflate 11,436 ms against zstandard 3,182 ms for 2M rows, and 1.8% *more*
   bytes, so a size win must not be reintroduced from #283's 1,000-row probe (17% is a small-file

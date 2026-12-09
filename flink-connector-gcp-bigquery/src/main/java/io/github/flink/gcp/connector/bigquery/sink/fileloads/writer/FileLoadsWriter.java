@@ -117,6 +117,7 @@ public final class FileLoadsWriter<T>
     private final String pathPrefix;
     private final String filePrefix;
     private final long maxStagingFileBytes;
+    private final long maxLoadJobBytes;
     private final int maxOpenDestinations;
     private final int maxPendingFiles;
     private final int maxConcurrentCheckpointFinalizations;
@@ -188,6 +189,7 @@ public final class FileLoadsWriter<T>
                         + "-"
                         + UUID.randomUUID().toString().replace("-", "");
         this.maxStagingFileBytes = options.getMaxStagingFileBytes();
+        this.maxLoadJobBytes = options.getMaxLoadJobBytes();
         this.maxOpenDestinations = options.getMaxOpenDestinations();
         this.maxPendingFiles = options.getMaxPendingFiles();
         this.maxConcurrentCheckpointFinalizations =
@@ -567,11 +569,14 @@ public final class FileLoadsWriter<T>
      */
     private void recordFinishedFile(FileLoadsCommittable committable) {
         // Stamped here, the one point every finished file passes, rather than by each format's
-        // writer: the project is the run's, not the file's (see
-        // FileLoadsCommittable#getJobProject).
+        // writer: the project and the load-job budget are the run's, not the file's (see
+        // FileLoadsCommittable#getJobProject and #getMaxLoadJobBytes).
         // The temporary dataset is given to each file as it opens, so no file can be emitted
         // without one and planned under the names of a version before #2289.
-        finishedFiles.add(committable.withJobProject(config.getParentProject()));
+        finishedFiles.add(
+                committable
+                        .withJobProject(config.getParentProject())
+                        .withMaxLoadJobBytes(maxLoadJobBytes));
         metrics.fileFinished(committable.getByteCount());
     }
 

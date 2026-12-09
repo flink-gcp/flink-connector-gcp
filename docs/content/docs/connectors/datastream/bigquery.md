@@ -2594,6 +2594,7 @@ The following sequence keeps upload, load, and quota tuning separate.
 | `capacityEvictions` grows while heap has measured headroom | Raise `maxOpenDestinations` | Each Avro destination adds a `stagingUploadChunkBytes` upload chunk baseline, 4 MiB by default; Parquet also adds a row group |
 | `pendingFiles` approaches `maxPendingFiles` | Reduce destination churn or per-checkpoint volume; raise the bound only with heap headroom | Every finished and open file stays in the checkpoint committable set |
 | Size-based rolls push one destination toward 10,000 staged files in a commit | Raise `maxStagingFileBytes` or reduce commit volume | Overflow adds partition loads, temporary tables, and copy jobs |
+| One destination's load job dominates the checkpoint, and a backlog makes each commit larger | Lower `maxLoadJobBytes` toward a few GiB per job | Each commit over it creates temporary tables, runs one more copy job (more above 1,200 partitions), and uses more load jobs from the project's daily quota |
 | Checkpoints, destination churn, or multiple subtasks produce many files below 8 MiB | Lengthen the checkpoint interval, reduce churn, or reduce sink parallelism as the cause permits | Raising `maxStagingFileBytes` alone cannot prevent these closes |
 | Size-based rolls produce files outside the measured 8–32 MiB band | Move `maxStagingFileBytes` toward the band and remeasure | Smaller is not monotonic; 16 MiB is the default trade-off; a Parquet file usually closes within about half a row group of the threshold |
 | One destination clearly exceeds 256 MiB per commit and has no `JSON` column | Measure opt-in Parquet against Avro on the deployment's own rows | Parquet needs provided dependencies; it was slower below the measured 256 MiB step, and for payload-dominated rows it gained little above it |
@@ -2602,7 +2603,8 @@ The following sequence keeps upload, load, and quota tuning separate.
 
 The connector names every staged object as an exact source URI rather than using a wildcard.
 BigQuery currently permits 10,000 source URIs in a load-job configuration and up to 15 TB of
-ordinary input, while the connector partitions at 10,000 files or a conservative 11 TiB.
+ordinary input, while the connector partitions at 10,000 files or at `maxLoadJobBytes`, a
+conservative 11 TiB by default.
 The service's separate 10,000,000-file limit includes files matched by wildcard URIs and therefore
 does not raise this connector's exact-URI ceiling.
 An overflow destination loads partitions into temporary tables and performs one final copy or query
@@ -2616,6 +2618,59 @@ query jobs combined.
 The [BigQuery quotas page](https://docs.cloud.google.com/bigquery/quotas#load_jobs) is authoritative
 because service limits can change.
 The connector's lower planning bounds remain deliberate even if a project has unused quota.
+
+**Splitting one destination's load.** One load job per destination caps a streaming job's
+throughput into one table at that job's speed.
+The committer runs a checkpoint's loads synchronously, so the next checkpoint waits for them, and a
+backlog makes each commit larger and each checkpoint longer.
+Lowering `maxLoadJobBytes` sends a destination whose files of one staging format then take more than
+one load job through the overflow path:
+partition loads into temporary tables, submitted together so they run concurrently, and one final
+copy, or under `WRITE_TRUNCATE_DATA` one query, into the destination, which still counts as one
+modification of that table.
+The budget groups whole files, so a staged file larger than it still loads alone.
+BigQuery gave concurrent load jobs more slots than one job.
+Measured against real BigQuery on 2026-12-10
+([#2429]({{< param BookRepo >}}/issues/2429)) with 32 GiB of Avro staged as the writer stages
+it, in 16 MiB files:
+
+| Jobs (GiB each) | Shared slot pool | 100-slot Standard reservation |
+|---|---|---|
+| 1 (32) | 69 s | 109 s |
+| 2 (16) | 46 s | 78 s |
+| 4 (8) | 29 s | 63 s |
+| 8 (4) | 24 s | 59 s |
+| 16 (2) | 38 s | not measured |
+| 32 (1) | 44 s | not measured |
+
+Each time covers the temporary tables' preparation, the loads, and the copy, but not the schema
+reconciliation or the cleanup that follows.
+The values are medians of five rounds in the shared pool and three in the reservation, with the
+order shuffled in every round.
+Smaller budgets gained less, because the commit creates every temporary table and submits every
+load one after another, at about 0.3 s and 0.4 s each, and even the fastest 1 GiB load of a commit
+still took 8-12 s.
+That floor is why `maxLoadJobBytes` accepts no less than 1 GiB.
+Jobs of 4 to 8 GiB did best here, so a budget that splits a destination's usual commit into about
+4 to 8 jobs is a starting point to measure from, not a rule.
+The committer's `lastCommitDurationMillis` shows the commit time the budget is meant to shorten, and
+`loadJobsSubmitted` counts the extra load jobs it costs.
+
+A reservation does not replace the option.
+One load job used an average of 33 of the reservation's 100 slots, so the split was faster there
+too.
+The 100-slot reservation, the measuring project's slot quota in that region, was slower than the
+shared pool at each of the four splits measured in both.
+The shared pool gives no throughput guarantee, so its times can differ by project and time.
+Load jobs run on a reservation through a `PIPELINE` assignment of the project the sink's jobs run
+in, which `parentProject` selects.
+
+Each commit is planned with the budget its files were staged under, which travels in the committable
+as the job project and the temporary dataset do.
+The budget decides the partitions, and the partitions decide every temporary table name and job id,
+so a restored commit planned with another budget would miss the jobs its earlier attempt ran.
+It would then load files that attempt had already loaded, or fail on files that attempt had deleted.
+A changed value therefore applies to files staged after the change.
 
 **Topology.** Parallel writers encode records (serializer proto bytes → Avro `GenericRecord`) and
 stream them straight to per-destination GCS objects.
@@ -3033,7 +3088,7 @@ Job ids stay deterministic without help, since they hash the source URI list and
 files are different objects.
 
 **Per-load-job limits.** In either execution mode, if any format group for a table exceeds one load
-job's limits (10,000 source URIs / 11 TiB), all groups for that table are loaded partition-wise
+job's limits (10,000 source URIs / `maxLoadJobBytes`), all groups for that table are loaded partition-wise
 into **leaf temporary tables** (`WRITE_TRUNCATE`, so retries are idempotent); a partition here is
 a group of staged files, unrelated to table partitioning. Up to 1,200 leaves
 feed the final atomic action directly. A larger set is grouped in deterministic source order into

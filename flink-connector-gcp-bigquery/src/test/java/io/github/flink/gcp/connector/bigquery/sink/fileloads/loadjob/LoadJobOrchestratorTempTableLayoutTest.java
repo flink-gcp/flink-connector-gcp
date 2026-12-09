@@ -135,7 +135,8 @@ class LoadJobOrchestratorTempTableLayoutTest {
                 file.getFormat(),
                 file.getCheckpointId(),
                 file.getJobProject(),
-                tempDataset);
+                tempDataset,
+                file.getMaxLoadJobBytes());
     }
 
     /** The committables as they are restored from state a version before #2289 wrote. */

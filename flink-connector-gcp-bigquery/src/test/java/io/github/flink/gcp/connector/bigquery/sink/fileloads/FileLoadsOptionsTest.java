@@ -41,6 +41,9 @@ class FileLoadsOptionsTest {
         // constant became: this default is a measured value and moving it is a decision
         // (docs/adr/0070), so it should cost an edit here.
         assertThat(options.getMaxStagingFileBytes()).isEqualTo(16L * 1024 * 1024);
+        // A literal for the same reason: the default is what every committable restored from an
+        // older version is planned with.
+        assertThat(options.getMaxLoadJobBytes()).isEqualTo(11L * 1024 * 1024 * 1024 * 1024);
         assertThat(options.getMaxOpenDestinations()).isEqualTo(16);
         assertThat(options.getMaxPendingFiles()).isEqualTo(10_000);
         assertThat(options.getDestinationIdleTimeout()).isEqualTo(Duration.ofMinutes(1));
@@ -185,6 +188,7 @@ class FileLoadsOptionsTest {
                 .contains("schemaReconcileMaxBackoff=PT10S")
                 .contains("schemaReconcileMaxAttempts=10")
                 .contains("maxStagingFileBytes=16777216")
+                .contains("maxLoadJobBytes=12094627905536")
                 .contains("maxOpenDestinations=16")
                 .contains("maxPendingFiles=10000")
                 .contains("maxConcurrentCheckpointFinalizations=1")
@@ -220,6 +224,22 @@ class FileLoadsOptionsTest {
                         .build();
 
         assertThat(options.getMaxStagingFileBytes()).isEqualTo(64L * 1024 * 1024);
+    }
+
+    @Test
+    void maxLoadJobBytesAcceptsItsBoundsAndRejectsBeyondThem() {
+        long gib = 1L << 30;
+        long tib = 1L << 40;
+        assertThat(base().maxLoadJobBytes(gib).build().getMaxLoadJobBytes()).isEqualTo(gib);
+        assertThat(base().maxLoadJobBytes(11 * tib).build().getMaxLoadJobBytes())
+                .isEqualTo(11 * tib);
+
+        assertThatThrownBy(() -> base().maxLoadJobBytes(gib - 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("maxLoadJobBytes must be at least 1073741824 (1 GiB)");
+        assertThatThrownBy(() -> base().maxLoadJobBytes(11 * tib + 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("maxLoadJobBytes must be at most 12094627905536 (11 TiB)");
     }
 
     @Test
@@ -626,6 +646,11 @@ class FileLoadsOptionsTest {
                         .stagingPath("gs://bucket")
                         .maxPendingFiles(20_000)
                         .build();
+        FileLoadsOptions h =
+                FileLoadsOptions.builder()
+                        .stagingPath("gs://bucket")
+                        .maxLoadJobBytes(4L << 30)
+                        .build();
 
         assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
         assertThat(a).isNotEqualTo(c);
@@ -633,5 +658,7 @@ class FileLoadsOptionsTest {
         assertThat(a).isNotEqualTo(e);
         assertThat(a).isNotEqualTo(f);
         assertThat(a).isNotEqualTo(g);
+        assertThat(a).isNotEqualTo(h);
+        assertThat(a.hashCode()).isNotEqualTo(h.hashCode());
     }
 }
