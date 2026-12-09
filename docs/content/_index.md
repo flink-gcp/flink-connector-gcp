@@ -78,8 +78,8 @@ The default `flink:1.20` Docker image runs Java 11, where loading a connector cl
 `UnsupportedClassVersionError`.
 Use the official `flink:1.20-java17` image, or another Java 17 runtime, instead.
 
-Building for 1.20 means selecting that seam along with the version — `just verify-flink 1.20.5`
-does both, and the raw Maven form is `./mvnw verify -Dflink.version=1.20.5
+Building for 1.20 means selecting that seam along with the version — `just verify-flink 1.20.6`
+does both, and the raw Maven form is `./mvnw verify -Dflink.version=1.20.6
 -Dflink.compat=flink1` (the `flink.compat` property's comment in the root `pom.xml` is where
 the mechanism is documented). A 1.20 cluster does not need that build: the published
 `X.Y.Z-1.20` version line is this same compilation, released.
