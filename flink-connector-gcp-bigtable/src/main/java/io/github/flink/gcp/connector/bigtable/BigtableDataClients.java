@@ -136,10 +136,9 @@ public final class BigtableDataClients {
      * metrics are enabled, whatever the metrics provider; a {@code
      * CustomOpenTelemetryMetricsProvider} adds a second recorder beside it rather than replacing
      * it, and {@code NoopMetricsProvider} does not remove it. So exporting to Flink leaves the
-     * Cloud Monitoring export running, and only {@code disableInternalMetrics()} stops it. The
-     * session (vRPC) path that serves {@code ReadRow} and {@code MutateRow} is the exception:
-     * {@code MetricsImpl.newTableTracer} returns a no-op tracer when internal metrics are off, so
-     * there disabling the Cloud Monitoring export also silences the second recorder.
+     * Cloud Monitoring export running, and only {@code disableInternalMetrics()} stops it. On the
+     * session (vRPC) path too, {@code MetricsImpl.newTableTracer} records into the second recorder
+     * whether or not internal metrics are on.
      *
      * <p>The provider is set on the emulator path too. The emulator builder sets {@code
      * NoopMetricsProvider}, and a later provider replaces it: the client then records against the

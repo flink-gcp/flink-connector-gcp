@@ -617,12 +617,14 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   every builder starts from them and the Table lookup resolves an unset option to them (ADR-0139).
 - `SpannerClients.applyClientMetrics` is the one place both choices reach the settings. The Cloud
   Monitoring export is only ever turned off, never on, so `SPANNER_DISABLE_BUILTIN_METRICS` keeps
-  working; it is process-wide (`BuiltInMetricsProvider.INSTANCE`, one per class loader, with a
-  JVM shutdown hook), so off keeps a client out of it and never stops it.
+  working. Since 6.129.0 each `SpannerOptions` owns its exporter, which the client's `close()`
+  stops after a final export bounded at ten seconds (ADR-0186's 2026-12-10 refinement), so off
+  keeps exactly that client out of it; before, it was process-wide
+  (`BuiltInMetricsProvider.INSTANCE`).
 - The client records nothing into a provider in its emulator mode, which `setEmulatorHost` turns
   on. The package-private `SpannerClients.bypassEmulatorModeForTesting` is test-only; the emulator
   branch turns the Cloud Monitoring export off unconditionally, because `enablegRPCMetrics` has no
-  credentials guard and would start the process-wide exporter once the mode is left. An ITCase
+  credentials guard and would start the client's exporter once the mode is left. An ITCase
   using the switch restores it after the job and needs `SPANNER_EMULATOR_HOST` unset.
 - Re-read on a client upgrade: the eight `spanner/client/` instruments and their units, the
   `method` attribute's `Spanner.` prefix, which RPCs retry (`attempts` equals `operations` only for

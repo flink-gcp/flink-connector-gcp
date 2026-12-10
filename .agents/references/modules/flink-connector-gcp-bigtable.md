@@ -387,17 +387,18 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   `disableInternalMetrics()` removes the built-in exporter, and `NoopMetricsProvider` does not.
   `BigtableDataClients.applyClientMetrics` is the one place both are applied, and the emulator builder
   has already disabled the exporter, so a settings test reads production settings. On the session
-  (vRPC) path, `MetricsImpl.newTableTracer` returns a no-op tracer when internal metrics are
-  disabled (2.85.0; unchanged through 2.88.0), so turning the Cloud Monitoring export off also hides
-  session calls from the Flink export: the lookups' reads, and a scan's single-row-key reads, which
-  the client records as `ReadRow` (unregistered on the reader, so dropped with one `WARN` even with
-  the export on). 2.86.0 also routes `CheckAndMutateRow` and `ReadModifyWriteRow` through the
-  session shim when the service enables the path for those methods (`CheckAndMutateRowShim`,
+  (vRPC) path, `MetricsImpl.newTableTracer` returned a no-op tracer when internal metrics were
+  disabled (2.85.0 through 2.89.0), so turning the Cloud Monitoring export off also hid session
+  calls from the Flink export; since 2.90.0 it records into the user recorder either way (ADR-0186's
+  2026-12-10 refinement). A scan's single-row-key reads, which the client records as `ReadRow`, are
+  unregistered on the reader, so they are dropped with one `WARN` whatever the export. 2.86.0
+  also routes `CheckAndMutateRow` and `ReadModifyWriteRow` through the session shim when the
+  service enables the path for those methods (`CheckAndMutateRowShim`,
   `ReadModifyWriteRowShim`), under their own method names. Since 2.88.0 all four methods resolve
   their load through `SessionScope` alone: the service's session diversion, global or per method;
-  the deprecated flat `session_load` no longer diverts any of them. So the conditional and
-  read-modify-write components lose their series the same way. The owner declined a workaround.
-  Re-read both facts on a client upgrade.
+  the deprecated flat `session_load` no longer diverts any of them; on that path the conditional
+  and read-modify-write components keep their series under 2.90.0. The owner declined a workaround
+  for the 2.85.0-2.89.0 gap. Re-read both facts on a client upgrade.
 - Only the at-least-once batch factory closes its client metrics. The other components leave theirs
   open, because their group ends with them; the single-row client factory must not close them,
   since the staged committer shares one set between its per-profile factories. An enumerator's

@@ -156,7 +156,9 @@ class FirestoreClientsTest {
 
     /**
      * The service arm keeps the provider the library sets up for options with no provider of their
-     * own, compared here with one the library set up independently.
+     * own, compared here with one the library set up independently. Since 3.54.0 the library leaves
+     * the default endpoint unset for gax to resolve from the universe domain, so the two must agree
+     * on whether an endpoint is still needed as well as on the endpoint itself.
      */
     @Test
     void theServiceProviderIsTheLibrarysOwn() {
@@ -178,7 +180,8 @@ class FirestoreClientsTest {
                                             lease)
                                     .getTransportChannelProvider();
 
-            assertThat(provider.getEndpoint()).isNotNull().isEqualTo(library.getEndpoint());
+            assertThat(provider.getEndpoint()).isEqualTo(library.getEndpoint());
+            assertThat(provider.needsEndpoint()).isEqualTo(library.needsEndpoint());
             assertThat(provider.toBuilder().getMaxInboundMessageSize())
                     .isNotNull()
                     .isEqualTo(library.toBuilder().getMaxInboundMessageSize());

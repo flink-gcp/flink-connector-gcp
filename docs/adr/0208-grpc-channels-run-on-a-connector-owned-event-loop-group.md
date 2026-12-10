@@ -41,6 +41,8 @@ limitations under the License.
   [#2391](https://github.com/flink-gcp/flink-connector-gcp/issues/2391)
 - Modules: base, bigquery, bigtable, cloudtasks, firestore, pubsub, spanner
 - Refines: [ADR-0081](0081-emulator-transport-is-shared-by-channel-ownership-not-by-settings-type.md)
+- Updated: 2026-12-10 (google-cloud-spanner 6.129.0 closes the Cloud Monitoring exporter with its
+  client, [#2428](https://github.com/flink-gcp/flink-connector-gcp/pull/2428))
 - Current behavior: `docs/content/docs/connectors/_index.md` § gRPC threads and job shutdown
 
 ## Context
@@ -417,6 +419,12 @@ releases the group's last lease shuts it down and waits for its threads.**
   failed with `NoClassDefFoundError` in the closed loader in 7 of 7 runs, and in none of 7 with
   them off; reported upstream as
   [googleapis/google-cloud-java#15145](https://github.com/googleapis/google-cloud-java/issues/15145).
+  Since 6.129.0 ([#2428](https://github.com/flink-gcp/flink-connector-gcp/pull/2428)) each
+  `SpannerOptions` holds a provider of its own, and `Spanner.close()` removes its shutdown hook and
+  shuts its exporter down, so the exporter and its channel end with the client that started them,
+  and the option keeps exactly its own client out of the export. The channel still runs on gRPC's
+  group while that client is open, which is the half of the upstream issue still open (read from
+  source, not measured).
   Leaving the emulator mode to set the configurator after `build()`, and keeping the emulator arm
   on gRPC's group, were the alternatives; the first turns the client's metrics on against an
   emulator and drops the client's check that one is listening, the second leaves the arm every

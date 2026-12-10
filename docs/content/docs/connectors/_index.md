@@ -235,13 +235,12 @@ client closes, unless another writer of the job is keeping it.
 
 Two kinds of channel in the Spanner connector stay on gRPC's group, because the client library
 builds them itself.
-The built-in Cloud Monitoring export, on by default against the service, is started by the first
-Spanner client in the client library's class loader that keeps it on, and runs until the process
-exits.
-It is absent only when no Spanner client sharing that class loader keeps it on: each sets
-`client-metrics.export-to-cloud-monitoring` to `false`, or the process sets
-`SPANNER_DISABLE_BUILTIN_METRICS=true`, the client library's default and the only switch a Spanner
-catalog has, and no client turns the export back on.
+The built-in Cloud Monitoring export, on by default against the service, runs an exporter for
+each Spanner client that keeps it on, and that exporter's channel stays on gRPC's group until its
+client closes.
+A client runs none when its component sets `client-metrics.export-to-cloud-monitoring` to `false`,
+or when the process sets `SPANNER_DISABLE_BUILTIN_METRICS=true`, the client library's default and
+the only switch a Spanner catalog has.
 With direct access enabled (`GOOGLE_SPANNER_ENABLE_DIRECT_ACCESS`), the DirectPath control-plane
 channels are the other, and the ALTS handshaker runs on an event-loop group of its own.
 
