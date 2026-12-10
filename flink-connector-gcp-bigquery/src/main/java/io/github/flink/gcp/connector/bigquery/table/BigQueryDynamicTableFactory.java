@@ -196,6 +196,7 @@ public class BigQueryDynamicTableFactory
                         BigQueryConnectorOptions.SINK_FILE_LOADS_WRITE_DISPOSITION,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_MIN_CHECKPOINT_INTERVAL,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_STAGING_FILE_BYTES,
+                        BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_LOAD_JOB_BYTES,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_OPEN_DESTINATIONS,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_PENDING_FILES,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_UPLOAD_CHUNK_BYTES,

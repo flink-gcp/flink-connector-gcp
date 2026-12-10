@@ -46,7 +46,7 @@ import java.io.IOException;
  * <p>Version 5 added the dataset of the destination's temporary tables (#2289). Its absence marks a
  * file a version before #2289 staged ({@link FileLoadsCommittable#isStagedByOlderVersion()}), whose
  * commit is planned under the temporary-table names and job ids that version derived. Versions 2 to
- * 4 are migrated without one, and a version-5 committable that records none, written back from such
+ * 4 are migrated without one, and a later committable that records none, written back from such
  * state, keeps that absence. For version 3 as every release up to 1.4.0 wrote it, and for version
  * 4, those are the base names those runs used, so a restored commit derives the base
  * temporary-table names and job ids the attempt that may already have run it derived. Such
@@ -57,12 +57,19 @@ import java.io.IOException;
  * release, version 2 and the earliest version 3 were written by code that appended a streaming
  * commit's overflow partitions directly to the destination; such a commit is planned through
  * temporary tables now and is not reproduced.
+ *
+ * <p>Version 6 added the most bytes the run lets one load job take (#2429). Versions 2 to 5 are
+ * migrated with 11 TiB, the only budget a run before it planned with, so a restored commit is
+ * partitioned as the attempt that may already have run it partitioned it.
  */
 @Internal
 public final class FileLoadsCommittableSerializer
         implements SimpleVersionedSerializer<FileLoadsCommittable> {
 
-    private static final int VERSION = 5;
+    private static final int VERSION = 6;
+
+    /** The layout before the load-job byte budget, which every run before #2429 left at 11 TiB. */
+    private static final int VERSION_WITHOUT_MAX_LOAD_JOB_BYTES = 5;
 
     /** The layout before the temporary dataset, which no run before #2289 recorded. */
     private static final int VERSION_WITHOUT_TEMP_DATASET = 4;
@@ -72,6 +79,17 @@ public final class FileLoadsCommittableSerializer
 
     /** The layout before the staging format, whose committables are all Avro. */
     private static final int VERSION_WITHOUT_FORMAT = 2;
+
+    /**
+     * The load-job budget of a committable written before the budget was recorded: the fixed 11 TiB
+     * every release before #2429 partitioned at. Never change this value, and never derive it from
+     * {@link FileLoadsOptions#DEFAULT_MAX_LOAD_JOB_BYTES} or the accepted maximum, which may move.
+     * A restored commit must be partitioned as the attempt that may already have run it partitioned
+     * it; another value can partition it differently, under other temporary table names and job
+     * ids, and the restored commit would then miss that attempt's jobs and load its files again or
+     * fail on files that attempt deleted.
+     */
+    static final long UNRECORDED_MAX_LOAD_JOB_BYTES = 11L << 40;
 
     @Override
     public int getVersion() {
@@ -105,6 +123,7 @@ public final class FileLoadsCommittableSerializer
             if (recordedTempDataset != null) {
                 out.writeUTF(recordedTempDataset);
             }
+            out.writeLong(committable.getMaxLoadJobBytes());
         }
         return bytes.toByteArray();
     }
@@ -112,6 +131,7 @@ public final class FileLoadsCommittableSerializer
     @Override
     public FileLoadsCommittable deserialize(int version, byte[] serialized) throws IOException {
         if (version != VERSION
+                && version != VERSION_WITHOUT_MAX_LOAD_JOB_BYTES
                 && version != VERSION_WITHOUT_TEMP_DATASET
                 && version != VERSION_WITHOUT_JOB_PROJECT
                 && version != VERSION_WITHOUT_FORMAT) {
@@ -133,11 +153,19 @@ public final class FileLoadsCommittableSerializer
             // Versions 2 and 3 predate the job project, so no run then configured one.
             String jobProject =
                     version > VERSION_WITHOUT_JOB_PROJECT && in.readBoolean() ? in.readUTF() : null;
-            // Versions 2 to 4 predate the recorded temporary dataset, and a version-5 committable
+            // Versions 2 to 4 predate the recorded temporary dataset, and a later committable
             // written back from their state keeps its absence: all of them were staged before
             // #2289 and are planned under the names their attempt used.
             String recordedTempDataset =
-                    version == VERSION && in.readBoolean() ? in.readUTF() : null;
+                    version > VERSION_WITHOUT_TEMP_DATASET && in.readBoolean()
+                            ? in.readUTF()
+                            : null;
+            // Versions 2 to 5 predate the budget, and every run that wrote them planned with 11
+            // TiB.
+            long maxLoadJobBytes =
+                    version > VERSION_WITHOUT_MAX_LOAD_JOB_BYTES
+                            ? in.readLong()
+                            : UNRECORDED_MAX_LOAD_JOB_BYTES;
             if (recordedTempDataset == null) {
                 return FileLoadsCommittable.stagedByOlderVersion(
                         flinkJobId,
@@ -147,7 +175,8 @@ public final class FileLoadsCommittableSerializer
                         rowCount,
                         format,
                         checkpointId,
-                        jobProject);
+                        jobProject,
+                        maxLoadJobBytes);
             }
             return new FileLoadsCommittable(
                     flinkJobId,
@@ -158,7 +187,8 @@ public final class FileLoadsCommittableSerializer
                     format,
                     checkpointId,
                     jobProject,
-                    recordedTempDataset);
+                    recordedTempDataset,
+                    maxLoadJobBytes);
         }
     }
 }

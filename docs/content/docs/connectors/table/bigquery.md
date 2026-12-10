@@ -1123,6 +1123,7 @@ default, and required by the write method rather than by the connector — and l
 | `sink.file-loads.write-disposition` | Enum | `writeDisposition(...)` — `write-append`, `write-truncate`, `write-truncate-data` or `write-empty`. `write-truncate-data` preserves the existing table schema and constraints. Streaming execution accepts `write-append` only, since every checkpoint commits its own staged files |
 | `sink.file-loads.min-checkpoint-interval` | Duration | `minCheckpointInterval(...)`, the smallest checkpoint interval streaming execution accepts. Lowering it is an explicit opt-in: each checkpoint consumes at least one destination-table modification, a direct load or an overflow copy, against BigQuery's daily limits |
 | `sink.file-loads.max-staging-file-bytes` | MemorySize | `maxStagingFileBytes(...)`, the size at which an open staging file is finished and the next one opened. The default is measured — see [File loads]({{< relref "docs/connectors/datastream/bigquery" >}}#file-loads) — and raising it matters mainly for a very large volume to one destination, since the 10,000-URI per-load-job cap is a file count |
+| `sink.file-loads.max-load-job-bytes` | MemorySize | `maxLoadJobBytes(...)`, the most staged bytes a commit groups into one load job, whole files at a time, so a larger file still loads alone; 1 GiB through 11 TiB. A destination whose files of one staging format take more than one load job loads through concurrent temporary-table loads and one final copy (one query under `write-truncate-data`), still one modification of the destination. The default is 11 TiB; see [File loads]({{< relref "docs/connectors/datastream/bigquery" >}}#file-loads) for when lowering it is worthwhile |
 | `sink.file-loads.max-open-destinations` | Integer | `maxOpenDestinations(...)`, the maximum destination files each writer subtask holds open. The default is 16; opening another finishes the least recently used file |
 | `sink.file-loads.max-pending-files` | Integer | `maxPendingFiles(...)`, the maximum finished and open staging files each writer subtask retains for the next commit. It must be at least `sink.file-loads.max-open-destinations`. The default is 10,000; reaching it fails the task before another file is opened |
 | `sink.file-loads.staging-upload-chunk-bytes` | MemorySize | `stagingUploadChunkBytes(...)`, the Cloud Storage upload chunk each open staging file buffers; a multiple of 256 KiB. The default is 4 MiB |
@@ -1174,8 +1175,9 @@ on the DataStream page for the full statement; what a SQL user needs is:
   an older position is not such a restart; [Delivery guarantees and
   state]({{< relref "docs/connectors/datastream/bigquery" >}}#delivery-guarantees-and-state) on the
   DataStream page says what each can lose or repeat. In streaming execution
-  each checkpoint issues at least one load job per table, against BigQuery's quota of **1,500 per
-  table per day**, so the checkpoint interval has a floor — two minutes — that
+  each checkpoint that brings files for a table modifies it at least once, with a load or with the
+  copy that follows temporary-table loads, against BigQuery's limit of **1,500 modifications per
+  standard table per day**, so the checkpoint interval has a floor — two minutes — that
   `sink.file-loads.min-checkpoint-interval` lowers only as an explicit opt-in; and each checkpoint
   appends, so `write-truncate`, `write-truncate-data` and `write-empty` are refused there.
   Both refusals arrive when the plan is built, and each names the `sink.file-loads.*` key you

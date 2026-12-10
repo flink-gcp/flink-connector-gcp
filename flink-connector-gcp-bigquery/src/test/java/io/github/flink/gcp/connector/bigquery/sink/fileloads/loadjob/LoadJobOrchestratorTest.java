@@ -905,7 +905,11 @@ class LoadJobOrchestratorTest {
         for (int i = 0; i < Limits.MAX_FILES_PER_JOB + 1; i++) {
             manyFiles.add(file(T1, String.format("f%05d", i), 1));
         }
-        List<List<FileLoadsCommittable>> byCount = CommitPlanner.partition(manyFiles);
+        List<List<FileLoadsCommittable>> byCount =
+                CommitPlanner.partition(
+                        manyFiles,
+                        Limits.MAX_FILES_PER_JOB,
+                        FileLoadsOptions.DEFAULT_MAX_LOAD_JOB_BYTES);
         assertThat(byCount).hasSize(2);
         assertThat(byCount.get(0)).hasSize(Limits.MAX_FILES_PER_JOB);
         assertThat(byCount.get(1)).hasSize(1);
@@ -913,7 +917,9 @@ class LoadJobOrchestratorTest {
         long sixTiB = 6L << 40;
         List<List<FileLoadsCommittable>> byBytes =
                 CommitPlanner.partition(
-                        List.of(file(T1, "a", sixTiB), file(T1, "b", sixTiB), file(T1, "c", 1)));
+                        List.of(file(T1, "a", sixTiB), file(T1, "b", sixTiB), file(T1, "c", 1)),
+                        Limits.MAX_FILES_PER_JOB,
+                        FileLoadsOptions.DEFAULT_MAX_LOAD_JOB_BYTES);
         assertThat(byBytes).hasSize(2);
         assertThat(byBytes.get(0)).hasSize(1);
         assertThat(byBytes.get(1)).hasSize(2);
@@ -924,7 +930,9 @@ class LoadJobOrchestratorTest {
         List<FileLoadsCommittable> files =
                 List.of(file(T1, "a", 1), file(T1, "b", 1), file(T1, "c", 1));
 
-        assertThat(CommitPlanner.partition(files, 2)).extracting(List::size).containsExactly(2, 1);
+        assertThat(CommitPlanner.partition(files, 2, FileLoadsOptions.DEFAULT_MAX_LOAD_JOB_BYTES))
+                .extracting(List::size)
+                .containsExactly(2, 1);
     }
 
     @Test
@@ -2279,14 +2287,16 @@ class LoadJobOrchestratorTest {
                                         Limits.MAX_JOBS_PER_COMMIT + 1L,
                                         Limits.MAX_JOBS_PER_COMMIT))
                 .isInstanceOf(IOException.class)
-                .hasMessageContaining("100001 load jobs");
+                .hasMessageContaining("100001 load jobs")
+                .hasMessageContaining("applies only to files staged after the change");
         assertThatThrownBy(
                         () ->
                                 CommitPlanner.validateJobCounts(
                                         Limits.MAX_JOBS_PER_COMMIT,
                                         Limits.MAX_JOBS_PER_COMMIT + 1L))
                 .isInstanceOf(IOException.class)
-                .hasMessageContaining("100001 copy jobs");
+                .hasMessageContaining("100001 copy jobs")
+                .hasMessageContaining("applies only to files staged after the change");
     }
 
     @Test

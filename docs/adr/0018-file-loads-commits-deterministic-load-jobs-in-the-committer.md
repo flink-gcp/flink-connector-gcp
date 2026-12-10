@@ -27,8 +27,9 @@ limitations under the License.
   (2026-08-30); laid-out temporary tables revised by [#1671] (2026-10-09); staging upload revised
   by [#2021] (2026-11-04); a job refused as it is submitted revised by [#2181] (2026-11-17); job project
   revised by [#2178] (2026-11-18, ADR-0206); retry ids uncapped by [#2181] (2026-11-19);
-  temporary-table names derived from staged files by [#2289] (2026-11-23)
-- Issues: [#14], [#69], [#72], [#198], [#337], [#380], [#284], [#491], [#598], [#646], [#1128], [#1129], [#1164], [#1671], [#2021], [#2178], [#2181], [#2289]
+  temporary-table names derived from staged files by [#2289] (2026-11-23); load-job byte budget
+  configurable by [#2429] (2026-12-10)
+- Issues: [#14], [#69], [#72], [#198], [#337], [#380], [#284], [#491], [#598], [#646], [#1128], [#1129], [#1164], [#1671], [#2021], [#2178], [#2181], [#2289], [#2429]
 - Modules: bigquery (`sink.fileloads`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § File loads
 
@@ -463,6 +464,54 @@ serializer would reject a committable without a dataset with a message naming th
 savepoint), as it rejects version 1 today, and `isStagedByOlderVersion`, the planner's older-name
 branch and the nullable dataset would go.
 
+## Revision: the load-job byte budget is configurable and travels in the committable (2026-12-10)
+
+The Decision partitions a destination's files at 10,000 files or a fixed 11 TiB, so almost every
+streaming commit loaded each destination with one job.
+That job capped a job's throughput into one table ([#2429]).
+The committer runs a checkpoint's loads synchronously, so a backlog made each commit larger, each
+load longer, and each checkpoint longer, and adding TaskManagers did not help.
+
+Measured on 2026-12-10 against BigQuery, with 32 GiB of Avro staged as the writer stages it,
+splitting one destination's commit into concurrent loads was faster in the shared slot pool and in
+a reservation alike:
+
+| Jobs | Shared slot pool | 100-slot Standard reservation |
+|---|---|---|
+| 1 | 69 s | 109 s |
+| 4 | 29 s | 63 s |
+| 8 | 24 s | 59 s |
+| 32 | 44 s | not measured |
+
+Concurrent jobs were given more slots than one job, and in the reservation one job used an average
+of 33 of its 100 slots.
+`maxLoadJobBytes` therefore replaces the fixed 11 TiB, with 11 TiB as its default and maximum.
+It groups whole files as the fixed value did, so one staged file larger than it still loads alone,
+and a destination whose files of one staging format take more than one load job takes the existing
+overflow path, whose final copy keeps one modification of
+the destination for each commit.
+Its minimum is 1 GiB: even the fastest 1 GiB load of a commit still took 8-12 s, and the commit prepares the temporary tables
+and submits the loads one after another, so 32 jobs of 1 GiB were slower than 8 of 4 GiB.
+
+The budget is recorded in each committable, as the job project (ADR-0206) and the temporary dataset
+are, and the planner partitions with the recorded value.
+The partitions decide every temporary table name and job id, and every restore commits the last
+checkpoint's committables again.
+A budget read at commit time would let a changed value re-plan a commit an earlier attempt ran: a
+commit that went through a direct load would be planned through temporary tables whose loads read
+files that attempt had loaded or deleted, and the reverse would load directly files whose copy had
+already succeeded, or fail on files that attempt had deleted.
+The committer refuses a batch that mixes budgets, as it refuses one that mixes job projects.
+Version 6 of the committable serializer writes the value; versions 2 to 5 read as 11 TiB, the only
+budget the releases that wrote them planned with.
+That value never changes and never follows the default or the maximum, which may move: any other
+value can re-plan such a restored commit in exactly the way the recorded budget prevents.
+
+The temporary-table preparation and the load submissions stay sequential.
+At about 0.3 s and 0.4 s for each job they, with the floor of each load, bounded the gain beyond 8
+jobs, and making them
+concurrent is a separate change from the budget.
+
 ## Design references
 
 Moved here from the module README's provenance section ([#1096]), because the designs credited
@@ -505,3 +554,4 @@ are the ones this record's decisions rest on:
 [#1671]: https://github.com/flink-gcp/flink-connector-gcp/issues/1671
 [#2181]: https://github.com/flink-gcp/flink-connector-gcp/issues/2181
 [#2289]: https://github.com/flink-gcp/flink-connector-gcp/issues/2289
+[#2429]: https://github.com/flink-gcp/flink-connector-gcp/issues/2429

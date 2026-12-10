@@ -23,7 +23,7 @@ import java.util.List;
  * temporary dataset. Main code outside this package cannot create one; the tests of other packages
  * reach {@link FileLoadsCommittable#stagedByOlderVersion(String,
  * io.github.flink.gcp.connector.bigquery.sink.TableDestination, String, long, long, StagingFormat,
- * Long, String)} through this fixture alone.
+ * Long, String, long)} through this fixture alone.
  */
 public final class OlderVersionCommittables {
 
@@ -44,7 +44,10 @@ public final class OlderVersionCommittables {
                 committable.getRowCount(),
                 committable.getFormat(),
                 committable.getCheckpointId(),
-                committable.getJobProject());
+                committable.getJobProject(),
+                // Every version before #2429 planned with this, whatever the input was stamped
+                // with.
+                FileLoadsCommittableSerializer.UNRECORDED_MAX_LOAD_JOB_BYTES);
     }
 
     /**

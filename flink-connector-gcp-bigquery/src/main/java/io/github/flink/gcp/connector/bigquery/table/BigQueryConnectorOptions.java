@@ -1010,6 +1010,31 @@ public final class BigQueryConnectorOptions {
                                     + " about 8 MiB per file.");
 
     /**
+     * The most staged bytes a commit groups into one load job, whole files at a time, so a staged
+     * file larger than it still loads alone. When a destination's files of one staging format take
+     * more than one load job in one commit, they load through temporary tables, whose loads run
+     * concurrently, and one final copy, or under write-truncate-data one query, into the
+     * destination, which still counts as one modification of that table. Lower it where one load
+     * job per destination cannot keep up with the volume a commit brings; accepts 1 GiB through 11
+     * TiB.
+     */
+    public static final ConfigOption<MemorySize> SINK_FILE_LOADS_MAX_LOAD_JOB_BYTES =
+            ConfigOptions.key("sink.file-loads.max-load-job-bytes")
+                    .memoryType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The most staged bytes a commit groups into one load job, whole"
+                                    + " files at a time, so a staged file larger than it still"
+                                    + " loads alone. When a destination's files of one staging"
+                                    + " format take more than one load job in one commit, they load"
+                                    + " through temporary tables, whose loads run concurrently, and"
+                                    + " one final copy, or under write-truncate-data one query, into"
+                                    + " the destination, which still counts as one modification of"
+                                    + " that table. Lower it where one load job per destination cannot"
+                                    + " keep up with the volume a commit brings; accepts 1 GiB"
+                                    + " through 11 TiB.");
+
+    /**
      * The maximum number of destination files each writer subtask holds open. Opening another
      * destination finishes and evicts the least recently used file.
      */

@@ -487,6 +487,20 @@ class FileLoadsCommitterTest {
     }
 
     @Test
+    void aCommitBatchMixingLoadJobBudgetsIsRejected() {
+        // One run stages every file of a checkpoint under one budget, and the plan partitions the
+        // whole batch with it; a mix would partition one commit two ways.
+        Harness harness = new Harness();
+
+        assertThatThrownBy(() -> harness.commit(file("a").withMaxLoadJobBytes(4L << 30), file("b")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("load-job budgets")
+                // The rejected pair names the budget that differs, not only the field list.
+                .hasMessageContaining("maxLoadJobBytes=4294967296");
+        assertThat(harness.runner.loads).isEmpty();
+    }
+
+    @Test
     void eachWorkersClientTakesTheConfiguredProjectAndTheKeyFile() throws IOException {
         // The key file names test-project; the configured project wins over it, so the jobs never
         // depend on what the environment or the credentials name, while the credentials stay the

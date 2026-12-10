@@ -71,6 +71,8 @@ class FileLoadsOptionsMapperTest {
                 "maxStagingFileBytes",
                 BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_STAGING_FILE_BYTES);
         SETTER_TO_OPTION.put(
+                "maxLoadJobBytes", BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_LOAD_JOB_BYTES);
+        SETTER_TO_OPTION.put(
                 "maxOpenDestinations",
                 BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_OPEN_DESTINATIONS);
         SETTER_TO_OPTION.put(
@@ -202,6 +204,7 @@ class FileLoadsOptionsMapperTest {
         // A MemorySize key, so the unit suffix is the point: a plain "64" would also parse, and
         // would pass whether or not the mapper converted the value.
         options.put(key("maxStagingFileBytes"), "64 mb");
+        options.put(key("maxLoadJobBytes"), "4 gb");
         options.put(key("maxOpenDestinations"), "8");
         options.put(key("maxPendingFiles"), "5000");
         options.put(key("stagingUploadChunkBytes"), "8 mb");
@@ -225,6 +228,7 @@ class FileLoadsOptionsMapperTest {
         assertThat(mapped.getWriteDisposition()).isEqualTo(WriteDisposition.WRITE_TRUNCATE_DATA);
         assertThat(mapped.getMinCheckpointInterval()).isEqualTo(Duration.ofSeconds(30));
         assertThat(mapped.getMaxStagingFileBytes()).isEqualTo(64L * 1024 * 1024);
+        assertThat(mapped.getMaxLoadJobBytes()).isEqualTo(4L << 30);
         assertThat(mapped.getMaxOpenDestinations()).isEqualTo(8);
         assertThat(mapped.getMaxPendingFiles()).isEqualTo(5000);
         assertThat(mapped.getStagingUploadChunkBytes()).isEqualTo(8L * 1024 * 1024);
@@ -326,6 +330,23 @@ class FileLoadsOptionsMapperTest {
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Option 'sink.file-loads.max-staging-file-bytes' is invalid")
                 .hasMessageContaining("maxStagingFileBytes must be positive");
+    }
+
+    @Test
+    void namesTheOptionKeyWhenALoadJobBudgetIsOutOfRange() {
+        Map<String, String> tooSmall = staged();
+        tooSmall.put("sink.file-loads.max-load-job-bytes", "512 mb");
+        assertThatThrownBy(() -> map(tooSmall))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Option 'sink.file-loads.max-load-job-bytes' is invalid")
+                .hasMessageContaining("maxLoadJobBytes must be at least");
+
+        Map<String, String> tooLarge = staged();
+        tooLarge.put("sink.file-loads.max-load-job-bytes", "12 tb");
+        assertThatThrownBy(() -> map(tooLarge))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Option 'sink.file-loads.max-load-job-bytes' is invalid")
+                .hasMessageContaining("maxLoadJobBytes must be at most");
     }
 
     @Test

@@ -669,7 +669,8 @@ class FileLoadsWriterTest {
     }
 
     @Test
-    void everyCommittableCarriesItsRunsJobProjectAndTemporaryDataset() throws Exception {
+    void everyCommittableCarriesItsRunsJobProjectLoadJobBudgetAndTemporaryDataset()
+            throws Exception {
         // One option set per way a file finishes, since each records its committable from a
         // different place: a checkpoint's serial close after the uploader is drained, an eviction
         // collected from the background uploader, a close on the task thread, and the concurrent
@@ -697,19 +698,28 @@ class FileLoadsWriterTest {
                                         .build())
                         .getConfig();
         Map<String, FileLoadsOptions> finishPaths = new LinkedHashMap<>();
+        long budget = 4L << 30;
         finishPaths.put(
                 "checkpoint close after the uploader drains",
-                FileLoadsOptions.builder().stagingPath("gs://bucket/prefix").build());
+                FileLoadsOptions.builder()
+                        .stagingPath("gs://bucket/prefix")
+                        .maxLoadJobBytes(budget)
+                        .build());
         finishPaths.put(
                 "eviction collected from the uploader",
                 FileLoadsOptions.builder()
                         .stagingPath("gs://bucket/prefix")
                         .maxOpenDestinations(1)
+                        .maxLoadJobBytes(budget)
                         .build());
-        finishPaths.put("close on the task thread", taskThreadOptions().build());
+        finishPaths.put(
+                "close on the task thread", taskThreadOptions().maxLoadJobBytes(budget).build());
         finishPaths.put(
                 "concurrent checkpoint finalizer",
-                taskThreadOptions().maxConcurrentCheckpointFinalizations(2).build());
+                taskThreadOptions()
+                        .maxConcurrentCheckpointFinalizations(2)
+                        .maxLoadJobBytes(budget)
+                        .build());
         for (Map.Entry<String, FileLoadsOptions> path : finishPaths.entrySet()) {
             FileLoadsWriter<TestRow> writer =
                     writer(config, new InMemoryStagingStorage(), path.getValue());
@@ -726,6 +736,9 @@ class FileLoadsWriterTest {
                                 assertThat(committable.getJobProject())
                                         .as(path.getKey())
                                         .isEqualTo("jobs-project");
+                                assertThat(committable.getMaxLoadJobBytes())
+                                        .as(path.getKey())
+                                        .isEqualTo(budget);
                                 // No tempDataset configured: each destination's own dataset.
                                 assertThat(committable.getRecordedTempDataset())
                                         .as(path.getKey())

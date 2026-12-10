@@ -29,7 +29,8 @@ import java.util.Objects;
  * One finalized staging file: the Flink job id of the run that staged it, its destination table,
  * its Cloud Storage URI, size counters used for load-job partitioning, the checkpoint that
  * triggered it in streaming execution, the project that run's BigQuery jobs run in when it
- * configured one, and the dataset that run put the destination's temporary tables in.
+ * configured one, the dataset that run put the destination's temporary tables in, and the most
+ * bytes that run let one load job take.
  *
  * <p>Load jobs reference exactly the URIs collected from committables — never a bucket prefix — so
  * objects orphaned by failed attempts can never leak into a load.
@@ -73,9 +74,11 @@ public final class FileLoadsCommittable {
     @Nullable private final Long checkpointId;
     @Nullable private final String jobProject;
     @Nullable private final String recordedTempDataset;
+    private final long maxLoadJobBytes;
 
     /**
-     * Creates a committable without a checkpoint id, as the writer emits it.
+     * Creates a committable without a checkpoint id, as the writer emits it, carrying the default
+     * load-job budget until the writer stamps its run's (see {@link #withMaxLoadJobBytes(long)}).
      *
      * @param flinkJobId the Flink job id (hex) of the run that staged the file
      * @param destination the destination table
@@ -103,7 +106,8 @@ public final class FileLoadsCommittable {
                 rowCount,
                 format,
                 null,
-                null);
+                null,
+                FileLoadsOptions.DEFAULT_MAX_LOAD_JOB_BYTES);
     }
 
     /**
@@ -121,6 +125,7 @@ public final class FileLoadsCommittable {
      *     {@code null} when that run configured none
      * @param recordedTempDataset the dataset of the destination's temporary tables as the run that
      *     staged the file resolved it (see {@link #resolveTempDataset(String, TableDestination)})
+     * @param maxLoadJobBytes the most bytes the run that staged the file let one load job take
      */
     public FileLoadsCommittable(
             String flinkJobId,
@@ -131,7 +136,8 @@ public final class FileLoadsCommittable {
             StagingFormat format,
             @Nullable Long checkpointId,
             @Nullable String jobProject,
-            String recordedTempDataset) {
+            String recordedTempDataset,
+            long maxLoadJobBytes) {
         this(
                 Preconditions.checkNotNull(recordedTempDataset),
                 flinkJobId,
@@ -141,7 +147,8 @@ public final class FileLoadsCommittable {
                 rowCount,
                 format,
                 checkpointId,
-                jobProject);
+                jobProject,
+                maxLoadJobBytes);
     }
 
     /**
@@ -160,6 +167,7 @@ public final class FileLoadsCommittable {
      *     execution
      * @param jobProject the project the run that staged the file runs its BigQuery jobs in, or
      *     {@code null} when that run configured none
+     * @param maxLoadJobBytes the most bytes the run that staged the file let one load job take
      * @return the committable
      */
     static FileLoadsCommittable stagedByOlderVersion(
@@ -170,7 +178,8 @@ public final class FileLoadsCommittable {
             long rowCount,
             StagingFormat format,
             @Nullable Long checkpointId,
-            @Nullable String jobProject) {
+            @Nullable String jobProject,
+            long maxLoadJobBytes) {
         return new FileLoadsCommittable(
                 null,
                 flinkJobId,
@@ -180,14 +189,15 @@ public final class FileLoadsCommittable {
                 rowCount,
                 format,
                 checkpointId,
-                jobProject);
+                jobProject,
+                maxLoadJobBytes);
     }
 
     /**
      * The one constructor that accepts no temporary dataset, so only {@link
      * #stagedByOlderVersion(String, TableDestination, String, long, long, StagingFormat, Long,
-     * String)} and the copies below can produce such a committable. The dataset leads so that the
-     * signature differs from the public constructor's.
+     * String, long)} and the copies below can produce such a committable. The dataset leads so that
+     * the signature differs from the public constructor's.
      */
     private FileLoadsCommittable(
             @Nullable String recordedTempDataset,
@@ -198,7 +208,10 @@ public final class FileLoadsCommittable {
             long rowCount,
             StagingFormat format,
             @Nullable Long checkpointId,
-            @Nullable String jobProject) {
+            @Nullable String jobProject,
+            long maxLoadJobBytes) {
+        Preconditions.checkArgument(
+                maxLoadJobBytes > 0, "maxLoadJobBytes must be positive: %s", maxLoadJobBytes);
         this.flinkJobId = flinkJobId;
         this.destination = destination;
         this.uri = uri;
@@ -208,6 +221,7 @@ public final class FileLoadsCommittable {
         this.checkpointId = checkpointId;
         this.jobProject = jobProject;
         this.recordedTempDataset = recordedTempDataset;
+        this.maxLoadJobBytes = maxLoadJobBytes;
     }
 
     /** Returns a copy of this committable stamped with the given checkpoint id. */
@@ -221,7 +235,8 @@ public final class FileLoadsCommittable {
                 rowCount,
                 format,
                 checkpointId,
-                jobProject);
+                jobProject,
+                maxLoadJobBytes);
     }
 
     /**
@@ -240,7 +255,29 @@ public final class FileLoadsCommittable {
                 rowCount,
                 format,
                 checkpointId,
-                jobProject);
+                jobProject,
+                maxLoadJobBytes);
+    }
+
+    /**
+     * Returns a copy of this committable stamped with the most bytes its run lets one load job
+     * take.
+     *
+     * @param maxLoadJobBytes the run's {@code maxLoadJobBytes}
+     * @return the stamped committable
+     */
+    public FileLoadsCommittable withMaxLoadJobBytes(long maxLoadJobBytes) {
+        return new FileLoadsCommittable(
+                recordedTempDataset,
+                flinkJobId,
+                destination,
+                uri,
+                byteCount,
+                rowCount,
+                format,
+                checkpointId,
+                jobProject,
+                maxLoadJobBytes);
     }
 
     /** Returns the Flink job id (hex) of the run that staged the file. */
@@ -339,6 +376,20 @@ public final class FileLoadsCommittable {
         return recordedTempDataset == null;
     }
 
+    /**
+     * Returns the most bytes the run that staged the file let one load job take.
+     *
+     * <p>A commit is partitioned into load jobs with this value rather than with the one the
+     * committing job configures, for the reason the temporary dataset travels: the partitions
+     * decide every temporary table name and job id, so a restored commit planned with another
+     * budget would miss the jobs the attempt that may already have run it ran, and load its files
+     * again or fail on files that attempt deleted. A committable restored from state an older
+     * version wrote carries 11 TiB, the only budget that version planned with.
+     */
+    public long getMaxLoadJobBytes() {
+        return maxLoadJobBytes;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -350,6 +401,7 @@ public final class FileLoadsCommittable {
         FileLoadsCommittable that = (FileLoadsCommittable) o;
         return byteCount == that.byteCount
                 && rowCount == that.rowCount
+                && maxLoadJobBytes == that.maxLoadJobBytes
                 && flinkJobId.equals(that.flinkJobId)
                 && destination.equals(that.destination)
                 && uri.equals(that.uri)
@@ -370,7 +422,8 @@ public final class FileLoadsCommittable {
                 format,
                 checkpointId,
                 jobProject,
-                recordedTempDataset);
+                recordedTempDataset,
+                maxLoadJobBytes);
     }
 
     @Override
@@ -393,6 +446,8 @@ public final class FileLoadsCommittable {
                 + (recordedTempDataset != null
                         ? ", recordedTempDataset=" + recordedTempDataset
                         : "")
+                + ", maxLoadJobBytes="
+                + maxLoadJobBytes
                 + "}";
     }
 }

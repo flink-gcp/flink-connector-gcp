@@ -144,6 +144,7 @@ class FileLoadsCommittableSerializerTest {
         assertThat(restored.getFormat()).isEqualTo(StagingFormat.PARQUET);
         assertThat(restored.getCheckpointId()).isEqualTo(42L);
         assertThat(restored.isStagedByOlderVersion()).isTrue();
+        assertThat(restored.getMaxLoadJobBytes()).isEqualTo(ELEVEN_TIB);
     }
 
     @Test
@@ -156,7 +157,7 @@ class FileLoadsCommittableSerializerTest {
 
         FileLoadsCommittable restored = serializer.deserialize(4, versionFour);
 
-        assertThat(serializer.getVersion()).isEqualTo(5);
+        assertThat(serializer.getVersion()).isEqualTo(6);
         assertThat(restored.isStagedByOlderVersion()).isTrue();
         assertThat(restored.getRecordedTempDataset()).isNull();
         assertThat(restored.getJobProject()).isEqualTo("jobs-project");
@@ -212,7 +213,8 @@ class FileLoadsCommittableSerializerTest {
                                 copy.getFormat(),
                                 copy.getCheckpointId(),
                                 copy.getJobProject(),
-                                "other"));
+                                "other",
+                                copy.getMaxLoadJobBytes()));
         assertThatThrownBy(
                         () ->
                                 new FileLoadsCommittable(
@@ -235,14 +237,15 @@ class FileLoadsCommittableSerializerTest {
                                         StagingFormat.AVRO,
                                         42L,
                                         "jobs-project",
-                                        null))
+                                        null,
+                                        ELEVEN_TIB))
                 .isInstanceOf(NullPointerException.class);
     }
 
     @Test
-    void readsAndWritesTheVersionFiveLayout() throws IOException {
-        // Pinned by hand, so the layout state this version writes cannot be edited in place by a
-        // later one; a change takes a new version that still reads this one (ADR-0200).
+    void readsTheVersionFiveLayoutWithTheOnlyBudgetItPlannedWith() throws IOException {
+        // Every run before #2429 partitioned its commits at 11 TiB, so a restored commit must be
+        // partitioned there too, or it misses the jobs its earlier attempt ran.
         byte[] versionFive = versionFiveBytes("gs://bucket/o.avro", 42L, "jobs-project", "scratch");
         byte[] withoutDataset = versionFiveBytes("gs://bucket/o.avro", 42L, null, null);
 
@@ -254,10 +257,102 @@ class FileLoadsCommittableSerializerTest {
         assertThat(restored.getJobProject()).isEqualTo("jobs-project");
         assertThat(restored.getRecordedTempDataset()).isEqualTo("scratch");
         assertThat(restored.isStagedByOlderVersion()).isFalse();
-        assertThat(serializer.serialize(restored)).isEqualTo(versionFive);
+        assertThat(restored.getMaxLoadJobBytes()).isEqualTo(ELEVEN_TIB);
         assertThat(unrecorded.getRecordedTempDataset()).isNull();
         assertThat(unrecorded.isStagedByOlderVersion()).isTrue();
+        assertThat(unrecorded.getMaxLoadJobBytes()).isEqualTo(ELEVEN_TIB);
+        assertThat(serializer.deserialize(4, versionFourBytes("gs://bucket/o.avro", 42L, null)))
+                .extracting(FileLoadsCommittable::getMaxLoadJobBytes)
+                .isEqualTo(ELEVEN_TIB);
+        // Written again, they keep that budget and the temporary dataset's absence.
+        assertThat(serializer.serialize(restored))
+                .isEqualTo(versionSixBytes(versionFive, ELEVEN_TIB));
+        assertThat(serializer.serialize(unrecorded))
+                .isEqualTo(versionSixBytes(withoutDataset, ELEVEN_TIB));
+    }
+
+    @Test
+    void readsAndWritesTheVersionSixLayout() throws IOException {
+        // Pinned by hand, so the layout state this version writes cannot be edited in place by a
+        // later one; a change takes a new version that still reads this one (ADR-0200).
+        long fourGib = 4L << 30;
+        byte[] versionSix =
+                versionSixBytes(
+                        versionFiveBytes("gs://bucket/o.avro", 42L, "jobs-project", "scratch"),
+                        fourGib);
+        byte[] withoutDataset =
+                versionSixBytes(versionFiveBytes("gs://bucket/o.avro", 42L, null, null), fourGib);
+
+        FileLoadsCommittable restored = serializer.deserialize(6, versionSix);
+        FileLoadsCommittable unrecorded = serializer.deserialize(6, withoutDataset);
+
+        assertThat(restored.getRecordedTempDataset()).isEqualTo("scratch");
+        assertThat(restored.getMaxLoadJobBytes()).isEqualTo(fourGib);
+        assertThat(serializer.serialize(restored)).isEqualTo(versionSix);
+        assertThat(unrecorded.isStagedByOlderVersion()).isTrue();
+        assertThat(unrecorded.getMaxLoadJobBytes()).isEqualTo(fourGib);
         assertThat(serializer.serialize(unrecorded)).isEqualTo(withoutDataset);
+    }
+
+    @Test
+    void theUnrecordedBudgetNeverChanges() {
+        // A literal, never the default or the maximum. If this fails, revert the constant rather
+        // than this test: every release before #2429 partitioned at 11 TiB, and a restored commit
+        // it wrote must be partitioned the same way to find that attempt's jobs.
+        assertThat(FileLoadsCommittableSerializer.UNRECORDED_MAX_LOAD_JOB_BYTES)
+                .isEqualTo(ELEVEN_TIB);
+        // The writer's constructor carries the default until the writer stamps its run's value.
+        assertThat(
+                        new FileLoadsCommittable(
+                                        "0123456789abcdef0123456789abcdef",
+                                        TableDestination.of("p", "d", "t"),
+                                        "gs://bucket/o.avro",
+                                        1L,
+                                        1L,
+                                        StagingFormat.AVRO,
+                                        "scratch")
+                                .getMaxLoadJobBytes())
+                .isEqualTo(FileLoadsOptions.DEFAULT_MAX_LOAD_JOB_BYTES);
+    }
+
+    @Test
+    void theBudgetSurvivesEveryStampAndIsPartOfTheIdentity() throws IOException {
+        long fourGib = 4L << 30;
+        FileLoadsCommittable committable =
+                new FileLoadsCommittable(
+                                "0123456789abcdef0123456789abcdef",
+                                TableDestination.of("p", "d", "t"),
+                                "gs://bucket/o.avro",
+                                1L,
+                                1L,
+                                StagingFormat.AVRO,
+                                "scratch")
+                        .withMaxLoadJobBytes(fourGib)
+                        .withJobProject("jobs-project")
+                        .withCheckpointId(42L);
+
+        assertThat(committable.getMaxLoadJobBytes()).isEqualTo(fourGib);
+        assertThat(
+                        serializer.deserialize(
+                                serializer.getVersion(), serializer.serialize(committable)))
+                .isEqualTo(committable);
+        assertThat(committable).isNotEqualTo(committable.withMaxLoadJobBytes(ELEVEN_TIB));
+    }
+
+    private static final long ELEVEN_TIB = 11L << 40;
+
+    /**
+     * Appends the version-6 field to a version-5 layout, for the reason {@link #versionTwoBytes}
+     * gives.
+     */
+    private static byte[] versionSixBytes(byte[] versionFive, long maxLoadJobBytes)
+            throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.io.DataOutputStream data = new java.io.DataOutputStream(out)) {
+            data.write(versionFive);
+            data.writeLong(maxLoadJobBytes);
+        }
+        return out.toByteArray();
     }
 
     /** Writes the version-5 layout by hand, for the reason {@link #versionTwoBytes} gives. */
@@ -331,6 +426,7 @@ class FileLoadsCommittableSerializerTest {
         assertThat(restored.getRowCount()).isEqualTo(3L);
         assertThat(restored.getCheckpointId()).isEqualTo(42L);
         assertThat(restored.isStagedByOlderVersion()).isTrue();
+        assertThat(restored.getMaxLoadJobBytes()).isEqualTo(ELEVEN_TIB);
     }
 
     /**
