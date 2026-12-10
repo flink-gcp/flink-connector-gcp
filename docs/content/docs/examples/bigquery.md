@@ -175,7 +175,9 @@ their own. Size the rule above the longest a staged file can wait for the last l
 it: from the file's creation through the outage you intend to recover from and the restored job's
 load, or through the whole run in batch. Files a checkpoint still references *are* the data, and a
 streaming job restored after the rule expired them leaves every pending load that still has to
-read one of them failing on every retry while that file is missing.
+read one of them failing on every retry while that file is missing. Disable soft delete on that
+bucket too: Cloud Storage keeps a deleted object for seven days by default and charges for it as
+stored, so every staged file would be billed for a week after the commit deleted it.
 
 Batch is the same builder with `RuntimeExecutionMode.BATCH` and no checkpointing — everything loads
 at end of input.

@@ -213,7 +213,9 @@ class LoadJobOrchestratorLoadJobBudgetTest {
             new LoadJobOrchestrator(
                             config,
                             options,
-                            new InMemoryStagingStorage(),
+                            StagedFileDeleter.serial(
+                                    new InMemoryStagingStorage(),
+                                    FileLoadsCommitterMetrics.unregistered(new SimpleCounter())),
                             FLINK_JOB_ID,
                             null,
                             null,

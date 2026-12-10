@@ -3315,7 +3315,10 @@ logged only at DEBUG: a commit restored onto loads an earlier attempt completed 
 attempt's files deleted.
 Point `stagingPath` at a
 **dedicated bucket (separate from checkpoint/savepoint storage) with a lifecycle rule** (for
-example: delete objects after 1–7 days) so orphans from hard failures expire on their own. Size
+example: delete objects after 1–7 days) so orphans from hard failures expire on their own.
+Disable soft delete on that bucket: Cloud Storage keeps a deleted object for seven days by default
+and charges for it as stored, so each staged file would be billed for a week after its deletion.
+Size
 the rule's age above the longest a staged file can wait for the last load that may read it. The
 age counts from the file's creation. In streaming that wait lasts at least until the checkpoint
 carrying the file completes, and across a failure it also takes in the outage you intend to
@@ -3337,6 +3340,37 @@ and appends what it emits on top of what later checkpoints already loaded. A
 file the writer discards before it starts finalizing that file (on cancellation, failover or a
 JVM-fatal failure) leaves no orphan: no object appears, and Cloud Storage expires the unfinalized
 upload within a week.
+
+**Deleting staged files.** A commit deletes its staged files in Cloud Storage batch requests of at
+most 100 files, with `maxConcurrentStagingDeleteBatches` of them in flight at once (8 by default).
+A batch request of 100 files took Cloud Storage 3 to 8 seconds however many were in flight, so
+the time a commit spends deleting follows the number of batches in flight rather than their size.
+The committer therefore splits a commit's files into as many batches as keep every slot busy, down
+to 10 files a batch.
+Measured on 2026-12-11 from a workstation against 1,000 staged files of 16 MiB, one batch at a
+time deleted them in 61 to 71 seconds, and the default's 16 batches of 62 or 63 files, 8 in flight,
+in 9 to 10 seconds; 16 batches of 25 files in flight took 6 seconds.
+Every deletion counts as one object write against the bucket's request rate, which Cloud Storage
+initially supports at about 1,000 writes a second and raises gradually, and which the writers'
+uploads share.
+At about 15 to 25 deletions a second per batch in flight, a setting above about 32 can approach
+that rate.
+A deletion the service refuses or throttles is counted in `stagingFilesNotDeleted` and left to the
+lifecycle rule above; it never fails the commit.
+
+With `backgroundStagingDeleteEnabled`, a commit returns once its jobs have succeeded and its
+temporary-table cleanup has returned, and its files are deleted in the background.
+The deletion starts at the same point a synchronous one does, so no file that a restored commit
+could still read is deleted earlier than before.
+At most one commit's deletion is outstanding: the next commit waits for it after its own jobs
+have finished, so a deletion that cannot keep up delays checkpoints rather than queueing, and
+`pendingStagingFileDeletions` shows the files still waiting.
+When the committer closes, at the end of a bounded input, on stop-with-savepoint or on
+cancellation, it waits up to 30 seconds for an outstanding deletion and leaves the rest to the
+lifecycle rule, so a final commit whose deletion takes longer leaves files that a synchronous
+deletion would have removed.
+The option is off by default; the commit time it saves is the deletion's own, which the batches in
+flight already shorten.
 
 **Errors.** `FailureHandler` covers serialization/Avro-conversion failures (row-level, before
 staging). A load job itself is all-or-nothing: there is no per-row policy at load time, and a
@@ -3622,6 +3656,9 @@ retry itself; it names the stream, the attempt and the backoff.
 | `activeCommitDestinations` | gauge | destination actions executing in the current commit attempt; bounded by `maxConcurrentDestinations` and cleared when the coordinator returns. Updates from workers belonging to an ended attempt are ignored |
 | `currentCommitDurationMillis` | gauge | elapsed milliseconds of the current non-empty commit attempt; zero while idle |
 | `lastCommitDurationMillis` | gauge | elapsed milliseconds of the most recently completed or failed non-empty commit attempt |
+| `stagingFilesDeleted` | counter | staged files a commit's deletion removed; a file that was already gone is not counted |
+| `stagingFilesNotDeleted` | counter | staged files whose deletion was refused, failed, went unconfirmed, or was abandoned when the committer closed or was interrupted. They are left to the staging bucket's lifecycle rule; a file whose deletion went unconfirmed, as when a batch request's response was cut short, may already be gone |
+| `pendingStagingFileDeletions` | gauge | staged files handed to deletion whose outcome is not known yet; nonzero between commits only with `backgroundStagingDeleteEnabled`, or after a commit's wait for its deletion was interrupted |
 
 It is what turns "this checkpoint took a while" into "this checkpoint issued *N* load jobs", against
 the daily load-job and destination-table modification limits that shape `minCheckpointInterval`

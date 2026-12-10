@@ -76,12 +76,19 @@ public final class InMemoryStagingStorage implements StagingStorage {
                 });
     }
 
+    /** Guarded like the object map: the committer's deleter calls it from several threads. */
     @Override
-    public void deleteObjects(List<String> gcsUris) {
-        for (String gcsUri : gcsUris) {
-            objects.remove(gcsUri);
-            deleted.add(gcsUri);
+    public DeletionResult deleteObjects(List<String> gcsUris) {
+        int removed = 0;
+        synchronized (objects) {
+            for (String gcsUri : gcsUris) {
+                if (objects.remove(gcsUri) != null) {
+                    removed++;
+                }
+                deleted.add(gcsUri);
+            }
         }
+        return new DeletionResult(removed, gcsUris.size() - removed, 0, null);
     }
 
     @Override
@@ -109,6 +116,8 @@ public final class InMemoryStagingStorage implements StagingStorage {
     }
 
     public List<String> getDeleted() {
-        return deleted;
+        synchronized (objects) {
+            return new ArrayList<>(deleted);
+        }
     }
 }

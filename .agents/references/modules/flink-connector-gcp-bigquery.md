@@ -412,6 +412,25 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   before #2429 partitioned at. Never change that value or derive it from the default or the
   accepted maximum, which may move: another value can re-plan a restored commit under other
   temporary names and job ids, which would miss its earlier attempt's jobs.
+- **Staged files are deleted by the committer-lifetime `StagedFileDeleter`, only from the point
+  the Decision fixes** (`docs/adr/0018`, revision for #2442): after every job of the commit
+  succeeded and temporary-table cleanup returned normally. Do not hand files over earlier, in
+  either mode, or a restored commit can need a deleted file. `maxConcurrentStagingDeleteBatches`
+  (default 8, 1-64) sets the batch requests in flight; one request of 100 files took 3-8 s however many
+  were in flight (measured; serial deletion inside a request is the inference), so throughput
+  follows requests in flight, not batch size, which is why the split
+  rounds the batch count up to a multiple of the setting with a 10-file floor. The deleter owns its
+  threads: do not run deletions on the destination pool, whose workers own BigQuery clients the
+  next commit's loads need. `backgroundStagingDeleteEnabled` (default false, as ADR-0195's uploader
+  first was) keeps at most one commit's deletion outstanding, awaited by the next commit after its
+  jobs, and `close()` waits 30 s, then abandons and counts the rest. `StagingStorage.deleteObjects`
+  is called concurrently and reports counts; the deleter logs the commit's outcome once.
+  Each batch is a `FutureTask` that counts itself before completing, so a JVM-fatal error stays in
+  its future and a committer thread rethrows it (the synchronous waiter, or the next commit after a
+  background deletion); do not let it reach a pool thread's fatal-exit handler, and do not replace
+  the futures with hand-built latches and flags (three review passes found ordering holes in that
+  shape).
+  `GcsStagingStorage.storage()` is synchronized for that reason. A never-delete mode was declined.
 - **Staging files default to zstandard level 3, and the reason is CPU — never size.** Measured
   with this writer: deflate 11,436 ms against zstandard 3,182 ms for 2M rows, and 1.8% *more*
   bytes, so a size win must not be reintroduced from #283's 1,000-row probe (17% is a small-file

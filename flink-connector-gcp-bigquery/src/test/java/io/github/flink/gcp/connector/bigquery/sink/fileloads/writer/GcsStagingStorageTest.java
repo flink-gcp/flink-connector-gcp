@@ -83,70 +83,59 @@ class GcsStagingStorageTest {
     }
 
     @Test
-    void objectsAnEarlierAttemptAlreadyDeletedRaiseNoWarning() {
+    void objectsAnEarlierAttemptAlreadyDeletedAreNotFailures() {
         // A commit that re-attaches to a load job an earlier attempt completed deletes the staging
         // objects that attempt most likely deleted already, and the service answers 404 for each.
         endpoint.answer("a.avro", 404);
         endpoint.answer("b.avro", 404);
         endpoint.answer("c.avro", 204);
 
+        StagingStorage.DeletionResult result;
         try (LogCapture logs = LogCapture.of(GcsStagingStorage.class, LogCapture.Level.DEBUG)) {
-            storage.deleteObjects(uris("a.avro", "b.avro", "c.avro"));
+            result = storage.deleteObjects(uris("a.avro", "b.avro", "c.avro"));
 
-            assertThat(logs.getMessages())
-                    .containsExactly("2 of 3 staging objects were already deleted");
+            assertThat(logs.getMessages()).isEmpty();
         }
+        assertCounts(result, 1, 2, 0);
+        assertThat(result.getFirstFailure()).isNull();
         assertThat(endpoint.deleted()).containsExactly("a.avro", "b.avro", "c.avro");
     }
 
     @Test
-    void aRefusedDeletionStillWarnsAndCarriesItsCause() {
+    void aRefusedDeletionIsCountedWithItsCause() {
         endpoint.answer("deleted.avro", 204);
         endpoint.answer("missing.avro", 404);
         endpoint.answer("refused.avro", 403);
         endpoint.answer("throttled.avro", 429);
 
-        try (LogCapture warnings = LogCapture.of(GcsStagingStorage.class)) {
-            storage.deleteObjects(
-                    uris("deleted.avro", "missing.avro", "refused.avro", "throttled.avro"));
+        StagingStorage.DeletionResult result =
+                storage.deleteObjects(
+                        uris("deleted.avro", "missing.avro", "refused.avro", "throttled.avro"));
 
-            assertThat(warnings.getEvents())
-                    .singleElement()
-                    .satisfies(
-                            event -> {
-                                assertThat(event.getMessage())
-                                        .isEqualTo(
-                                                "Failed to delete 2 of 4 staging objects; a bucket"
-                                                        + " lifecycle rule is recommended to"
-                                                        + " expire leftovers");
-                                assertThat(event.getThrowable())
-                                        .isInstanceOfSatisfying(
-                                                StorageException.class,
-                                                failure ->
-                                                        assertThat(failure.getCode())
-                                                                .isEqualTo(403));
-                            });
-        }
+        assertCounts(result, 1, 1, 2);
+        assertThat(result.getFirstFailure())
+                .isInstanceOfSatisfying(
+                        StorageException.class,
+                        failure -> assertThat(failure.getCode()).isEqualTo(403));
     }
 
     @Test
     void aFailedRequestCountsEveryObjectItCarriedAsFailed() {
         endpoint.failRequest(1, 400);
 
+        StagingStorage.DeletionResult result;
         try (LogCapture warnings = LogCapture.of(GcsStagingStorage.class)) {
-            storage.deleteObjects(uris("a.avro", "b.avro"));
+            result = storage.deleteObjects(uris("a.avro", "b.avro"));
 
             assertThat(warnings.getMessages())
-                    .containsExactly(
-                            "Could not complete a batched delete of 2 staging objects",
-                            "Failed to delete 2 of 2 staging objects; a bucket lifecycle rule is"
-                                    + " recommended to expire leftovers");
+                    .containsExactly("Could not complete a batched delete of 2 staging objects");
             // The request reached the fake and was refused there, not lost on the way to it.
             assertThat(warnings.getEvents().get(0).getThrowable())
                     .isInstanceOfSatisfying(
                             StorageException.class,
                             failure -> assertThat(failure.getCode()).isEqualTo(400));
         }
+        assertCounts(result, 0, 0, 2);
         assertThat(endpoint.requestSizes()).containsExactly(2);
     }
 
@@ -157,15 +146,14 @@ class GcsStagingStorageTest {
         List<String> gcsUris = uris("a.avro");
         gcsUris.add("not-a-gcs-uri");
 
+        StagingStorage.DeletionResult result;
         try (LogCapture warnings = LogCapture.of(GcsStagingStorage.class)) {
-            storage.deleteObjects(gcsUris);
+            result = storage.deleteObjects(gcsUris);
 
             assertThat(warnings.getMessages())
-                    .containsExactly(
-                            "Could not complete a batched delete of 2 staging objects",
-                            "Failed to delete 2 of 2 staging objects; a bucket lifecycle rule is"
-                                    + " recommended to expire leftovers");
+                    .containsExactly("Could not complete a batched delete of 2 staging objects");
         }
+        assertCounts(result, 0, 0, 2);
         assertThat(endpoint.requestSizes()).isEmpty();
     }
 
@@ -177,12 +165,14 @@ class GcsStagingStorageTest {
         endpoint.answer("b.avro", 404);
         endpoint.truncateResponses();
 
+        StagingStorage.DeletionResult result;
         try (LogCapture warnings = LogCapture.of(GcsStagingStorage.class)) {
-            storage.deleteObjects(uris("a.avro", "b.avro"));
+            result = storage.deleteObjects(uris("a.avro", "b.avro"));
 
             assertThat(warnings.getMessages())
                     .containsExactly("Could not complete a batched delete of 2 staging objects");
         }
+        assertCounts(result, 0, 2, 0);
         assertThat(endpoint.deleted()).containsExactly("a.avro", "b.avro");
     }
 
@@ -198,17 +188,23 @@ class GcsStagingStorageTest {
         }
         endpoint.failRequest(1, 400);
 
+        StagingStorage.DeletionResult result;
         try (LogCapture warnings = LogCapture.of(GcsStagingStorage.class)) {
-            storage.deleteObjects(uris(names.toArray(new String[0])));
+            result = storage.deleteObjects(uris(names.toArray(new String[0])));
 
             assertThat(warnings.getMessages())
-                    .containsExactly(
-                            "Could not complete a batched delete of 100 staging objects",
-                            "Failed to delete 100 of 150 staging objects; a bucket lifecycle rule"
-                                    + " is recommended to expire leftovers");
+                    .containsExactly("Could not complete a batched delete of 100 staging objects");
         }
+        assertCounts(result, 50, 0, 100);
         assertThat(endpoint.requestSizes()).containsExactly(100, 50);
         assertThat(endpoint.deleted()).containsExactlyElementsOf(names.subList(100, 150));
+    }
+
+    private static void assertCounts(
+            StagingStorage.DeletionResult result, int deleted, int notFound, int failed) {
+        assertThat(result.getDeleted()).as("deleted").isEqualTo(deleted);
+        assertThat(result.getNotFound()).as("not found").isEqualTo(notFound);
+        assertThat(result.getFailed()).as("failed").isEqualTo(failed);
     }
 
     private static List<String> uris(String... names) {

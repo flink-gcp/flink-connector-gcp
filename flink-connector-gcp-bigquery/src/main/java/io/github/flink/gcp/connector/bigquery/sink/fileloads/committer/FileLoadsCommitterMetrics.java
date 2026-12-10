@@ -34,6 +34,9 @@ import java.util.function.LongSupplier;
 public final class FileLoadsCommitterMetrics {
 
     private final Counter loadJobsSubmitted;
+    private final Counter stagingFilesDeleted;
+    private final Counter stagingFilesNotDeleted;
+    private final AtomicLong pendingStagingFileDeletions = new AtomicLong();
     private final AtomicInteger queuedDestinations = new AtomicInteger();
     private final AtomicInteger activeDestinations = new AtomicInteger();
     private final AtomicLong lastCommitDurationMillis = new AtomicLong();
@@ -52,6 +55,11 @@ public final class FileLoadsCommitterMetrics {
         this(
                 metricGroup.counter(
                         BigQueryMetricNames.LOAD_JOBS_SUBMITTED, new ThreadSafeSimpleCounter()),
+                metricGroup.counter(
+                        BigQueryMetricNames.STAGING_FILES_DELETED, new ThreadSafeSimpleCounter()),
+                metricGroup.counter(
+                        BigQueryMetricNames.STAGING_FILES_NOT_DELETED,
+                        new ThreadSafeSimpleCounter()),
                 nanoTime);
         metricGroup.gauge(BigQueryMetricNames.QUEUED_COMMIT_DESTINATIONS, queuedDestinations::get);
         metricGroup.gauge(BigQueryMetricNames.ACTIVE_COMMIT_DESTINATIONS, activeDestinations::get);
@@ -60,21 +68,64 @@ public final class FileLoadsCommitterMetrics {
                 this::currentCommitDurationMillis);
         metricGroup.gauge(
                 BigQueryMetricNames.LAST_COMMIT_DURATION_MILLIS, lastCommitDurationMillis::get);
+        metricGroup.gauge(
+                BigQueryMetricNames.PENDING_STAGING_FILE_DELETIONS,
+                pendingStagingFileDeletions::get);
     }
 
-    private FileLoadsCommitterMetrics(Counter loadJobsSubmitted, LongSupplier nanoTime) {
+    private FileLoadsCommitterMetrics(
+            Counter loadJobsSubmitted,
+            Counter stagingFilesDeleted,
+            Counter stagingFilesNotDeleted,
+            LongSupplier nanoTime) {
         this.loadJobsSubmitted = loadJobsSubmitted;
+        this.stagingFilesDeleted = stagingFilesDeleted;
+        this.stagingFilesNotDeleted = stagingFilesNotDeleted;
         this.nanoTime = nanoTime;
     }
 
     /** Creates unregistered state for a serial orchestration test. */
     public static FileLoadsCommitterMetrics unregistered(Counter loadJobsSubmitted) {
-        return new FileLoadsCommitterMetrics(loadJobsSubmitted, System::nanoTime);
+        return new FileLoadsCommitterMetrics(
+                loadJobsSubmitted,
+                new ThreadSafeSimpleCounter(),
+                new ThreadSafeSimpleCounter(),
+                System::nanoTime);
     }
 
     /** Returns the load-job counter shared by all worker threads. */
     public Counter loadJobsSubmitted() {
         return loadJobsSubmitted;
+    }
+
+    /** Returns the counter of staged files a deletion removed; one that was already gone is not. */
+    public Counter stagingFilesDeleted() {
+        return stagingFilesDeleted;
+    }
+
+    /**
+     * Returns the counter of staged files whose deletion failed, was not confirmed, or was
+     * abandoned. Such a file is left to the staging bucket's lifecycle rule; one whose deletion
+     * went unconfirmed may already be gone.
+     */
+    public Counter stagingFilesNotDeleted() {
+        return stagingFilesNotDeleted;
+    }
+
+    /** Counts staged files handed to deletion, whose outcome is not known yet. */
+    public void stagingDeletionsHandedOver(int files) {
+        pendingStagingFileDeletions.addAndGet(files);
+    }
+
+    /** Counts staged files whose deletion ended, however it ended. */
+    public void stagingDeletionsEnded(int files) {
+        pendingStagingFileDeletions.addAndGet(-files);
+    }
+
+    /** Returns the number of staged files handed to deletion whose outcome is not known yet. */
+    @VisibleForTesting
+    public long pendingStagingFileDeletions() {
+        return pendingStagingFileDeletions.get();
     }
 
     /** Starts one non-empty commit attempt before its destination plan is available. */

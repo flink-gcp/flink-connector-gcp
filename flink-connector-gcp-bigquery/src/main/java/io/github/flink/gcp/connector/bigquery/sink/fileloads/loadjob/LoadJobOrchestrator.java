@@ -75,9 +75,10 @@ import java.util.function.Function;
  * same job ids and the {@link LoadJobRunner} re-attaches instead of double-loading. On destination
  * execution failure, temporary tables and staged files are deliberately left in place for the
  * retry. After every destination succeeds, temporary-table cleanup begins and can be partial if
- * interrupted; staged files are deleted only after that cleanup completes normally. Orphans rely on
- * their own table expiration, which every temporary table is created with, and on the staging
- * bucket's lifecycle rule.
+ * interrupted; staged files are handed to the {@link StagedFileDeleter} only after that cleanup
+ * completes normally, and in its background mode the commit returns without waiting for them to be
+ * deleted. Orphans rely on their own table expiration, which every temporary table is created with,
+ * and on the staging bucket's lifecycle rule.
  */
 @Internal
 public final class LoadJobOrchestrator {
@@ -91,7 +92,7 @@ public final class LoadJobOrchestrator {
     private final BigQuerySinkConfig<?> config;
     private final FileLoadsOptions options;
     private final DestinationCommitExecutor executor;
-    private final StagingStorage storage;
+    private final StagedFileDeleter stagedFileDeleter;
     @Nullable private final Long checkpointId;
     private final Counter loadJobsSubmitted;
     private final Limits limits;
@@ -137,10 +138,7 @@ public final class LoadJobOrchestrator {
                 checkpointId,
                 loadJobsSubmitted,
                 Limits.BIGQUERY,
-                new DestinationCommitExecutor(
-                        1,
-                        () -> new DestinationCommitExecutor.Worker(runner, tableAdmin),
-                        FileLoadsCommitterMetrics.unregistered(loadJobsSubmitted)));
+                serialExecutor(runner, tableAdmin, loadJobsSubmitted));
     }
 
     @VisibleForTesting
@@ -162,18 +160,25 @@ public final class LoadJobOrchestrator {
                 checkpointId,
                 loadJobsSubmitted,
                 limits,
-                new DestinationCommitExecutor(
-                        1,
-                        () -> new DestinationCommitExecutor.Worker(runner, tableAdmin),
-                        FileLoadsCommitterMetrics.unregistered(loadJobsSubmitted)));
+                serialExecutor(runner, tableAdmin, loadJobsSubmitted));
+    }
+
+    private static DestinationCommitExecutor serialExecutor(
+            LoadJobRunner runner, TableAdmin tableAdmin, Counter loadJobsSubmitted) {
+        return new DestinationCommitExecutor(
+                1,
+                () -> new DestinationCommitExecutor.Worker(runner, tableAdmin),
+                FileLoadsCommitterMetrics.unregistered(loadJobsSubmitted));
     }
 
     /**
-     * Creates an orchestrator over the committer-lifetime destination executor.
+     * Creates an orchestrator over the committer-lifetime destination executor and staged-file
+     * deleter.
      *
      * @param config the sink configuration
      * @param options the FILE_LOADS options
-     * @param storage the staging storage (post-load cleanup)
+     * @param stagedFileDeleter the committer-lifetime deleter the staged files are handed to once
+     *     the commit has succeeded
      * @param flinkJobId the Flink job id (hex), scoping temporary table names and job ids
      * @param checkpointId the checkpoint whose files this run loads, or {@code null} for a batch
      *     run
@@ -185,7 +190,7 @@ public final class LoadJobOrchestrator {
     public LoadJobOrchestrator(
             BigQuerySinkConfig<?> config,
             FileLoadsOptions options,
-            StagingStorage storage,
+            StagedFileDeleter stagedFileDeleter,
             String flinkJobId,
             @Nullable Long checkpointId,
             @Nullable String jobProject,
@@ -194,7 +199,7 @@ public final class LoadJobOrchestrator {
         this(
                 config,
                 options,
-                storage,
+                stagedFileDeleter,
                 flinkJobId,
                 checkpointId,
                 jobProject,
@@ -216,7 +221,8 @@ public final class LoadJobOrchestrator {
         this(
                 config,
                 options,
-                storage,
+                StagedFileDeleter.serial(
+                        storage, FileLoadsCommitterMetrics.unregistered(loadJobsSubmitted)),
                 flinkJobId,
                 checkpointId,
                 null,
@@ -228,7 +234,7 @@ public final class LoadJobOrchestrator {
     private LoadJobOrchestrator(
             BigQuerySinkConfig<?> config,
             FileLoadsOptions options,
-            StagingStorage storage,
+            StagedFileDeleter stagedFileDeleter,
             String flinkJobId,
             @Nullable Long checkpointId,
             @Nullable String jobProject,
@@ -240,7 +246,7 @@ public final class LoadJobOrchestrator {
         this.config = config;
         this.options = options;
         this.executor = executor;
-        this.storage = storage;
+        this.stagedFileDeleter = stagedFileDeleter;
         this.loadJobsSubmitted = loadJobsSubmitted;
         this.checkpointId = checkpointId;
         this.limits = limits;
@@ -327,7 +333,7 @@ public final class LoadJobOrchestrator {
                 uris.add(committable.getUri());
                 rows += committable.getRowCount();
             }
-            storage.deleteObjects(uris);
+            stagedFileDeleter.delete(uris, checkpointId);
             LOG.info(
                     "Loaded {} rows from {} staged files into {} tables{}",
                     rows,

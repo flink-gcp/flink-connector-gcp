@@ -48,6 +48,7 @@ import io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob.LoadJobRunn
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob.LoadJobSpec;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob.QueryJobSpec;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.writer.InMemoryStagingStorage;
+import io.github.flink.gcp.connector.bigquery.sink.fileloads.writer.StagingStorage;
 import io.github.flink.gcp.connector.bigquery.sink.serializer.BigQueryProtoSerializationSchema;
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
 import io.github.flink.gcp.connector.bigquery.sink.tables.RetryingTableAdmin;
@@ -60,10 +61,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.channels.WritableByteChannel;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
@@ -268,6 +273,115 @@ class FileLoadsCommitterTest {
     }
 
     @Test
+    void aBackgroundDeletionOutlivesItsCommitAndCloseAwaitsItBeforeReleasingTheStorage()
+            throws Exception {
+        FileLoadsOptions options =
+                FileLoadsOptions.builder()
+                        .stagingPath("gs://bucket/prefix")
+                        .backgroundStagingDeleteEnabled(true)
+                        .build();
+        BlockingDeleteStorage storage = new BlockingDeleteStorage();
+        TestSinkCommitterMetricGroup metrics = TestSinkCommitterMetricGroup.create();
+        FakeLoadJobRunner runner = new FakeLoadJobRunner();
+        FileLoadsCommitter committer = committer(options, storage, metrics, runner);
+        Set<Thread> threadsBefore = stagingDeleteThreads();
+        Thread closer = new Thread(() -> closeQuietly(committer));
+
+        try {
+            committer.commit(
+                    Arrays.asList(
+                            new TestCommitRequest(file("a")), new TestCommitRequest(file("b"))));
+
+            // The commit returned while its deletion is still held back.
+            assertThat(runner.loads).hasSize(1);
+            assertThat(storage.deleted).isEmpty();
+            assertThat(metrics.<Long>gaugeValue(BigQueryMetricNames.PENDING_STAGING_FILE_DELETIONS))
+                    .isEqualTo(2L);
+
+            // close() waits for the outstanding deletion, and releases the storage only after it.
+            closer.start();
+            closer.join(200);
+            assertThat(closer.isAlive()).isTrue();
+            assertThat(storage.closedWithDeleted).isNull();
+        } finally {
+            storage.release.countDown();
+            closer.join(TimeUnit.SECONDS.toMillis(15));
+        }
+
+        assertThat(closer.isAlive()).isFalse();
+        assertThat(storage.closedWithDeleted).isEqualTo(2);
+        assertThat(storage.deleted)
+                .containsExactlyInAnyOrder(
+                        "gs://bucket/prefix/a.avro", "gs://bucket/prefix/b.avro");
+        assertThat(metrics.counterValue(BigQueryMetricNames.STAGING_FILES_DELETED)).isEqualTo(2);
+        assertThat(metrics.<Long>gaugeValue(BigQueryMetricNames.PENDING_STAGING_FILE_DELETIONS))
+                .isZero();
+        Set<Thread> started = stagingDeleteThreads();
+        started.removeAll(threadsBefore);
+        for (Thread thread : started) {
+            thread.join(TimeUnit.SECONDS.toMillis(5));
+        }
+        assertThat(started).noneMatch(Thread::isAlive);
+    }
+
+    @Test
+    void theDeleteBatchesInFlightReachTheDeleter() throws Exception {
+        // One batch in flight deletes on the committer thread; any other value would spread these
+        // 300 files over the deleter's pool.
+        FileLoadsOptions options =
+                FileLoadsOptions.builder()
+                        .stagingPath("gs://bucket/prefix")
+                        .maxConcurrentStagingDeleteBatches(1)
+                        .build();
+        BlockingDeleteStorage storage = new BlockingDeleteStorage();
+        storage.release.countDown();
+        FileLoadsCommitter committer =
+                committer(
+                        options,
+                        storage,
+                        TestSinkCommitterMetricGroup.create(),
+                        new FakeLoadJobRunner());
+        try {
+            committer.commit(
+                    IntStream.range(0, 300)
+                            .mapToObj(i -> new TestCommitRequest(file("f" + i)))
+                            .collect(Collectors.toList()));
+        } finally {
+            committer.close();
+        }
+
+        assertThat(storage.deleted).hasSize(300);
+        assertThat(storage.threads).containsOnly(Thread.currentThread().getName());
+    }
+
+    private static FileLoadsCommitter committer(
+            FileLoadsOptions options,
+            StagingStorage storage,
+            TestSinkCommitterMetricGroup metrics,
+            FakeLoadJobRunner runner) {
+        BigQuerySinkConfig<Object> config =
+                ((BigQueryFileLoadsSink<Object>)
+                                BigQuerySink.builder()
+                                        .writeMethod(WriteMethod.FILE_LOADS)
+                                        .table(T1)
+                                        .serializer(new SchemaOnlySerializer())
+                                        .fileLoadsOptions(options)
+                                        .build())
+                        .getConfig();
+        FakeTableAdmin tableAdmin = new FakeTableAdmin();
+        return new FileLoadsCommitter(
+                config, options, storage, metrics, () -> runner, () -> tableAdmin);
+    }
+
+    private static void closeQuietly(FileLoadsCommitter committer) {
+        try {
+            committer.close();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
     void theDefaultAdminFactoryWrapsForTheCreationRetry() throws IOException {
         // Every case above injects its own factory, so a public constructor that stopped wrapping
         // would leave them all green — and the only thing to notice would be a commit failing a
@@ -348,6 +462,53 @@ class FileLoadsCommitterTest {
 
     private static FileLoadsCommittable file(String name) {
         return file(T1, name);
+    }
+
+    private static Set<Thread> stagingDeleteThreads() {
+        return Thread.getAllStackTraces().keySet().stream()
+                .filter(
+                        thread ->
+                                thread.getName().startsWith("bigquery-file-loads-staging-delete-"))
+                .collect(Collectors.toCollection(HashSet::new));
+    }
+
+    /**
+     * Holds every deletion until released, so a test can observe a commit returning first, and
+     * records how many files were deleted when it was closed, so a test can observe the close
+     * order. Its waits never assert: a deleter thread counts a thrown assertion as a failed batch.
+     */
+    private static final class BlockingDeleteStorage implements StagingStorage {
+        private static final long serialVersionUID = 1L;
+
+        private final transient CountDownLatch release = new CountDownLatch(1);
+        private final List<String> deleted = new CopyOnWriteArrayList<>();
+        private final Set<String> threads = ConcurrentHashMap.newKeySet();
+        private volatile Integer closedWithDeleted;
+
+        @Override
+        public WritableByteChannel createObject(String gcsUri, int chunkBytes) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public DeletionResult deleteObjects(List<String> gcsUris) {
+            threads.add(Thread.currentThread().getName());
+            try {
+                if (!release.await(10, TimeUnit.SECONDS)) {
+                    return new DeletionResult(0, 0, gcsUris.size(), null);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return new DeletionResult(0, 0, gcsUris.size(), e);
+            }
+            deleted.addAll(gcsUris);
+            return DeletionResult.allDeleted(gcsUris.size());
+        }
+
+        @Override
+        public void close() {
+            closedWithDeleted = deleted.size();
+        }
     }
 
     private static Set<Thread> commitThreads() {

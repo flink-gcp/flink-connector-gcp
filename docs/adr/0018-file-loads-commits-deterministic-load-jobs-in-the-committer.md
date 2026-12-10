@@ -28,8 +28,9 @@ limitations under the License.
   by [#2021] (2026-11-04); a job refused as it is submitted revised by [#2181] (2026-11-17); job project
   revised by [#2178] (2026-11-18, ADR-0206); retry ids uncapped by [#2181] (2026-11-19);
   temporary-table names derived from staged files by [#2289] (2026-11-23); load-job byte budget
-  configurable by [#2429] (2026-12-10)
-- Issues: [#14], [#69], [#72], [#198], [#337], [#380], [#284], [#491], [#598], [#646], [#1128], [#1129], [#1164], [#1671], [#2021], [#2178], [#2181], [#2289], [#2429]
+  configurable by [#2429] (2026-12-10); staged-file deletion concurrent and optionally in the
+  background by [#2442] (2026-12-11)
+- Issues: [#14], [#69], [#72], [#198], [#337], [#380], [#284], [#491], [#598], [#646], [#1128], [#1129], [#1164], [#1671], [#2021], [#2178], [#2181], [#2289], [#2429], [#2442]
 - Modules: bigquery (`sink.fileloads`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § File loads
 
@@ -66,7 +67,8 @@ limitations under the License.
   The `WRITE_TRUNCATE_DATA` terminal queries are interactive and use waves of at most 1,000,
   matching their narrower queued-query limit.
   Cleanup is best-effort on success only; a staging bucket lifecycle rule is the documented
-  mitigation for orphans.
+  mitigation for orphans. Staged files are deleted in concurrent batches, and optionally after the
+  commit returns (revised by [#2442]).
 - **Independent destinations commit concurrently under a fixed bound** ([#1129]).
   The complete plan remains global and side-effect-free, then the single committer dispatches at
   most `maxConcurrentDestinations` destination actions at once.
@@ -541,6 +543,65 @@ preparation waits for a previous attempt's primary and equivalent copies in turn
 A worker whose next jobs have all finished now looks them up back to back, at the pace a restored
 commit's submission already reaches when its probe re-attaches to jobs that finished.
 
+## Revision: staged files are deleted in concurrent batches, optionally in the background (2026-12-11)
+
+The Decision deletes a successful commit's staged files before the commit returns, in Cloud Storage
+batch requests of 100 files sent one after another.
+Once [#2429] let a destination's loads run concurrently, that deletion became the largest part of a
+large commit ([#2442]): after the last job of a 16.4 GB commit of 999 files had finished, the
+temporary-table cleanup and the deletion, the only work left, took about 42 s.
+
+Measured on 2026-12-11 from a workstation against Cloud Storage, deleting 1,000 staged files of 16
+MiB:
+
+| Batches in flight | Files per batch | Time |
+|---|---|---|
+| 1 | 100 | 61-71 s |
+| 2 | 100 | 34 s |
+| 4 | 100 | 20 s |
+| 8 | 100 | 9.9-12 s |
+| 8 | 62-63 (16 batches, the default's split) | 9.1-10.2 s |
+| 16 | 25 | 6.1 s |
+| 16 | 10 | 7.4 s |
+
+One batch request took 3-8 s for 100 files whatever the number in flight, which suggests the
+service deletes the files of one request one after another; either way the deletion time follows
+the requests in flight.
+Deleting the same files one request each, 16 and 32 at a time, was slower than batching (45 and 76
+files a second).
+
+`maxConcurrentStagingDeleteBatches` therefore sets the batches in flight, 8 by default and 1 through
+64, on a deleter the committer owns for its lifetime.
+The committer splits a commit's files into batches of at most 100 files, as many as a multiple of
+the setting so every round of batches fills it, and no smaller than 10 files.
+Its threads are its own: the destination workers each own a BigQuery client, and a deletion
+sharing them would hold back the next commit's loads.
+Every deletion counts against the bucket's object-write rate, initially about 1,000 a second, so a
+setting above about 32 can approach it together with the writers' uploads.
+The bound stays at the 64 the destination pool has rather than at that rate, because a bucket that
+has scaled up admits more, and a refused deletion leaves its file to the lifecycle rule without
+failing the commit.
+
+`backgroundStagingDeleteEnabled` lets a commit return before its files are deleted.
+The deletion starts at the point the Decision fixes, after every job of the commit has succeeded
+and its temporary-table cleanup has returned normally, so it removes no file that a restored commit
+could still read: such a commit re-attaches to its jobs by id, as it does after a synchronous
+deletion.
+At most one commit's deletion is outstanding, and the next commit waits for it after its own jobs,
+so a deletion that falls behind becomes checkpoint backpressure rather than a queue.
+Closing the committer waits up to 30 s and leaves the rest to the lifecycle rule.
+The option is off by default, as ADR-0195's uploader first was: with eight batches in flight the
+synchronous deletion is already short, while the background one changes what an operator observes,
+and at the end of a bounded input or on stop-with-savepoint it can leave a final commit's files that
+a synchronous deletion would have removed.
+
+A mode that never deletes and leaves every staged file to the lifecycle rule was declined.
+Cloud Storage charges nothing for a deletion, and a bucket expiring files after a day keeps a day of
+staged files or more, about 29 TB for a job staging 40 GB every 2 minutes, where the background
+deletion saves the same commit time without that storage.
+For the same reason the documentation now recommends disabling soft delete on the staging bucket,
+which by default keeps and charges for a deleted file for seven days.
+
 ## Design references
 
 Moved here from the module README's provenance section ([#1096]), because the designs credited
@@ -585,3 +646,4 @@ are the ones this record's decisions rest on:
 [#2289]: https://github.com/flink-gcp/flink-connector-gcp/issues/2289
 [#2429]: https://github.com/flink-gcp/flink-connector-gcp/issues/2429
 [#2441]: https://github.com/flink-gcp/flink-connector-gcp/issues/2441
+[#2442]: https://github.com/flink-gcp/flink-connector-gcp/issues/2442
