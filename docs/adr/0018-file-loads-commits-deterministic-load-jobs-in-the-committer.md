@@ -512,6 +512,35 @@ At about 0.3 s and 0.4 s for each job they, with the floor of each load, bounded
 jobs, and making them
 concurrent is a separate change from the budget.
 
+## Revision: completion polling caps at 5 s and looks before its first backoff (2026-12-11)
+
+The poll backoff doubled from 1 s to a 30 s cap, so a job was looked at about 1, 3, 7, 15, 31, 61
+and 91 s after its await began, and one that finished at 35 s was noticed at about 61 s ([#2441]).
+A commit waits for its loads, copies, and terminal query one after another, so the delay can recur
+at each of those waits, and a commit split by `maxLoadJobBytes` can pay it after the partition
+loads and again after the copy.
+On 2026-12-10 a 16.4 GB commit split into 4 loads ran them in 34-41 s and noticed them 52-58 s
+after submission: 13-20 s of the 107 s commit.
+
+The default cap is therefore 5 s.
+An unset cap is raised to the initial backoff when that is longer, so a configuration that set only
+an initial backoff between 5 s and the old 30 s cap still builds.
+A caller that passes `DEFAULT_LOAD_JOB_POLL_MAX_BACKOFF` itself together with a longer initial
+backoff now fails the build, because the value it passes changed.
+The knob stays, because the trade-off is the deployment's: a lower cap means more `jobs.get` calls
+while long jobs run.
+
+The wait phase had a second delay.
+A worker awaits a destination's jobs one after another, and the handle it holds for a later job
+is as of that job's submission, so the await slept a first backoff before looking even when the
+job had finished while an earlier one was awaited.
+Every wait now looks an unfinished job up once before the first backoff; a job whose handle is
+already done is not looked up at all.
+That adds at most one `jobs.get` call per wait, and the same holds where temporary-table
+preparation waits for a previous attempt's primary and equivalent copies in turn.
+A worker whose next jobs have all finished now looks them up back to back, at the pace a restored
+commit's submission already reaches when its probe re-attaches to jobs that finished.
+
 ## Design references
 
 Moved here from the module README's provenance section ([#1096]), because the designs credited
@@ -555,3 +584,4 @@ are the ones this record's decisions rest on:
 [#2181]: https://github.com/flink-gcp/flink-connector-gcp/issues/2181
 [#2289]: https://github.com/flink-gcp/flink-connector-gcp/issues/2289
 [#2429]: https://github.com/flink-gcp/flink-connector-gcp/issues/2429
+[#2441]: https://github.com/flink-gcp/flink-connector-gcp/issues/2441

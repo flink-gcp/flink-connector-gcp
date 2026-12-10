@@ -86,9 +86,12 @@ import java.util.stream.Collectors;
  * leaves the id to the client's own project, as every job did before the option existed.
  *
  * <p>Completion is polled with capped exponential backoff and effectively no attempt bound: batch
- * load jobs may legitimately run long, and overall timeouts are the Flink job's to enforce. Workers
- * keep separate REST clients and location caches, but share a thread-safe submitted-job registry so
- * the global wait phase can run on a different worker from the submission phase.
+ * load jobs may legitimately run long, and overall timeouts are the Flink job's to enforce. A wait
+ * looks an unfinished job up once before its first backoff, because jobs are awaited one after
+ * another and the handle of a later one may be long stale: a job that finished while an earlier one
+ * was awaited is then noticed at once (#2441). Workers keep separate REST clients and location
+ * caches, but share a thread-safe submitted-job registry so the global wait phase can run on a
+ * different worker from the submission phase.
  */
 @Internal
 public final class BigQueryLoadJobRunner implements LoadJobRunner {
@@ -395,12 +398,20 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
      */
     @Nullable
     private Job pollUntilDone(Job job, String name, String what) throws IOException {
-        int attempt = 1;
+        String interrupted = "Interrupted while waiting for BigQuery job " + name;
+        int attempt = 0;
         Job current = job;
         while (!isDone(current)) {
-            Retries.sleep(
-                    pollSchedule.backoffMs(attempt++),
-                    "Interrupted while waiting for BigQuery job " + name);
+            if (attempt == 0) {
+                // Looked up before any backoff, since the job may have finished while an earlier
+                // one was awaited; a cancellation is honoured as the sleep would have honoured it.
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IOException(interrupted);
+                }
+                attempt = 1;
+            } else {
+                Retries.sleep(pollSchedule.backoffMs(attempt++), interrupted);
+            }
             // Deliberately not Job#reload(): the same request, minus its
             // throw-if-the-job-carries-an-error behaviour, which routed a load that failed while
             // being polled past the message awaitJob composes (ADR-0018). Do not simplify it back.

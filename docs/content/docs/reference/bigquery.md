@@ -196,7 +196,7 @@ where the daily job and destination-table limits that shape `minCheckpointInterv
 | `avroCompression` | `ZSTD` | How Avro staging files are compressed. Rejected under `PARQUET`. `NONE` spends the least writer CPU and stages the most bytes — see [File loads]({{< relref "docs/connectors/datastream/bigquery" >}}#file-loads) for the measured trade-off |
 | `zstdLevel` | 3 | zstandard level of every staging file written with zstandard, Avro or Parquet, from -131,072 to 19 but not 0. Negative levels trade bytes for CPU; higher levels allocate a larger native compression context per Avro block or Parquet page. Rejected when the selected codec is `NONE` |
 | `loadJobPollInitialBackoff` | 1 s | First backoff between polls of a submitted load, copy, or terminal query job |
-| `loadJobPollMaxBackoff` | 30 s | Cap of that backoff, before jitter. There is deliberately no attempt cap |
+| `loadJobPollMaxBackoff` | 5 s, or `loadJobPollInitialBackoff` when longer | Cap of that backoff, before jitter. The longer it is, the later a commit may notice that a long job it waits for has finished. There is deliberately no attempt cap |
 | `schemaReconcileInitialBackoff` | 500 ms | First backoff after losing an etag race while reconciling a table's schema |
 | `schemaReconcileMaxBackoff` | 10 s | Cap of that backoff, before jitter |
 | `schemaReconcileMaxAttempts` | 10 | Attempt cap of the schema reconcile |

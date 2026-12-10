@@ -80,6 +80,35 @@ class FileLoadsOptionsTest {
     }
 
     @Test
+    void anUnsetLoadJobPollCapIsRaisedToALongerInitialBackoff() {
+        // An initial backoff set alone between the 5 s default cap and the earlier 30 s one must
+        // still build (#2441); a cap that is set stays as set, and a shorter one is rejected.
+        assertThat(
+                        base().loadJobPollInitialBackoff(Duration.ofSeconds(10))
+                                .build()
+                                .getLoadJobPollMaxBackoff())
+                .isEqualTo(Duration.ofSeconds(10));
+        assertThat(
+                        base().loadJobPollInitialBackoff(Duration.ofSeconds(2))
+                                .build()
+                                .getLoadJobPollMaxBackoff())
+                .isEqualTo(FileLoadsOptions.DEFAULT_LOAD_JOB_POLL_MAX_BACKOFF);
+        assertThat(
+                        base().loadJobPollInitialBackoff(Duration.ofSeconds(10))
+                                .loadJobPollMaxBackoff(Duration.ofSeconds(20))
+                                .build()
+                                .getLoadJobPollMaxBackoff())
+                .isEqualTo(Duration.ofSeconds(20));
+        assertThatThrownBy(
+                        () ->
+                                base().loadJobPollInitialBackoff(Duration.ofSeconds(10))
+                                        .loadJobPollMaxBackoff(Duration.ofSeconds(5))
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("loadJobPollMaxBackoff must be >= loadJobPollInitialBackoff");
+    }
+
+    @Test
     void theSchemaReconcileScheduleIsDerivedFromTheKnobs() {
         RetrySchedule schedule =
                 FileLoadsOptions.builder()
@@ -183,7 +212,7 @@ class FileLoadsOptionsTest {
                 // rendering either.
                 .contains("writeDisposition=write-append")
                 .contains("loadJobPollInitialBackoff=PT1S")
-                .contains("loadJobPollMaxBackoff=PT30S")
+                .contains("loadJobPollMaxBackoff=PT5S")
                 .contains("schemaReconcileInitialBackoff=PT0.5S")
                 .contains("schemaReconcileMaxBackoff=PT10S")
                 .contains("schemaReconcileMaxAttempts=10")
