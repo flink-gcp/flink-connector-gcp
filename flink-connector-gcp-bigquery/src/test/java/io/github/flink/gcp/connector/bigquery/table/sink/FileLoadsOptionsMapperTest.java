@@ -247,6 +247,18 @@ class FileLoadsOptionsMapperTest {
     }
 
     @Test
+    void anInitialPollBackoffSetAloneAboveTheDefaultCapStillBuilds() {
+        // The key carries no default, so the mapper leaves the cap to the builder, whose default
+        // must not reject what the 30 s cap accepted (#2441).
+        Map<String, String> options = staged();
+        options.put(key("loadJobPollInitialBackoff"), "10 s");
+
+        FileLoadsOptions mapped = map(options);
+
+        assertThat(mapped.getLoadJobPollMaxBackoff()).isEqualTo(Duration.ofSeconds(10));
+    }
+
+    @Test
     void parquetCompressionUnderAvroIsRejectedRatherThanIgnored() {
         // The mapper applies it unconditionally so the builder's rule fires. A DDL that sets a
         // Parquet codec on an Avro table has said something contradictory, and silently dropping

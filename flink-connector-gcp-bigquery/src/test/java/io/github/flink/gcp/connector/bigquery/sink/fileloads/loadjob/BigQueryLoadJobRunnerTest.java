@@ -50,12 +50,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 /**
  * Tests for {@link BigQueryLoadJobRunner} against a scripted {@link StubBigQuery}.
@@ -99,6 +101,10 @@ class BigQueryLoadJobRunnerTest {
      * by {@code awaitJob}, which polls without one on purpose.
      */
     private static final RetrySchedule FAST = new RetrySchedule(1, 1, Integer.MAX_VALUE, 0);
+
+    /** A backoff no test may wait out, for a test that must look without one. */
+    private static final RetrySchedule HOUR =
+            new RetrySchedule(3_600_000, 3_600_000, Integer.MAX_VALUE, 0);
 
     private final StubBigQuery client = new StubBigQuery();
 
@@ -534,6 +540,8 @@ class BigQueryLoadJobRunnerTest {
                     .isInstanceOf(IOException.class)
                     .hasMessage("Interrupted while waiting for BigQuery job " + JOB_ID);
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            // The look-up an await makes before its first backoff honours the interrupt too.
+            assertThat(client.getJobCalls).extracting(id -> id.getJob()).containsExactly(JOB_ID);
         } finally {
             Thread.interrupted();
         }
@@ -543,6 +551,71 @@ class BigQueryLoadJobRunnerTest {
         assertThatThrownBy(() -> runner.awaitJob(JOB_ID))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("was never submitted");
+    }
+
+    @Test
+    void anAwaitLooksBeforeItsFirstBackoff() throws Exception {
+        // The handle is as of the submission, and the commit awaits a destination's jobs one after
+        // another, so this job may have finished while an earlier one was awaited (#2441). An
+        // hour-long backoff makes a sleep before the look-up fail the timeout instead of passing.
+        client.createdStatus = TestJobs.status(JobStatus.State.RUNNING);
+        client.answering(
+                JobAnswer.absent(), JobAnswer.withStatus(TestJobs.status(JobStatus.State.DONE)));
+        BigQueryLoadJobRunner runner = new BigQueryLoadJobRunner(client, LOCATION, HOUR);
+        runner.submitLoad(JOB_ID, loadSpec(List.of()));
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> runner.awaitJob(JOB_ID));
+
+        assertThat(client.getJobCalls)
+                .extracting(id -> id.getJob())
+                .containsExactly(JOB_ID, JOB_ID);
+    }
+
+    @Test
+    void anAwaitBacksOffAfterItsFirstLookUp() throws Exception {
+        // Only the first look-up skips the backoff; a job still running then is polled on the
+        // schedule rather than in a tight loop.
+        client.createdStatus = TestJobs.status(JobStatus.State.RUNNING);
+        client.answering(
+                JobAnswer.absent(),
+                JobAnswer.withStatus(TestJobs.status(JobStatus.State.RUNNING)),
+                JobAnswer.withStatus(TestJobs.status(JobStatus.State.DONE)));
+        BigQueryLoadJobRunner runner =
+                new BigQueryLoadJobRunner(
+                        client, LOCATION, new RetrySchedule(200, 200, Integer.MAX_VALUE, 0));
+        runner.submitLoad(JOB_ID, loadSpec(List.of()));
+
+        long started = System.nanoTime();
+        runner.awaitJob(JOB_ID);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started))
+                .isGreaterThanOrEqualTo(Duration.ofMillis(200));
+        assertThat(client.getJobCalls)
+                .extracting(id -> id.getJob())
+                .containsExactly(JOB_ID, JOB_ID, JOB_ID);
+    }
+
+    @Test
+    void aPreviousAttemptsLaterJobIsLookedUpBeforeItsFirstBackoff() throws Exception {
+        // The primary copy and its equivalent both run and are waited for in turn, so the
+        // equivalent's handle is as old as the wait for the primary (#2441). An hour-long backoff
+        // makes a sleep before either look-up fail the timeout instead of passing.
+        client.answering(
+                JobAnswer.withStatus(TestJobs.status(JobStatus.State.RUNNING)),
+                JobAnswer.withStatus(TestJobs.status(JobStatus.State.RUNNING)),
+                JobAnswer.withStatus(TestJobs.status(JobStatus.State.DONE)),
+                JobAnswer.withStatus(TestJobs.status(JobStatus.State.DONE)),
+                JobAnswer.withStatus(TestJobs.status(JobStatus.State.DONE)));
+        BigQueryLoadJobRunner runner = new BigQueryLoadJobRunner(client, LOCATION, HOUR);
+        CopyJobSpec spec = equivalentCopySpec("bq-equivalent");
+
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(10),
+                () -> assertThat(runner.copySucceeded(JOB_ID, spec)).isTrue());
+
+        assertThat(client.getJobCalls)
+                .extracting(id -> id.getJob())
+                .containsExactly(JOB_ID, "bq-equivalent", JOB_ID, "bq-equivalent", JOB_ID);
     }
 
     @Test

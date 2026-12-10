@@ -2600,6 +2600,7 @@ The following sequence keeps upload, load, and quota tuning separate.
 | One destination clearly exceeds 256 MiB per commit and has no `JSON` column | Measure opt-in Parquet against Avro on the deployment's own rows | Parquet needs provided dependencies; it was slower below the measured 256 MiB step, and for payload-dominated rows it gained little above it |
 | Daily table operations approach their quota | Lengthen the checkpoint interval or use a Storage Write API method | A checkpoint that commits files consumes at least one destination-table modification |
 | Committer time grows with independent destinations | Tune `maxConcurrentDestinations` from its default 8 | Each active destination adds a worker, BigQuery client, and pending jobs |
+| A commit notices its loads or copies finish seconds after BigQuery reports them done | Lower `loadJobPollMaxBackoff` from its default 5 s | More `jobs.get` calls while long jobs run |
 
 The connector names every staged object as an exact source URI rather than using a wildcard.
 BigQuery currently permits 10,000 source URIs in a load-job configuration and up to 15 TB of
@@ -3770,9 +3771,23 @@ off on, `loadJobPoll*` and `schemaReconcile*`. Neither affects the Storage Write
 Completion polling covers every temp-table overflow copy level as well as the loads
 themselves. It has **no attempt cap to configure**, deliberately: batch load jobs may
 legitimately run for hours, and bounding the polling would fail a load that was progressing
-normally — overall timeouts are the Flink job's to enforce. Lowering `loadJobPollInitialBackoff`
-notices a finished load sooner at the cost of more `jobs.get` calls against your own quota;
-raising it does the reverse.
+normally — overall timeouts are the Flink job's to enforce.
+
+The longer `loadJobPollInitialBackoff` is, the later a commit may notice that a short job it waits
+for has finished.
+Lowering it can shorten such a commit at the cost of more `jobs.get` calls against your own quota.
+
+`loadJobPollMaxBackoff` decides how late a long job is noticed.
+The backoff doubles from `loadJobPollInitialBackoff` until it reaches the cap, so the longer the
+cap, the later a commit may notice that a long job it waits for has finished.
+A commit waits for its loads, copies, and terminal query one after another, so that delay can recur
+at each of those waits: a commit that splits a destination with `maxLoadJobBytes` can pay it after
+the partition loads and again after the copy.
+The cap defaults to 5 s, raised to `loadJobPollInitialBackoff` when that is longer.
+Lowering it can shorten such a commit at the cost of more `jobs.get` calls; raise it if those calls
+matter more than commit time.
+A wait looks an unfinished job up once before its first backoff, so a job that finished while an
+earlier one was awaited is noticed without one.
 
 Only a *lost* etag race consumes a schema-reconcile attempt, and those races do not come from
 this job's destination parallelism — FILE_LOADS creates one task per distinct destination, never

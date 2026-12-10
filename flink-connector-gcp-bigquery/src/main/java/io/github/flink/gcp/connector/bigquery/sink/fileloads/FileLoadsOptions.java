@@ -85,8 +85,12 @@ public final class FileLoadsOptions implements Serializable {
     /** Default for {@link Builder#loadJobPollInitialBackoff(Duration)}. */
     public static final Duration DEFAULT_LOAD_JOB_POLL_INITIAL_BACKOFF = Duration.ofSeconds(1);
 
-    /** Default for {@link Builder#loadJobPollMaxBackoff(Duration)}. */
-    public static final Duration DEFAULT_LOAD_JOB_POLL_MAX_BACKOFF = Duration.ofSeconds(30);
+    /**
+     * Default for {@link Builder#loadJobPollMaxBackoff(Duration)}, unless the initial backoff is
+     * longer. Five seconds, rather than the 30 s of earlier releases, can let a commit notice a
+     * finished job sooner, at the cost of more {@code jobs.get} calls while a long job runs.
+     */
+    public static final Duration DEFAULT_LOAD_JOB_POLL_MAX_BACKOFF = Duration.ofSeconds(5);
 
     /** Default for {@link Builder#schemaReconcileInitialBackoff(Duration)}. */
     public static final Duration DEFAULT_SCHEMA_RECONCILE_INITIAL_BACKOFF = Duration.ofMillis(500);
@@ -245,7 +249,7 @@ public final class FileLoadsOptions implements Serializable {
 
     private FileLoadsOptions(Builder builder) {
         this.loadJobPollInitialBackoff = builder.loadJobPollInitialBackoff;
-        this.loadJobPollMaxBackoff = builder.loadJobPollMaxBackoff;
+        this.loadJobPollMaxBackoff = builder.effectiveLoadJobPollMaxBackoff();
         this.schemaReconcileInitialBackoff = builder.schemaReconcileInitialBackoff;
         this.schemaReconcileMaxBackoff = builder.schemaReconcileMaxBackoff;
         this.schemaReconcileMaxAttempts = builder.schemaReconcileMaxAttempts;
@@ -616,7 +620,8 @@ public final class FileLoadsOptions implements Serializable {
         // Null until set, so build() can reject a level for a codec that has none.
         @Nullable private Integer zstdLevel;
         private Duration loadJobPollInitialBackoff = DEFAULT_LOAD_JOB_POLL_INITIAL_BACKOFF;
-        private Duration loadJobPollMaxBackoff = DEFAULT_LOAD_JOB_POLL_MAX_BACKOFF;
+        // Null until set, so an unset cap can follow an initial backoff longer than its default.
+        @Nullable private Duration loadJobPollMaxBackoff;
         private Duration schemaReconcileInitialBackoff = DEFAULT_SCHEMA_RECONCILE_INITIAL_BACKOFF;
         private Duration schemaReconcileMaxBackoff = DEFAULT_SCHEMA_RECONCILE_MAX_BACKOFF;
         private int schemaReconcileMaxAttempts = DEFAULT_SCHEMA_RECONCILE_MAX_ATTEMPTS;
@@ -1084,9 +1089,9 @@ public final class FileLoadsOptions implements Serializable {
         /**
          * Sets the first backoff between polls of a submitted load, copy, or query job's
          * completion. Defaults to {@link FileLoadsOptions#DEFAULT_LOAD_JOB_POLL_INITIAL_BACKOFF}.
-         * Lowering it notices a finished load sooner at the cost of more {@code jobs.get} calls;
-         * raising it does the reverse. There is no attempt cap to configure — see the class
-         * javadoc.
+         * The longer it is, the later a commit may notice that a short job it waits for has
+         * finished; lowering it can shorten such a commit at the cost of more {@code jobs.get}
+         * calls. There is no attempt cap to configure — see the class javadoc.
          *
          * @param loadJobPollInitialBackoff the first poll backoff, at least 1 ms
          * @return this builder
@@ -1101,7 +1106,13 @@ public final class FileLoadsOptions implements Serializable {
         /**
          * Caps the backoff between polls of a submitted load, copy, or query job's completion. Must
          * be at least the initial backoff. Defaults to {@link
-         * FileLoadsOptions#DEFAULT_LOAD_JOB_POLL_MAX_BACKOFF}.
+         * FileLoadsOptions#DEFAULT_LOAD_JOB_POLL_MAX_BACKOFF}, or to the initial backoff when that
+         * is longer.
+         *
+         * <p>The longer the cap, the later a commit may notice that a long job it waits for has
+         * finished, and a commit waits for its loads, copies, and terminal query one after another,
+         * so that delay can recur at each of those waits. Lowering the cap can shorten such a
+         * commit at the cost of more {@code jobs.get} calls.
          *
          * @param loadJobPollMaxBackoff the poll backoff cap, at least 1 ms
          * @return this builder
@@ -1177,6 +1188,19 @@ public final class FileLoadsOptions implements Serializable {
         }
 
         /**
+         * The cap {@link #build()} uses: the one set, or else the default raised to the initial
+         * backoff, so an initial backoff set alone above the default still builds.
+         */
+        private Duration effectiveLoadJobPollMaxBackoff() {
+            if (loadJobPollMaxBackoff != null) {
+                return loadJobPollMaxBackoff;
+            }
+            return DEFAULT_LOAD_JOB_POLL_MAX_BACKOFF.compareTo(loadJobPollInitialBackoff) >= 0
+                    ? DEFAULT_LOAD_JOB_POLL_MAX_BACKOFF
+                    : loadJobPollInitialBackoff;
+        }
+
+        /**
          * Builds the options.
          *
          * @return the options
@@ -1190,7 +1214,7 @@ public final class FileLoadsOptions implements Serializable {
                     maxPendingFiles,
                     maxOpenDestinations);
             Preconditions.checkState(
-                    loadJobPollMaxBackoff.compareTo(loadJobPollInitialBackoff) >= 0,
+                    effectiveLoadJobPollMaxBackoff().compareTo(loadJobPollInitialBackoff) >= 0,
                     "loadJobPollMaxBackoff must be >= loadJobPollInitialBackoff: %s < %s",
                     loadJobPollMaxBackoff,
                     loadJobPollInitialBackoff);

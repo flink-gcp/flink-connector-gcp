@@ -1204,8 +1204,9 @@ public final class BigQueryConnectorOptions {
                                     + " 'none', and for 0.");
 
     /**
-     * The first backoff between polls of a submitted load, copy, or terminal query job. Lowering it
-     * notices a finished load sooner, at the cost of more jobs.get calls.
+     * The first backoff between polls of a submitted load, copy, or terminal query job. The longer
+     * it is, the later a commit may notice that a short job it waits for has finished. Lowering it
+     * can shorten such a commit, at the cost of more jobs.get calls.
      */
     public static final ConfigOption<Duration> SINK_FILE_LOADS_LOAD_JOB_POLL_INITIAL_BACKOFF =
             ConfigOptions.key("sink.file-loads.load-job-poll.initial-backoff")
@@ -1213,16 +1214,24 @@ public final class BigQueryConnectorOptions {
                     .noDefaultValue()
                     .withDescription(
                             "The first backoff between polls of a submitted load, copy, or terminal"
-                                    + " query job."
-                                    + " Lowering it notices a finished load sooner, at the cost of"
-                                    + " more jobs.get calls.");
+                                    + " query job. The longer it is, the later a commit may notice"
+                                    + " that a short job it waits for has finished. Lowering it can"
+                                    + " shorten such a commit, at the cost of more jobs.get calls.");
 
-    /** The ceiling those poll backoffs grow to. */
+    /**
+     * The ceiling those poll backoffs grow to. The longer it is, the later a commit may notice that
+     * a long job it waits for has finished. Lowering it can shorten such a commit, at the cost of
+     * more jobs.get calls.
+     */
     public static final ConfigOption<Duration> SINK_FILE_LOADS_LOAD_JOB_POLL_MAX_BACKOFF =
             ConfigOptions.key("sink.file-loads.load-job-poll.max-backoff")
                     .durationType()
                     .noDefaultValue()
-                    .withDescription("The ceiling those poll backoffs grow to.");
+                    .withDescription(
+                            "The ceiling those poll backoffs grow to. The longer it is, the later a"
+                                    + " commit may notice that a long job it waits for has"
+                                    + " finished. Lowering it can shorten such a commit, at the cost"
+                                    + " of more jobs.get calls.");
 
     /**
      * The first backoff after losing an etag race while reconciling a destination table's schema.
