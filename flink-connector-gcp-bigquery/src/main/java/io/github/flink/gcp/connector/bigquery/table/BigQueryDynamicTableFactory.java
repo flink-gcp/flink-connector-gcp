@@ -202,6 +202,9 @@ public class BigQueryDynamicTableFactory
                         BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_UPLOAD_CHUNK_BYTES,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_BACKGROUND_STAGING_UPLOAD_ENABLED,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_IN_FLIGHT_MAX_UPLOAD_OPERATIONS,
+                        BigQueryConnectorOptions
+                                .SINK_FILE_LOADS_MAX_CONCURRENT_STAGING_DELETE_BATCHES,
+                        BigQueryConnectorOptions.SINK_FILE_LOADS_BACKGROUND_STAGING_DELETE_ENABLED,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_DESTINATION_IDLE_TIMEOUT,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_SERIALIZED_ROW_BYTES,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_FORMAT,

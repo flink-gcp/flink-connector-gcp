@@ -33,6 +33,7 @@ import io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob.BigQueryLoa
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob.DestinationCommitExecutor;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob.LoadJobOrchestrator;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob.LoadJobRunner;
+import io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob.StagedFileDeleter;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.writer.StagingStorage;
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
 import io.github.flink.gcp.connector.bigquery.sink.tables.RetryingTableAdmin;
@@ -65,13 +66,16 @@ import java.util.function.Supplier;
  * restore runs under a new Flink job id.
  *
  * <p>Loads are synchronous: a commit returns only when every load, copy, and terminal query job of
- * its batch has completed. Independent destinations run through a bounded, committer-lifetime
- * worker pool; each worker owns its BigQuery client. Each commit-wide job wave is submitted across
- * all destinations before it is awaited, preserving server-side job parallelism while bounding
- * concurrent client calls. In streaming execution a slow destination therefore delays the next
- * checkpoint — the backpressure mechanism — and an ordinary destination failure stops new dispatch,
- * drains every job already submitted in the wave, and fails the Flink job with every retry input
- * left in place. A JVM-fatal failure aborts its current worker action immediately.
+ * its batch has completed. It then hands its staged files to the staged-file deleter, which deletes
+ * them best-effort, on this thread's time unless {@code backgroundStagingDeleteEnabled} is set; the
+ * deleter's own Javadoc says when a commit waits for a deletion. Independent destinations run
+ * through a bounded, committer-lifetime worker pool; each worker owns its BigQuery client. Each
+ * commit-wide job wave is submitted across all destinations before it is awaited, preserving
+ * server-side job parallelism while bounding concurrent client calls. In streaming execution a slow
+ * destination therefore delays the next checkpoint — the backpressure mechanism — and an ordinary
+ * destination failure stops new dispatch, drains every job already submitted in the wave, and fails
+ * the Flink job with every retry input left in place. A JVM-fatal failure aborts its current worker
+ * action immediately.
  */
 @Internal
 public final class FileLoadsCommitter implements Committer<FileLoadsCommittable> {
@@ -86,6 +90,7 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
     private final StagingStorage storage;
     private final DestinationCommitExecutor.WorkerFactory workerFactory;
     private final DestinationCommitExecutor destinationExecutor;
+    private final StagedFileDeleter stagedFileDeleter;
 
     /**
      * Metrics for the FILE_LOADS commit side. The load-job counter turns "the checkpoint took a
@@ -153,6 +158,12 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
         this.destinationExecutor =
                 new DestinationCommitExecutor(
                         options.getMaxConcurrentDestinations(), workerFactory, metrics);
+        this.stagedFileDeleter =
+                new StagedFileDeleter(
+                        storage,
+                        options.getMaxConcurrentStagingDeleteBatches(),
+                        options.isBackgroundStagingDeleteEnabled(),
+                        metrics);
     }
 
     @Override
@@ -195,7 +206,7 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
         new LoadJobOrchestrator(
                         config,
                         options,
-                        storage,
+                        stagedFileDeleter,
                         first.getFlinkJobId(),
                         checkpointId,
                         jobProject(first.getJobProject()),
@@ -328,12 +339,14 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
     }
 
     /**
-     * Shuts down the destination worker pool, then releases the staging client. Worker-pool
-     * shutdown waits up to 30 seconds for an orderly stop and, if needed, another 30 seconds after
-     * interrupting the workers. The committer holds its own staging client, not the writer's: the
-     * global exchange that {@code BigQueryFileLoadsSink.addPreCommitTopology} ends with puts the
-     * committer in a vertex of its own, so it deserializes its own copy of the sink and builds its
-     * own client. The writer closing its copy releases nothing here.
+     * Shuts down the destination worker pool, then the staged-file deleter, then releases the
+     * staging client. Worker-pool shutdown waits up to 30 seconds for an orderly stop and, if
+     * needed, another 30 seconds after interrupting the workers. The deleter returns at once when
+     * no deletion is outstanding, and otherwise waits up to 30 seconds before abandoning the rest
+     * to the staging bucket's lifecycle rule. The committer holds its own staging client, not the
+     * writer's: the global exchange that {@code BigQueryFileLoadsSink.addPreCommitTopology} ends
+     * with puts the committer in a vertex of its own, so it deserializes its own copy of the sink
+     * and builds its own client. The writer closing its copy releases nothing here.
      *
      * <p>The lazily built {@link LoadJobRunner} and {@link TableAdmin} are not released here
      * because neither declares a {@code close()}, and neither has to: closing {@code
@@ -344,6 +357,6 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
      */
     @Override
     public void close() throws Exception {
-        Closers.closeAll(destinationExecutor::close, storage::close);
+        Closers.closeAll(destinationExecutor::close, stagedFileDeleter::close, storage::close);
     }
 }

@@ -17,6 +17,9 @@
 package io.github.flink.gcp.connector.bigquery.sink.fileloads.writer;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
+
+import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.io.Serializable;
@@ -30,6 +33,13 @@ import java.util.List;
  */
 @Internal
 public interface StagingStorage extends Serializable, AutoCloseable {
+
+    /**
+     * The most objects one Cloud Storage batch request accepts, and so the most the committer's
+     * staged-file deleter passes to one {@link #deleteObjects(List)} call: one call is one request
+     * in flight.
+     */
+    int MAX_OBJECTS_PER_DELETE_CALL = 100;
 
     /**
      * Opens a new staging object for writing. The object becomes visible atomically when the
@@ -46,13 +56,18 @@ public interface StagingStorage extends Serializable, AutoCloseable {
     WritableByteChannel createObject(String gcsUri, int chunkBytes) throws IOException;
 
     /**
-     * Deletes the given staging objects, best-effort: failures are logged and swallowed. An object
-     * that no longer exists is not a failure, because an earlier attempt of the same commit may
-     * have deleted it.
+     * Deletes the given staging objects, best-effort: a failure is counted in the result and never
+     * thrown. An object that no longer exists is not a failure, because an earlier attempt of the
+     * same commit may have deleted it.
+     *
+     * <p>Called concurrently, each call with its own objects, by the committer's staged-file
+     * deleter, so an implementation must tolerate concurrent calls. The deleter, not the
+     * implementation, reports the outcome.
      *
      * @param gcsUris the object URIs to delete
+     * @return how many of the objects were deleted, were already gone, or could not be deleted
      */
-    void deleteObjects(List<String> gcsUris);
+    DeletionResult deleteObjects(List<String> gcsUris);
 
     /**
      * Releases whatever client this staging area holds. Called once per instance at task teardown,
@@ -72,4 +87,56 @@ public interface StagingStorage extends Serializable, AutoCloseable {
      */
     @Override
     void close() throws Exception;
+
+    /** The outcome of one {@link #deleteObjects(List)} call. */
+    final class DeletionResult {
+
+        private final int deleted;
+        private final int notFound;
+        private final int failed;
+        @Nullable private final Exception firstFailure;
+
+        /**
+         * Creates a result.
+         *
+         * @param deleted the objects this call deleted
+         * @param notFound the objects that were already gone
+         * @param failed the objects whose deletion failed or was never confirmed
+         * @param firstFailure the first per-object or request failure, if any, naming its cause
+         */
+        public DeletionResult(
+                int deleted, int notFound, int failed, @Nullable Exception firstFailure) {
+            this.deleted = deleted;
+            this.notFound = notFound;
+            this.failed = failed;
+            this.firstFailure = firstFailure;
+        }
+
+        /** Returns a result in which every one of the given number of objects was deleted. */
+        @VisibleForTesting
+        public static DeletionResult allDeleted(int objects) {
+            return new DeletionResult(objects, 0, 0, null);
+        }
+
+        /** Returns the objects this call deleted. */
+        public int getDeleted() {
+            return deleted;
+        }
+
+        /** Returns the objects that were already gone. */
+        public int getNotFound() {
+            return notFound;
+        }
+
+        /** Returns the objects whose deletion failed or was never confirmed. */
+        public int getFailed() {
+            return failed;
+        }
+
+        /** Returns the first failure, if any; it names the cause of the failed deletions. */
+        @Nullable
+        public Exception getFirstFailure() {
+            return firstFailure;
+        }
+    }
 }

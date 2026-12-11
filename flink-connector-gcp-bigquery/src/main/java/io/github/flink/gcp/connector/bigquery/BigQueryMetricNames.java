@@ -59,6 +59,9 @@ public final class BigQueryMetricNames {
     public static final String ACTIVE_COMMIT_DESTINATIONS = "activeCommitDestinations";
     public static final String CURRENT_COMMIT_DURATION_MILLIS = "currentCommitDurationMillis";
     public static final String LAST_COMMIT_DURATION_MILLIS = "lastCommitDurationMillis";
+    public static final String STAGING_FILES_DELETED = "stagingFilesDeleted";
+    public static final String STAGING_FILES_NOT_DELETED = "stagingFilesNotDeleted";
+    public static final String PENDING_STAGING_FILE_DELETIONS = "pendingStagingFileDeletions";
 
     // Registered by the default-stream and FILE_LOADS writers, which hold per-destination state.
     public static final String OPEN_DESTINATIONS = "openDestinations";

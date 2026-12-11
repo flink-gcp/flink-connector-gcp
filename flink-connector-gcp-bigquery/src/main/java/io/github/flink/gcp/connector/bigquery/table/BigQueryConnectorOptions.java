@@ -1099,6 +1099,38 @@ public final class BigQueryConnectorOptions {
                                     + " false.");
 
     /**
+     * How many delete batches of at most 100 staging files the committer sends to Cloud Storage at
+     * once when it deletes a commit's staged files. Every deletion counts as one object write
+     * against the staging bucket's request rate, which the writers' uploads share.
+     */
+    public static final ConfigOption<Integer>
+            SINK_FILE_LOADS_MAX_CONCURRENT_STAGING_DELETE_BATCHES =
+                    ConfigOptions.key("sink.file-loads.max-concurrent-staging-delete-batches")
+                            .intType()
+                            .noDefaultValue()
+                            .withDescription(
+                                    "How many delete batches of at most 100 staging files the"
+                                            + " committer sends to Cloud Storage at once when it"
+                                            + " deletes a commit's staged files. Every deletion"
+                                            + " counts as one object write against the staging"
+                                            + " bucket's request rate, which the writers' uploads"
+                                            + " share.");
+
+    /**
+     * Whether a commit returns before its staged files are deleted: the committer hands them to a
+     * background deletion once the commit's jobs have succeeded, and the next commit waits for it.
+     */
+    public static final ConfigOption<Boolean> SINK_FILE_LOADS_BACKGROUND_STAGING_DELETE_ENABLED =
+            ConfigOptions.key("sink.file-loads.background-staging-delete.enabled")
+                    .booleanType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Whether a commit returns before its staged files are deleted: the"
+                                    + " committer hands them to a background deletion once the"
+                                    + " commit's jobs have succeeded, and the next commit waits"
+                                    + " for it.");
+
+    /**
      * The maximum number of staging files each writer subtask retains for the next commit,
      * including files that are still open. It must be at least
      * sink.file-loads.max-open-destinations. Reaching the limit fails the task before another file

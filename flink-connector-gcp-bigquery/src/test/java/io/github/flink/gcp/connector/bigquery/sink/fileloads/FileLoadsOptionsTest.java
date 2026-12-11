@@ -194,6 +194,10 @@ class FileLoadsOptionsTest {
         assertThat(base().maxPendingFiles(20_000).build()).isNotEqualTo(defaults);
         assertThat(base().maxConcurrentCheckpointFinalizations(4).build()).isNotEqualTo(defaults);
         assertThat(base().maxConcurrentDestinations(4).build()).isNotEqualTo(defaults);
+        assertThat(base().maxConcurrentStagingDeleteBatches(4).build()).isNotEqualTo(defaults);
+        assertThat(base().maxConcurrentStagingDeleteBatches(8).build()).isEqualTo(defaults);
+        assertThat(base().backgroundStagingDeleteEnabled(true).build()).isNotEqualTo(defaults);
+        assertThat(base().backgroundStagingDeleteEnabled(false).build()).isEqualTo(defaults);
         assertThat(base().stagingUploadChunkBytes(8L * 1024 * 1024).build()).isNotEqualTo(defaults);
         assertThat(base().backgroundStagingUploadEnabled(false).build()).isNotEqualTo(defaults);
         assertThat(base().backgroundStagingUploadEnabled(true).build()).isEqualTo(defaults);
@@ -225,6 +229,8 @@ class FileLoadsOptionsTest {
                 .contains("backgroundStagingUploadEnabled=true")
                 .contains("maxInFlightUploadOperations=2")
                 .contains("maxConcurrentDestinations=8")
+                .contains("maxConcurrentStagingDeleteBatches=8")
+                .contains("backgroundStagingDeleteEnabled=false")
                 .contains("destinationIdleTimeout=PT1M")
                 .contains("maxSerializedRowBytes=15000000");
     }
@@ -402,6 +408,22 @@ class FileLoadsOptionsTest {
         assertThatThrownBy(() -> FileLoadsOptions.builder().maxConcurrentDestinations(65))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("at most 64");
+        assertThat(
+                        base().maxConcurrentStagingDeleteBatches(1)
+                                .build()
+                                .getMaxConcurrentStagingDeleteBatches())
+                .isOne();
+        assertThat(
+                        base().maxConcurrentStagingDeleteBatches(64)
+                                .build()
+                                .getMaxConcurrentStagingDeleteBatches())
+                .isEqualTo(64);
+        assertThatThrownBy(() -> FileLoadsOptions.builder().maxConcurrentStagingDeleteBatches(0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("maxConcurrentStagingDeleteBatches must be positive");
+        assertThatThrownBy(() -> FileLoadsOptions.builder().maxConcurrentStagingDeleteBatches(65))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("maxConcurrentStagingDeleteBatches must be at most 64");
         assertThatThrownBy(() -> FileLoadsOptions.builder().destinationIdleTimeout(Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("destinationIdleTimeout");

@@ -59,11 +59,12 @@ public final class GcsStagingStorage implements StagingStorage {
     /**
      * Objects per submitted batch. The client already splits a batch into requests of 100, the most
      * the GCS batch API accepts, but it stops at the first request that fails as a whole;
-     * submitting each 100 separately still attempts the rest.
+     * submitting each 100 separately still attempts the rest. The committer's deleter passes no
+     * more than this to one call, so a call is one request.
      */
-    private static final int DELETE_BATCH_SIZE = 100;
+    private static final int DELETE_BATCH_SIZE = MAX_OBJECTS_PER_DELETE_CALL;
 
-    private transient Storage storage;
+    private transient volatile Storage storage;
     @Nullable private final String serviceAccountKeyFile;
 
     /** Creates staging storage using application-default credentials. */
@@ -108,10 +109,14 @@ public final class GcsStagingStorage implements StagingStorage {
      * {@inheritDoc}
      *
      * <p>The batch is built here rather than through {@code Storage.delete(BlobId...)}, which
-     * reports a missing object and a refused deletion alike as {@code false}.
+     * reports a missing object and a refused deletion alike as {@code false}. Concurrent calls
+     * share one client, which the HTTP transport allows; each builds its own batch. A request that
+     * fails as a whole is logged here with its cause; the result's first failure is a per-object
+     * one, such as a missing {@code storage.objects.delete} permission.
      */
     @Override
-    public void deleteObjects(List<String> gcsUris) {
+    public DeletionResult deleteObjects(List<String> gcsUris) {
+        int deleted = 0;
         int failed = 0;
         int notFound = 0;
         StorageException firstFailure = null;
@@ -142,7 +147,9 @@ public final class GcsStagingStorage implements StagingStorage {
                     continue;
                 }
                 try {
-                    if (!Boolean.TRUE.equals(result.get())) {
+                    if (Boolean.TRUE.equals(result.get())) {
+                        deleted++;
+                    } else {
                         notFound++;
                     }
                 } catch (StorageException e) {
@@ -153,19 +160,7 @@ public final class GcsStagingStorage implements StagingStorage {
                 }
             }
         }
-        if (notFound > 0) {
-            LOG.debug("{} of {} staging objects were already deleted", notFound, gcsUris.size());
-        }
-        if (failed > 0) {
-            // The first per-object failure, if any, names the cause, such as a missing
-            // storage.objects.delete permission; a failed request was logged with its own above.
-            LOG.warn(
-                    "Failed to delete {} of {} staging objects; a bucket lifecycle rule is"
-                            + " recommended to expire leftovers",
-                    failed,
-                    gcsUris.size(),
-                    firstFailure);
-        }
+        return new DeletionResult(deleted, notFound, failed, firstFailure);
     }
 
     /**
@@ -179,8 +174,9 @@ public final class GcsStagingStorage implements StagingStorage {
      */
     @Override
     public void close() throws Exception {
-        if (storage != null) {
-            storage.close();
+        Storage built = storage;
+        if (built != null) {
+            built.close();
         }
     }
 
@@ -190,15 +186,26 @@ public final class GcsStagingStorage implements StagingStorage {
      * client rejects as HTTP-only. {@code StagedFileWriter.abort()} leaves the upload channel
      * unclosed, which on HTTP holds only a heap buffer; what an abandoned gRPC write holds has not
      * been checked. Revisit both before switching the transport.
+     *
+     * <p>Built under this instance's lock because the committer's staged-file deleter calls {@link
+     * #deleteObjects(List)} from several threads at once, and the first of them builds the client.
+     * {@link #close()} does not take that lock, so a build stalled reading a key file cannot hold
+     * teardown past the deleter's bound.
      */
     private Storage storage() throws IOException {
-        if (storage == null) {
-            storage =
-                    serviceAccountKeyFile == null
-                            ? StorageOptions.getDefaultInstance().getService()
-                            : productionOptions(serviceAccountKeyFile).getService();
+        Storage built = storage;
+        if (built != null) {
+            return built;
         }
-        return storage;
+        synchronized (this) {
+            if (storage == null) {
+                storage =
+                        serviceAccountKeyFile == null
+                                ? StorageOptions.getDefaultInstance().getService()
+                                : productionOptions(serviceAccountKeyFile).getService();
+            }
+            return storage;
+        }
     }
 
     /** Builds production options carrying the configured service-account credentials. */

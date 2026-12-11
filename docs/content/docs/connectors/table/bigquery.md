@@ -1129,6 +1129,8 @@ default, and required by the write method rather than by the connector — and l
 | `sink.file-loads.staging-upload-chunk-bytes` | MemorySize | `stagingUploadChunkBytes(...)`, the Cloud Storage upload chunk each open staging file buffers; a multiple of 256 KiB. The default is 4 MiB |
 | `sink.file-loads.background-staging-upload.enabled` | Boolean | `backgroundStagingUploadEnabled(...)`, whether each writer uploads its staging files on a background staging uploader. The default is `true`; see [File loads]({{< relref "docs/connectors/datastream/bigquery" >}}#file-loads) |
 | `sink.file-loads.in-flight.max-upload-operations` | Integer | `maxInFlightUploadOperations(...)`, the upload operations (a full chunk, or a closing file's finalization with its last chunk) the background staging uploader may hold, queued or running. Rejected with `sink.file-loads.background-staging-upload.enabled` = `false`; the default is 2 |
+| `sink.file-loads.max-concurrent-staging-delete-batches` | Integer | `maxConcurrentStagingDeleteBatches(...)`, the Cloud Storage delete batches of at most 100 staged files the committer sends at once; the default is 8 |
+| `sink.file-loads.background-staging-delete.enabled` | Boolean | `backgroundStagingDeleteEnabled(...)`, whether a commit returns before its staged files are deleted. The default is `false`; see [File loads]({{< relref "docs/connectors/datastream/bigquery" >}}#file-loads) |
 | `sink.file-loads.destination-idle-timeout` | Duration | `destinationIdleTimeout(...)`, after which a destination that received no records is finished and released. The default is 1 minute |
 | `sink.file-loads.max-serialized-row-bytes` | MemorySize | `maxSerializedRowBytes(...)`, the serialized protobuf row limit before Avro conversion. The default is 15,000,000 bytes; larger rows go to the failure handler without opening a file |
 | `sink.file-loads.staging-format` | Enum | `stagingFormat(...)` — `avro` (default) or `parquet`. Parquet needs `parquet-avro`, and a Hadoop runtime unless the compression is `none`, on the cluster's classpath; a destination whose schema has a `JSON` column stages Avro whatever this says |
@@ -1146,7 +1148,8 @@ A Table API sink has one fixed destination, so it exposes neither the DataStream
 `maxConcurrentDestinations(...)` nor `maxConcurrentCheckpointFinalizations(...)` control: one
 destination has no committer or writer-finalization work to distribute.
 It does expose the staging-upload options, because one busy destination is the case
-`sink.file-loads.background-staging-upload.enabled` is for.
+`sink.file-loads.background-staging-upload.enabled` is for, and the staging-delete options, because
+one destination's commit can still stage thousands of files.
 
 ## Delivery guarantees
 
@@ -1190,7 +1193,7 @@ on the DataStream page for the full statement; what a SQL user needs is:
 The [worked examples]({{< relref "docs/examples/bigquery" >}}) carry what neither of those bullets
 can: how to redeploy an exactly-once job without losing the rows a discarded checkpoint was holding,
 and why a FILE_LOADS staging bucket wants to be a dedicated one with a lifecycle rule sized above
-the longest a staged file can wait for its load.
+the longest a staged file can wait for its load, and with soft delete disabled.
 
 ## Design decisions
 

@@ -56,10 +56,12 @@ import java.util.regex.Pattern;
  * a {@code FILE_LOADS} sink and rejected for every other write method.
  *
  * <p>The staging path should point at a bucket dedicated to load staging — separate from
- * checkpoint/savepoint storage — with a lifecycle rule that expires stale objects. Staged files are
- * deleted best-effort only after every destination load and temporary-table cleanup complete
- * normally. They are deliberately kept after a load failure or cleanup interruption so a Flink
- * restart can retry deterministically, so orphaned objects can accumulate without a lifecycle rule.
+ * checkpoint/savepoint storage — with a lifecycle rule that expires stale objects, and with soft
+ * delete disabled, since a soft-deleted staged file is still charged for its retention period.
+ * Staged files are deleted best-effort only after every destination load and temporary-table
+ * cleanup complete normally. They are deliberately kept after a load failure or cleanup
+ * interruption so a Flink restart can retry deterministically, so orphaned objects can accumulate
+ * without a lifecycle rule.
  *
  * <p>Instances are immutable and serializable.
  */
@@ -179,6 +181,22 @@ public final class FileLoadsOptions implements Serializable {
 
     private static final int MAX_CONCURRENT_DESTINATIONS = 64;
 
+    /**
+     * Default for {@link Builder#maxConcurrentStagingDeleteBatches(int)}: 8. Measured on 2026-12-11
+     * (#2442), the 16 batches it splits 1,000 staged files into were deleted in 9 to 10 seconds,
+     * against 61 to 71 seconds one batch at a time.
+     */
+    public static final int DEFAULT_MAX_CONCURRENT_STAGING_DELETE_BATCHES = 8;
+
+    private static final int MAX_CONCURRENT_STAGING_DELETE_BATCHES = 64;
+
+    /**
+     * Default for {@link Builder#backgroundStagingDeleteEnabled(boolean)}: off, so a commit returns
+     * only after the deletion of its staged files has ended, whether or not every file was deleted,
+     * unless the committer thread is interrupted while it waits.
+     */
+    public static final boolean DEFAULT_BACKGROUND_STAGING_DELETE_ENABLED = false;
+
     /** Default for {@link Builder#destinationIdleTimeout(Duration)}. */
     public static final Duration DEFAULT_DESTINATION_IDLE_TIMEOUT = Duration.ofMinutes(1);
 
@@ -234,6 +252,8 @@ public final class FileLoadsOptions implements Serializable {
     private final boolean backgroundStagingUploadEnabled;
     private final int maxInFlightUploadOperations;
     private final int maxConcurrentDestinations;
+    private final int maxConcurrentStagingDeleteBatches;
+    private final boolean backgroundStagingDeleteEnabled;
     private final Duration destinationIdleTimeout;
     private final long maxSerializedRowBytes;
     private final StagingFormat stagingFormat;
@@ -270,6 +290,8 @@ public final class FileLoadsOptions implements Serializable {
                         ? DEFAULT_MAX_IN_FLIGHT_UPLOAD_OPERATIONS
                         : builder.maxInFlightUploadOperations;
         this.maxConcurrentDestinations = builder.maxConcurrentDestinations;
+        this.maxConcurrentStagingDeleteBatches = builder.maxConcurrentStagingDeleteBatches;
+        this.backgroundStagingDeleteEnabled = builder.backgroundStagingDeleteEnabled;
         this.destinationIdleTimeout = builder.destinationIdleTimeout;
         this.maxSerializedRowBytes = builder.maxSerializedRowBytes;
         this.stagingFormat = builder.stagingFormat;
@@ -372,6 +394,16 @@ public final class FileLoadsOptions implements Serializable {
     /** Returns the maximum destination actions this committer executes concurrently. */
     public int getMaxConcurrentDestinations() {
         return maxConcurrentDestinations;
+    }
+
+    /** Returns how many staged-file delete batches the committer sends at once. */
+    public int getMaxConcurrentStagingDeleteBatches() {
+        return maxConcurrentStagingDeleteBatches;
+    }
+
+    /** Returns whether a commit returns before its staged files are deleted. */
+    public boolean isBackgroundStagingDeleteEnabled() {
+        return backgroundStagingDeleteEnabled;
     }
 
     /** Returns how long an inactive destination file remains open. */
@@ -486,6 +518,8 @@ public final class FileLoadsOptions implements Serializable {
                 && backgroundStagingUploadEnabled == that.backgroundStagingUploadEnabled
                 && maxInFlightUploadOperations == that.maxInFlightUploadOperations
                 && maxConcurrentDestinations == that.maxConcurrentDestinations
+                && maxConcurrentStagingDeleteBatches == that.maxConcurrentStagingDeleteBatches
+                && backgroundStagingDeleteEnabled == that.backgroundStagingDeleteEnabled
                 && destinationIdleTimeout.equals(that.destinationIdleTimeout)
                 && maxSerializedRowBytes == that.maxSerializedRowBytes
                 && stagingFormat == that.stagingFormat
@@ -517,6 +551,8 @@ public final class FileLoadsOptions implements Serializable {
                 backgroundStagingUploadEnabled,
                 maxInFlightUploadOperations,
                 maxConcurrentDestinations,
+                maxConcurrentStagingDeleteBatches,
+                backgroundStagingDeleteEnabled,
                 destinationIdleTimeout,
                 maxSerializedRowBytes,
                 stagingFormat,
@@ -561,6 +597,10 @@ public final class FileLoadsOptions implements Serializable {
                 + maxInFlightUploadOperations
                 + ", maxConcurrentDestinations="
                 + maxConcurrentDestinations
+                + ", maxConcurrentStagingDeleteBatches="
+                + maxConcurrentStagingDeleteBatches
+                + ", backgroundStagingDeleteEnabled="
+                + backgroundStagingDeleteEnabled
                 + ", destinationIdleTimeout="
                 + destinationIdleTimeout
                 + ", maxSerializedRowBytes="
@@ -609,6 +649,9 @@ public final class FileLoadsOptions implements Serializable {
         // than silently ignoring it.
         @Nullable private Integer maxInFlightUploadOperations;
         private int maxConcurrentDestinations = DEFAULT_MAX_CONCURRENT_DESTINATIONS;
+        private int maxConcurrentStagingDeleteBatches =
+                DEFAULT_MAX_CONCURRENT_STAGING_DELETE_BATCHES;
+        private boolean backgroundStagingDeleteEnabled = DEFAULT_BACKGROUND_STAGING_DELETE_ENABLED;
         private Duration destinationIdleTimeout = DEFAULT_DESTINATION_IDLE_TIMEOUT;
         private long maxSerializedRowBytes = DEFAULT_MAX_SERIALIZED_ROW_BYTES;
         private StagingFormat stagingFormat = DEFAULT_STAGING_FORMAT;
@@ -971,6 +1014,69 @@ public final class FileLoadsOptions implements Serializable {
                     MAX_CONCURRENT_DESTINATIONS,
                     maxConcurrentDestinations);
             this.maxConcurrentDestinations = maxConcurrentDestinations;
+            return this;
+        }
+
+        /**
+         * Sets how many delete batches the committer sends to Cloud Storage at once when it deletes
+         * a commit's staged files. Defaults to {@link
+         * FileLoadsOptions#DEFAULT_MAX_CONCURRENT_STAGING_DELETE_BATCHES}; 1 sends one batch at a
+         * time, and without {@link #backgroundStagingDeleteEnabled(boolean)} does so on the
+         * committer thread and starts no thread.
+         *
+         * <p>A batch is one Cloud Storage batch request of at most 100 objects. A request of 100
+         * objects took 3 to 8 seconds however many were in flight when measured, so the deletion
+         * time follows the number of batches in flight rather than their size: a commit's files are
+         * split into as many batches as keep every slot busy, down to 10 objects a batch. One batch
+         * in flight deleted about 15 objects a second when measured, and the rate grew nearly
+         * linearly with the batches in flight up to 16.
+         *
+         * <p>Every deletion counts as one object write against the staging bucket's request rate,
+         * which Cloud Storage initially supports at about 1,000 writes a second and scales up from
+         * gradually; the writers' uploads count against the same rate. Above about 32 batches in
+         * flight the deletions alone can approach it. A deletion the service refuses is counted in
+         * {@code stagingFilesNotDeleted} and left to the bucket's lifecycle rule; it does not fail
+         * the commit. Values above 64 are rejected to keep the committer's threads bounded.
+         *
+         * @param maxConcurrentStagingDeleteBatches the delete batches in flight, from 1 through 64
+         * @return this builder
+         */
+        public Builder maxConcurrentStagingDeleteBatches(int maxConcurrentStagingDeleteBatches) {
+            Preconditions.checkArgument(
+                    maxConcurrentStagingDeleteBatches > 0,
+                    "maxConcurrentStagingDeleteBatches must be positive: %s",
+                    maxConcurrentStagingDeleteBatches);
+            Preconditions.checkArgument(
+                    maxConcurrentStagingDeleteBatches <= MAX_CONCURRENT_STAGING_DELETE_BATCHES,
+                    "maxConcurrentStagingDeleteBatches must be at most %s: %s",
+                    MAX_CONCURRENT_STAGING_DELETE_BATCHES,
+                    maxConcurrentStagingDeleteBatches);
+            this.maxConcurrentStagingDeleteBatches = maxConcurrentStagingDeleteBatches;
+            return this;
+        }
+
+        /**
+         * Sets whether a commit returns before its staged files are deleted. Defaults to {@link
+         * FileLoadsOptions#DEFAULT_BACKGROUND_STAGING_DELETE_ENABLED}: off, a commit returns once
+         * the deletion of its staged files has ended, or once the committer thread is interrupted
+         * while it waits, leaving the batches already sent to finish.
+         *
+         * <p>Enabled, the committer hands the files to a background deletion once every load, copy
+         * and terminal query of the commit has succeeded and its temporary-table cleanup has
+         * returned normally, the same point a synchronous deletion starts at, and the commit
+         * returns. At most one commit's deletion is outstanding: the next commit waits for it after
+         * its own jobs have finished, so a deletion that falls behind delays checkpoints rather
+         * than queueing. When the committer closes, at the end of a bounded input, on
+         * stop-with-savepoint, or on cancellation, it waits up to 30 seconds for an outstanding
+         * deletion and leaves the rest to the staging bucket's lifecycle rule. {@link
+         * #maxConcurrentStagingDeleteBatches(int)} applies in both modes.
+         *
+         * @param backgroundStagingDeleteEnabled whether a commit returns before its staged files
+         *     are deleted
+         * @return this builder
+         */
+        public Builder backgroundStagingDeleteEnabled(boolean backgroundStagingDeleteEnabled) {
+            this.backgroundStagingDeleteEnabled = backgroundStagingDeleteEnabled;
             return this;
         }
 

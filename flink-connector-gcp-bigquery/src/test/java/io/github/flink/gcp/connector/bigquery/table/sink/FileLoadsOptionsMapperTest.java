@@ -87,6 +87,12 @@ class FileLoadsOptionsMapperTest {
                 "maxInFlightUploadOperations",
                 BigQueryConnectorOptions.SINK_FILE_LOADS_IN_FLIGHT_MAX_UPLOAD_OPERATIONS);
         SETTER_TO_OPTION.put(
+                "maxConcurrentStagingDeleteBatches",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_MAX_CONCURRENT_STAGING_DELETE_BATCHES);
+        SETTER_TO_OPTION.put(
+                "backgroundStagingDeleteEnabled",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_BACKGROUND_STAGING_DELETE_ENABLED);
+        SETTER_TO_OPTION.put(
                 "destinationIdleTimeout",
                 BigQueryConnectorOptions.SINK_FILE_LOADS_DESTINATION_IDLE_TIMEOUT);
         SETTER_TO_OPTION.put(
@@ -210,6 +216,9 @@ class FileLoadsOptionsMapperTest {
         options.put(key("stagingUploadChunkBytes"), "8 mb");
         options.put(key("backgroundStagingUploadEnabled"), "true");
         options.put(key("maxInFlightUploadOperations"), "3");
+        options.put(key("maxConcurrentStagingDeleteBatches"), "16");
+        // false is the default, so true is the value that shows the key was read.
+        options.put(key("backgroundStagingDeleteEnabled"), "true");
         options.put(key("destinationIdleTimeout"), "30 s");
         options.put(key("maxSerializedRowBytes"), "12 mb");
         options.put(key("stagingFormat"), "parquet");
@@ -234,6 +243,8 @@ class FileLoadsOptionsMapperTest {
         assertThat(mapped.getStagingUploadChunkBytes()).isEqualTo(8L * 1024 * 1024);
         assertThat(mapped.isBackgroundStagingUploadEnabled()).isTrue();
         assertThat(mapped.getMaxInFlightUploadOperations()).isEqualTo(3);
+        assertThat(mapped.getMaxConcurrentStagingDeleteBatches()).isEqualTo(16);
+        assertThat(mapped.isBackgroundStagingDeleteEnabled()).isTrue();
         assertThat(mapped.getDestinationIdleTimeout()).isEqualTo(Duration.ofSeconds(30));
         assertThat(mapped.getMaxSerializedRowBytes()).isEqualTo(12L * 1024 * 1024);
         assertThat(mapped.getStagingFormat()).isEqualTo(StagingFormat.PARQUET);
@@ -407,6 +418,22 @@ class FileLoadsOptionsMapperTest {
                 .hasMessageContaining(
                         "Option '" + key("maxInFlightUploadOperations") + "' is invalid")
                 .hasMessageContaining("maxInFlightUploadOperations must be positive");
+
+        Map<String, String> deletes = staged();
+        deletes.put(key("maxConcurrentStagingDeleteBatches"), "65");
+        assertThatThrownBy(() -> map(deletes))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(
+                        "Option '" + key("maxConcurrentStagingDeleteBatches") + "' is invalid")
+                .hasMessageContaining("maxConcurrentStagingDeleteBatches must be at most 64");
+
+        Map<String, String> noDeletes = staged();
+        noDeletes.put(key("maxConcurrentStagingDeleteBatches"), "0");
+        assertThatThrownBy(() -> map(noDeletes))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(
+                        "Option '" + key("maxConcurrentStagingDeleteBatches") + "' is invalid")
+                .hasMessageContaining("maxConcurrentStagingDeleteBatches must be positive");
 
         Map<String, String> expiration = staged();
         expiration.put(key("tempTableExpiration"), "59 min");

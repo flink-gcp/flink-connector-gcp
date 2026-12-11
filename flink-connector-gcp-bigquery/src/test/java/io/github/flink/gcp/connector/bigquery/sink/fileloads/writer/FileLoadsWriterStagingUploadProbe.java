@@ -497,7 +497,9 @@ final class FileLoadsWriterStagingUploadProbe {
         }
 
         @Override
-        public void deleteObjects(List<String> gcsUris) {}
+        public DeletionResult deleteObjects(List<String> gcsUris) {
+            return DeletionResult.allDeleted(gcsUris.size());
+        }
 
         @Override
         public void close() {}
