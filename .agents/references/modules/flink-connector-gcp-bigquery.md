@@ -412,6 +412,10 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   before #2429 partitioned at. Never change that value or derive it from the default or the
   accepted maximum, which may move: another value can re-plan a restored commit under other
   temporary names and job ids, which would miss its earlier attempt's jobs.
+  Do not derive the budget or its default from a reservation's size, and do not describe a
+  reservation as faster than an uncontended shared pool (`docs/adr/0018`, revision for #2439):
+  up to 500 slots no reservation reached the shared pool's median commit times, one load job gained
+  little above 200 slots (84 s to 78 s at 500), and no split was consistently best below 400 slots.
 - **Staged files are deleted by the committer-lifetime `StagedFileDeleter`, only from the point
   the Decision fixes** (`docs/adr/0018`, revision for #2442): after every job of the commit
   succeeded and temporary-table cleanup returned normally. Do not hand files over earlier, in
