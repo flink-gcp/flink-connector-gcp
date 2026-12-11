@@ -52,6 +52,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.containers.SpannerEmulatorContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
@@ -89,8 +90,25 @@ class RecoveryJobITCase {
     private static final long SEED_ROWS = 300;
     private static final AtomicInteger INSTANCES = new AtomicInteger();
 
+    /**
+     * The emulator's live change stream query reads in chunks, and drops a change committed exactly
+     * at the end of one of them: a chunk reads up to its end exclusively, and the next starts a
+     * microsecond after it (emulator 1.5.59, unchanged through 1.5.60, #2450). Each input record is
+     * its own commit, and a commit lands on a chunk's end with a probability of about one over the
+     * chunk's length in microseconds, so with the default 100 ms chunks an estimated one run of
+     * this class in a hundred loses a change (one in 37 main runs was observed). Chunks of a second
+     * make that an estimated ten times rarer; they also delay a change by up to a second, which the
+     * first phase's wait absorbs. The gateway the image starts does not pass the flag on, so the
+     * emulator runs on its own, which serves gRPC only, all this test uses.
+     */
     @Container
-    static final SpannerEmulatorContainer EMULATOR = SpannerEmulatorContainers.newContainer();
+    static final SpannerEmulatorContainer EMULATOR =
+            SpannerEmulatorContainers.newContainer()
+                    .withCommand(
+                            "./emulator_main",
+                            "--host_port=0.0.0.0:9010",
+                            "--change_streams_partition_query_chop_interval=1s")
+                    .waitingFor(Wait.forLogMessage(".*Server address.*", 1));
 
     @RegisterExtension
     static final MiniClusterExtension CLUSTER =
