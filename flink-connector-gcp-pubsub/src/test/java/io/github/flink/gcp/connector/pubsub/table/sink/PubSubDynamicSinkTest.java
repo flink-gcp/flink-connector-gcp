@@ -134,6 +134,7 @@ class PubSubDynamicSinkTest {
                 publisherOptions,
                 null,
                 null,
+                false,
                 null);
     }
 
@@ -152,6 +153,7 @@ class PubSubDynamicSinkTest {
                 PubSubPublisherOptions.builder().enableMessageOrdering(true).build(),
                 null,
                 null,
+                false,
                 parallelism);
     }
 
@@ -180,6 +182,7 @@ class PubSubDynamicSinkTest {
                         PubSubPublisherOptions.builder().build(),
                         null,
                         null,
+                        false,
                         null);
         assertThat(sink()).isNotEqualTo(other);
         assertThat(other.copy()).isEqualTo(other).hasSameHashCodeAs(other);
@@ -394,6 +397,25 @@ class PubSubDynamicSinkTest {
     }
 
     @Test
+    void aCopyKeepsOpenTelemetryTracing() {
+        PubSubDynamicSink sink =
+                new PubSubDynamicSink(
+                        "catalog.db.sink",
+                        PHYSICAL_DATA_TYPE,
+                        FORMAT,
+                        TOPIC,
+                        null,
+                        null,
+                        PubSubPublisherOptions.defaults(),
+                        null,
+                        null,
+                        true,
+                        null);
+
+        assertThat(sink.copy()).isEqualTo(sink).isNotEqualTo(sink());
+    }
+
+    @Test
     void sinksBuiltFromTheSameOptionsAreEqual() {
         assertThat(sink()).isEqualTo(sink()).hasSameHashCodeAs(sink());
     }
@@ -416,6 +438,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSink(
@@ -428,6 +451,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSink(
@@ -440,6 +464,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSink(
@@ -452,6 +477,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                false,
                                 null))
                 // The two fields this test left null on both sides until #786: a mutant dropping
                 // either one from equals passed the whole module suite. A field outside a table
@@ -469,6 +495,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(sink(other))
                 .isNotEqualTo(
@@ -482,6 +509,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 "/keys/sa.json",
                                 null,
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSink(
@@ -494,6 +522,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 "localhost:8085",
+                                false,
                                 null))
                 .isNotEqualTo(
                         new PubSubDynamicSink(
@@ -506,6 +535,20 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                true,
+                                null))
+                .isNotEqualTo(
+                        new PubSubDynamicSink(
+                                "catalog.db.sink",
+                                PHYSICAL_DATA_TYPE,
+                                FORMAT,
+                                TOPIC,
+                                null,
+                                null,
+                                defaults,
+                                null,
+                                null,
+                                false,
                                 4));
     }
 

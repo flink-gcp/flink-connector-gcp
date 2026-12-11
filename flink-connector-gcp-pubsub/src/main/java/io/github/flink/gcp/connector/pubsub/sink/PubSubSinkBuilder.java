@@ -22,6 +22,8 @@ import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
 import io.github.flink.gcp.connector.pubsub.sink.writer.DefaultPublisherFactory;
 
@@ -48,6 +50,7 @@ public class PubSubSinkBuilder<T> {
     private FailureHandler<? super FailedMessage> failedMessageHandler = FailureHandler.failJob();
     @Nullable private String serviceAccountKeyFile;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
 
     PubSubSinkBuilder() {}
 
@@ -213,6 +216,43 @@ public class PubSubSinkBuilder<T> {
     }
 
     /**
+     * Enables the Pub/Sub client library's OpenTelemetry tracing, recording into the global
+     * OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public PubSubSinkBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables the Pub/Sub client library's OpenTelemetry tracing, recording into the instance the
+     * supplier returns. Optional; when unset the client records no spans.
+     *
+     * <p>The client starts a span for each message it publishes and writes that span's context into
+     * the message as the {@code googclient_traceparent} attribute, so a subscriber with tracing
+     * enabled continues the same trace. It writes the attribute whenever the span context is valid,
+     * including for a span the sampler does not record: every message then carries an extra
+     * attribute, which counts toward Pub/Sub's limits on attribute count and message size and is
+     * not counted by the writer's {@code maxInFlightBytes}.
+     *
+     * <p>Each writer calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider. Dead-letter publishing through {@code
+     * PubSubDeadLetterQueue} and topic creation are not traced.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public PubSubSinkBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Builds the sink.
      *
      * <p>The returned sink implements {@link
@@ -226,8 +266,9 @@ public class PubSubSinkBuilder<T> {
      * through the interface, without automatic FLIP-314 listener delivery.
      *
      * @return the sink
-     * @throws IllegalStateException if a required setting is missing, or the topic-creation or
-     *     credential settings conflict
+     * @throws IllegalStateException if a required setting is missing, the topic-creation or
+     *     credential settings conflict, or OpenTelemetry tracing is enabled in the SQL connector
+     *     jar, whose relocated OpenTelemetry API nothing outside the jar can supply
      * @throws IllegalArgumentException if a publisher options' {@code retry*} maximum is shorter
      *     than its initial value, set or the SDK's
      */
@@ -246,6 +287,7 @@ public class PubSubSinkBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        PubSubTracing.checkAvailable(openTelemetrySupplier);
         // Refuses a retry pair gax would reject, before the job is submitted rather than when a
         // writer opens its first publisher.
         DefaultPublisherFactory.checkRetryPairs(publisherOptions);
@@ -258,6 +300,7 @@ public class PubSubSinkBuilder<T> {
                         publisherOptions,
                         failedMessageHandler,
                         serviceAccountKeyFile,
-                        emulatorEndpoint));
+                        emulatorEndpoint,
+                        openTelemetrySupplier));
     }
 }

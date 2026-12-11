@@ -140,6 +140,23 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   caused it. A deterministic rejection that lands after the close is logged at INFO too, and the
   next start rejects it again.
 
+## OpenTelemetry tracing (`docs/adr/0214`, #2013)
+
+- Tracing is the client library's: the factories set both `setOpenTelemetry` and
+  `setEnableOpenTelemetryTracing(true)` in `newBuilder`, and set neither when the instance is
+  `null`. Never add connector-made spans or touch `googclient_` attributes; the record declines
+  carrying context through the job.
+- Resolve the `OpenTelemetrySupplier` through `PubSubTracing.resolve` once per writer or reader, in
+  `createWriter`/`createReader`, and hand the instance to the factory; never per client and never on
+  the client side, where `GlobalOpenTelemetry.get()` would pin the no-op global. The connector never
+  closes the instance.
+- The relocation check builds its prefix from the connector's package at run time. A literal naming
+  `io.opentelemetry` is rewritten by the shade plugin and compares equal inside the jar; only
+  `PubSubSqlConnectorSmokeITCase`, run in the `integration-tests` execution after packaging, can
+  show the jar case.
+- `PubSubDeadLetterQueue` and the admin clients are not traced. Tracing the queue needs its own
+  builder switch, not the host's.
+
 ## Metrics (`docs/adr/0010`; conventions in the base module's detailed guidance)
 
 - Plain counters — every sink increment is on the task thread. `numRecordsSend` is counted

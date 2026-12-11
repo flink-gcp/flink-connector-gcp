@@ -33,6 +33,7 @@ import io.github.flink.gcp.connector.pubsub.PubSubTransports;
 import io.github.flink.gcp.connector.pubsub.source.OrderingMode;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSubscriberOptions;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -65,7 +66,8 @@ import java.util.function.Consumer;
  * <p>Every subscriber runs on a {@link PubSubTransports} transport, with its channels on the
  * connector's gRPC event-loop group (ADR-0208), which the returned {@link SubscriberClient} holds
  * until its owner closes it. With an emulator endpoint the subscriber connects over a plaintext
- * channel with no credentials.
+ * channel with no credentials. Given an {@link OpenTelemetry} instance, every subscriber records
+ * the client library's spans into it (ADR-0214).
  */
 @Internal
 public final class DefaultSubscriberFactory implements SubscriberFactory {
@@ -94,6 +96,7 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
     private final OrderingMode orderingMode;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
+    @Nullable private final OpenTelemetry openTelemetry;
 
     /**
      * Creates the factory.
@@ -123,10 +126,31 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
             OrderingMode orderingMode,
             @Nullable EmulatorEndpoint emulatorEndpoint,
             @Nullable CredentialsProvider credentialsOverride) {
+        this(options, orderingMode, emulatorEndpoint, credentialsOverride, null);
+    }
+
+    /**
+     * Creates the factory with an optional production credentials override and OpenTelemetry
+     * tracing.
+     *
+     * @param options the subscriber tuning options
+     * @param orderingMode the ordering mode, which decides the streaming-pull connection count
+     * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Pub/Sub
+     * @param credentialsOverride credentials to use in production, or {@code null} for ADC
+     * @param openTelemetry the instance every subscriber records the client library's spans into,
+     *     or {@code null} to leave the client's tracing off
+     */
+    public DefaultSubscriberFactory(
+            PubSubSubscriberOptions options,
+            OrderingMode orderingMode,
+            @Nullable EmulatorEndpoint emulatorEndpoint,
+            @Nullable CredentialsProvider credentialsOverride,
+            @Nullable OpenTelemetry openTelemetry) {
         this.options = options;
         this.orderingMode = orderingMode;
         this.emulatorEndpoint = emulatorEndpoint;
         this.credentialsOverride = credentialsOverride;
+        this.openTelemetry = openTelemetry;
     }
 
     @Override
@@ -180,6 +204,10 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
             builder.setCredentialsProvider(NoCredentialsProvider.create());
         } else if (credentialsOverride != null) {
             builder.setCredentialsProvider(credentialsOverride);
+        }
+        if (openTelemetry != null) {
+            // The client traces only when both are set.
+            builder.setOpenTelemetry(openTelemetry).setEnableOpenTelemetryTracing(true);
         }
         return builder;
     }

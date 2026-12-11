@@ -125,8 +125,24 @@ limitations under the License.
             <groupId>com.google.api</groupId>
             <artifactId>gax-grpc</artifactId>
         </dependency>
+        <dependency>
+            <!-- OpenTelemetry on the public OpenTelemetrySupplier and the instance the factories
+                 hand to the client's tracing hooks (ADR-0214). Version managed by the root
+                 opentelemetry-bom import; the client brings it already. -->
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-api</artifactId>
+        </dependency>
 
         <!-- Test dependencies -->
+        <dependency>
+            <!-- An OpenTelemetry SDK with an in-memory span exporter, so the tracing tests read the
+                 spans the client records and the context it writes into each message. Test scope
+                 only: nothing of the SDK is bundled. Version managed by the root opentelemetry-bom
+                 import. -->
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk-testing</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <!-- Shared test utilities (#27). -->
             <groupId>io.github.flink-gcp</groupId>

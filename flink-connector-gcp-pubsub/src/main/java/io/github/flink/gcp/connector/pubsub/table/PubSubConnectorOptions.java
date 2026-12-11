@@ -112,6 +112,23 @@ public final class PubSubConnectorOptions {
                                     + " enumerator on the job manager and readers on task managers."
                                     + " Cannot be combined with emulator-endpoint.");
 
+    /**
+     * Whether the Pub/Sub client library records OpenTelemetry spans for the messages the sink
+     * publishes and the source receives, into the global OpenTelemetry instance of each
+     * TaskManager, such as an OpenTelemetry Java agent's. Not available in the
+     * flink-sql-connector-gcp-pubsub jar.
+     */
+    public static final ConfigOption<Boolean> OPENTELEMETRY_TRACING_ENABLED =
+            ConfigOptions.key("opentelemetry-tracing.enabled")
+                    .booleanType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Whether the Pub/Sub client library records OpenTelemetry spans for the"
+                                    + " messages the sink publishes and the source receives, into the"
+                                    + " global OpenTelemetry instance of each TaskManager, such as an"
+                                    + " OpenTelemetry Java agent's. Not available in the"
+                                    + " flink-sql-connector-gcp-pubsub jar.");
+
     // ------------------------------------------------------------------------
     //  Source — subscriptions
     // ------------------------------------------------------------------------

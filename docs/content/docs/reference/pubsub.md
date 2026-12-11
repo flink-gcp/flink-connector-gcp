@@ -44,6 +44,7 @@ The `WITH` options of the `pubsub` table connector are a separate surface, docum
 | `failedMessageHandler` | `FailureHandler.failJob()` | What happens to a message that terminally fails — fail, drop, or dead-letter. Under `enableMessageOrdering(true)`, dropping a keyed message leaves a gap in that key's stream |
 | `serviceAccountKeyFile` | *unset ⇒ application-default credentials* | Reads a service-account JSON key on each TaskManager when the writer starts. Every eligible TaskManager must see the same path. Rejected beside `emulatorEndpoint`; see the [deployment note]({{< relref "docs/connectors/datastream/pubsub" >}}#credential-file-deployment) |
 | `emulatorEndpoint` | — | Points the sink at an emulator over a plaintext channel with **no credentials**. Never production. Given as `host:port`, and rejected at the setter if it is not |
+| `enableOpenTelemetryTracing` | *unset ⇒ no spans* | The client records [OpenTelemetry spans]({{< relref "docs/connectors/datastream/pubsub" >}}#opentelemetry-tracing) into the TaskManager's global instance, or into the one an `OpenTelemetrySupplier` returns, and writes the span context into every message as `googclient_traceparent`. A writer whose instance has a no-op tracer provider fails to start. Refused in the SQL connector jar |
 
 ## `PubSubPublisherOptions`
 
@@ -163,6 +164,7 @@ the sink creates. See
 | `restoreDeduplicationTtl` | *unset ⇒ `maxAckExtensionPeriod`, capped at `Duration.ofNanos(Long.MAX_VALUE)`, or 10 min when that is zero* | How long a restored ledger is kept once the reader starts consuming. Requires `restoreDeduplication(true)` |
 | `serviceAccountKeyFile` | *unset ⇒ application-default credentials* | Reads a service-account JSON key when the JobManager's enumerator or a TaskManager's reader starts. Every eligible process must see the same path. Rejected beside `emulatorEndpoint`; see the [deployment note]({{< relref "docs/connectors/datastream/pubsub" >}}#credential-file-deployment) |
 | `emulatorEndpoint` | — | Points the source at an emulator over a plaintext channel with **no credentials**. `PUBSUB_EMULATOR_HOST` is deliberately ignored. Given as `host:port`, and rejected at the setter if it is not |
+| `enableOpenTelemetryTracing` | *unset ⇒ no spans* | The client records [OpenTelemetry spans]({{< relref "docs/connectors/datastream/pubsub" >}}#opentelemetry-tracing) into the TaskManager's global instance, or into the one an `OpenTelemetrySupplier` returns, continuing the publisher's trace from `googclient_traceparent`. A reader whose instance has a no-op tracer provider fails to start. Refused in the SQL connector jar |
 
 ## `PubSubSubscriberOptions`
 

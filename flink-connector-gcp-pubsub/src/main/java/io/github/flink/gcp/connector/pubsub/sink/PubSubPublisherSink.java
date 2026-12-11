@@ -33,11 +33,13 @@ import io.github.flink.gcp.connector.base.lineage.internal.LineageIdentifiers;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageMetadata;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.pubsub.PubSubCredentials;
+import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.sink.topics.PubSubTopicAdmin;
 import io.github.flink.gcp.connector.pubsub.sink.topics.TopicAdmin;
 import io.github.flink.gcp.connector.pubsub.sink.writer.DefaultPublisherFactory;
 import io.github.flink.gcp.connector.pubsub.sink.writer.PubSubWriter;
 import io.github.flink.gcp.connector.pubsub.sink.writer.PublisherFactory;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -114,10 +116,16 @@ public class PubSubPublisherSink<T> implements CrossVersionSink<T>, LineageVerte
         try {
             CredentialsProvider credentials =
                     PubSubCredentials.load(config.getServiceAccountKeyFile());
+            // Resolved once per writer, so every destination's publisher, and every one rebuilt
+            // after an eviction, records into the same instance.
+            OpenTelemetry openTelemetry = PubSubTracing.resolve(config.getOpenTelemetrySupplier());
             topicAdmin = new PubSubTopicAdmin(emulatorEndpoint, credentials);
             return createWriter(
                     new DefaultPublisherFactory(
-                            config.getPublisherOptions(), emulatorEndpoint, credentials),
+                            config.getPublisherOptions(),
+                            emulatorEndpoint,
+                            credentials,
+                            openTelemetry),
                     topicAdmin,
                     context.getMailboxExecutor(),
                     context.metricGroup());

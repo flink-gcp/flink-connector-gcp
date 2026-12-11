@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.pubsub.source;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
 
 import javax.annotation.Nullable;
@@ -48,6 +49,7 @@ public final class PubSubSourceConfig<T> implements Serializable {
     private final PubSubStartPosition startPosition;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
     @Nullable private final Duration restoreDeduplicationTtl;
 
     PubSubSourceConfig(
@@ -60,6 +62,7 @@ public final class PubSubSourceConfig<T> implements Serializable {
             PubSubStartPosition startPosition,
             @Nullable String serviceAccountKeyFile,
             @Nullable EmulatorEndpoint emulatorEndpoint,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier,
             @Nullable Duration restoreDeduplicationTtl) {
         this.subscriptions = subscriptions;
         this.createOptions = createOptions;
@@ -70,6 +73,7 @@ public final class PubSubSourceConfig<T> implements Serializable {
         this.startPosition = startPosition;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.emulatorEndpoint = emulatorEndpoint;
+        this.openTelemetrySupplier = openTelemetrySupplier;
         this.restoreDeduplicationTtl = restoreDeduplicationTtl;
     }
 
@@ -130,5 +134,14 @@ public final class PubSubSourceConfig<T> implements Serializable {
     @Nullable
     public EmulatorEndpoint getEmulatorEndpoint() {
         return emulatorEndpoint;
+    }
+
+    /**
+     * Returns the supplier of the instance the client records its spans into, or {@code null} when
+     * OpenTelemetry tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

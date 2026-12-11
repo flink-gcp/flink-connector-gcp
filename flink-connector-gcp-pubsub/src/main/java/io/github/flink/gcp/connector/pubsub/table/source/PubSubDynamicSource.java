@@ -85,6 +85,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
     @Nullable private final Duration restoreDeduplicationTtl;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final String emulatorEndpoint;
+    private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
 
     /** The row type the source produces, physical columns plus whatever metadata was selected. */
@@ -115,6 +116,8 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
      * @param serviceAccountKeyFile the service-account JSON key path each reader and the enumerator
      *     load, or {@code null} for application-default credentials
      * @param emulatorEndpoint the emulator to use instead of the service, or {@code null}
+     * @param openTelemetryTracing whether the client library records OpenTelemetry spans into the
+     *     global instance
      * @param parallelism the source operator's parallelism, or {@code null} for the job's
      */
     public PubSubDynamicSource(
@@ -131,6 +134,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
             @Nullable Duration restoreDeduplicationTtl,
             @Nullable String serviceAccountKeyFile,
             @Nullable String emulatorEndpoint,
+            boolean openTelemetryTracing,
             @Nullable Integer parallelism) {
         this.lineageTableName = Objects.requireNonNull(lineageTableName, "lineageTableName");
         this.physicalDataType =
@@ -165,6 +169,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
         this.restoreDeduplicationTtl = restoreDeduplicationTtl;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.emulatorEndpoint = emulatorEndpoint;
+        this.openTelemetryTracing = openTelemetryTracing;
         this.parallelism = parallelism;
         this.producedDataType = physicalDataType;
     }
@@ -189,6 +194,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 other.restoreDeduplicationTtl,
                 other.serviceAccountKeyFile,
                 other.emulatorEndpoint,
+                other.openTelemetryTracing,
                 other.parallelism);
         this.producedDataType = other.producedDataType;
         this.metadataKeys = other.metadataKeys;
@@ -297,6 +303,9 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         return ((PubSubStreamingPullSource<RowData>) builder.build())
                 .withTableLineage(lineageTableName);
     }
@@ -361,6 +370,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 && Objects.equals(restoreDeduplicationTtl, that.restoreDeduplicationTtl)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(parallelism, that.parallelism)
                 && producedDataType.equals(that.producedDataType)
                 && metadataKeys.equals(that.metadataKeys);
@@ -382,6 +392,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 restoreDeduplicationTtl,
                 serviceAccountKeyFile,
                 emulatorEndpoint,
+                openTelemetryTracing,
                 parallelism,
                 producedDataType,
                 metadataKeys);

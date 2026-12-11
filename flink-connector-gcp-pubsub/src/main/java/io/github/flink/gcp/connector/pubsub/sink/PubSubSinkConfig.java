@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
 
 import javax.annotation.Nullable;
@@ -44,6 +45,7 @@ public final class PubSubSinkConfig<T> implements Serializable {
     private final FailureHandler<? super FailedMessage> failedMessageHandler;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     PubSubSinkConfig(
             DestinationResolver<? super T> destinationResolver,
@@ -53,7 +55,8 @@ public final class PubSubSinkConfig<T> implements Serializable {
             PubSubPublisherOptions publisherOptions,
             FailureHandler<? super FailedMessage> failedMessageHandler,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
+            @Nullable EmulatorEndpoint emulatorEndpoint,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.destinationResolver = destinationResolver;
         this.serializer = serializer;
         this.createDisposition = createDisposition;
@@ -62,6 +65,7 @@ public final class PubSubSinkConfig<T> implements Serializable {
         this.failedMessageHandler = failedMessageHandler;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.emulatorEndpoint = emulatorEndpoint;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the per-record destination resolver. */
@@ -108,5 +112,14 @@ public final class PubSubSinkConfig<T> implements Serializable {
     @Nullable
     public EmulatorEndpoint getEmulatorEndpoint() {
         return emulatorEndpoint;
+    }
+
+    /**
+     * Returns the supplier of the instance the client records its spans into, or {@code null} when
+     * OpenTelemetry tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }
