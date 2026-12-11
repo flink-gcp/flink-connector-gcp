@@ -786,8 +786,10 @@ The serializer runs first.
 When it returns `null`, the record keeps the ordinary skip behavior and no additional-field provider
 runs.
 For an emitted row, providers run in declaration order.
-A provider returning `null` omits a `NULLABLE` field and fails a `REQUIRED` field; an exception or a
-value of the wrong Java type follows the configured failure policy and names the field.
+A provider returning `null` omits a `NULLABLE` field, which the column then receives as `NULL` or
+as its default ([Column default values](#column-default-values)), and fails a `REQUIRED` field; an
+exception or a value of the wrong Java type follows the configured failure policy and names the
+field.
 
 The same declarations apply to `STORAGE_API_AT_LEAST_ONCE`,
 `STORAGE_API_EXACTLY_ONCE` and `FILE_LOADS`.
@@ -999,6 +1001,65 @@ Why the policy runs this way:
 There is deliberately no inverse switch anywhere: with `NULLABLE` as the default, "all columns
 nullable" is just not asking for the constraint.
 
+### Column default values
+
+A BigQuery column can declare a default expression, such as `DEFAULT CURRENT_TIMESTAMP()`.
+What the column receives depends on whether the serializer's row schema has a field for it, and on
+two options of `DefaultStreamOptions` and `BufferedStreamOptions`.
+They exist only on the two Storage Write API write methods.
+
+A column absent from the row schema receives its default under either option value.
+A table can therefore leave a column such as an ingestion time out of the serializer's schema and
+let BigQuery fill it.
+
+A column whose field is in the row schema but has no value in the row receives `NULL` by default, or
+no elements in a repeated column.
+`missingValueInterpretation(MissingValueInterpretation.DEFAULT_VALUE)` writes the column's default
+expression instead, and what `NULL_VALUE` writes where the column declares none.
+`missingValueInterpretations(Map)` sets the same choice for named top-level columns and takes
+precedence over the table-wide value.
+A name matches a column ignoring case, as BigQuery matches column names, and a name that matches no
+top-level column of a destination's row schema fails the writer when it opens that destination,
+including when it reopens it after the serializer's schema changes.
+
+A serialized row cannot tell an explicit `NULL` from an omitted value, so under `DEFAULT_VALUE`
+every value the serializer leaves unset takes the default:
+
+- an unset protobuf field that has presence, and an empty string in a `JSON` or `GEOGRAPHY` field
+  without presence, which the converter leaves unset;
+- an Avro `null`;
+- a JSON document's `null` member or absent key;
+- an additional field whose provider returns `null`;
+- an unset `STRUCT` field, and a repeated field with no elements, which the row cannot tell from an
+  unset one, so an empty array written to an `ARRAY` column with a default becomes the default.
+
+A protobuf field without presence that holds its zero value is written as that value and never
+takes a default.
+A field the row schema marks `REQUIRED`, which `deriveRequiredColumns()` derives, is refused by the
+connector before BigQuery sees the row, so a default fills only a nullable field.
+Under `DEFAULT_VALUE` a nullable field over a `REQUIRED` column with a default receives the
+default; without it, BigQuery refuses the row.
+
+BigQuery evaluates a default expression such as `CURRENT_TIMESTAMP()` or `GENERATE_UUID()` for
+each row it writes, so a row the writer appends again is evaluated again: the duplicate an at-least-once write can leave
+differs from the original in such a column, and under exactly-once a restored writer that abandons
+its stream replays its rows onto a new one.
+
+Under [change data capture](#change-data-capture), an `UPSERT` replaces the whole row.
+Under `DEFAULT_VALUE` a column the change carries no value for therefore takes its default on every
+upsert, and a `NULL` in the source becomes the default; the per-column map limits that to columns
+such as an update time.
+No setting keeps the value an earlier upsert wrote.
+
+The writer names each field that takes its default in its own append request.
+It never sets the table-wide interpretation, which BigQuery keeps for a connection until a later
+request changes it.
+On `STORAGE_API_AT_LEAST_ONCE` the SDK's [connection pool](#tuning) shares connections between
+the default-stream writers of a JVM, and measured against the service, a writer that set nothing
+received the defaults the previous writer on its connection had asked for.
+Another Storage Write API client in the same JVM that sets the table-wide interpretation on a
+pooled default-stream writer can therefore still change what this sink's rows receive.
+
 ### Protobuf messages
 
 `ProtoMessageSerializationSchema` derives the BigQuery schema from the message descriptor and rewrites each
@@ -1110,7 +1171,9 @@ nothing here is a name this project invented.
 **Wrapper types map to the scalar they wrap**, and stay `NULLABLE` even under
 [`deriveRequiredColumns()`](#nullability) — a wrapper is a message field, so it has presence. That
 is the point of the type: "unset" stays distinguishable from `0` or `""` all the way to the column,
-so an unset `Int64Value` is NULL while one explicitly set to `Int64Value.of(0)` is `0`. Otherwise a
+so an unset `Int64Value` is NULL, or the column's default under
+[`DEFAULT_VALUE`](#column-default-values), while one explicitly set to `Int64Value.of(0)` is `0`.
+Otherwise a
 query would have to say `n.value` against a `STRUCT<value>`. The one exception is a proto2
 `required` wrapper, which derives `REQUIRED` — it is mandatory, so that is faithful.
 
@@ -1120,7 +1183,8 @@ is no other shape a BigQuery schema can hold them in — before this they failed
 schema derivation, with a message pointing at the message tree rather than at the mapping. The value
 is the type's canonical protobuf JSON, so a `Value` holding a string comes out as `"abc"` and one
 holding `null_value` as the JSON literal `null` — distinct from the field being unset, which leaves
-the column NULL. `repeated Struct` gives a `REPEATED JSON` column.
+the column NULL, or its default under [`DEFAULT_VALUE`](#column-default-values). `repeated Struct`
+gives a `REPEATED JSON` column.
 
 **`Any` is deliberately left as the `STRUCT` of its `type_url` and `value`.** Expanding the payload needs the
 descriptor its type URL names, which the connector has no way to obtain; the packed bytes are
@@ -1237,9 +1301,9 @@ Three things to weigh before enabling it:
 - **Turning it back off later is not symmetrical.** Simply removing the option leaves existing rows
   writable, since a presence-less field still carries its default. What bites is the *field* gaining
   presence — adding `optional` to it, or moving it into a `oneof`. The derived mode becomes `NULLABLE`
-  and the row then legitimately omits the column, while the table still has it `REQUIRED`, so every
-  such record is a row-level failure until the column is relaxed — which needs
-  `allowFieldRelaxation`, off by default.
+  and the row then legitimately omits the column, while the table still has it `REQUIRED`. What
+  happens to such a record is what [Schema evolution](#schema-evolution) describes for each write
+  method; relaxing the column needs `allowFieldRelaxation`, off by default.
 - **BigQuery cannot add a `REQUIRED` column to an existing table**, so a column derived this way is
   only ever created together with the table. See
   [Table auto-creation](#table-auto-creation), [Schema evolution](#schema-evolution) and
@@ -1422,7 +1486,8 @@ Three consequences worth knowing:
   malformed value would defeat the point of a passthrough, so an invalid JSON string is rejected by
   BigQuery as a row-level error and routed through the configured `FailureHandler`
   (see [Error handling](#error-handling)).
-- **An unset plain proto3 string leaves the column NULL**, rather than writing `""`. A plain proto3
+- **An unset plain proto3 string leaves the column NULL**, rather than writing `""`, or gives it its
+  default under [`DEFAULT_VALUE`](#column-default-values). A plain proto3
   scalar has no presence, so an unset value reaches the sink as the empty string — which is not
   valid JSON, and would fail every record that legitimately omits the field. This applies only to
   fields *without* presence: where the proto can say "unset" (`optional string`, or proto2), an
@@ -1475,7 +1540,8 @@ The value must already be one of the text forms BigQuery accepts for a geography
 marker says about that passthrough holds unchanged here: the connector does **not** validate the
 value, so malformed geometry is a BigQuery row-level error routed to the configured
 `FailureHandler` (see [Error handling](#error-handling)); an unset presence-less proto string is
-left `NULL` rather than written as `""`, which is not a valid geometry either; and a marked column is
+left `NULL`, or its default under [`DEFAULT_VALUE`](#column-default-values), rather than written as
+`""`, which is not a valid geometry either; and a marked column is
 therefore never `REQUIRED` under [`deriveRequiredColumns()`](#nullability). A repeated marked field
 becomes `REPEATED GEOGRAPHY`.
 
@@ -1582,7 +1648,7 @@ that omits one is not, and where it surfaces depends on the write method:
 
 | Write method | A row omitting a column the table has as `REQUIRED` |
 |---|---|
-| `STORAGE_API_*` | BigQuery rejects that row; it is routed to the `FailureHandler` per policy |
+| `STORAGE_API_*` | BigQuery rejects that row unless the column receives a default ([Column default values](#column-default-values)); it is routed to the `FailureHandler` per policy |
 | `FILE_LOADS` | the **load job** fails, taking every other row in the same commit with it — there is no row-level policy at load time |
 
 So on a pre-existing table, either keep `deriveRequiredColumns()` on — which reproduces the old
@@ -2045,7 +2111,7 @@ Reconciliation then compares that desired schema with the live table.
 | `FILE_LOADS` uses `WRITE_TRUNCATE_DATA` | The live schema and constraints are preserved; enabled schema-update options may still add fields or relax modes before the data replacement |
 
 The row-level consequence is independent of how the mismatch arose.
-A row that omits a field while the live table still declares it `REQUIRED` is rejected by the Storage Write API, or fails the whole `FILE_LOADS` load job.
+A row that omits a field while the live table still declares it `REQUIRED` is rejected by the Storage Write API unless the column receives a default ([Column default values](#column-default-values)), or fails the whole `FILE_LOADS` load job.
 
 #### Storage Write API connections
 

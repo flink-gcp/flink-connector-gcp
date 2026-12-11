@@ -23,6 +23,7 @@ import org.apache.flink.configuration.MemorySize;
 
 import io.github.flink.gcp.connector.bigquery.sink.CdcTableReconciliationPolicy;
 import io.github.flink.gcp.connector.bigquery.sink.CreateDisposition;
+import io.github.flink.gcp.connector.bigquery.sink.MissingValueInterpretation;
 import io.github.flink.gcp.connector.bigquery.sink.OrderingMode;
 import io.github.flink.gcp.connector.bigquery.sink.TableCreateOptions;
 import io.github.flink.gcp.connector.bigquery.sink.WriteDisposition;
@@ -783,6 +784,39 @@ public final class BigQueryConnectorOptions {
                                     + " so this mainly adds the table name to the metric group.");
 
     /**
+     * What BigQuery writes into a column whose value is NULL: 'null-value' writes NULL, or no
+     * elements in an ARRAY column, and 'default-value' writes the column's default expression, or
+     * what 'null-value' writes when the column declares none.
+     */
+    public static final ConfigOption<MissingValueInterpretation>
+            SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATION =
+                    ConfigOptions.key("sink.default-stream.missing-value-interpretation")
+                            .enumType(MissingValueInterpretation.class)
+                            .noDefaultValue()
+                            .withDescription(
+                                    "What BigQuery writes into a column whose value is NULL:"
+                                            + " 'null-value' writes NULL, or no elements in an"
+                                            + " ARRAY column, and 'default-value'"
+                                            + " writes the column's default expression, or what"
+                                            + " 'null-value' writes when the column declares"
+                                            + " none.");
+
+    /**
+     * Per-column overrides of 'sink.default-stream.missing-value-interpretation', as a map from
+     * top-level column name to 'null-value' or 'default-value'.
+     */
+    public static final ConfigOption<Map<String, String>>
+            SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATIONS =
+                    ConfigOptions.key("sink.default-stream.missing-value-interpretations")
+                            .mapType()
+                            .noDefaultValue()
+                            .withDescription(
+                                    "Per-column overrides of"
+                                            + " 'sink.default-stream.missing-value-interpretation',"
+                                            + " as a map from top-level column name to"
+                                            + " 'null-value' or 'default-value'.");
+
+    /**
      * Whether the sink commits the table's append requests in the order the sink subtask sent them.
      * 'per-table' sends an append request only after the previous one has committed or been
      * repaired, at one round trip per request, and under CDC also ends a request before a row whose
@@ -909,6 +943,39 @@ public final class BigQueryConnectorOptions {
                     .withDescription(
                             "The wall-clock budget the client library spends retrying one append,"
                                     + " whichever attempt it is on.");
+
+    /**
+     * What BigQuery writes into a column whose value is NULL: 'null-value' writes NULL, or no
+     * elements in an ARRAY column, and 'default-value' writes the column's default expression, or
+     * what 'null-value' writes when the column declares none.
+     */
+    public static final ConfigOption<MissingValueInterpretation>
+            SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATION =
+                    ConfigOptions.key("sink.buffered-stream.missing-value-interpretation")
+                            .enumType(MissingValueInterpretation.class)
+                            .noDefaultValue()
+                            .withDescription(
+                                    "What BigQuery writes into a column whose value is NULL:"
+                                            + " 'null-value' writes NULL, or no elements in an"
+                                            + " ARRAY column, and 'default-value'"
+                                            + " writes the column's default expression, or what"
+                                            + " 'null-value' writes when the column declares"
+                                            + " none.");
+
+    /**
+     * Per-column overrides of 'sink.buffered-stream.missing-value-interpretation', as a map from
+     * top-level column name to 'null-value' or 'default-value'.
+     */
+    public static final ConfigOption<Map<String, String>>
+            SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATIONS =
+                    ConfigOptions.key("sink.buffered-stream.missing-value-interpretations")
+                            .mapType()
+                            .noDefaultValue()
+                            .withDescription(
+                                    "Per-column overrides of"
+                                            + " 'sink.buffered-stream.missing-value-interpretation',"
+                                            + " as a map from top-level column name to"
+                                            + " 'null-value' or 'default-value'.");
 
     // ------------------------------------------------------------------------
     //  Sink — FILE_LOADS tuning

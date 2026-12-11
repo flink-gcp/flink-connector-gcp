@@ -20,6 +20,7 @@ import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.table.api.ValidationException;
 
+import io.github.flink.gcp.connector.bigquery.sink.MissingValueInterpretation;
 import io.github.flink.gcp.connector.bigquery.sink.OrderingMode;
 import io.github.flink.gcp.connector.bigquery.sink.storage.DefaultStreamOptions;
 import io.github.flink.gcp.connector.bigquery.table.BigQueryConnectorOptions;
@@ -37,6 +38,7 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 
 /** Tests for {@link DefaultStreamOptionsMapper}. */
 class DefaultStreamOptionsMapperTest {
@@ -99,6 +101,12 @@ class DefaultStreamOptionsMapperTest {
                 "perDestinationMetrics",
                 BigQueryConnectorOptions.SINK_DEFAULT_STREAM_METRICS_PER_DESTINATION);
         SETTER_TO_OPTION.put("orderingMode", BigQueryConnectorOptions.SINK_ORDERING_MODE);
+        SETTER_TO_OPTION.put(
+                "missingValueInterpretation",
+                BigQueryConnectorOptions.SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATION);
+        SETTER_TO_OPTION.put(
+                "missingValueInterpretations",
+                BigQueryConnectorOptions.SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATIONS);
     }
 
     private static String key(String setter) {
@@ -187,6 +195,8 @@ class DefaultStreamOptionsMapperTest {
         options.put(key("flushInterval"), "5 s");
         options.put(key("perDestinationMetrics"), "true");
         options.put(key("orderingMode"), "per-table");
+        options.put(key("missingValueInterpretation"), "default-value");
+        options.put(key("missingValueInterpretations"), "created_at:null-value");
 
         DefaultStreamOptions mapped = map(options);
 
@@ -207,6 +217,39 @@ class DefaultStreamOptionsMapperTest {
         assertThat(mapped.getFlushInterval()).isEqualTo(Duration.ofSeconds(5));
         assertThat(mapped.isPerDestinationMetrics()).isTrue();
         assertThat(mapped.getOrderingMode()).isEqualTo(OrderingMode.PER_TABLE);
+        assertThat(mapped.getMissingValueInterpretation())
+                .isEqualTo(MissingValueInterpretation.DEFAULT_VALUE);
+        assertThat(mapped.getMissingValueInterpretations())
+                .containsExactly(entry("created_at", MissingValueInterpretation.NULL_VALUE));
+    }
+
+    @Test
+    void mapsColumnOverridesWhateverTheCaseOfTheirSpelling() {
+        Map<String, String> options = new HashMap<>();
+        options.put(key("missingValueInterpretations"), "updated_at:DEFAULT-VALUE,Note:null-value");
+
+        DefaultStreamOptions mapped = map(options);
+
+        Map<String, MissingValueInterpretation> expected = new LinkedHashMap<>();
+        expected.put("updated_at", MissingValueInterpretation.DEFAULT_VALUE);
+        expected.put("Note", MissingValueInterpretation.NULL_VALUE);
+        assertThat(mapped.getMissingValueInterpretations()).isEqualTo(expected);
+        assertThat(mapped.getMissingValueInterpretation())
+                .isEqualTo(MissingValueInterpretation.NULL_VALUE);
+    }
+
+    @Test
+    void namesTheOptionKeyWhenAColumnOverrideNamesNoInterpretation() {
+        Map<String, String> options = new HashMap<>();
+        options.put("sink.default-stream.missing-value-interpretations", "updated_at:default");
+
+        assertThatThrownBy(() -> map(options))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(
+                        "Option 'sink.default-stream.missing-value-interpretations' is invalid")
+                .hasMessageContaining(
+                        "column updated_at names the interpretation 'default', which is not one"
+                                + " of [null-value, default-value]");
     }
 
     @Test

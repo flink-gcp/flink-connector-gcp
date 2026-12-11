@@ -252,6 +252,23 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   (`absorbPending`); a new path that moves pending rows must move them too. Request boundaries are
   kept by every repair, so do not merge batches on a re-send.
 
+## Missing values (`docs/adr/0215`)
+
+- A stream writer never sets the table-wide `default_missing_value_interpretation`: BigQuery keeps
+  it for the connection, the SDK pool shares connections between writers, and a writer that left
+  it unset received another writer's value (measured). Every writer goes through
+  `StreamWriterRowAppenderFactory.applyMissingValueInterpretationMap`, which names the columns
+  taking their default in the per-request map, by `BigQuerySchemaUtil.getFieldName` (a flexible
+  column name travels in the field's `column_name` annotation); a new `StreamWriter` construction
+  site calls it too.
+- Do not "simplify" to the table-wide `NULL_VALUE`: it writes `NULL` into a column absent from the
+  row schema, which otherwise receives its default (measured). An override that matches no
+  top-level field fails the writer, since the computed map would drop it silently.
+- A missing-value override's column name is matched through `RowDescriptors.sameColumn`, the
+  descriptor's own `Locale.ROOT` lower-casing, in the setter, the Table factory and the writer
+  alike. A second rule anywhere (`equalsIgnoreCase` alone, or either of two) lets one of them
+  accept a name another refuses: `İd` lower-cases to three chars.
+
 ## Table metadata (`docs/adr/0182`)
 
 - `TableCreateOptions` description and labels are creation options like the rest: applied when the

@@ -177,6 +177,20 @@ public final class RowDescriptors {
     }
 
     /**
+     * Returns whether a configured name names the given column of a descriptor this class derives:
+     * whether their {@link Locale#ROOT} lower-casings are equal, which is how {@link
+     * #lowerCased(TableSchema)} names the columns. The setters, the Table factory and the stream
+     * writer match a missing-value override's column name by this rule.
+     *
+     * @param name a configured column name
+     * @param column a column name of the row or table schema
+     * @return whether they name one column
+     */
+    public static boolean sameColumn(String name, String column) {
+        return name.toLowerCase(Locale.ROOT).equals(column.toLowerCase(Locale.ROOT));
+    }
+
+    /**
      * Returns the table schema with every column name lower-cased under {@link Locale#ROOT}, at
      * every depth, and nothing else changed.
      *

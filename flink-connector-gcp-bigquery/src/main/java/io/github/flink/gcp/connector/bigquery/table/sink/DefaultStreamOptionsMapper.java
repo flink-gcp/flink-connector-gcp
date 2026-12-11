@@ -67,7 +67,9 @@ public final class DefaultStreamOptionsMapper {
                     BigQueryConnectorOptions.SINK_DEFAULT_STREAM_DESTINATION_IDLE_TIMEOUT,
                     BigQueryConnectorOptions.SINK_DEFAULT_STREAM_FLUSH_INTERVAL,
                     BigQueryConnectorOptions.SINK_DEFAULT_STREAM_METRICS_PER_DESTINATION,
-                    BigQueryConnectorOptions.SINK_ORDERING_MODE);
+                    BigQueryConnectorOptions.SINK_ORDERING_MODE,
+                    BigQueryConnectorOptions.SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATION,
+                    BigQueryConnectorOptions.SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATIONS);
 
     private DefaultStreamOptionsMapper() {}
 
@@ -165,6 +167,16 @@ public final class DefaultStreamOptionsMapper {
                 builder::perDestinationMetrics);
         OptionSetters.apply(
                 config, BigQueryConnectorOptions.SINK_ORDERING_MODE, builder::orderingMode);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATION,
+                builder::missingValueInterpretation);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATIONS,
+                overrides ->
+                        builder.missingValueInterpretations(
+                                MissingValueInterpretationsParser.parse(overrides)));
 
         return builder.build();
     }

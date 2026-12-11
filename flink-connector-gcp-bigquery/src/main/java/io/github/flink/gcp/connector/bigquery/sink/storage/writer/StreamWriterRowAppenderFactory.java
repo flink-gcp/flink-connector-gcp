@@ -28,7 +28,9 @@ import com.google.api.gax.retrying.RetrySettings;
 import com.google.api.gax.rpc.ApiException;
 import com.google.api.gax.rpc.NotFoundException;
 import com.google.api.gax.rpc.StatusCode;
+import com.google.cloud.bigquery.storage.v1.AppendRowsRequest;
 import com.google.cloud.bigquery.storage.v1.AppendRowsResponse;
+import com.google.cloud.bigquery.storage.v1.BigQuerySchemaUtil;
 import com.google.cloud.bigquery.storage.v1.BigQueryWriteClient;
 import com.google.cloud.bigquery.storage.v1.BigQueryWriteSettings;
 import com.google.cloud.bigquery.storage.v1.ConnectionWorkerPool;
@@ -40,7 +42,10 @@ import com.google.protobuf.Descriptors;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigquery.BigQueryCredentials;
+import io.github.flink.gcp.connector.bigquery.sink.MissingValueInterpretation;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
+import io.github.flink.gcp.connector.bigquery.sink.serializer.ProtoRowAugmentationField;
+import io.github.flink.gcp.connector.bigquery.sink.serializer.RowDescriptors;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
 import io.github.flink.gcp.connector.bigquery.sink.storage.DefaultStreamOptions;
 import io.grpc.Status;
@@ -51,9 +56,16 @@ import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /**
  * Default {@link RowAppenderFactory} backed by Storage Write API {@link StreamWriter}s on the
@@ -115,6 +127,12 @@ public class StreamWriterRowAppenderFactory implements RowAppenderFactory {
      */
     private static final AtomicReference<PoolBounds> APPLIED_POOL_BOUNDS = new AtomicReference<>();
 
+    /** The descriptor fields that write BigQuery pseudocolumns rather than columns. */
+    private static final Set<String> WRITE_ONLY_FIELDS =
+            Arrays.stream(ProtoRowAugmentationField.WriteOnlyField.values())
+                    .map(ProtoRowAugmentationField.WriteOnlyField::getFieldName)
+                    .collect(Collectors.toSet());
+
     private final DefaultStreamOptions options;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
@@ -169,6 +187,11 @@ public class StreamWriterRowAppenderFactory implements RowAppenderFactory {
                         .setMaxInflightRequests(options.getMaxInflightRequests())
                         .setMaxInflightBytes(options.getMaxInflightBytes())
                         .setTraceId(TRACE_ID);
+        applyMissingValueInterpretationMap(
+                builder,
+                rowDescriptor,
+                options.getMissingValueInterpretation(),
+                options.getMissingValueInterpretations());
         configureCredentials(builder::setCredentialsProvider);
         if (location != null) {
             builder.setLocation(location);
@@ -242,11 +265,16 @@ public class StreamWriterRowAppenderFactory implements RowAppenderFactory {
         try {
             client.getWriteStream(GetWriteStreamRequest.newBuilder().setName(streamName).build());
             streamWriter =
-                    StreamWriter.newBuilder(streamName, client)
-                            .setWriterSchema(ProtoSchemaConverter.convert(rowDescriptor))
-                            .setRetrySettings(toRetrySettings(options))
-                            .setMaxRetryDuration(options.getMaxRetryDuration())
-                            .setTraceId(TRACE_ID)
+                    applyMissingValueInterpretationMap(
+                                    StreamWriter.newBuilder(streamName, client)
+                                            .setWriterSchema(
+                                                    ProtoSchemaConverter.convert(rowDescriptor))
+                                            .setRetrySettings(toRetrySettings(options))
+                                            .setMaxRetryDuration(options.getMaxRetryDuration())
+                                            .setTraceId(TRACE_ID),
+                                    rowDescriptor,
+                                    options.getMissingValueInterpretation(),
+                                    options.getMissingValueInterpretations())
                             .build();
         } catch (ApiException e) {
             // Only the emulator's own mistranslation is rewritten. Anything else — an emulator that
@@ -262,6 +290,80 @@ public class StreamWriterRowAppenderFactory implements RowAppenderFactory {
             }
         }
         return new StreamWriterRowAppender(streamWriter, leased::close);
+    }
+
+    /**
+     * Sets the per-column missing-value map on a stream writer, naming each top-level column of the
+     * row schema that takes its default. Shared with the buffered-stream write path ({@link
+     * WriteClientBufferedStreamService}), so every stream writer the connector builds goes through
+     * it.
+     *
+     * <p>A writer whose columns all take {@code NULL} sets nothing and sends what it sent before
+     * the option existed. The table-wide {@code default_missing_value_interpretation} is never set.
+     * BigQuery applies it to the later requests on the same connection until one sets another
+     * (storage.proto), and the SDK's connection pool shares a connection between default-stream
+     * writers, so a writer that set it would change what another writer's rows receive: measured
+     * against the service, a writer that set nothing received the defaults the previous writer on
+     * its connection asked for. Setting {@code NULL_VALUE} would change this writer's own rows
+     * instead, because BigQuery then also writes {@code NULL} into a column absent from the row
+     * schema, which otherwise receives its default. The map applies to its own request only.
+     *
+     * @throws IllegalArgumentException when an override names no top-level column of the row schema
+     */
+    static StreamWriter.Builder applyMissingValueInterpretationMap(
+            StreamWriter.Builder builder,
+            Descriptors.Descriptor rowDescriptor,
+            MissingValueInterpretation interpretation,
+            Map<String, MissingValueInterpretation> overrides) {
+        Map<String, AppendRowsRequest.MissingValueInterpretation> defaulted =
+                defaultedColumns(rowDescriptor, interpretation, overrides);
+        if (!defaulted.isEmpty()) {
+            builder.setMissingValueInterpretationMap(defaulted);
+        }
+        return builder;
+    }
+
+    /**
+     * Returns the per-column map naming each top-level column of the row schema that takes its
+     * default. A column is named as BigQuery names it, which is the field's {@code column_name}
+     * annotation where the column name is no valid protobuf field name. An override matches a
+     * column ignoring case, as BigQuery matches column names; the CDC pseudocolumns are not columns
+     * and match no override.
+     */
+    @VisibleForTesting
+    static Map<String, AppendRowsRequest.MissingValueInterpretation> defaultedColumns(
+            Descriptors.Descriptor rowDescriptor,
+            MissingValueInterpretation interpretation,
+            Map<String, MissingValueInterpretation> overrides) {
+        Map<String, MissingValueInterpretation> unmatched = new LinkedHashMap<>(overrides);
+        Map<String, AppendRowsRequest.MissingValueInterpretation> defaulted = new LinkedHashMap<>();
+        for (Descriptors.FieldDescriptor field : rowDescriptor.getFields()) {
+            String column = BigQuerySchemaUtil.getFieldName(field);
+            if (WRITE_ONLY_FIELDS.contains(column.toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            MissingValueInterpretation effective = interpretation;
+            Iterator<Map.Entry<String, MissingValueInterpretation>> entries =
+                    unmatched.entrySet().iterator();
+            while (entries.hasNext()) {
+                Map.Entry<String, MissingValueInterpretation> entry = entries.next();
+                if (RowDescriptors.sameColumn(entry.getKey(), column)) {
+                    effective = entry.getValue();
+                    entries.remove();
+                    break;
+                }
+            }
+            if (effective == MissingValueInterpretation.DEFAULT_VALUE) {
+                defaulted.put(column, AppendRowsRequest.MissingValueInterpretation.DEFAULT_VALUE);
+            }
+        }
+        if (!unmatched.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "missingValueInterpretations names "
+                            + unmatched.keySet()
+                            + ", which the row schema has no top-level column for");
+        }
+        return defaulted;
     }
 
     /**
