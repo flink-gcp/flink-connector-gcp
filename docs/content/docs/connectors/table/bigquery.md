@@ -98,6 +98,10 @@ jar is the case that does not work** — one connector's factory registration an
 would be shadowed, silently. Put them in `lib/`, or add each with its own `ADD JAR`. One consequence of relocating an already-relocated gRPC: netty's **system
 property names** move with it, so a `-D` spelled `io.grpc.netty.shaded.io.netty.maxDirectMemory`
 has no effect here — it has to carry the shaded prefix above.
+Logger names move the same way: the JSON health-check warnings the Storage Write client logs come
+from a logger under the shaded prefix, as
+[Storage Write client health-check warnings]({{< relref "docs/connectors/datastream/bigquery" >}}#storage-write-client-health-check-warnings)
+explains.
 
 The jar is about 64 MB (measured 2026-08-06). The source uses the Storage Read API's Avro wire
 format, but `google-cloud-bigquerystorage` also brings Apache Arrow and flatbuffers for the declined
