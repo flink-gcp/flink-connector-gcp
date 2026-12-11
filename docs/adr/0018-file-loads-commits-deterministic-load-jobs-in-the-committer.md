@@ -29,8 +29,8 @@ limitations under the License.
   revised by [#2178] (2026-11-18, ADR-0206); retry ids uncapped by [#2181] (2026-11-19);
   temporary-table names derived from staged files by [#2289] (2026-11-23); load-job byte budget
   configurable by [#2429] (2026-12-10); staged-file deletion concurrent and optionally in the
-  background by [#2442] (2026-12-11)
-- Issues: [#14], [#69], [#72], [#198], [#337], [#380], [#284], [#491], [#598], [#646], [#1128], [#1129], [#1164], [#1671], [#2021], [#2178], [#2181], [#2289], [#2429], [#2442]
+  background by [#2442] (2026-12-11); reservation sizing measured by [#2439] (2026-12-11)
+- Issues: [#14], [#69], [#72], [#198], [#337], [#380], [#284], [#491], [#598], [#646], [#1128], [#1129], [#1164], [#1671], [#2021], [#2178], [#2181], [#2289], [#2429], [#2439], [#2442]
 - Modules: bigquery (`sink.fileloads`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § File loads
 
@@ -602,6 +602,62 @@ deletion saves the same commit time without that storage.
 For the same reason the documentation now recommends disabling soft delete on the staging bucket,
 which by default keeps and charges for a deleted file for seven days.
 
+## Revision: a reservation buys capacity, not a faster commit (2026-12-11)
+
+The budget revision measured reservations only up to 100 slots, the measuring project's slot quota
+in `us-central1`, and left open whether a larger reservation reaches the shared pool ([#2439]).
+Measured on 2026-12-11 with a 32 GiB commit of the same shape, in the `US` multi-region, whose
+quota is 500 slots, loading from the same `us-central1` bucket; the values are medians of five
+rounds in the shared pool and three at each reservation size, measured one size after another in
+that order, with the order of the job counts shuffled in every round:
+
+| Jobs | Shared slot pool | 100 slots | 200 slots | 400 slots | 500 slots |
+|---|---|---|---|---|---|
+| 1 | 72 s | 111 s | 84 s | 83 s | 78 s |
+| 2 | 45 s | 89 s | 65 s | 61 s | 58 s |
+| 4 | 28 s | 79 s | 75 s | 52 s | 45 s |
+| 8 | 24 s | 82 s | 68 s | 46 s | 40 s |
+| 16 | 49 s | 93 s | 67 s | 56 s | 58 s |
+
+The reservations were Standard edition, autoscaling from no baseline.
+For 1 to 8 jobs the shared pool in `US` reproduced the 2026-12-10 times in `us-central1` (69, 46,
+29 and 24 s).
+The 100-slot reservation was slower here than on 2026-12-10 in `us-central1`, 82 s against 59 s for
+8 jobs, and this run cannot tell whether the location or the day explains that.
+Both runs scaled the reservation to its 100 slots (`JOBS_TIMELINE` on 2026-12-10,
+`RESERVATIONS_TIMELINE` here); what differed was the slot-seconds the same 8-job loads consumed,
+4,268-4,771 on 2026-12-10 against a median of 5,877 here.
+BigQuery does not guarantee how much work a slot does in a second, so even the slots a reservation
+provides do not fix the commit time, which differed about 1.4 times between the two runs.
+The difference was deliberately not investigated further: the shared pool had the lower median in
+every comparison measured, which is enough for the decision below, and a reservation larger than
+100 slots in `us-central1` stays unmeasured.
+The comparisons below are therefore between sizes measured in one location on one day.
+
+No size up to 500 slots reached the shared pool's median times, and from 200 to 500 slots a split
+commit gained far more than a single-job one: 68 s to 40 s for 8 jobs against 84 s to 78 s for one.
+The slot timelines show what limits one job.
+One load job ran a first phase of about 40-50 s on 3-12 slots at every size, and only its second
+phase used more slots: up to 300-400 in single seconds on 400 and 500 slots, though never more than
+about 200 on average over 10 seconds.
+More slots could shorten only that second phase, which took about 50-60 s on 100 slots and 20-35 s
+from 200 slots up, which is why one job gained so little above 200 slots.
+At 100 slots, commits of 4 to 16 jobs used a median of 75-77 slots on average over their loads,
+against 45 for 2 jobs.
+On 400 and 500 slots, while jobs ran, the reservation's scaled slots stayed above the slots in use
+in every 10-second interval but two, in which a split commit used all 400, so these commits mostly
+left scaled slots unused rather than waiting for more.
+The 8-job commits on 400 and 500 slots also used about 9,000 slot-seconds against about 6,400 in the
+shared pool, and each job ran for about twice as long; these views do not show why.
+
+The connector therefore does not derive the budget from a reservation's size.
+The best split stayed at about 8 jobs on 400 and 500 slots, and on 100 and 200 slots every split
+from 2 to 16 jobs landed within about 15 s of the others, so the measurement gives no mapping from
+size to budget for the connector to encode.
+`maxLoadJobBytes` keeps its 11 TiB default, and the documentation presents a reservation as
+capacity, with only its baseline slots held for it, not as a way to commit faster than an
+uncontended shared pool.
+
 ## Design references
 
 Moved here from the module README's provenance section ([#1096]), because the designs credited
@@ -645,5 +701,6 @@ are the ones this record's decisions rest on:
 [#2181]: https://github.com/flink-gcp/flink-connector-gcp/issues/2181
 [#2289]: https://github.com/flink-gcp/flink-connector-gcp/issues/2289
 [#2429]: https://github.com/flink-gcp/flink-connector-gcp/issues/2429
+[#2439]: https://github.com/flink-gcp/flink-connector-gcp/issues/2439
 [#2441]: https://github.com/flink-gcp/flink-connector-gcp/issues/2441
 [#2442]: https://github.com/flink-gcp/flink-connector-gcp/issues/2442

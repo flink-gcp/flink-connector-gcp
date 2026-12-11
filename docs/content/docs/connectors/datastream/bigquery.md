@@ -2657,12 +2657,36 @@ Jobs of 4 to 8 GiB did best here, so a budget that splits a destination's usual 
 The committer's `lastCommitDurationMillis` shows the commit time the budget is meant to shorten, and
 `loadJobsSubmitted` counts the extra load jobs it costs.
 
-A reservation does not replace the option.
-One load job used an average of 33 of the reservation's 100 slots, so the split was faster there
-too.
-The 100-slot reservation, the measuring project's slot quota in that region, was slower than the
-shared pool at each of the four splits measured in both.
-The shared pool gives no throughput guarantee, so its times can differ by project and time.
+A reservation does not replace the option, and a larger reservation did not commit faster than the
+shared pool.
+Measured on 2026-12-11 ([#2439]({{< param BookRepo >}}/issues/2439)) with a commit of the same
+shape in the `US` multi-region, on Standard-edition reservations autoscaling from no baseline,
+as medians of five rounds in the shared pool and three at each reservation size:
+
+| Jobs (GiB each) | Shared slot pool | 100 slots | 200 slots | 400 slots | 500 slots |
+|---|---|---|---|---|---|
+| 1 (32) | 72 s | 111 s | 84 s | 83 s | 78 s |
+| 2 (16) | 45 s | 89 s | 65 s | 61 s | 58 s |
+| 4 (8) | 28 s | 79 s | 75 s | 52 s | 45 s |
+| 8 (4) | 24 s | 82 s | 68 s | 46 s | 40 s |
+| 16 (2) | 49 s | 93 s | 67 s | 56 s | 58 s |
+
+The shared pool matched the 2026-12-10 times for 1 to 8 jobs, but the 100-slot reservation was
+slower: 8 jobs took 82 s in `US` on 2026-12-11 against 59 s in `us-central1` on 2026-12-10.
+Both runs scaled the reservation to its 100 slots, but the same loads consumed more slot-seconds in
+the second, so even the slots a reservation provides do not fix the commit time.
+The two runs cannot tell whether the location or the day explains that, so compare sizes within one
+table.
+One load job spent its first 40-50 s on a few slots whatever the reservation's size, so a
+reservation larger than 200 slots barely shortened an unsplit commit, while 8 jobs went from 68 s
+on 200 slots to 40 s on 500.
+A larger reservation therefore pays off mostly together with a budget that splits the commit.
+No size up to 500 slots reached the shared pool's median times, but the shared pool gives no
+capacity or throughput guarantee, so its times can differ by project and time.
+A reservation buys capacity, not a faster commit than an uncontended shared pool: its baseline slots
+stay available to it, while BigQuery adds autoscaled slots as its capacity allows, so
+[scaling up can be delayed](https://cloud.google.com/bigquery/docs/slots) at times of
+high demand.
 Load jobs run on a reservation through a `PIPELINE` assignment of the project the sink's jobs run
 in, which `parentProject` selects.
 
