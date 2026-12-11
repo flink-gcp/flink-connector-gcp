@@ -22,7 +22,9 @@ import org.apache.flink.util.InstantiationUtil;
 
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
 import io.opentelemetry.api.OpenTelemetry;
@@ -441,12 +443,12 @@ class PubSubSinkBuilderTest {
     }
 
     @Test
-    void emulatorEndpointDefaultsToNull() {
+    void endpointDefaultsToTheServiceDefault() {
         PubSubPublisherSink<String> sink =
                 (PubSubPublisherSink<String>)
                         PubSubSink.<String>builder().topic(TOPIC).serializer(serializer()).build();
 
-        assertThat(sink.getConfig().getEmulatorEndpoint()).isNull();
+        assertThat(sink.getConfig().getEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
     }
 
     @Test
@@ -459,8 +461,70 @@ class PubSubSinkBuilderTest {
                                 .emulatorEndpoint("localhost:8085")
                                 .build();
 
-        assertThat(sink.getConfig().getEmulatorEndpoint())
-                .isEqualTo(EmulatorEndpoint.parse("localhost:8085", "emulatorEndpoint"));
+        assertThat(sink.getConfig().getEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:8085", "emulatorEndpoint")));
+    }
+
+    @Test
+    void anEndpointPropagatesToConfig() {
+        assertThat(
+                        ((PubSubPublisherSink<String>)
+                                        PubSubSink.<String>builder()
+                                                .topic(TOPIC)
+                                                .serializer(serializer())
+                                                .endpoint("pubsub.us-central1.rep.googleapis.com")
+                                                .build())
+                                .getConfig()
+                                .getEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "pubsub.us-central1.rep.googleapis.com", "endpoint")));
+    }
+
+    @Test
+    void rejectsAnEndpointAlongsideAnEmulatorInEitherOrder() {
+        assertThatThrownBy(
+                        () ->
+                                PubSubSink.<String>builder()
+                                        .topic(TOPIC)
+                                        .serializer(serializer())
+                                        .endpoint("pubsub.us-central1.rep.googleapis.com")
+                                        .emulatorEndpoint("localhost:8085")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...): the first"
+                                + " reaches the service over TLS with credentials, the second an"
+                                + " emulator over plaintext without them. Remove one of the two"
+                                + " settings.");
+        assertThatThrownBy(
+                        () ->
+                                PubSubSink.<String>builder()
+                                        .topic(TOPIC)
+                                        .serializer(serializer())
+                                        .emulatorEndpoint("localhost:8085")
+                                        .endpoint("pubsub.us-central1.rep.googleapis.com")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+    }
+
+    @Test
+    void rejectsAMalformedEndpointAtTheSetter() {
+        // The full parse table is ServiceEndpointTest's.
+        assertThatThrownBy(
+                        () ->
+                                PubSubSink.<String>builder()
+                                        .endpoint("pubsub.us-central1.rep.googleapis.com/v1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                        "endpoint must be host, host:port, https://host or https://host:port,"
+                                + " with an IPv6 address in brackets and a port in 1..65535, was"
+                                + " 'pubsub.us-central1.rep.googleapis.com/v1'");
     }
 
     @Test
@@ -504,7 +568,9 @@ class PubSubSinkBuilderTest {
         assertThat(copy.getConfig().getCreateDisposition())
                 .isEqualTo(CreateDisposition.CREATE_NEVER);
         assertThat(copy.getConfig().getPublisherOptions()).isEqualTo(options);
-        assertThat(copy.getConfig().getEmulatorEndpoint())
-                .isEqualTo(EmulatorEndpoint.parse("localhost:8085", "emulatorEndpoint"));
+        assertThat(copy.getConfig().getEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:8085", "emulatorEndpoint")));
     }
 }

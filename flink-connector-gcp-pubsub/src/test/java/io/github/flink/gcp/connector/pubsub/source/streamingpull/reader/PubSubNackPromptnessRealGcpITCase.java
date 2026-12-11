@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.pubsub.source.streamingpull.reader;
 import org.apache.flink.connector.base.source.reader.splitreader.SplitsAddition;
 
 import com.google.pubsub.v1.PubsubMessage;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.pubsub.source.AbstractPubSubRealGcpITCase;
 import io.github.flink.gcp.connector.pubsub.source.OrderingMode;
@@ -99,7 +100,8 @@ class PubSubNackPromptnessRealGcpITCase extends AbstractPubSubRealGcpITCase {
                 PubSubSubscriberOptions.builder().maxRecordsPerFetch(MAX_RECORDS_PER_FETCH).build();
         // A null endpoint is the production path: application-default credentials, real service.
         return new PubSubSplitReader(
-                new DefaultSubscriberFactory(options, OrderingMode.NONE, null),
+                new DefaultSubscriberFactory(
+                        options, OrderingMode.NONE, ClientEndpoint.serviceDefault()),
                 ackTracker,
                 options,
                 new MissingCheckpointDetector(Duration.ZERO, ackTracker::outstandingAckCount),

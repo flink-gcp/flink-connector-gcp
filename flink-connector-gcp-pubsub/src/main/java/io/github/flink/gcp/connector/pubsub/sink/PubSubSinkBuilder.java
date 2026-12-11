@@ -21,7 +21,9 @@ import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
@@ -49,6 +51,7 @@ public class PubSubSinkBuilder<T> {
     private PubSubPublisherOptions publisherOptions = PubSubPublisherOptions.defaults();
     private FailureHandler<? super FailedMessage> failedMessageHandler = FailureHandler.failJob();
     @Nullable private String serviceAccountKeyFile;
+    @Nullable private ServiceEndpoint endpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
     @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
 
@@ -196,11 +199,34 @@ public class PubSubSinkBuilder<T> {
     }
 
     /**
+     * Sends the sink's calls to the given Pub/Sub endpoint instead of the default {@code
+     * pubsub.googleapis.com}, over TLS with the sink's credentials: a regional endpoint such as
+     * {@code pubsub.us-central1.rep.googleapis.com}, a locational one such as {@code
+     * us-central1-pubsub.googleapis.com}, or a Private Service Connect endpoint. Optional. Both the
+     * per-topic publishers and, when topic auto-creation triggers, the admin client follow it; a
+     * {@code PubSubDeadLetterQueue} used as the failure handler takes its own {@code endpoint}.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public PubSubSinkBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
      * Points the sink at a Pub/Sub emulator instead of the production service. Connections to the
      * given {@code host:port} — the per-topic publishers and, when topic auto-creation triggers,
      * the admin client — use a plaintext channel with no credentials, so this must only ever be
      * used against an emulator (for example a testcontainers {@code PubSubEmulatorContainer}).
-     * Optional; when unset the sink connects to Pub/Sub with application-default credentials.
+     * Optional; when unset the sink connects to Pub/Sub with application-default credentials. This
+     * setting cannot be combined with {@link #endpoint(String)}.
      *
      * <p>The value is parsed here, so a malformed {@code host:port} is rejected on the client
      * instead of surfacing as a connection failure once the job has been deployed.
@@ -267,9 +293,9 @@ public class PubSubSinkBuilder<T> {
      * through the interface, without automatic FLIP-314 listener delivery.
      *
      * @return the sink
-     * @throws IllegalStateException if a required setting is missing, the topic-creation or
-     *     credential settings conflict, or OpenTelemetry tracing is enabled in the SQL connector
-     *     jar, whose relocated OpenTelemetry API nothing outside the jar can supply
+     * @throws IllegalStateException if a required setting is missing, the topic-creation,
+     *     credential or endpoint settings conflict, or OpenTelemetry tracing is enabled in the SQL
+     *     connector jar, whose relocated OpenTelemetry API nothing outside the jar can supply
      * @throws IllegalArgumentException if a publisher options' {@code retry*} maximum is shorter
      *     than its initial value, set or the SDK's
      */
@@ -283,6 +309,11 @@ public class PubSubSinkBuilder<T> {
                 "topicCreateOptions(...) configures topics the sink creates, but"
                         + " createDisposition(CREATE_NEVER) never creates one. Remove the options"
                         + " or use CREATE_IF_NEEDED.");
+        Preconditions.checkState(
+                endpoint == null || emulatorEndpoint == null,
+                "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                        + " service over TLS with credentials, the second an emulator over plaintext"
+                        + " without them. Remove one of the two settings.");
         Preconditions.checkState(
                 serviceAccountKeyFile == null || emulatorEndpoint == null,
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
@@ -301,7 +332,7 @@ public class PubSubSinkBuilder<T> {
                         publisherOptions,
                         failedMessageHandler,
                         serviceAccountKeyFile,
-                        emulatorEndpoint,
+                        ClientEndpoint.of(endpoint, emulatorEndpoint),
                         openTelemetrySupplier));
     }
 }

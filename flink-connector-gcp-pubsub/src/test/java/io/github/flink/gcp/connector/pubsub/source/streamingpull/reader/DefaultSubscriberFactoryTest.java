@@ -17,19 +17,28 @@
 package io.github.flink.gcp.connector.pubsub.source.streamingpull.reader;
 
 import com.google.api.gax.batching.FlowControlSettings;
+import com.google.api.gax.core.CredentialsProvider;
+import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.pubsub.v1.MessageReceiver;
 import com.google.cloud.pubsub.v1.Subscriber;
 import com.google.cloud.pubsub.v1.SubscriberShutdownSettings;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.pubsub.source.OrderingMode;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSubscriberOptions;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
+import io.github.flink.gcp.connector.testutils.FirstByteServer;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -165,7 +174,8 @@ class DefaultSubscriberFactoryTest {
                 new DefaultSubscriberFactory(
                                 options,
                                 OrderingMode.NONE,
-                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"))
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")))
                         .create(SUBSCRIPTION, NO_OP_CONSUMER)) {
             Subscriber subscriber = sdkSubscriber(client);
             assertThat(subscriber.getFlowControlSettings().getMaxOutstandingElementCount())
@@ -181,9 +191,12 @@ class DefaultSubscriberFactoryTest {
      */
     @Test
     void aSubscriberComesWithAnEventLoopLeaseItsOwnerReleases() throws Exception {
-        for (EmulatorEndpoint endpoint :
-                new EmulatorEndpoint[] {
-                    null, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")
+        for (ClientEndpoint endpoint :
+                new ClientEndpoint[] {
+                    ClientEndpoint.serviceDefault(),
+                    ClientEndpoint.service(ServiceEndpoint.parse("localhost:1", "endpoint")),
+                    ClientEndpoint.emulator(
+                            EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"))
                 }) {
             SubscriberClient client =
                     new DefaultSubscriberFactory(
@@ -193,11 +206,60 @@ class DefaultSubscriberFactoryTest {
                                     NoCredentialsProvider.create())
                             .create(SUBSCRIPTION, NO_OP_CONSUMER);
             try {
-                assertThat(GrpcEventLoops.isRunning()).as("the subscriber holds a lease").isTrue();
+                assertThat(GrpcEventLoops.isRunning())
+                        .as("the subscriber holds a lease, %s", endpoint)
+                        .isTrue();
             } finally {
                 client.close();
             }
-            assertThat(GrpcEventLoops.isRunning()).as("closing released the lease").isFalse();
+            assertThat(GrpcEventLoops.isRunning())
+                    .as("closing released the lease, %s", endpoint)
+                    .isFalse();
+        }
+    }
+
+    /**
+     * A configured production endpoint is dialled over TLS: the first byte the server sees opens a
+     * TLS handshake record, where a plaintext channel would open with HTTP/2's {@code PRI} preface.
+     * The subscriber dials when it starts its streaming pull, which has no future of its own to
+     * wait on.
+     */
+    @Test
+    void aServiceEndpointIsDialledOverTls() throws Exception {
+        try (FirstByteServer server = new FirstByteServer()) {
+            CredentialsProvider credentials =
+                    FixedCredentialsProvider.create(
+                            GoogleCredentials.create(new AccessToken("t", null)));
+            DefaultSubscriberFactory factory =
+                    new DefaultSubscriberFactory(
+                            PubSubSubscriberOptions.builder().build(),
+                            OrderingMode.NONE,
+                            ClientEndpoint.service(
+                                    ServiceEndpoint.parse(
+                                            "127.0.0.1:" + server.port(), "endpoint")),
+                            credentials);
+            assertThat(
+                            field(
+                                    factory.newBuilder(SUBSCRIPTION, NO_OP_CONSUMER),
+                                    "credentialsProvider"))
+                    .isSameAs(credentials);
+
+            SubscriberClient client = factory.create(SUBSCRIPTION, NO_OP_CONSUMER);
+            // Ends the wait with the client's own cause if it fails before reaching the server.
+            CompletableFuture<Void> failure = new CompletableFuture<>();
+            try {
+                client.start(failure::completeExceptionally);
+                assertThat(server.firstByte(failure)).isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+            } finally {
+                client.stopAsync();
+                try {
+                    client.awaitTerminated(30, TimeUnit.SECONDS);
+                } catch (IllegalStateException failed) {
+                    // A subscriber that failed has stopped; its cause reached the callback above.
+                } finally {
+                    client.close();
+                }
+            }
         }
     }
 
@@ -206,7 +268,10 @@ class DefaultSubscriberFactoryTest {
         NoCredentialsProvider credentials = NoCredentialsProvider.create();
         DefaultSubscriberFactory factory =
                 new DefaultSubscriberFactory(
-                        PubSubSubscriberOptions.defaults(), OrderingMode.NONE, null, credentials);
+                        PubSubSubscriberOptions.defaults(),
+                        OrderingMode.NONE,
+                        ClientEndpoint.serviceDefault(),
+                        credentials);
 
         Subscriber.Builder builder = factory.newBuilder(SUBSCRIPTION, NO_OP_CONSUMER);
 
@@ -221,7 +286,8 @@ class DefaultSubscriberFactoryTest {
                 new DefaultSubscriberFactory(
                                 PubSubSubscriberOptions.defaults(),
                                 OrderingMode.NONE,
-                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"))
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")))
                         .create(SUBSCRIPTION, NO_OP_CONSUMER)) {
             try (SubscriberClient confirming =
                     new DefaultSubscriberFactory(
@@ -229,7 +295,9 @@ class DefaultSubscriberFactoryTest {
                                             .awaitAckConfirmation(Duration.ofSeconds(30))
                                             .build(),
                                     OrderingMode.NONE,
-                                    EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"))
+                                    ClientEndpoint.emulator(
+                                            EmulatorEndpoint.parse(
+                                                    "localhost:1", "emulatorEndpoint")))
                             .create(SUBSCRIPTION, NO_OP_CONSUMER)) {
                 assertThat(field(sdkSubscriber(fireAndForget), "receiver")).isNotNull();
                 assertThat(field(sdkSubscriber(fireAndForget), "receiverWithAckResponse")).isNull();

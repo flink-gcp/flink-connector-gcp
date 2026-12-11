@@ -18,7 +18,7 @@ package io.github.flink.gcp.connector.pubsub.source;
 
 import org.apache.flink.annotation.Internal;
 
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
 
@@ -48,7 +48,7 @@ public final class PubSubSourceConfig<T> implements Serializable {
     private final DeserializationFailurePolicy deserializationFailurePolicy;
     private final PubSubStartPosition startPosition;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
     @Nullable private final Duration restoreDeduplicationTtl;
 
@@ -61,7 +61,7 @@ public final class PubSubSourceConfig<T> implements Serializable {
             DeserializationFailurePolicy deserializationFailurePolicy,
             PubSubStartPosition startPosition,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable OpenTelemetrySupplier openTelemetrySupplier,
             @Nullable Duration restoreDeduplicationTtl) {
         this.subscriptions = subscriptions;
@@ -72,7 +72,7 @@ public final class PubSubSourceConfig<T> implements Serializable {
         this.deserializationFailurePolicy = deserializationFailurePolicy;
         this.startPosition = startPosition;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.openTelemetrySupplier = openTelemetrySupplier;
         this.restoreDeduplicationTtl = restoreDeduplicationTtl;
     }
@@ -130,10 +130,9 @@ public final class PubSubSourceConfig<T> implements Serializable {
         return serviceAccountKeyFile;
     }
 
-    /** Returns the emulator endpoint, or {@code null} for production Pub/Sub. */
-    @Nullable
-    public EmulatorEndpoint getEmulatorEndpoint() {
-        return emulatorEndpoint;
+    /** Returns where the source's clients send their calls. */
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     /**

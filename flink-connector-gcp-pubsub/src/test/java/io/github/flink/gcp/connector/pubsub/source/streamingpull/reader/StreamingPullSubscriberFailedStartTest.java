@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.pubsub.source.streamingpull.reader;
 
 import com.google.api.gax.core.CredentialsProvider;
 import com.google.cloud.pubsub.v1.Subscriber;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.pubsub.source.OrderingMode;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSubscriberOptions;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
@@ -91,7 +92,7 @@ class StreamingPullSubscriberFailedStartTest {
                 new DefaultSubscriberFactory(
                         PubSubSubscriberOptions.builder().build(),
                         OrderingMode.NONE,
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         failingCredentials);
         // Recorded as soon as the factory returns, so cleanup never depends on the assertions.
         List<SubscriberClient> clients = new ArrayList<>();

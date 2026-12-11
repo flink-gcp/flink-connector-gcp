@@ -84,6 +84,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
     private final boolean restoreDeduplication;
     @Nullable private final Duration restoreDeduplicationTtl;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
@@ -115,6 +116,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
      *     source's own default
      * @param serviceAccountKeyFile the service-account JSON key path each reader and the enumerator
      *     load, or {@code null} for application-default credentials
+     * @param endpoint the production endpoint to use instead of the default one, or {@code null}
      * @param emulatorEndpoint the emulator to use instead of the service, or {@code null}
      * @param openTelemetryTracing whether the client library records OpenTelemetry spans into the
      *     global instance
@@ -133,6 +135,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
             boolean restoreDeduplication,
             @Nullable Duration restoreDeduplicationTtl,
             @Nullable String serviceAccountKeyFile,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             boolean openTelemetryTracing,
             @Nullable Integer parallelism) {
@@ -168,6 +171,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
         this.restoreDeduplication = restoreDeduplication;
         this.restoreDeduplicationTtl = restoreDeduplicationTtl;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.openTelemetryTracing = openTelemetryTracing;
         this.parallelism = parallelism;
@@ -193,6 +197,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 other.restoreDeduplication,
                 other.restoreDeduplicationTtl,
                 other.serviceAccountKeyFile,
+                other.endpoint,
                 other.emulatorEndpoint,
                 other.openTelemetryTracing,
                 other.parallelism);
@@ -300,6 +305,9 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -369,6 +377,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 && restoreDeduplication == that.restoreDeduplication
                 && Objects.equals(restoreDeduplicationTtl, that.restoreDeduplicationTtl)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(parallelism, that.parallelism)
@@ -391,6 +400,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 restoreDeduplication,
                 restoreDeduplicationTtl,
                 serviceAccountKeyFile,
+                endpoint,
                 emulatorEndpoint,
                 openTelemetryTracing,
                 parallelism,

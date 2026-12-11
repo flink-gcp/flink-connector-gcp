@@ -179,7 +179,7 @@ public class PubSubStreamingPullSource<T>
                 new DefaultSubscriberFactory(
                         options,
                         config.getOrderingMode(),
-                        config.getEmulatorEndpoint(),
+                        config.getEndpoint(),
                         credentials,
                         openTelemetry);
         Supplier<SplitReader<PubsubMessage, SubscriptionSplit>> splitReaderSupplier =
@@ -273,8 +273,7 @@ public class PubSubStreamingPullSource<T>
      */
     private SubscriptionAdmin newSubscriptionAdmin() throws IOException {
         return new PubSubSubscriptionAdmin(
-                config.getEmulatorEndpoint(),
-                PubSubCredentials.load(config.getServiceAccountKeyFile()));
+                config.getEndpoint(), PubSubCredentials.load(config.getServiceAccountKeyFile()));
     }
 
     @Override

@@ -124,6 +124,13 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
 - Emulator arms are caller-owned channels with the API's channel settings, never an
   instantiating provider pointed at the emulator (`dns:///` and client-certificate failures,
   `docs/adr/0208`).
+- **A production endpoint is a `ClientEndpoint`, never a second nullable beside the emulator's**
+  (`docs/adr/0213`, #2447). Every client constructor below the builders takes the one value;
+  `PubSubTransports` sets a service endpoint on the production provider built from the mirrors,
+  so the mirrors and the lease stay, and the admins set it on their settings. The dead-letter
+  queue has its own `endpoint` and never follows the host's. The Java client reads no
+  `PUBSUB_EMULATOR_HOST`, so there is nothing in the environment to refuse; re-check on a BOM bump
+  before assuming so.
 - The topic and subscription admins open a client per call. `PubSubSubscriptionAdmin` runs on the
   JobManager, so its calls go through base's `PerCallClientRunner` (#2312): `ApiFuture`s awaited
   interruptibly, and a `close()` that cancels the call in flight; keep every new admin call on that

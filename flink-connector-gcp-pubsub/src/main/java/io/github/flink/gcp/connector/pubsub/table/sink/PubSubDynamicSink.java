@@ -73,6 +73,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
     @Nullable private final TopicCreateOptions topicCreateOptions;
     private final PubSubPublisherOptions publisherOptions;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
@@ -97,6 +98,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
      * @param publisherOptions the publisher and writer tuning
      * @param serviceAccountKeyFile the service-account JSON key path each writer loads, or {@code
      *     null} for application-default credentials
+     * @param endpoint the production endpoint to use instead of the default one, or {@code null}
      * @param emulatorEndpoint the emulator to use instead of the service, or {@code null}
      * @param openTelemetryTracing whether the client library records OpenTelemetry spans into the
      *     global instance
@@ -111,6 +113,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
             @Nullable TopicCreateOptions topicCreateOptions,
             PubSubPublisherOptions publisherOptions,
             @Nullable String serviceAccountKeyFile,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             boolean openTelemetryTracing,
             @Nullable Integer parallelism) {
@@ -125,6 +128,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
         this.publisherOptions =
                 Preconditions.checkNotNull(publisherOptions, "publisherOptions must not be null");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.openTelemetryTracing = openTelemetryTracing;
         this.parallelism = parallelism;
@@ -181,6 +185,9 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -210,6 +217,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
                         topicCreateOptions,
                         publisherOptions,
                         serviceAccountKeyFile,
+                        endpoint,
                         emulatorEndpoint,
                         openTelemetryTracing,
                         parallelism);
@@ -239,6 +247,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
                 && Objects.equals(topicCreateOptions, that.topicCreateOptions)
                 && publisherOptions.equals(that.publisherOptions)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(parallelism, that.parallelism)
@@ -256,6 +265,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
                 topicCreateOptions,
                 publisherOptions,
                 serviceAccountKeyFile,
+                endpoint,
                 emulatorEndpoint,
                 openTelemetryTracing,
                 parallelism,

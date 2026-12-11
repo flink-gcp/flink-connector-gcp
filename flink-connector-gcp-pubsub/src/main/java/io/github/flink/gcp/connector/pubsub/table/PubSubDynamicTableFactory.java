@@ -34,6 +34,7 @@ import org.apache.flink.table.factories.FactoryUtil;
 import org.apache.flink.table.factories.SerializationFormatFactory;
 
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
@@ -87,6 +88,7 @@ public class PubSubDynamicTableFactory
     public Set<ConfigOption<?>> optionalOptions() {
         return new HashSet<>(
                 Arrays.asList(
+                        PubSubConnectorOptions.ENDPOINT,
                         PubSubConnectorOptions.EMULATOR_ENDPOINT,
                         PubSubConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         PubSubConnectorOptions.OPENTELEMETRY_TRACING_ENABLED,
@@ -177,8 +179,8 @@ public class PubSubDynamicTableFactory
                                                                 + " '%s' table.",
                                                         PubSubConnectorOptions.TOPIC.key(),
                                                         IDENTIFIER)));
-        // After the check that refuses an option outright; see validateEmulatorEndpoint.
-        validateEmulatorEndpoint(config);
+        // After the check that refuses an option outright; see validateEndpoints.
+        validateEndpoints(config);
         return new PubSubDynamicSink(
                 context.getObjectIdentifier().asSummaryString(),
                 context.getPhysicalRowDataType(),
@@ -188,6 +190,7 @@ public class PubSubDynamicTableFactory
                 TopicCreateOptionsMapper.map(config),
                 PublisherOptionsMapper.map(config),
                 config.getOptional(PubSubConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
+                config.getOptional(PubSubConnectorOptions.ENDPOINT).orElse(null),
                 config.getOptional(PubSubConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 openTelemetryTracing,
                 config.getOptional(FactoryUtil.SINK_PARALLELISM).orElse(null));
@@ -215,8 +218,8 @@ public class PubSubDynamicTableFactory
                                                                 + " '%s' table.",
                                                         PubSubConnectorOptions.SUBSCRIPTION.key(),
                                                         IDENTIFIER)));
-        // After the check that refuses an option outright; see validateEmulatorEndpoint.
-        validateEmulatorEndpoint(config);
+        // After the check that refuses an option outright; see validateEndpoints.
+        validateEndpoints(config);
         String project = config.get(PubSubConnectorOptions.PROJECT);
         List<SubscriptionDestination> subscriptions = new ArrayList<>(subscriptionNames.size());
         for (String name : subscriptionNames) {
@@ -243,6 +246,7 @@ public class PubSubDynamicTableFactory
                         restoreDeduplicationTtl,
                         config.getOptional(PubSubConnectorOptions.SERVICE_ACCOUNT_KEY_FILE)
                                 .orElse(null),
+                        config.getOptional(PubSubConnectorOptions.ENDPOINT).orElse(null),
                         config.getOptional(PubSubConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                         openTelemetryTracing,
                         config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null));
@@ -320,6 +324,17 @@ public class PubSubDynamicTableFactory
                             PubSubConnectorOptions.SERVICE_ACCOUNT_KEY_FILE.key(),
                             PubSubConnectorOptions.EMULATOR_ENDPOINT.key()));
         }
+        if (config.getOptional(PubSubConnectorOptions.ENDPOINT).isPresent()
+                && config.getOptional(PubSubConnectorOptions.EMULATOR_ENDPOINT).isPresent()) {
+            throw new ValidationException(
+                    String.format(
+                            "Options '%s' and '%s' cannot be combined: the first reaches the"
+                                    + " service over TLS with credentials, the second an emulator"
+                                    + " over plaintext without them. Remove one of the two"
+                                    + " options.",
+                            PubSubConnectorOptions.ENDPOINT.key(),
+                            PubSubConnectorOptions.EMULATOR_ENDPOINT.key()));
+        }
     }
 
     /**
@@ -342,27 +357,32 @@ public class PubSubDynamicTableFactory
     }
 
     /**
-     * Names the option key rather than the builder setter a SQL caller never wrote (issue #1019,
-     * {@code docs/adr/0127}).
+     * Checks the production and the emulator endpoint's grammar, each under its option key rather
+     * than the builder setter a SQL caller never wrote (issue #1019, {@code docs/adr/0127}, {@code
+     * docs/adr/0213}).
      *
-     * <p>The value reached {@code EmulatorEndpoint.parse} before this, through {@code
-     * PubSubSinkBuilder.emulatorEndpoint(String)} or {@code
-     * PubSubSourceBuilder.emulatorEndpoint(String)} during plan-to-runtime translation, so the
-     * failure already landed on the client — but named {@code emulatorEndpoint}. Those setters keep
-     * their parse: it is the check a DataStream caller meets, where that name is the right one.
+     * <p>Each value also reaches its parse through {@code PubSubSinkBuilder} or {@code
+     * PubSubSourceBuilder} during plan-to-runtime translation, where the failure would name the
+     * setter. Those setters keep their parse: it is the check a DataStream caller meets, where that
+     * name is the right one.
      *
      * <p>Call it after every check that refuses an option outright, never before one: a DDL told to
-     * remove {@code emulator-endpoint} beside {@code service-account-key-file} is not helped by an
-     * answer about its shape. It also follows the {@code topic} and {@code subscription}
-     * requirements, so a table that has not said where it points hears that first. The option
-     * mappers below run later and carry refusals of their own, so a DDL that trips one of those and
-     * carries a malformed endpoint reads this message first.
+     * remove {@code emulator-endpoint} beside {@code service-account-key-file} or {@code endpoint}
+     * is not helped by an answer about either value's shape. It also follows the {@code topic} and
+     * {@code subscription} requirements, so a table that has not said where it points hears that
+     * first. The option mappers below run later and carry refusals of their own, so a DDL that
+     * trips one of those and carries a malformed endpoint reads this message first.
      *
      * <p>The rejection is left as the {@code IllegalArgumentException} the parse throws, which
      * {@code FactoryUtil} wraps, matching {@code TopicDestination.of} rather than the {@code
      * ValidationException} the option checks in this class raise directly.
      */
-    private static void validateEmulatorEndpoint(ReadableConfig config) {
+    private static void validateEndpoints(ReadableConfig config) {
+        config.getOptional(PubSubConnectorOptions.ENDPOINT)
+                .ifPresent(
+                        value ->
+                                ServiceEndpoint.parse(
+                                        value, PubSubConnectorOptions.ENDPOINT.key()));
         config.getOptional(PubSubConnectorOptions.EMULATOR_ENDPOINT)
                 .ifPresent(
                         value ->

@@ -16,19 +16,29 @@
 
 package io.github.flink.gcp.connector.pubsub.sink.writer;
 
+import com.google.api.core.ApiFuture;
 import com.google.api.gax.batching.BatchingSettings;
 import com.google.api.gax.batching.FlowController;
+import com.google.api.gax.core.CredentialsProvider;
+import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.grpc.GrpcTransportChannel;
 import com.google.api.gax.grpc.InstantiatingGrpcChannelProvider;
 import com.google.api.gax.retrying.RetrySettings;
 import com.google.api.gax.rpc.FixedTransportChannelProvider;
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.pubsub.v1.Publisher;
+import com.google.protobuf.ByteString;
+import com.google.pubsub.v1.PubsubMessage;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.pubsub.PubSubShutdownResidue;
 import io.github.flink.gcp.connector.pubsub.sink.PubSubPublisherOptions;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
+import io.github.flink.gcp.connector.testutils.FirstByteServer;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import org.junit.jupiter.api.Test;
@@ -362,7 +372,8 @@ class DefaultPublisherFactoryTest {
         DefaultPublisherFactory factory =
                 new DefaultPublisherFactory(
                         PubSubPublisherOptions.defaults(),
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
         TopicPublisher publisher = factory.create(TopicDestination.of("test-project", "t"));
         publisher.close();
     }
@@ -371,12 +382,57 @@ class DefaultPublisherFactoryTest {
     void configuredCredentialsReachThePublisherBuilder() throws Exception {
         NoCredentialsProvider credentials = NoCredentialsProvider.create();
         DefaultPublisherFactory factory =
-                new DefaultPublisherFactory(PubSubPublisherOptions.defaults(), null, credentials);
+                new DefaultPublisherFactory(
+                        PubSubPublisherOptions.defaults(),
+                        ClientEndpoint.serviceDefault(),
+                        credentials);
 
         Publisher.Builder builder =
                 factory.newBuilder(TOPIC, InstantiatingGrpcChannelProvider.newBuilder().build());
 
         assertThat(field(builder, "credentialsProvider")).isSameAs(credentials);
+    }
+
+    /**
+     * A configured production endpoint is dialled over TLS with the configured credentials: the
+     * first byte the server sees opens a TLS handshake record, where a plaintext channel would open
+     * with HTTP/2's {@code PRI} preface. One attempt, so the failed publish ends at once and the
+     * publisher shuts down within its budget.
+     */
+    @Test
+    void aServiceEndpointIsDialledOverTlsWithTheConfiguredCredentials() throws Exception {
+        try (FirstByteServer server = new FirstByteServer()) {
+            CredentialsProvider credentials =
+                    FixedCredentialsProvider.create(
+                            GoogleCredentials.create(new AccessToken("t", null)));
+            DefaultPublisherFactory factory =
+                    new DefaultPublisherFactory(
+                            PubSubPublisherOptions.builder().retryMaxAttempts(1).build(),
+                            ClientEndpoint.service(
+                                    ServiceEndpoint.parse(
+                                            "127.0.0.1:" + server.port(), "endpoint")),
+                            credentials);
+            assertThat(
+                            field(
+                                    factory.newBuilder(
+                                            TOPIC,
+                                            InstantiatingGrpcChannelProvider.newBuilder().build()),
+                                    "credentialsProvider"))
+                    .isSameAs(credentials);
+
+            TopicPublisher publisher = factory.create(TOPIC);
+            try {
+                ApiFuture<String> publish =
+                        publisher.publish(
+                                PubsubMessage.newBuilder()
+                                        .setData(ByteString.copyFromUtf8("m"))
+                                        .build());
+                publisher.flushOutstanding();
+                assertThat(server.firstByte(publish)).isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+            } finally {
+                publisher.close();
+            }
+        }
     }
 
     @Test
@@ -386,7 +442,8 @@ class DefaultPublisherFactoryTest {
                         PubSubPublisherOptions.builder()
                                 .shutdownTimeout(Duration.ofSeconds(7))
                                 .build(),
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
 
         TopicPublisher publisher = factory.create(TOPIC);
         try {
@@ -443,7 +500,8 @@ class DefaultPublisherFactoryTest {
         DefaultPublisherFactory factory =
                 new DefaultPublisherFactory(
                         PubSubPublisherOptions.defaults(),
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
 
         TopicPublisher publisher = factory.create(TOPIC);
         try {
@@ -464,9 +522,12 @@ class DefaultPublisherFactoryTest {
      */
     @Test
     void aPublisherHoldsAnEventLoopLeaseUntilItCloses() throws Exception {
-        for (EmulatorEndpoint endpoint :
-                new EmulatorEndpoint[] {
-                    null, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")
+        for (ClientEndpoint endpoint :
+                new ClientEndpoint[] {
+                    ClientEndpoint.serviceDefault(),
+                    ClientEndpoint.service(ServiceEndpoint.parse("localhost:1", "endpoint")),
+                    ClientEndpoint.emulator(
+                            EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"))
                 }) {
             TopicPublisher publisher =
                     new DefaultPublisherFactory(
@@ -475,11 +536,15 @@ class DefaultPublisherFactoryTest {
                                     NoCredentialsProvider.create())
                             .create(TOPIC);
             try {
-                assertThat(GrpcEventLoops.isRunning()).as("the publisher holds a lease").isTrue();
+                assertThat(GrpcEventLoops.isRunning())
+                        .as("the publisher holds a lease, %s", endpoint)
+                        .isTrue();
             } finally {
                 publisher.close();
             }
-            assertThat(GrpcEventLoops.isRunning()).as("closing released the lease").isFalse();
+            assertThat(GrpcEventLoops.isRunning())
+                    .as("closing released the lease, %s", endpoint)
+                    .isFalse();
         }
     }
 
@@ -494,7 +559,7 @@ class DefaultPublisherFactoryTest {
         DefaultPublisherFactory factory =
                 new DefaultPublisherFactory(
                         PubSubPublisherOptions.defaults(),
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         () -> {
                             throw noCredentials;
                         });

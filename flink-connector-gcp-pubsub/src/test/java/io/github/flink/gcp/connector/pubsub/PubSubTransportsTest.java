@@ -23,8 +23,10 @@ import com.google.api.gax.rpc.TransportChannelProvider;
 import com.google.cloud.pubsub.v1.MessageReceiver;
 import com.google.cloud.pubsub.v1.Publisher;
 import com.google.cloud.pubsub.v1.Subscriber;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.testutils.EventLoopObserver;
 import io.github.flink.gcp.connector.testutils.GrpcEventLoopThreads;
 import io.grpc.ManagedChannel;
@@ -83,7 +85,8 @@ class PubSubTransportsTest {
     void aProductionTransportBuildsTheSdksChannelsOnTheGroup() throws Exception {
         // The channels connect lazily, so nothing here talks to the service.
         EventLoopObserver.LoopStarts starts = EventLoopChannelChecks.loopStartsFromNow();
-        try (PubSubTransports.Transport transport = PubSubTransports.openForPublisher(null)) {
+        try (PubSubTransports.Transport transport =
+                PubSubTransports.openForPublisher(ClientEndpoint.serviceDefault())) {
             assertThat(GrpcEventLoops.isRunning()).as("the transport holds a lease").isTrue();
             InstantiatingGrpcChannelProvider provider = instantiating(transport);
             assertThat(provider.getChannelPoolSettings())
@@ -95,11 +98,49 @@ class PubSubTransportsTest {
         assertThat(GrpcEventLoops.isRunning()).as("closing released the lease").isFalse();
 
         starts = EventLoopChannelChecks.loopStartsFromNow();
-        try (PubSubTransports.Transport transport = PubSubTransports.openForSubscriber(null)) {
+        try (PubSubTransports.Transport transport =
+                PubSubTransports.openForSubscriber(ClientEndpoint.serviceDefault())) {
             InstantiatingGrpcChannelProvider provider = instantiating(transport);
             assertThat(provider.toBuilder().getMaxInboundMessageSize()).isEqualTo(20 << 20);
             // The subscriber resizes the pool to its parallel pull count; the copy keeps the lease.
             EventLoopChannelChecks.assertBuildsChannelsOnTheGroup(provider.withPoolSize(4), starts);
+        }
+    }
+
+    /**
+     * A configured production endpoint is set on the production provider, which keeps the SDK's
+     * channel defaults and the group (ADR-0213); the client factories' tests show the provider
+     * dialling it over TLS. Without one the provider takes the client's default endpoint.
+     */
+    @Test
+    void aServiceEndpointIsSetOnTheProductionProvider() throws Exception {
+        ClientEndpoint endpoint =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse("pubsub.us-central1.rep.googleapis.com", "endpoint"));
+        EventLoopObserver.LoopStarts starts = EventLoopChannelChecks.loopStartsFromNow();
+        try (PubSubTransports.Transport transport = PubSubTransports.openForPublisher(endpoint)) {
+            InstantiatingGrpcChannelProvider provider = instantiating(transport);
+            assertThat(provider.getEndpoint())
+                    .isEqualTo("pubsub.us-central1.rep.googleapis.com:443");
+            assertThat(provider.needsEndpoint()).isFalse();
+            assertThat(provider.getChannelPoolSettings())
+                    .isEqualTo(
+                            PubSubTransports.publisherDefaults().build().getChannelPoolSettings());
+            EventLoopChannelChecks.assertBuildsChannelsOnTheGroup(provider, starts);
+        }
+
+        starts = EventLoopChannelChecks.loopStartsFromNow();
+        try (PubSubTransports.Transport transport = PubSubTransports.openForSubscriber(endpoint)) {
+            InstantiatingGrpcChannelProvider provider = instantiating(transport);
+            assertThat(provider.getEndpoint())
+                    .isEqualTo("pubsub.us-central1.rep.googleapis.com:443");
+            assertThat(provider.toBuilder().getMaxInboundMessageSize()).isEqualTo(20 << 20);
+            EventLoopChannelChecks.assertBuildsChannelsOnTheGroup(provider.withPoolSize(4), starts);
+        }
+
+        try (PubSubTransports.Transport transport =
+                PubSubTransports.openForPublisher(ClientEndpoint.serviceDefault())) {
+            assertThat(instantiating(transport).needsEndpoint()).isTrue();
         }
     }
 
@@ -115,7 +156,8 @@ class PubSubTransportsTest {
             EventLoopObserver.LoopStarts starts = EventLoopChannelChecks.loopStartsFromNow();
             try (PubSubTransports.Transport transport =
                     PubSubTransports.openForSubscriber(
-                            EmulatorEndpoint.parse(target, "emulatorEndpoint"))) {
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(target, "emulatorEndpoint")))) {
                 TransportChannelProvider provider = transport.channelProvider();
                 assertThat(provider.shouldAutoClose())
                         .as("the client does not close the channel; the transport does")
@@ -146,12 +188,14 @@ class PubSubTransportsTest {
 
     @Test
     void closingATransportTwiceDoesNothingTheSecondTime() throws Exception {
-        PubSubTransports.Transport production = PubSubTransports.openForPublisher(null);
+        PubSubTransports.Transport production =
+                PubSubTransports.openForPublisher(ClientEndpoint.serviceDefault());
         production.close();
         production.close();
         PubSubTransports.Transport emulator =
                 PubSubTransports.openForPublisher(
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
         emulator.close();
         emulator.close();
     }

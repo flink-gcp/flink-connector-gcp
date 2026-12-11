@@ -22,6 +22,7 @@ import com.google.pubsub.v1.PushConfig;
 import com.google.pubsub.v1.Subscription;
 import com.google.pubsub.v1.SubscriptionName;
 import com.google.pubsub.v1.TopicName;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.pubsub.source.subscriptions.PubSubSubscriptionAdmin;
@@ -136,7 +137,8 @@ public abstract class AbstractPubSubSourceEmulatorITCase {
      */
     public static SubscriptionAdmin newSubscriptionAdmin() {
         return new PubSubSubscriptionAdmin(
-                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"));
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")));
     }
 
     /** Returns whether the topic exists. */

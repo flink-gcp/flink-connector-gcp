@@ -21,7 +21,9 @@ import org.apache.flink.api.connector.source.Source;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.options.OptionChecks;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
@@ -70,6 +72,7 @@ public class PubSubSourceBuilder<T> {
             DeserializationFailurePolicy.FAIL;
     private PubSubStartPosition startPosition = PubSubStartPosition.continueFromSubscription();
     @Nullable private String serviceAccountKeyFile;
+    @Nullable private ServiceEndpoint endpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
     @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
     private boolean restoreDeduplication;
@@ -247,11 +250,34 @@ public class PubSubSourceBuilder<T> {
     }
 
     /**
+     * Sends the source's calls to the given Pub/Sub endpoint instead of the default {@code
+     * pubsub.googleapis.com}, over TLS with the source's credentials: a regional endpoint such as
+     * {@code pubsub.us-central1.rep.googleapis.com}, a locational one such as {@code
+     * us-central1-pubsub.googleapis.com}, or a Private Service Connect endpoint. Optional. Both the
+     * subscribers on the TaskManagers and the subscription admin client on the JobManager follow
+     * it.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public PubSubSourceBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
      * Points the source at a Pub/Sub emulator instead of the production service. Subscribers
      * connect to the given {@code host:port} over a plaintext channel with no credentials, so this
      * must only ever be used against an emulator (for example a testcontainers {@code
      * PubSubEmulatorContainer}). Optional; when unset the source connects to Pub/Sub with
-     * application-default credentials.
+     * application-default credentials. This setting cannot be combined with {@link
+     * #endpoint(String)}.
      *
      * <p>The value is parsed here, so a malformed {@code host:port} is rejected on the client
      * instead of surfacing as a connection failure once the job has been deployed.
@@ -412,6 +438,11 @@ public class PubSubSourceBuilder<T> {
                         + " connection — or use orderingMode(NONE).",
                 parallelPullCount);
         Preconditions.checkState(
+                endpoint == null || emulatorEndpoint == null,
+                "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                        + " service over TLS with credentials, the second an emulator over plaintext"
+                        + " without them. Remove one of the two settings.");
+        Preconditions.checkState(
                 serviceAccountKeyFile == null || emulatorEndpoint == null,
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
@@ -458,7 +489,7 @@ public class PubSubSourceBuilder<T> {
                         deserializationFailurePolicy,
                         startPosition,
                         serviceAccountKeyFile,
-                        emulatorEndpoint,
+                        ClientEndpoint.of(endpoint, emulatorEndpoint),
                         openTelemetrySupplier,
                         restoreDeduplication ? resolveRestoreDeduplicationTtl() : null));
     }

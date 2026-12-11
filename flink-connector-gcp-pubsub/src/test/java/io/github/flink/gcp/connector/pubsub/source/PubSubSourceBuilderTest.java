@@ -21,7 +21,9 @@ import org.apache.flink.api.connector.source.Boundedness;
 import org.apache.flink.api.connector.source.Source;
 import org.apache.flink.util.InstantiationUtil;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
@@ -59,7 +61,7 @@ class PubSubSourceBuilderTest {
         PubSubSourceConfig<String> config = config(source);
         assertThat(config.getSubscriptions()).containsExactly(SUB_A, SUB_B);
         assertThat(config.getOrderingMode()).isEqualTo(OrderingMode.PER_KEY);
-        assertThat(config.getEmulatorEndpoint()).isNull();
+        assertThat(config.getEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
     }
 
     @Test
@@ -306,6 +308,62 @@ class PubSubSourceBuilderTest {
     }
 
     @Test
+    void anEndpointPropagatesToConfig() {
+        assertThat(
+                        config(
+                                        builder()
+                                                .subscription(SUB_A)
+                                                .endpoint("pubsub.us-central1.rep.googleapis.com")
+                                                .build())
+                                .getEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "pubsub.us-central1.rep.googleapis.com", "endpoint")));
+    }
+
+    @Test
+    void rejectsAnEndpointAlongsideAnEmulatorInEitherOrder() {
+        assertThatThrownBy(
+                        () ->
+                                builder()
+                                        .subscription(SUB_A)
+                                        .endpoint("pubsub.us-central1.rep.googleapis.com")
+                                        .emulatorEndpoint("localhost:8085")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...): the first"
+                                + " reaches the service over TLS with credentials, the second an"
+                                + " emulator over plaintext without them. Remove one of the two"
+                                + " settings.");
+        assertThatThrownBy(
+                        () ->
+                                builder()
+                                        .subscription(SUB_A)
+                                        .emulatorEndpoint("localhost:8085")
+                                        .endpoint("pubsub.us-central1.rep.googleapis.com")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+    }
+
+    @Test
+    void rejectsAMalformedEndpointAtTheSetter() {
+        // The full parse table is ServiceEndpointTest's.
+        assertThatThrownBy(
+                        () ->
+                                PubSubSource.<String>builder()
+                                        .endpoint("pubsub.us-central1.rep.googleapis.com/v1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                        "endpoint must be host, host:port, https://host or https://host:port,"
+                                + " with an IPv6 address in brackets and a port in 1..65535, was"
+                                + " 'pubsub.us-central1.rep.googleapis.com/v1'");
+    }
+
+    @Test
     void rejectsNullEmulatorEndpoint() {
         assertThatThrownBy(() -> PubSubSource.<String>builder().emulatorEndpoint(null))
                 .isInstanceOf(NullPointerException.class)
@@ -354,8 +412,10 @@ class PubSubSourceBuilderTest {
         assertThat(restoredConfig.getSubscriberOptions()).isEqualTo(options);
         assertThat(restoredConfig.getCreateOptions()).containsExactly(entry(SUB_A, createOptions));
         assertThat(restoredConfig.getStartPosition()).isEqualTo(startPosition);
-        assertThat(restoredConfig.getEmulatorEndpoint())
-                .isEqualTo(EmulatorEndpoint.parse("localhost:8085", "emulatorEndpoint"));
+        assertThat(restoredConfig.getEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:8085", "emulatorEndpoint")));
     }
 
     @Test

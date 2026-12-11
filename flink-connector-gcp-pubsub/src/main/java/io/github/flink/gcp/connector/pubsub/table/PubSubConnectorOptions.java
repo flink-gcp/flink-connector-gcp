@@ -85,6 +85,21 @@ public final class PubSubConnectorOptions {
                                     + " given as bare names rather than full resource paths.");
 
     /**
+     * The production endpoint the connector's clients reach over TLS with their credentials, in
+     * place of the default one: a regional, locational or Private Service Connect endpoint, written
+     * as host, host:port, https://host or https://host:port.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The production endpoint the connector's clients reach over TLS with"
+                                    + " their credentials, in place of the default one: a regional,"
+                                    + " locational or Private Service Connect endpoint, written as"
+                                    + " host, host:port, https://host or https://host:port.");
+
+    /**
      * Host and port of a Pub/Sub emulator to use instead of the service. Setting it switches the
      * connector to a plaintext channel with no credentials. For tests only.
      */

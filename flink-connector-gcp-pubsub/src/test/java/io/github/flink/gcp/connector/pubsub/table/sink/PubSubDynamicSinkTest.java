@@ -134,6 +134,7 @@ class PubSubDynamicSinkTest {
                 publisherOptions,
                 null,
                 null,
+                null,
                 false,
                 null);
     }
@@ -151,6 +152,7 @@ class PubSubDynamicSinkTest {
                 null,
                 null,
                 PubSubPublisherOptions.builder().enableMessageOrdering(true).build(),
+                null,
                 null,
                 null,
                 false,
@@ -180,6 +182,7 @@ class PubSubDynamicSinkTest {
                         null,
                         null,
                         PubSubPublisherOptions.builder().build(),
+                        null,
                         null,
                         null,
                         false,
@@ -409,7 +412,28 @@ class PubSubDynamicSinkTest {
                         PubSubPublisherOptions.defaults(),
                         null,
                         null,
+                        null,
                         true,
+                        null);
+
+        assertThat(sink.copy()).isEqualTo(sink).isNotEqualTo(sink());
+    }
+
+    @Test
+    void aCopyKeepsTheEndpoint() {
+        PubSubDynamicSink sink =
+                new PubSubDynamicSink(
+                        "catalog.db.sink",
+                        PHYSICAL_DATA_TYPE,
+                        FORMAT,
+                        TOPIC,
+                        null,
+                        null,
+                        PubSubPublisherOptions.builder().build(),
+                        null,
+                        "pubsub.us-central1.rep.googleapis.com",
+                        null,
+                        false,
                         null);
 
         assertThat(sink.copy()).isEqualTo(sink).isNotEqualTo(sink());
@@ -438,6 +462,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                null,
                                 false,
                                 null))
                 .isNotEqualTo(
@@ -449,6 +474,7 @@ class PubSubDynamicSinkTest {
                                 null,
                                 null,
                                 defaults,
+                                null,
                                 null,
                                 null,
                                 false,
@@ -464,6 +490,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                null,
                                 false,
                                 null))
                 .isNotEqualTo(
@@ -475,6 +502,7 @@ class PubSubDynamicSinkTest {
                                 CreateDisposition.CREATE_NEVER,
                                 null,
                                 defaults,
+                                null,
                                 null,
                                 null,
                                 false,
@@ -495,6 +523,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                null,
                                 false,
                                 null))
                 .isNotEqualTo(sink(other))
@@ -509,6 +538,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 "/keys/sa.json",
                                 null,
+                                null,
                                 false,
                                 null))
                 .isNotEqualTo(
@@ -520,6 +550,21 @@ class PubSubDynamicSinkTest {
                                 null,
                                 null,
                                 defaults,
+                                null,
+                                "pubsub.us-central1.rep.googleapis.com",
+                                null,
+                                false,
+                                null))
+                .isNotEqualTo(
+                        new PubSubDynamicSink(
+                                "catalog.db.sink",
+                                PHYSICAL_DATA_TYPE,
+                                FORMAT,
+                                TOPIC,
+                                null,
+                                null,
+                                defaults,
+                                null,
                                 null,
                                 "localhost:8085",
                                 false,
@@ -535,6 +580,7 @@ class PubSubDynamicSinkTest {
                                 defaults,
                                 null,
                                 null,
+                                null,
                                 true,
                                 null))
                 .isNotEqualTo(
@@ -546,6 +592,7 @@ class PubSubDynamicSinkTest {
                                 null,
                                 null,
                                 defaults,
+                                null,
                                 null,
                                 null,
                                 false,

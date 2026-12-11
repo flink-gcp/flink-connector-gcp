@@ -326,7 +326,8 @@ record — context, evidence, declined alternatives — is the named ADR under `
   and not a builder setter (#1009, #1013, #1019, `docs/adr/0127`). **All five table factories parse**,
   through a private `validateEmulatorEndpoint(ReadableConfig)` passing `EMULATOR_ENDPOINT.key()` —
   `validateEmulatorEndpoints` on BigQuery, which covers `emulator-rest-endpoint` too under its own
-  key, in both directions, even on a direct-table source that leaves the value unused (measured:
+  key, and `validateEndpoints` on Firestore, Datastore and Pub/Sub, which covers `endpoint` too —
+  in both directions, even on a direct-table source that leaves the value unused (measured:
   before this nothing parsed it there at all). Being on the client is not enough on its own:
   Pub/Sub, BigQuery and Cloud Tasks already failed during plan-to-runtime translation, but through
   the builder setter, so the message named `emulatorEndpoint` to a caller who had written a DDL key.
