@@ -88,8 +88,9 @@ limitations under the License.
         <dependency>
             <!-- Direct dependency: Change Streams returns JSON in PostgreSQL and JSON-valued
                  fields in GoogleSQL. The record SPI preserves those values and type descriptors
-                 without mapping them through the client library's current type enum. Version
-                 managed by the libraries BOM. -->
+                 without mapping them through the client library's current type enum. The Table
+                 API's directed-read option is also read as one strict JSON document with it
+                 (#2012). Version managed by the libraries BOM. -->
             <groupId>com.google.code.gson</groupId>
             <artifactId>gson</artifactId>
         </dependency>
@@ -106,6 +107,14 @@ limitations under the License.
                  failed-mutation payload. Version managed by the libraries BOM. -->
             <groupId>com.google.protobuf</groupId>
             <artifactId>protobuf-java</artifactId>
+        </dependency>
+        <dependency>
+            <!-- JsonFormat for the Table API's directed-read option, which takes
+                 DirectedReadOptions in the protobuf JSON form the Spanner JDBC driver takes too
+                 (#2012). google-cloud-spanner already brings it in. Version managed by the
+                 libraries BOM. -->
+            <groupId>com.google.protobuf</groupId>
+            <artifactId>protobuf-java-util</artifactId>
         </dependency>
         <dependency>
             <!-- Direct dependency: com.google.rpc.Status is generated into this artifact,

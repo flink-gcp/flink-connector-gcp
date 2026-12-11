@@ -150,7 +150,7 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
         AtomicReference<PartitionPlan> planned = new AtomicReference<>();
         AtomicBoolean heldAtReturn = new AtomicBoolean();
         try (BatchClientPartitionPlanner planner =
-                new BatchClientPartitionPlanner(database, endpoint)) {
+                new BatchClientPartitionPlanner(database, endpoint, true, null)) {
             assertThat(
                             EventLoopObserver.sawGroupDuring(
                                     GrpcEventLoops::isRunning,
@@ -185,7 +185,7 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
         // The planner's group is released, so a loop that starts from here on is the reader's.
         EventLoopObserver.LoopStarts starts = loopStartsFromNow();
         BatchClientStructStreamOpener opener =
-                new BatchClientStructStreamOpener(database, endpoint);
+                new BatchClientStructStreamOpener(database, endpoint, true, null);
         int rows = 0;
         try {
             // The readers rejoin the snapshot by its id, after the planner's client is gone.
@@ -217,7 +217,7 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
         EventLoopObserver.LoopStarts coordinatorStarts = loopStartsFromNow();
         try (SpannerChangeStreamCoordinatorClient coordinator =
                 new DefaultSpannerChangeStreamCoordinatorClientFactory(
-                                database, "changes", endpoint)
+                                database, "changes", Duration.ofDays(7), endpoint, null, true, null)
                         .create((io.github.flink.gcp.connector.base.metrics.ClientMetrics) null)) {
             assertThat(coordinator.initialize()).isPositive();
             assertThat(coordinatorStarts.anyStarted())
@@ -236,7 +236,14 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
         EventLoopObserver.LoopStarts readerStarts = loopStartsFromNow();
         try (SpannerChangeStreamQueryClient reader =
                 new DefaultSpannerChangeStreamQueryClientFactory(
-                                database, "changes", SpannerRpcPriority.HIGH, 1, endpoint)
+                                database,
+                                "changes",
+                                SpannerRpcPriority.HIGH,
+                                1,
+                                endpoint,
+                                null,
+                                true,
+                                null)
                         .create(null)) {
             assertThat(readerStarts.anyStarted())
                     .as("a group event loop started while the reader's client is open")

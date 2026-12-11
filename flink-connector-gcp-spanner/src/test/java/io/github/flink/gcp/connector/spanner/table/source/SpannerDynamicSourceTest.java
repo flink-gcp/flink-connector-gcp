@@ -28,6 +28,7 @@ import org.apache.flink.table.types.logical.RowType;
 
 import com.google.cloud.spanner.Dialect;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
+import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 import org.junit.jupiter.api.Test;
 
@@ -71,6 +72,15 @@ class SpannerDynamicSourceTest {
                 .isNotEqualTo(source);
         assertThat(source(config("scan.parallelism", "4"))).isNotEqualTo(source);
         assertThat(source(config("lookup.async", "true"))).isNotEqualTo(source);
+        SpannerDynamicSource directed =
+                source(config("directed-read", TestDirectedReads.US_EAST1_READ_ONLY_JSON));
+        assertThat(directed)
+                .isNotEqualTo(source)
+                .isEqualTo(
+                        source(config("directed-read", TestDirectedReads.US_EAST1_READ_ONLY_JSON)))
+                .hasSameHashCodeAs(
+                        source(config("directed-read", TestDirectedReads.US_EAST1_READ_ONLY_JSON)));
+        assertThat(directed.copy()).isEqualTo(directed).isNotEqualTo(source);
     }
 
     @Test

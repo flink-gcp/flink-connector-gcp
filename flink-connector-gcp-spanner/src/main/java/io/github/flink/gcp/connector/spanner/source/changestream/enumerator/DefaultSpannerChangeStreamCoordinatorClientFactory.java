@@ -24,6 +24,7 @@ import com.google.cloud.spanner.DatabaseClient;
 import com.google.cloud.spanner.DatabaseId;
 import com.google.cloud.spanner.Spanner;
 import com.google.cloud.spanner.SpannerOptions;
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
@@ -43,7 +44,6 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
         implements SpannerChangeStreamCoordinatorClientFactory {
 
     private static final long serialVersionUID = 1L;
-    private static final Duration DEFAULT_ABSENT_RETENTION_FALLBACK = Duration.ofDays(7);
 
     private final DatabaseDestination database;
     private final String changeStreamName;
@@ -51,36 +51,7 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     private final boolean exportClientMetricsToCloudMonitoring;
-
-    public DefaultSpannerChangeStreamCoordinatorClientFactory(
-            DatabaseDestination database,
-            String changeStreamName,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(database, changeStreamName, DEFAULT_ABSENT_RETENTION_FALLBACK, emulatorEndpoint, null);
-    }
-
-    public DefaultSpannerChangeStreamCoordinatorClientFactory(
-            DatabaseDestination database,
-            String changeStreamName,
-            Duration absentRetentionFallback,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(database, changeStreamName, absentRetentionFallback, emulatorEndpoint, null);
-    }
-
-    public DefaultSpannerChangeStreamCoordinatorClientFactory(
-            DatabaseDestination database,
-            String changeStreamName,
-            Duration absentRetentionFallback,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            @Nullable String serviceAccountKeyFile) {
-        this(
-                database,
-                changeStreamName,
-                absentRetentionFallback,
-                emulatorEndpoint,
-                serviceAccountKeyFile,
-                SpannerClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_CLOUD_MONITORING);
-    }
+    @Nullable private final DirectedReadOptions directedReadOptions;
 
     public DefaultSpannerChangeStreamCoordinatorClientFactory(
             DatabaseDestination database,
@@ -88,7 +59,8 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
             Duration absentRetentionFallback,
             @Nullable EmulatorEndpoint emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable DirectedReadOptions directedReadOptions) {
         this.database = Preconditions.checkNotNull(database, "database must not be null");
         this.changeStreamName =
                 Preconditions.checkNotNull(changeStreamName, "changeStreamName must not be null");
@@ -104,6 +76,7 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.directedReadOptions = directedReadOptions;
     }
 
     @Override
@@ -121,7 +94,8 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
                 emulatorEndpoint,
                 SpannerCredentials.load(serviceAccountKeyFile),
                 clientMetrics,
-                exportClientMetricsToCloudMonitoring);
+                exportClientMetricsToCloudMonitoring,
+                directedReadOptions);
     }
 
     @VisibleForTesting

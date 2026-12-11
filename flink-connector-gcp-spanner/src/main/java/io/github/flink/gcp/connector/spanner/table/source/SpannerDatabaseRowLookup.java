@@ -30,6 +30,7 @@ import com.google.cloud.spanner.ResultSet;
 import com.google.cloud.spanner.Spanner;
 import com.google.cloud.spanner.SpannerOptions;
 import com.google.cloud.spanner.Struct;
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
@@ -63,55 +64,19 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
     @Nullable private final SpannerTableName keyOrderTable;
 
     @Nullable private final String keyOrderColumn;
+
+    /** The replicas or regions the lookup's reads go to, or null to leave them to Spanner. */
+    @Nullable private final DirectedReadOptions directedReadOptions;
+
     private transient boolean keyColumnDescending;
     @Nullable private transient GrpcEventLoops.LeasedClient<Spanner> spanner;
     @Nullable private transient ClientMetrics clientMetrics;
     @Nullable private transient DatabaseClient client;
 
-    SpannerDatabaseRowLookup(
-            DatabaseDestination database,
-            String table,
-            List<String> columns,
-            @Nullable String emulatorEndpoint) {
-        this(database, table, columns, emulatorEndpoint, null);
-    }
-
-    SpannerDatabaseRowLookup(
-            DatabaseDestination database,
-            String table,
-            List<String> columns,
-            @Nullable String emulatorEndpoint,
-            @Nullable String serviceAccountKeyFile) {
-        this(
-                database,
-                table,
-                columns,
-                emulatorEndpoint,
-                serviceAccountKeyFile,
-                SpannerClientMetricsConfig.unset());
-    }
-
-    SpannerDatabaseRowLookup(
-            DatabaseDestination database,
-            String table,
-            List<String> columns,
-            @Nullable String emulatorEndpoint,
-            @Nullable String serviceAccountKeyFile,
-            SpannerClientMetricsConfig clientMetricsConfig) {
-        this(
-                database,
-                table,
-                columns,
-                emulatorEndpoint,
-                serviceAccountKeyFile,
-                clientMetricsConfig,
-                null,
-                null);
-    }
-
     /**
      * Creates a lookup that also resolves, when it opens, whether {@code keyOrderColumn} sorts
-     * descending in {@code keyOrderTable}'s live primary key.
+     * descending in {@code keyOrderTable}'s live primary key, and routes every read its client
+     * makes by {@code directedReadOptions}, or leaves the routing to Spanner when it is null.
      */
     SpannerDatabaseRowLookup(
             DatabaseDestination database,
@@ -121,7 +86,8 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
             @Nullable String serviceAccountKeyFile,
             SpannerClientMetricsConfig clientMetricsConfig,
             @Nullable SpannerTableName keyOrderTable,
-            @Nullable String keyOrderColumn) {
+            @Nullable String keyOrderColumn,
+            @Nullable DirectedReadOptions directedReadOptions) {
         this.database = database;
         this.table = table;
         this.columns = columns;
@@ -130,6 +96,7 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
         this.clientMetricsConfig = clientMetricsConfig;
         this.keyOrderTable = keyOrderTable;
         this.keyOrderColumn = keyOrderColumn;
+        this.directedReadOptions = directedReadOptions;
     }
 
     /**
@@ -144,7 +111,8 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
             SpannerTableSchemaConverter schema,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
-            SpannerClientMetricsConfig clientMetrics) {
+            SpannerClientMetricsConfig clientMetrics,
+            @Nullable DirectedReadOptions directedReadOptions) {
         @Nullable String coarseColumn = SpannerLookupKeyEncoder.coarseColumn(schema);
         return new SpannerDatabaseRowLookup(
                 database,
@@ -154,7 +122,8 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
                 serviceAccountKeyFile,
                 clientMetrics,
                 coarseColumn == null ? null : table,
-                coarseColumn);
+                coarseColumn,
+                directedReadOptions);
     }
 
     /** Returns the exact table passed to the Spanner point- and range-read APIs. */
@@ -222,7 +191,8 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
                 endpoint,
                 SpannerCredentials.load(serviceAccountKeyFile),
                 clientMetrics,
-                clientMetricsConfig.exportToCloudMonitoring());
+                clientMetricsConfig.exportToCloudMonitoring(),
+                directedReadOptions);
     }
 
     @Override

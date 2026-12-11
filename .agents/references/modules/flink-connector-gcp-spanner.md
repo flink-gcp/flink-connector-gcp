@@ -255,6 +255,21 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `ReadQueryUpdateTransactionOption`, which are siblings rather than one hierarchy. Both are a
   `ReadOption` and a `QueryOption`, so each call site builds its own array — a cast to unify them
   compiles and fails at run time.
+- **Directed-read options are the default of every client a source opens, never a request option**
+  (`docs/adr/0216`, #2012): the bounded planner and readers, the change-stream coordinator and
+  readers, and the Table lookup pass them to `SpannerClients.settings(..., DirectedReadOptions)`, so
+  metadata reads are routed with the data reads. Do not add them to `queryOptions`/`readOptions`: a
+  `Partition` keeps its request options in the checkpoint, and one set there would outrank the
+  reader's default after a restore with changed options. Sinks and the catalog do not take them.
+  `DirectedReadOptionsChecks` refuses only what Spanner would silently ignore (no list, an empty
+  list); a selection with neither field is Spanner's to refuse (`INVALID_ARGUMENT`, measured). The
+  Table value is read token by token as one strict JSON document with no name repeated in an
+  object and every `location` a string or `null` (`DirectedReadOptionMapper`): `JsonFormat` alone is
+  lenient, drops what follows the first value, keeps the last of repeated names, and turns a
+  non-string `location` into its text. That a request carries the options is held by
+  `DirectedReadRequestTest` against `StallingSpannerServer`, which records each `ExecuteSqlRequest`
+  and `ReadRequest`; the emulator accepts the options and routes nothing, and Spanner's
+  serving-location metrics do not report where a partition read was served.
 - `SpannerClients` at the module root builds the service handle both directions open. The
   emulator-versus-credentials branch is exactly what `docs/adr/0064` exists for; do not grow a
   second copy.

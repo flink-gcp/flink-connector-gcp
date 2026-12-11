@@ -215,6 +215,25 @@ being honoured. What it does not reach is Data Boost's concurrency quota or its 
 this size touches neither, so the `RESOURCE_EXHAUSTED` a boosted read can meet is still described
 here rather than demonstrated.
 
+### Directed reads
+
+`directedReadOptions(DirectedReadOptions)` routes the source's reads to chosen replicas or regions, so a large read stays off the replicas that serve the database's transactional work, or runs in the region the job runs in.
+It takes the client library's `com.google.spanner.v1.DirectedReadOptions` and needs a dual-region or multi-region instance configuration, or a regional one with read-only replicas.
+`includeReplicas` lists the replicas to try, in order; `excludeReplicas` lists the ones never to use.
+
+The options become the default of every client the source opens, so they reach every read the enumerator and the readers make: the reads that move the rows, and the queries a Table API scan resolves its index or key order through.
+They do not reach the call that plans the partitions, which has no field for them.
+Because they are not part of the checkpointed partitions, a job restored from a checkpoint or savepoint reads its remaining partitions by the options it is restored with, which is how an operator moves a long read off a failed region.
+
+When every included replica is unavailable, Spanner serves the read from another replica.
+With `autoFailoverDisabled` set it does not: the read waits for an included replica and fails if none returns in time, which fails the job.
+A location or replica type the instance configuration does not have is **not rejected**, even with `autoFailoverDisabled`: Spanner serves the read elsewhere without an error, which the connector cannot detect, so check each region against the instance configuration.
+The builder refuses a value that selects no replica (neither list set, or an empty list), because Spanner would accept it and route nothing.
+
+Measured against the service on 2026-12-11 ([#2012]({{< param BookRepo >}}/issues/2012)): Spanner accepts the options on a partition's read, with and without Data Boost, and a boosted read still ran on Data Boost, billed the same processing units as without the options.
+Where it serves a partition's read is **not observable**, though: its serving-location metrics leave that location empty, with or without the options.
+Lookups and change-stream queries, which those metrics do report, were served in the selected region.
+
 ### Reading against the emulator
 
 The emulator is a convenience, never evidence about the service, and on the read path it deviates in
@@ -226,6 +245,7 @@ one direction that is easy to get backwards. Measured against `emulator:1.5.56` 
 | It ignores `maxPartitions` and `partitionSizeBytes` | Neither hint can be shown to have any effect here | Neither hint changed the count either, at that scale. A hint cannot manufacture parallelism the data's layout does not offer |
 | Its partitionability check is **stricter** than the service's | It refuses aggregates, `ORDER BY` and `LIMIT` with "not able to determine whether this query is partitionable" — a query it rejects may be one Spanner would plan. A test needing such a shape prefixes the statement with `@{spanner_emulator.disable_query_partitionability_check=true}`, which works only *before* the `SELECT` | Refused the same three shapes, so the difference did not show on any shape tried — but with a different and far more useful message: `Query is not root partitionable since it does not have a DistributedUnion at the root`, and a link to the documented conditions |
 | It accepts `dataBoostEnabled` and does nothing with it | The IAM permission, the quota and the billing are the gated suite's to show | Served the read: every row came back, on a `STANDARD`-edition instance. Quota and billing remain unmeasured |
+| It accepts `directedReadOptions` and has no replicas to route to | Emulator tests show only that a client configured with them is not refused | Routed lookups and change-stream queries to the selected region; where a partition's read was served is not reported (see [Directed reads](#directed-reads)) |
 | No IAM | `PERMISSION_DENIED` on a read is never exercised | Still not exercised: the E2E account holds `roles/spanner.editor`, which carries every permission the suite uses, so there is no unauthorized identity in it to refuse |
 | It accepts extra DDL in a `CreateDatabase` request for a PostgreSQL-dialect database | A harness that creates its schema in one call works here | Refuses it — "DDL statements other than &lt;CREATE DATABASE&gt; are not allowed in database creation request for PostgreSQL-enabled databases" — so the gated harness issues a separate `updateDatabaseDdl` for that dialect |
 
@@ -323,6 +343,9 @@ A reader keeps a finished partition in its checkpointed state until the coordina
 
 Change Streams queries do not use Data Boost.
 The builder's `rpcPriority` applies to every query in both dialects.
+Its `directedReadOptions` routes every query the coordinator and the readers make, the partition queries and the coordinator's metadata queries alike, to chosen replicas or regions, which is how Google suggests isolating change-stream reads from transactional work.
+With `autoFailoverDisabled`, a query waits for an included replica and fails if none returns in time, which fails the job. A restored job queries by the options it is restored with.
+What a value can select, and what Spanner does with one it cannot serve, is under [Directed reads](#directed-reads); measured on 2026-12-11, the queries were served in the selected region.
 
 ### One key's changes across a partition split or merge
 

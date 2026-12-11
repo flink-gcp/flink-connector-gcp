@@ -136,6 +136,18 @@ public final class SpannerConnectorOptions {
                             "Whether the Spanner client takes part in its built-in export of"
                                     + " client-side metrics to Cloud Monitoring.");
 
+    /**
+     * The replicas or regions every read of a scan, change-stream scan, or lookup goes to, as
+     * DirectedReadOptions in protobuf JSON.
+     */
+    public static final ConfigOption<String> DIRECTED_READ =
+            ConfigOptions.key("directed-read")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The replicas or regions every read of a scan, change-stream scan, or"
+                                    + " lookup goes to, as DirectedReadOptions in protobuf JSON.");
+
     /** Field paths whose STRING values use Spanner JSON. */
     public static final ConfigOption<List<String>> JSON_FIELD_PATHS =
             ConfigOptions.key("json-field-paths")

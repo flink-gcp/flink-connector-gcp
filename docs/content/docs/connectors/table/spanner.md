@@ -310,6 +310,7 @@ The following example uses an `order_events` input with `event_id`, `order_id`, 
 {{< sql-snippet file="flink/SpannerTableReference.sql" tag="lookup-equality" >}}
 
 `lookup.async` chooses Spanner's synchronous `readRow` or asynchronous `readRowAsync` API, or `read` and `readAsync` for a range.
+`directed-read` routes every read a lookup makes, the sort-direction read included.
 Flink's standard `lookup.cache` modes `NONE`, `PARTIAL`, and `FULL` are supported.
 The standard partial-cache expiry, size, and missing-key options apply unchanged.
 The cache stores the filtered result under the complete lookup-key tuple, so different additional values for the same primary key have separate entries.
@@ -322,7 +323,7 @@ Of those, only `UNAVAILABLE` is also retried by the Spanner client, so this opti
 
 `lookup.cache = FULL` loads the whole table into memory through the bounded scan and answers every lookup from that copy, so a cache hit costs no Spanner read.
 A load is one batch read: it plans the scan's partitions in a new read-only transaction at the `scan.timestamp-bound.*` bound, so all rows of one load come from one snapshot, and the next load reads a newer one.
-The load applies everything a bounded scan of the same table would: the projection, pushed filters, `scan.index`, the partition hints, `scan.data-boost-enabled`, and `scan.rpc-priority`.
+The load applies everything a bounded scan of the same table would: the projection, pushed filters, `scan.index`, the partition hints, `scan.data-boost-enabled`, `scan.rpc-priority`, and `directed-read`.
 Filters reach a load only in streaming mode, where a condition on the looked-up table that holds before the join is pushed as for a scan, while one that holds only after it, such as `o.customer IS NULL` in the `WHERE` clause of a left join, is evaluated after the join; in batch mode the planner keeps a condition that holds before the join on the join as well, and every load reads the whole table.
 A `FULL` lookup join is rejected at planning when `scan.timestamp-bound.read-timestamp` is set, because a fixed timestamp would reload the same rows until it falls outside the database's version retention period and the load fails; a scan of the same table still accepts the option, and `scan.timestamp-bound.exact-staleness` is accepted for both.
 A load reads its partitions one after another at its snapshot's timestamp, so a load that runs longer than the version retention period fails on the partitions it reaches after that.
@@ -459,6 +460,7 @@ The [native Change Streams SQL example]({{< relref "docs/examples/bigquery" >}}#
 | `service-account-key-file` | *unset ⇒ ADC for the real service* | Service-account JSON key-file path shared by the sink, bounded scan, Change Streams scan, and lookup paths; rejected with `emulator-endpoint` |
 | `client-metrics.export-to-flink` | `false` | `exportClientMetricsToFlink(...)`: reports the client's own per-method RPC metrics as `rpcMethod.METHOD.*` on the metric group of the sink writer, the scan's enumerator and readers, or the lookup function; a `FULL` lookup cache's loader has no metric group and reports nothing. See [Client-library metrics]({{< relref "docs/connectors/datastream/spanner" >}}#client-library-metrics). Against the emulator they stay at zero |
 | `client-metrics.export-to-cloud-monitoring` | `true` | `exportClientMetricsToCloudMonitoring(...)`: whether the same clients take part in the client's built-in export to Cloud Monitoring, each through an exporter of its own that closing the client stops. `false` keeps them out of it |
+| `directed-read` | *unset ⇒ Spanner routes the reads* | `directedReadOptions(...)`: the replicas or regions every read of a bounded scan, `FULL` cache load, Change Streams scan, or lookup goes to, metadata reads included, as `DirectedReadOptions` in protobuf JSON, the form the Spanner JDBC driver's `directed_read` property takes: `{"includeReplicas":{"replicaSelections":[{"location":"us-east1"}]}}`. Rejected at planning when it is not one strict JSON object of that form or selects no replica; a `location` must be a JSON string or `null`, a name may not repeat within an object, and a region the instance configuration does not have is served elsewhere rather than rejected. A sink ignores it. See [Directed reads]({{< relref "docs/connectors/datastream/spanner" >}}#directed-reads) |
 | `json-field-paths` | empty | Semicolon-separated physical field paths whose `STRING` carriers map to Spanner JSON |
 | `uuid-field-paths` | empty | Semicolon-separated physical field paths whose `STRING` carriers map to native Spanner UUID |
 | `generated-columns` | empty | Semicolon-separated top-level fields Spanner generates: reads return them, writes leave them out, and a change-stream table refuses one outside its declared primary key |

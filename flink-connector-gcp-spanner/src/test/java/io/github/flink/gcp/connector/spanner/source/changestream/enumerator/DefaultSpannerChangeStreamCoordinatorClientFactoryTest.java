@@ -31,6 +31,7 @@ import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.ClosedEmulator;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.StallingSpannerServer;
+import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.spanner.TestLeasedSpanners;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -63,7 +64,11 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
                     new DefaultSpannerChangeStreamCoordinatorClientFactory(
                                     DatabaseDestination.of("project", "instance", "database"),
                                     "orders",
-                                    server.endpoint())
+                                    Duration.ofDays(7),
+                                    server.endpoint(),
+                                    null,
+                                    true,
+                                    null)
                             .create((ClientMetrics) null);
             CompletableFuture<Duration> initializing =
                     CompletableFuture.supplyAsync(
@@ -93,21 +98,6 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
     }
 
     @Test
-    void usesSevenDaysWhenNoAbsentRetentionFallbackIsConfigured() {
-        DatabaseDestination database = DatabaseDestination.of("project", "instance", "database");
-
-        DefaultSpannerChangeStreamCoordinatorClientFactory factoryWithDefault =
-                new DefaultSpannerChangeStreamCoordinatorClientFactory(database, "orders", null);
-        DefaultSpannerChangeStreamCoordinatorClientFactory factoryWithExplicitFallback =
-                new DefaultSpannerChangeStreamCoordinatorClientFactory(
-                        database, "orders", Duration.ofDays(7), null);
-
-        assertThat(factoryWithDefault)
-                .usingRecursiveComparison()
-                .isEqualTo(factoryWithExplicitFallback);
-    }
-
-    @Test
     void closesTheServiceHandleWhenTheDatabaseClientCannotBeOpened() {
         IllegalStateException failure = new IllegalStateException("no such database");
         FailingSpanner spanner = new FailingSpanner(failure);
@@ -116,6 +106,9 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
                         DatabaseDestination.of("project", "instance", "database"),
                         "orders",
                         Duration.ofDays(7),
+                        null,
+                        null,
+                        true,
                         null);
 
         assertThatThrownBy(() -> factory.create(TestLeasedSpanners.leased(spanner)))
@@ -175,6 +168,23 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
     }
 
     @Test
+    void carriesTheDirectedReadOptionsIntoTheClientSettings() throws Exception {
+        SpannerOptions directed =
+                new DefaultSpannerChangeStreamCoordinatorClientFactory(
+                                DatabaseDestination.of("project", "instance", "database"),
+                                "orders",
+                                Duration.ofDays(7),
+                                ClosedEmulator.endpoint(),
+                                null,
+                                true,
+                                TestDirectedReads.US_EAST1_READ_ONLY)
+                        .settings(null);
+
+        assertThat(directed.getDirectedReadOptions())
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+    }
+
+    @Test
     void carriesTheClientMetricsChoicesIntoTheClientSettings() throws Exception {
         // No emulator: its branch turns the Cloud Monitoring export off by itself, which would
         // hide whether the factory's own choice reaches the settings.
@@ -209,7 +219,8 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
                                                 Duration.ofDays(7),
                                                 ClosedEmulator.endpoint(),
                                                 null,
-                                                true)
+                                                true,
+                                                null)
                                         .create(metrics))
                 .isInstanceOf(IOException.class);
 
@@ -224,6 +235,7 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
                 Duration.ofDays(7),
                 null,
                 null,
-                exportToCloudMonitoring);
+                exportToCloudMonitoring,
+                null);
     }
 }

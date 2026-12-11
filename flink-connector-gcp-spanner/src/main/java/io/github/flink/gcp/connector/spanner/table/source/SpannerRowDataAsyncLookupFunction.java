@@ -25,6 +25,7 @@ import org.apache.flink.table.functions.FunctionContext;
 import com.google.cloud.spanner.Key;
 import com.google.cloud.spanner.KeySet;
 import com.google.cloud.spanner.Struct;
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.table.AsyncLookupRetries;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
@@ -57,31 +58,9 @@ public final class SpannerRowDataAsyncLookupFunction extends AsyncLookupFunction
             @Nullable int[] projectedFields,
             int[] keyPositions,
             @Nullable String emulatorEndpoint,
-            int maxRetries) {
-        this(
-                database,
-                table,
-                columns,
-                schema,
-                projectedFields,
-                keyPositions,
-                emulatorEndpoint,
-                null,
-                SpannerClientMetricsConfig.unset(),
-                maxRetries,
-                SpannerFilterPushDown.State.empty().runtime());
-    }
-
-    SpannerRowDataAsyncLookupFunction(
-            DatabaseDestination database,
-            SpannerTableName table,
-            List<String> columns,
-            SpannerTableSchemaConverter schema,
-            @Nullable int[] projectedFields,
-            int[] keyPositions,
-            @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
             SpannerClientMetricsConfig clientMetrics,
+            @Nullable DirectedReadOptions directedReadOptions,
             int maxRetries,
             SpannerFilterPushDown.RuntimeState filters) {
         this(
@@ -96,24 +75,9 @@ public final class SpannerRowDataAsyncLookupFunction extends AsyncLookupFunction
                         schema,
                         emulatorEndpoint,
                         serviceAccountKeyFile,
-                        clientMetrics),
+                        clientMetrics,
+                        directedReadOptions),
                 filters);
-    }
-
-    @VisibleForTesting
-    SpannerRowDataAsyncLookupFunction(
-            SpannerTableSchemaConverter schema,
-            @Nullable int[] projectedFields,
-            int[] keyPositions,
-            int maxRetries,
-            SpannerRowLookup lookup) {
-        this(
-                schema,
-                projectedFields,
-                keyPositions,
-                maxRetries,
-                lookup,
-                SpannerFilterPushDown.State.empty().runtime());
     }
 
     @VisibleForTesting

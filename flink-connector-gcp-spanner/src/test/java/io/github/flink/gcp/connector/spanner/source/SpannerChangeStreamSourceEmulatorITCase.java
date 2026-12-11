@@ -32,6 +32,7 @@ import com.google.gson.JsonParser;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.spanner.AbstractSpannerEmulatorITCase;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
+import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecord;
 import io.github.flink.gcp.connector.spanner.source.changestream.ValueCaptureType;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerChangeStreamDeserializationSchema;
@@ -167,6 +168,37 @@ class SpannerChangeStreamSourceEmulatorITCase extends AbstractSpannerEmulatorITC
                                                             .contains("Ada")
                                                             .doesNotContain("hidden"));
                         });
+    }
+
+    @ParameterizedTest
+    @EnumSource(Dialect.class)
+    void readsWithDirectedReadOptions(Dialect dialect) throws Exception {
+        // The emulator has no replicas to route to: this holds that the coordinator's metadata
+        // queries and the partition queries carry the options without being refused. Whether the
+        // service routes them is the real-GCP measurement's.
+        DatabaseDestination database =
+                createDatabase(
+                        dialect, singersDdl(dialect), "CREATE CHANGE STREAM changes FOR singers");
+        Timestamp commit =
+                client(database)
+                        .write(
+                                Collections.singletonList(
+                                        Mutation.newInsertBuilder("singers")
+                                                .set("id")
+                                                .to(1L)
+                                                .set("name")
+                                                .to("Ada")
+                                                .build()));
+
+        List<DataChangeRecord> records =
+                run(
+                        database,
+                        instant(commit),
+                        instant(commit),
+                        builder ->
+                                builder.directedReadOptions(TestDirectedReads.US_EAST1_READ_ONLY));
+
+        assertThat(records).hasSize(1);
     }
 
     private static List<DataChangeRecord> run(

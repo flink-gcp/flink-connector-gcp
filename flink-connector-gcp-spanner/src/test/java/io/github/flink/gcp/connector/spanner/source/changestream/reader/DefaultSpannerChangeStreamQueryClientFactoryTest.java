@@ -25,6 +25,7 @@ import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.ClosedEmulator;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
+import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
@@ -73,6 +74,26 @@ class DefaultSpannerChangeStreamQueryClientFactoryTest {
     }
 
     @Test
+    void carriesTheDirectedReadOptionsIntoTheClientSettings() throws Exception {
+        SpannerOptions directed =
+                new DefaultSpannerChangeStreamQueryClientFactory(
+                                DatabaseDestination.of("project", "instance", "database"),
+                                "orders",
+                                SpannerRpcPriority.HIGH,
+                                1,
+                                ClosedEmulator.endpoint(),
+                                null,
+                                true,
+                                TestDirectedReads.US_EAST1_READ_ONLY)
+                        .settings(null);
+
+        assertThat(directed.getDirectedReadOptions())
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+        assertThat(factory(ClosedEmulator.endpoint(), true).settings(null).getDirectedReadOptions())
+                .isNull();
+    }
+
+    @Test
     void carriesTheClientMetricsChoicesIntoTheClientSettings() throws Exception {
         // No emulator: its branch turns the Cloud Monitoring export off by itself, which would
         // hide whether the factory's own choice reaches the settings.
@@ -108,6 +129,7 @@ class DefaultSpannerChangeStreamQueryClientFactoryTest {
                 1,
                 emulatorEndpoint,
                 null,
-                exportToCloudMonitoring);
+                exportToCloudMonitoring,
+                null);
     }
 }

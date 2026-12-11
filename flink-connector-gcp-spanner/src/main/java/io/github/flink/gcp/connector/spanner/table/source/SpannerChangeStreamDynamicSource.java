@@ -32,6 +32,7 @@ import org.apache.flink.table.types.DataType;
 import org.apache.flink.types.RowKind;
 import org.apache.flink.util.Preconditions;
 
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
@@ -42,6 +43,7 @@ import io.github.flink.gcp.connector.spanner.source.SpannerChangeStreamSource;
 import io.github.flink.gcp.connector.spanner.source.SpannerChangeStreamSourceBuilder;
 import io.github.flink.gcp.connector.spanner.table.ChangeStreamChangelogMode;
 import io.github.flink.gcp.connector.spanner.table.ChangeStreamStartPositionMapper;
+import io.github.flink.gcp.connector.spanner.table.DirectedReadOptionMapper;
 import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
 import io.github.flink.gcp.connector.spanner.table.SpannerConnectorOptions;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableLineage;
@@ -77,6 +79,7 @@ public final class SpannerChangeStreamDynamicSource
     private final Duration absentRetentionFallback;
     private final Duration heartbeatInterval;
     @Nullable private final SpannerRpcPriority rpcPriority;
+    @Nullable private final DirectedReadOptions directedReadOptions;
     private final int maxConcurrentQueriesPerSubtask;
     @Nullable private final PartitionHandoff partitionHandoff;
     @Nullable private final Duration firstCheckpointTimeout;
@@ -128,6 +131,7 @@ public final class SpannerChangeStreamDynamicSource
                 config.get(SpannerConnectorOptions.SCAN_CHANGE_STREAM_ABSENT_RETENTION_FALLBACK),
                 config.get(SpannerConnectorOptions.SCAN_CHANGE_STREAM_HEARTBEAT_INTERVAL),
                 config.getOptional(SpannerConnectorOptions.SCAN_RPC_PRIORITY).orElse(null),
+                DirectedReadOptionMapper.map(config),
                 config.get(SpannerConnectorOptions.SCAN_MAX_CONCURRENT_QUERIES_PER_SUBTASK),
                 config.getOptional(SpannerConnectorOptions.SCAN_CHANGE_STREAM_PARTITION_HANDOFF)
                         .orElse(null),
@@ -155,6 +159,7 @@ public final class SpannerChangeStreamDynamicSource
             Duration absentRetentionFallback,
             Duration heartbeatInterval,
             @Nullable SpannerRpcPriority rpcPriority,
+            @Nullable DirectedReadOptions directedReadOptions,
             int maxConcurrentQueriesPerSubtask,
             @Nullable PartitionHandoff partitionHandoff,
             @Nullable Duration firstCheckpointTimeout,
@@ -181,6 +186,7 @@ public final class SpannerChangeStreamDynamicSource
         this.absentRetentionFallback = absentRetentionFallback;
         this.heartbeatInterval = heartbeatInterval;
         this.rpcPriority = rpcPriority;
+        this.directedReadOptions = directedReadOptions;
         this.maxConcurrentQueriesPerSubtask = maxConcurrentQueriesPerSubtask;
         this.partitionHandoff = partitionHandoff;
         this.firstCheckpointTimeout = firstCheckpointTimeout;
@@ -276,6 +282,9 @@ public final class SpannerChangeStreamDynamicSource
         if (rpcPriority != null) {
             builder.rpcPriority(rpcPriority);
         }
+        if (directedReadOptions != null) {
+            builder.directedReadOptions(directedReadOptions);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -306,6 +315,7 @@ public final class SpannerChangeStreamDynamicSource
                 absentRetentionFallback,
                 heartbeatInterval,
                 rpcPriority,
+                directedReadOptions,
                 maxConcurrentQueriesPerSubtask,
                 partitionHandoff,
                 firstCheckpointTimeout,
@@ -346,6 +356,7 @@ public final class SpannerChangeStreamDynamicSource
                 && absentRetentionFallback.equals(that.absentRetentionFallback)
                 && heartbeatInterval.equals(that.heartbeatInterval)
                 && rpcPriority == that.rpcPriority
+                && Objects.equals(directedReadOptions, that.directedReadOptions)
                 && partitionHandoff == that.partitionHandoff
                 && Objects.equals(firstCheckpointTimeout, that.firstCheckpointTimeout)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
@@ -371,6 +382,7 @@ public final class SpannerChangeStreamDynamicSource
                 absentRetentionFallback,
                 heartbeatInterval,
                 rpcPriority,
+                directedReadOptions,
                 maxConcurrentQueriesPerSubtask,
                 partitionHandoff,
                 firstCheckpointTimeout,

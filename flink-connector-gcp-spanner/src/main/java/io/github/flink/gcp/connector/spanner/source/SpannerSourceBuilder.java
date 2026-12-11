@@ -23,8 +23,10 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.spanner.PartitionOptions;
 import com.google.cloud.spanner.TimestampBound;
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
+import io.github.flink.gcp.connector.spanner.DirectedReadOptionsChecks;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.source.batch.BatchReadSplit;
@@ -63,6 +65,7 @@ public class SpannerSourceBuilder<T> {
     private @Nullable Long partitionSizeBytes;
     private boolean dataBoostEnabled;
     private @Nullable SpannerRpcPriority rpcPriority;
+    private @Nullable DirectedReadOptions directedReadOptions;
     private @Nullable String serviceAccountKeyFile;
     private @Nullable EmulatorEndpoint emulatorEndpoint;
     private @Nullable PartitionPlannerFactory plannerFactory;
@@ -220,6 +223,43 @@ public class SpannerSourceBuilder<T> {
      */
     public SpannerSourceBuilder<T> rpcPriority(SpannerRpcPriority rpcPriority) {
         this.rpcPriority = Preconditions.checkNotNull(rpcPriority, "rpcPriority must not be null");
+        return this;
+    }
+
+    /**
+     * Routes the source's reads to chosen replicas or regions. Optional; unset leaves the routing
+     * to Spanner.
+     *
+     * <p>Directed reads keep a large read off the replicas that serve a database's transactional
+     * work, or send it to the region the job runs in. They need a dual-region or multi-region
+     * instance configuration, or a regional one with read-only replicas. {@code includeReplicas}
+     * lists the replicas to try, in order, and {@code excludeReplicas} the ones never to use.
+     *
+     * <p>When every included replica is unavailable, Spanner serves the read from another replica,
+     * unless {@code autoFailoverDisabled} is set, in which case the read waits for an included
+     * replica and fails if none returns in time, which fails the job. A location or replica type
+     * the database's instance configuration does not have is not rejected, even with {@code
+     * autoFailoverDisabled}: Spanner serves the read from another replica without an error, which
+     * the connector cannot detect, so check each region against the instance configuration.
+     *
+     * <p>The options apply to every read the enumerator and the readers make: the reads that move
+     * the rows, and the queries a Table API scan resolves its index or key order through. They do
+     * not apply to the call that plans the partitions, which has no field for them. They are the
+     * clients' default rather than part of each partition, so a job restored from a checkpoint or
+     * savepoint reads its remaining partitions by the options it is restored with.
+     *
+     * <p>Spanner accepts the options on a partition's read, with or without {@link
+     * #dataBoostEnabled(boolean)}; the connector's documentation says what has been measured of
+     * where it serves one.
+     *
+     * @param directedReadOptions the replicas or regions to read from
+     * @return this builder
+     * @throws IllegalArgumentException if the options select no replica: neither list is set, or
+     *     the set one is empty
+     */
+    public SpannerSourceBuilder<T> directedReadOptions(DirectedReadOptions directedReadOptions) {
+        this.directedReadOptions =
+                DirectedReadOptionsChecks.checkRoutes(directedReadOptions, "directedReadOptions");
         return this;
     }
 
@@ -393,13 +433,15 @@ public class SpannerSourceBuilder<T> {
                                 : new DefaultPartitionPlannerFactory(
                                         database,
                                         emulatorEndpoint,
-                                        exportClientMetricsToCloudMonitoring),
+                                        exportClientMetricsToCloudMonitoring,
+                                        directedReadOptions),
                         opener != null
                                 ? opener
                                 : new BatchClientStructStreamOpener(
                                         database,
                                         emulatorEndpoint,
-                                        exportClientMetricsToCloudMonitoring),
+                                        exportClientMetricsToCloudMonitoring,
+                                        directedReadOptions),
                         maxRowsPerFetch,
                         maxBytesPerFetch,
                         exportClientMetricsToFlink));

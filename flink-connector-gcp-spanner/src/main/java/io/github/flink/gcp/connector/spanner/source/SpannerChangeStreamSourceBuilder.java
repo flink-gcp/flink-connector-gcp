@@ -21,11 +21,13 @@ import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.Preconditions;
 import org.apache.flink.util.StringUtils;
 
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.options.OptionChecks;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.base.source.StartPositionResolver;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
+import io.github.flink.gcp.connector.spanner.DirectedReadOptionsChecks;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.source.changestream.SpannerChangeStreamRecordFilter;
@@ -90,6 +92,7 @@ public final class SpannerChangeStreamSourceBuilder<T> {
     private Duration absentRetentionFallback = DEFAULT_ABSENT_RETENTION_FALLBACK;
     private Duration heartbeatInterval = DEFAULT_HEARTBEAT_INTERVAL;
     private SpannerRpcPriority rpcPriority = SpannerRpcPriority.HIGH;
+    @Nullable private DirectedReadOptions directedReadOptions;
     private int maxConcurrentQueriesPerSubtask = DEFAULT_MAX_CONCURRENT_QUERIES_PER_SUBTASK;
     private PartitionHandoff partitionHandoff = DEFAULT_PARTITION_HANDOFF;
     private Duration firstCheckpointTimeout = DEFAULT_FIRST_CHECKPOINT_TIMEOUT;
@@ -272,13 +275,47 @@ public final class SpannerChangeStreamSourceBuilder<T> {
      * service's own handling in place, which is the same as {@code HIGH}.
      *
      * <p>Applies to every partition query in both dialects. Change Streams queries do not use Data
-     * Boost, so this is the only lever over what they cost the instance.
+     * Boost, so their load stays on the instance: the priority decides what Spanner sheds first,
+     * and {@link #directedReadOptions(DirectedReadOptions)} which replicas serve them.
      *
      * @param rpcPriority the priority
      * @return this builder
      */
     public SpannerChangeStreamSourceBuilder<T> rpcPriority(SpannerRpcPriority rpcPriority) {
         this.rpcPriority = Preconditions.checkNotNull(rpcPriority, "rpcPriority must not be null");
+        return this;
+    }
+
+    /**
+     * Routes the source's queries to chosen replicas or regions. Optional; unset leaves the routing
+     * to Spanner.
+     *
+     * <p>Directed reads keep the partition queries off the replicas that serve a database's
+     * transactional work, or send them to the region the job runs in. They need a dual-region or
+     * multi-region instance configuration, or a regional one with read-only replicas. {@code
+     * includeReplicas} lists the replicas to try, in order, and {@code excludeReplicas} the ones
+     * never to use.
+     *
+     * <p>When every included replica is unavailable, Spanner serves the query from another replica,
+     * unless {@code autoFailoverDisabled} is set, in which case the query waits for an included
+     * replica and fails if none returns in time, which fails the job. A location or replica type
+     * the database's instance configuration does not have is not rejected, even with {@code
+     * autoFailoverDisabled}: Spanner serves the query from another replica without an error, which
+     * the connector cannot detect, so check each region against the instance configuration.
+     *
+     * <p>The options apply to every query the coordinator and the readers make: the partition
+     * queries, and the metadata queries the coordinator checks the change stream with. A job
+     * restored from a checkpoint or savepoint queries by the options it is restored with.
+     *
+     * @param directedReadOptions the replicas or regions to query
+     * @return this builder
+     * @throws IllegalArgumentException if the options select no replica: neither list is set, or
+     *     the set one is empty
+     */
+    public SpannerChangeStreamSourceBuilder<T> directedReadOptions(
+            DirectedReadOptions directedReadOptions) {
+        this.directedReadOptions =
+                DirectedReadOptionsChecks.checkRoutes(directedReadOptions, "directedReadOptions");
         return this;
     }
 
@@ -570,7 +607,8 @@ public final class SpannerChangeStreamSourceBuilder<T> {
                                 absentRetentionFallback,
                                 emulatorEndpoint,
                                 serviceAccountKeyFile,
-                                exportClientMetricsToCloudMonitoring);
+                                exportClientMetricsToCloudMonitoring,
+                                directedReadOptions);
         SpannerChangeStreamQueryClientFactory readerFactory =
                 queryClientFactory != null
                         ? queryClientFactory
@@ -581,7 +619,8 @@ public final class SpannerChangeStreamSourceBuilder<T> {
                                 maxConcurrentQueriesPerSubtask,
                                 emulatorEndpoint,
                                 serviceAccountKeyFile,
-                                exportClientMetricsToCloudMonitoring);
+                                exportClientMetricsToCloudMonitoring,
+                                directedReadOptions);
         return new SpannerChangeStreamSource<>(
                 new SpannerChangeStreamSourceConfig<>(
                         database,

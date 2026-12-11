@@ -22,6 +22,9 @@ import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.NoCredentials;
 import com.google.cloud.spanner.CustomOpenTelemetryMetricsProvider;
 import com.google.cloud.spanner.SpannerOptions;
+import com.google.spanner.v1.DirectedReadOptions;
+import com.google.spanner.v1.DirectedReadOptions.IncludeReplicas;
+import com.google.spanner.v1.DirectedReadOptions.ReplicaSelection;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
@@ -68,7 +71,8 @@ class SpannerClientsTest {
 
     @Test
     void theServicesChannelsRunOnTheGroup() throws Exception {
-        assertRunsOnTheGroup(SpannerClients.settings(DATABASE, null, CREDENTIALS, null, true));
+        assertRunsOnTheGroup(
+                SpannerClients.settings(DATABASE, null, CREDENTIALS, null, true, null));
     }
 
     @Test
@@ -225,11 +229,57 @@ class SpannerClientsTest {
     }
 
     @Test
+    void directedReadOptionsBecomeTheClientsDefault() throws Exception {
+        DirectedReadOptions directed =
+                DirectedReadOptions.newBuilder()
+                        .setIncludeReplicas(
+                                IncludeReplicas.newBuilder()
+                                        .addReplicaSelections(
+                                                ReplicaSelection.newBuilder()
+                                                        .setLocation("us-east1")))
+                        .build();
+
+        SpannerOptions service =
+                SpannerClients.settings(DATABASE, null, CREDENTIALS, null, true, directed);
+        SpannerOptions emulator =
+                SpannerClients.settings(DATABASE, EMULATOR, null, null, true, directed);
+
+        assertThat(service.getDirectedReadOptions()).isEqualTo(directed);
+        assertThat(emulator.getDirectedReadOptions()).isEqualTo(directed);
+        assertRunsOnTheGroup(emulator);
+        assertThat(
+                        SpannerClients.settings(DATABASE, null, CREDENTIALS, null, true, null)
+                                .getDirectedReadOptions())
+                .isNull();
+    }
+
+    @Test
+    void directedReadOptionsSurviveTheTestSwitch() {
+        DirectedReadOptions directed =
+                DirectedReadOptions.newBuilder()
+                        .setIncludeReplicas(
+                                IncludeReplicas.newBuilder()
+                                        .addReplicaSelections(
+                                                ReplicaSelection.newBuilder()
+                                                        .setType(ReplicaSelection.Type.READ_ONLY)))
+                        .build();
+        SpannerClients.bypassEmulatorModeForTesting(true);
+        try {
+            assertThat(
+                            SpannerClients.settings(DATABASE, EMULATOR, null, null, true, directed)
+                                    .getDirectedReadOptions())
+                    .isEqualTo(directed);
+        } finally {
+            SpannerClients.bypassEmulatorModeForTesting(false);
+        }
+    }
+
+    @Test
     void clientMetricsAreHandedToTheClientsProvider() {
         ClientMetrics metrics = ClientMetrics.create("method");
 
         SpannerOptions settings =
-                SpannerClients.settings(DATABASE, null, CREDENTIALS, metrics, true);
+                SpannerClients.settings(DATABASE, null, CREDENTIALS, metrics, true, null);
 
         assertThat(settings.getClientMetricsProvider())
                 .isInstanceOfSatisfying(
@@ -241,7 +291,8 @@ class SpannerClientsTest {
 
     @Test
     void withoutClientMetricsTheClientKeepsItsDefaultProvider() {
-        SpannerOptions settings = SpannerClients.settings(DATABASE, null, CREDENTIALS, null, true);
+        SpannerOptions settings =
+                SpannerClients.settings(DATABASE, null, CREDENTIALS, null, true, null);
 
         assertThat(settings.getClientMetricsProvider())
                 .isNotInstanceOf(CustomOpenTelemetryMetricsProvider.class);
@@ -286,7 +337,8 @@ class SpannerClientsTest {
     void closesTheClientMetricsWhenTheHandleCannotBeCreated() {
         ClientMetrics metrics = ClientMetricsProbe.create();
         SpannerOptions settings =
-                SpannerClients.settings(DATABASE, ClosedEmulator.endpoint(), null, metrics, true);
+                SpannerClients.settings(
+                        DATABASE, ClosedEmulator.endpoint(), null, metrics, true, null);
 
         assertThatThrownBy(() -> SpannerClients.open(DATABASE, settings, metrics))
                 .isInstanceOf(IOException.class);

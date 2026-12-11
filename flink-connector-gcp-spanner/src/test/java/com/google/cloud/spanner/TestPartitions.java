@@ -53,6 +53,11 @@ import java.util.List;
  * {@code null}, would exercise a shape the client library never produces. A release that moves any
  * of them fails this file at compile time, which is the whole safety argument for reaching them
  * here rather than through reflection.
+ *
+ * <p>To read what a planned partition carries ({@link #carriesDirectedReadOptions(Partition)},
+ * #2012), it also reaches {@code Partition.getQueryOptions()}, {@code Partition.getReadOptions()}
+ * and {@code Options.hasDirectedReadOptions()}, verified against {@code google-cloud-spanner}
+ * 6.129.0 on 2026-12-12.
  */
 public final class TestPartitions {
 
@@ -91,6 +96,21 @@ public final class TestPartitions {
                 KeySet.all(),
                 columnList,
                 Options.fromReadOptions());
+    }
+
+    /**
+     * Returns whether a partition carries directed-read options of its own, which its read would
+     * send in place of the reading client's default.
+     *
+     * @param partition the partition
+     * @return whether its query or read options hold directed-read options
+     */
+    public static boolean carriesDirectedReadOptions(Partition partition) {
+        Options options =
+                partition.getQueryOptions() != null
+                        ? partition.getQueryOptions()
+                        : partition.getReadOptions();
+        return options != null && options.hasDirectedReadOptions();
     }
 
     /**

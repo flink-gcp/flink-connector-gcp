@@ -65,9 +65,13 @@ import com.google.cloud.spanner.SpannerOptions;
 import com.google.cloud.spanner.Struct;
 import com.google.cloud.spanner.TimestampBound;
 import com.google.cloud.spanner.Value;
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.spanner.ClosedEmulator;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
+import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceConfig;
+import io.github.flink.gcp.connector.spanner.source.batch.reader.BatchClientStructStreamOpener;
+import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
 import io.github.flink.gcp.connector.spanner.table.SpannerLookupConfig;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
@@ -244,7 +248,11 @@ class SpannerLookupSourceTest {
                         "people",
                         Collections.singletonList("id"),
                         null,
-                        path);
+                        path,
+                        SpannerClientMetricsConfig.unset(),
+                        null,
+                        null,
+                        null);
 
         assertThatThrownBy(() -> lookup.open(new UnregisteredMetricsGroup()))
                 .isInstanceOf(java.io.IOException.class)
@@ -264,6 +272,10 @@ class SpannerLookupSourceTest {
                         "people",
                         Collections.singletonList("id"),
                         "localhost",
+                        null,
+                        SpannerClientMetricsConfig.unset(),
+                        null,
+                        null,
                         null);
 
         // Through open() rather than settings(), so this also pins that the parse runs before the
@@ -336,13 +348,108 @@ class SpannerLookupSourceTest {
     }
 
     @Test
+    void carriesTheDirectedReadOptionsIntoEveryLookupsClientSettings() throws Exception {
+        // settings() is read before open(), so no client is built; the emulator endpoint keeps the
+        // settings off application-default credentials.
+        SpannerDatabaseRowLookup sync =
+                (SpannerDatabaseRowLookup)
+                        ((SpannerRowDataLookupFunction)
+                                        ((LookupFunctionProvider)
+                                                        provider(
+                                                                config(
+                                                                        "directed-read",
+                                                                        TestDirectedReads
+                                                                                .US_EAST1_READ_ONLY_JSON,
+                                                                        "emulator-endpoint",
+                                                                        ClosedEmulator.target()),
+                                                                new int[][] {{0}, {1}}))
+                                                .createLookupFunction())
+                                .rowLookup();
+        SpannerDatabaseRowLookup async =
+                (SpannerDatabaseRowLookup)
+                        ((SpannerRowDataAsyncLookupFunction)
+                                        ((AsyncLookupFunctionProvider)
+                                                        provider(
+                                                                config(
+                                                                        "directed-read",
+                                                                        TestDirectedReads
+                                                                                .US_EAST1_READ_ONLY_JSON,
+                                                                        "lookup.async",
+                                                                        "true",
+                                                                        "emulator-endpoint",
+                                                                        ClosedEmulator.target()),
+                                                                new int[][] {{0}, {1}}))
+                                                .createAsyncLookupFunction())
+                                .rowLookup();
+
+        assertThat(sync.settings().getDirectedReadOptions())
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+        assertThat(async.settings().getDirectedReadOptions())
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+    }
+
+    @Test
+    void theFullCacheLoadsThroughReadersRoutedByTheDirectedReadOptions() {
+        FullCachingLookupProvider provider =
+                (FullCachingLookupProvider)
+                        provider(
+                                config(
+                                        "lookup.cache",
+                                        "full",
+                                        "lookup.full-cache.periodic-reload.interval",
+                                        "1 h",
+                                        "directed-read",
+                                        TestDirectedReads.US_EAST1_READ_ONLY_JSON),
+                                new int[][] {{0}});
+
+        SpannerSourceConfig<RowData> scan =
+                ((SpannerFullCacheInputFormat)
+                                ((InputFormatProvider) provider.getScanRuntimeProvider())
+                                        .createInputFormat())
+                        .getConfig();
+        assertThat(scan.getOpener())
+                .usingRecursiveComparison()
+                .withEqualsForType(Object::equals, DirectedReadOptions.class)
+                .isEqualTo(
+                        new BatchClientStructStreamOpener(
+                                DatabaseDestination.of("p", "i", "d"),
+                                null,
+                                true,
+                                TestDirectedReads.US_EAST1_READ_ONLY));
+    }
+
+    @Test
+    void refusesADirectedReadValueUnderItsKey() {
+        assertThatThrownBy(
+                        () ->
+                                provider(
+                                        config("directed-read", "{\"includeReplicas\":{}}"),
+                                        new int[][] {{0}, {1}}))
+                .isInstanceOf(ValidationException.class)
+                .hasMessage(
+                        "Option 'directed-read' is invalid: the value must name at least one"
+                                + " replica selection in includeReplicas.");
+        assertThatThrownBy(
+                        () -> provider(config("directed-read", "us-east1"), new int[][] {{0}, {1}}))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageStartingWith(
+                        "Option 'directed-read' is invalid: the value is not DirectedReadOptions"
+                                + " in protobuf JSON: ");
+    }
+
+    @Test
     void registersNothingWhenTheLookupDoesNotExportToFlink() throws Exception {
         SpannerDatabaseRowLookup lookup =
                 new SpannerDatabaseRowLookup(
                         DatabaseDestination.of("p", "i", "d"),
                         "people",
                         Collections.singletonList("id"),
-                        ClosedEmulator.target());
+                        ClosedEmulator.target(),
+                        null,
+                        SpannerClientMetricsConfig.unset(),
+                        null,
+                        null,
+                        null);
         MetricListener listener = new MetricListener();
 
         assertThatThrownBy(() -> lookup.open(listener.getMetricGroup()))
@@ -364,7 +471,11 @@ class SpannerLookupSourceTest {
                         "people",
                         Collections.singletonList("id"),
                         null,
-                        ServiceAccountKeyFiles.create(tempDir).toString());
+                        ServiceAccountKeyFiles.create(tempDir).toString(),
+                        SpannerClientMetricsConfig.unset(),
+                        null,
+                        null,
+                        null);
 
         assertThat(lookup.settings().getCredentials() instanceof ServiceAccountCredentials)
                 .isTrue();
@@ -481,7 +592,12 @@ class SpannerLookupSourceTest {
         FakeLookup lookup = new FakeLookup(Struct.newBuilder().set("name").to("Ada").build());
         SpannerRowDataLookupFunction function =
                 new SpannerRowDataLookupFunction(
-                        schema, new int[] {4}, new int[] {0, 1, 2, 3}, 0, lookup);
+                        schema,
+                        new int[] {4},
+                        new int[] {0, 1, 2, 3},
+                        0,
+                        lookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         Instant instant = Instant.parse("2026-08-11T01:02:03.123456789Z");
         function.open(new FunctionContext(null));
 
@@ -719,7 +835,12 @@ class SpannerLookupSourceTest {
         FakeLookup lookup = new FakeLookup(Struct.newBuilder().set("name").to("Ada").build());
         SpannerRowDataLookupFunction function =
                 new SpannerRowDataLookupFunction(
-                        SCHEMA, new int[] {2}, new int[] {1, 0}, 0, lookup);
+                        SCHEMA,
+                        new int[] {2},
+                        new int[] {1, 0},
+                        0,
+                        lookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         function.open(new FunctionContext(null));
 
         Collection<RowData> rows =
@@ -739,7 +860,12 @@ class SpannerLookupSourceTest {
         FakeLookup lookup = new FakeLookup(Struct.newBuilder().set("name").to("Ada").build());
         SpannerRowDataLookupFunction function =
                 new SpannerRowDataLookupFunction(
-                        UUID_SCHEMA, new int[] {2}, new int[] {1, 0}, 0, lookup);
+                        UUID_SCHEMA,
+                        new int[] {2},
+                        new int[] {1, 0},
+                        0,
+                        lookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         function.open(new FunctionContext(null));
 
         function.lookup(
@@ -767,14 +893,16 @@ class SpannerLookupSourceTest {
                         new int[] {1},
                         new int[] {0},
                         0,
-                        new FakeLookup(exact));
+                        new FakeLookup(exact),
+                        SpannerFilterPushDown.State.empty().runtime());
         SpannerRowDataAsyncLookupFunction async =
                 new SpannerRowDataAsyncLookupFunction(
                         POSTGRESQL_DECIMAL_SCHEMA,
                         new int[] {1},
                         new int[] {0},
                         0,
-                        new FakeLookup(exact));
+                        new FakeLookup(exact),
+                        SpannerFilterPushDown.State.empty().runtime());
 
         assertThat(sync.lookup(GenericRowData.of(1L)))
                 .singleElement()
@@ -796,14 +924,16 @@ class SpannerLookupSourceTest {
                         new int[] {1},
                         new int[] {0},
                         0,
-                        new FakeLookup(overflow));
+                        new FakeLookup(overflow),
+                        SpannerFilterPushDown.State.empty().runtime());
         SpannerRowDataAsyncLookupFunction overflowingAsync =
                 new SpannerRowDataAsyncLookupFunction(
                         POSTGRESQL_DECIMAL_SCHEMA,
                         new int[] {1},
                         new int[] {0},
                         0,
-                        new FakeLookup(overflow));
+                        new FakeLookup(overflow),
+                        SpannerFilterPushDown.State.empty().runtime());
 
         assertThatThrownBy(() -> overflowingSync.lookup(GenericRowData.of(1L)))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -827,14 +957,24 @@ class SpannerLookupSourceTest {
         ScriptedLookup syncLookup = new ScriptedLookup().answer(transientFailure).answer(hit);
         SpannerRowDataLookupFunction sync =
                 new SpannerRowDataLookupFunction(
-                        SCHEMA, new int[] {2}, new int[] {0, 1}, 1, syncLookup);
+                        SCHEMA,
+                        new int[] {2},
+                        new int[] {0, 1},
+                        1,
+                        syncLookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         assertThat(sync.lookup(GenericRowData.of(StringData.fromString("eu"), 7L))).hasSize(1);
         assertThat(syncLookup.keys).hasSize(2);
 
         ScriptedLookup asyncLookup = new ScriptedLookup().answer(transientFailure).answer(hit);
         SpannerRowDataAsyncLookupFunction async =
                 new SpannerRowDataAsyncLookupFunction(
-                        SCHEMA, new int[] {2}, new int[] {0, 1}, 1, asyncLookup);
+                        SCHEMA,
+                        new int[] {2},
+                        new int[] {0, 1},
+                        1,
+                        asyncLookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         assertThat(async.asyncLookup(GenericRowData.of(StringData.fromString("eu"), 7L)).join())
                 .hasSize(1);
         assertThat(asyncLookup.keys).hasSize(2);
@@ -842,7 +982,12 @@ class SpannerLookupSourceTest {
         ScriptedLookup permanentLookup = new ScriptedLookup().answer(permanentFailure).answer(hit);
         SpannerRowDataLookupFunction permanent =
                 new SpannerRowDataLookupFunction(
-                        SCHEMA, new int[] {2}, new int[] {0, 1}, 3, permanentLookup);
+                        SCHEMA,
+                        new int[] {2},
+                        new int[] {0, 1},
+                        3,
+                        permanentLookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         assertThatThrownBy(
                         () -> permanent.lookup(GenericRowData.of(StringData.fromString("eu"), 7L)))
                 .isSameAs(permanentFailure);
@@ -852,7 +997,12 @@ class SpannerLookupSourceTest {
                 new ScriptedLookup().answer(permanentFailure).answer(hit);
         SpannerRowDataAsyncLookupFunction permanentAsync =
                 new SpannerRowDataAsyncLookupFunction(
-                        SCHEMA, new int[] {2}, new int[] {0, 1}, 3, permanentAsyncLookup);
+                        SCHEMA,
+                        new int[] {2},
+                        new int[] {0, 1},
+                        3,
+                        permanentAsyncLookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         assertThatThrownBy(
                         () ->
                                 permanentAsync
@@ -870,7 +1020,12 @@ class SpannerLookupSourceTest {
         ScriptedLookup lookup = new ScriptedLookup().answer(pending);
         SpannerRowDataAsyncLookupFunction function =
                 new SpannerRowDataAsyncLookupFunction(
-                        SCHEMA, new int[] {2}, new int[] {0, 1}, 3, lookup);
+                        SCHEMA,
+                        new int[] {2},
+                        new int[] {0, 1},
+                        3,
+                        lookup,
+                        SpannerFilterPushDown.State.empty().runtime());
 
         CompletableFuture<Collection<RowData>> result =
                 function.asyncLookup(GenericRowData.of(StringData.fromString("eu"), 7L));
@@ -1107,7 +1262,12 @@ class SpannerLookupSourceTest {
         ScriptedLookup syncLookup = new ScriptedLookup().answer(transientFailure).answer(hit);
         SpannerRowDataLookupFunction sync =
                 new SpannerRowDataLookupFunction(
-                        coarseSchema(), new int[] {3}, new int[] {0, 1, 2}, 1, syncLookup);
+                        coarseSchema(),
+                        new int[] {3},
+                        new int[] {0, 1, 2},
+                        1,
+                        syncLookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         sync.open(new FunctionContext(null));
         assertThat(sync.lookup(probe)).hasSize(1);
         assertThat(syncLookup.ranges).hasSize(2);
@@ -1115,7 +1275,12 @@ class SpannerLookupSourceTest {
         ScriptedLookup asyncLookup = new ScriptedLookup().answer(transientFailure).answer(hit);
         SpannerRowDataAsyncLookupFunction async =
                 new SpannerRowDataAsyncLookupFunction(
-                        coarseSchema(), new int[] {3}, new int[] {0, 1, 2}, 1, asyncLookup);
+                        coarseSchema(),
+                        new int[] {3},
+                        new int[] {0, 1, 2},
+                        1,
+                        asyncLookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         async.open(new FunctionContext(null));
         assertThat(async.asyncLookup(probe).join()).hasSize(1);
         assertThat(asyncLookup.ranges).hasSize(2);
@@ -1146,7 +1311,12 @@ class SpannerLookupSourceTest {
         lookup.rangeRows.add(window("2026-08-11T01:02:03.123Z", "2026-08-11T05:00:01Z", "Bob"));
         SpannerRowDataLookupFunction function =
                 new SpannerRowDataLookupFunction(
-                        schema, new int[] {2}, new int[] {0, 1}, 0, lookup);
+                        schema,
+                        new int[] {2},
+                        new int[] {0, 1},
+                        0,
+                        lookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         function.open(new FunctionContext(null));
 
         Collection<RowData> rows =
@@ -1203,12 +1373,23 @@ class SpannerLookupSourceTest {
         if (async) {
             SpannerRowDataAsyncLookupFunction function =
                     new SpannerRowDataAsyncLookupFunction(
-                            schema, projection, keyPositions, 0, lookup);
+                            schema,
+                            projection,
+                            keyPositions,
+                            0,
+                            lookup,
+                            SpannerFilterPushDown.State.empty().runtime());
             function.open(new FunctionContext(null));
             return function.asyncLookup(probe).get();
         }
         SpannerRowDataLookupFunction function =
-                new SpannerRowDataLookupFunction(schema, projection, keyPositions, 0, lookup);
+                new SpannerRowDataLookupFunction(
+                        schema,
+                        projection,
+                        keyPositions,
+                        0,
+                        lookup,
+                        SpannerFilterPushDown.State.empty().runtime());
         function.open(new FunctionContext(null));
         return function.lookup(probe);
     }

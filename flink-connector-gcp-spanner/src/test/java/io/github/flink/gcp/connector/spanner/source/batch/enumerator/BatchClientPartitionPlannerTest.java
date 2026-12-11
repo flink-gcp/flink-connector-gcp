@@ -66,7 +66,7 @@ class BatchClientPartitionPlannerTest {
     void aCloseDuringAPlanningCallCancelsTheCallAndReleasesTheLease() throws Exception {
         try (StallingSpannerServer server = StallingSpannerServer.start()) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint());
+                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
             CompletableFuture<PartitionPlan> planning =
                     CompletableFuture.supplyAsync(
                             () -> {
@@ -115,7 +115,7 @@ class BatchClientPartitionPlannerTest {
         // already built (#2306). The held check stays inside the client's own 10 s timeout for it.
         try (StallingSpannerServer server = StallingSpannerServer.startHoldingTheEmulatorCheck()) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint());
+                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
             AtomicReference<Throwable> planFailure = new AtomicReference<>();
             Thread planning = planningThread(planner, planFailure);
             AtomicBoolean checkAnswered = new AtomicBoolean();
@@ -170,7 +170,7 @@ class BatchClientPartitionPlannerTest {
         // Flink interrupts a closing coordinator that overruns its close timeout.
         try (StallingSpannerServer server = StallingSpannerServer.startHoldingTheEmulatorCheck()) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint());
+                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
             AtomicReference<Throwable> planFailure = new AtomicReference<>();
             Thread planning = planningThread(planner, planFailure);
             AtomicBoolean checkAnswered = new AtomicBoolean();
@@ -222,7 +222,7 @@ class BatchClientPartitionPlannerTest {
         try (StallingSpannerServer server = StallingSpannerServer.startHoldingTheEmulatorCheck();
                 LogCapture capture = LogCapture.of(BatchClientPartitionPlanner.class)) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint());
+                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
             AtomicReference<Throwable> planFailure = new AtomicReference<>();
             Thread planning = planningThread(planner, planFailure);
             Thread closing = new Thread(planner::close, "close");
@@ -304,7 +304,7 @@ class BatchClientPartitionPlannerTest {
         // partition carries the service's reason, is the one reported.
         try (StallingSpannerServer server = StallingSpannerServer.start()) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint());
+                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
             AtomicReference<Throwable> failure = new AtomicReference<>();
             Thread planning =
                     new Thread(
@@ -456,7 +456,7 @@ class BatchClientPartitionPlannerTest {
 
     private static BatchClientPartitionPlanner planner() {
         return new BatchClientPartitionPlanner(
-                DATABASE, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                DATABASE, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"), true, null);
     }
 
     /**
@@ -471,7 +471,10 @@ class BatchClientPartitionPlannerTest {
     void theFactoryTravelsInTheJobGraphAndThePlannerDoesNot() throws Exception {
         DefaultPartitionPlannerFactory factory =
                 new DefaultPartitionPlannerFactory(
-                        DATABASE, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        DATABASE,
+                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"),
+                        true,
+                        null);
 
         DefaultPartitionPlannerFactory back =
                 InstantiationUtil.deserializeObject(
