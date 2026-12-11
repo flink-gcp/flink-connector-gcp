@@ -66,7 +66,7 @@ is necessary rather than sufficient. Two narrower forms serve day-to-day work:
 
 ```sh
 just verify-module flink-connector-gcp-bigquery   # one module and what it is built on
-just verify-flink 1.20.5                          # the full build against another Flink version
+just verify-flink 1.20.6 clean                    # the full build against another Flink version
 ```
 
 One source tree supports Flink 2.x and 1.20 together: the few API differences between the
@@ -74,6 +74,9 @@ majors live in per-major source roots (`src/main/java-flink1` / `src/main/java-f
 selected by the `flink.compat` Maven property, whose comment in the root `pom.xml` documents
 the mechanism. `just verify-flink` selects the seam along with the version, which is the flag
 most easily forgotten in a raw Maven call.
+The `clean` matters when the previous build used the other major: after `just verify`,
+`target/` still holds the flink2 classes, and a 1.20 build that reuses them fails with what
+reads like a real Flink 1.x incompatibility.
 [Supported versions]({{< relref "/" >}}#supported-versions) states the user-facing contract and
 how the weekly build verifies the range.
 

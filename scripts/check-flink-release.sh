@@ -17,7 +17,7 @@
 # Fails if Flink has released a minor newer than the given supported ceiling,
 # or, when the 1.x LTS is given as well, a patch of the LTS minor newer than it.
 #
-#     scripts/check-flink-release.sh 2.3.0 1.20.5
+#     scripts/check-flink-release.sh 2.3.0 1.20.6
 #
 # This project supports the current and the previous Flink minor, which is a
 # range defined relative to what Flink has released — so a Flink release makes
@@ -46,7 +46,7 @@ readonly METADATA_URL=${FLINK_METADATA_URL:-https://repo1.maven.org/maven2/org/a
 readonly LTS_LINE=1.20
 
 usage() {
-    echo "usage: $0 <supported-ceiling> [<lts>]   e.g. $0 2.3.0 1.20.5" >&2
+    echo "usage: $0 <supported-ceiling> [<lts>]   e.g. $0 2.3.0 1.20.6" >&2
     exit 2
 }
 
