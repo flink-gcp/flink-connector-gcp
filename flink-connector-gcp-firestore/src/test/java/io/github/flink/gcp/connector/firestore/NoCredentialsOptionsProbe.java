@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.firestore;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 
 /**
@@ -38,7 +39,10 @@ public final class NoCredentialsOptionsProbe {
         GrpcEventLoops.Lease lease = GrpcEventLoops.acquire();
         try {
             FirestoreClients.serviceOptions(
-                    FirestoreClients.settings(database, null, null, null), lease);
+                    FirestoreClients.settings(
+                            database, ClientEndpoint.serviceDefault(), null, null),
+                    null,
+                    lease);
         } catch (RuntimeException e) {
             e.printStackTrace(System.out);
             System.exit(1);

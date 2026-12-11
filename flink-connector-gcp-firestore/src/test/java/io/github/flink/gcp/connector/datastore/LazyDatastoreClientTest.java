@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.datastore;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +35,9 @@ class LazyDatastoreClientTest {
         // The source's reads are idempotent at a fixed read time; a call timeout here would turn
         // every page into a single attempt.
         LazyDatastoreClient client =
-                new LazyDatastoreClient("test", EmulatorEndpoint.parse("localhost:1", "e"));
+                new LazyDatastoreClient(
+                        "test",
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")));
 
         assertThat(client.settings().build().runQuerySettings().getRetrySettings())
                 .isEqualTo(DatastoreClients.libraryRetrySettings());
@@ -43,7 +46,9 @@ class LazyDatastoreClientTest {
     @Test
     void refusesUseAfterItIsClosed() throws IOException {
         LazyDatastoreClient client =
-                new LazyDatastoreClient("page reader", EmulatorEndpoint.parse("localhost:1", "e"));
+                new LazyDatastoreClient(
+                        "page reader",
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")));
 
         client.close();
 

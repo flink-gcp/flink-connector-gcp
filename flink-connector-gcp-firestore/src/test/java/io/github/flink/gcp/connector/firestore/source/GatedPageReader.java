@@ -21,6 +21,7 @@ import com.google.cloud.Timestamp;
 import com.google.cloud.firestore.DocumentSnapshot;
 import com.google.cloud.firestore.Query;
 import com.google.firestore.v1.RunQueryRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.source.batch.reader.ClientQueryPageReader;
@@ -69,7 +70,9 @@ final class GatedPageReader implements QueryPageReader {
 
     GatedPageReader(String emulatorEndpoint, int freePages) {
         this.delegate =
-                new ClientQueryPageReader(EmulatorEndpoint.parse(emulatorEndpoint, "endpoint"));
+                new ClientQueryPageReader(
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(emulatorEndpoint, "endpoint")));
         this.freePages = freePages;
     }
 

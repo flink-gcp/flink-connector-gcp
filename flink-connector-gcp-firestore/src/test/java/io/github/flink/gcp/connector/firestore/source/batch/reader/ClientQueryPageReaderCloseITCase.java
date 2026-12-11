@@ -21,6 +21,7 @@ import com.google.cloud.firestore.Query;
 import com.google.firestore.v1.RunQueryRequest;
 import com.google.firestore.v1.RunQueryResponse;
 import com.google.firestore.v1.StructuredQuery;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.firestore.source.TestSources;
@@ -109,7 +110,9 @@ class ClientQueryPageReaderCloseITCase {
                 EventLoopObserver.loopStartsFromNow(
                         GrpcEventLoops::isRunning, GrpcEventLoops::loopsStartedWhileRunning);
         ClientQueryPageReader reader =
-                new ClientQueryPageReader(EmulatorEndpoint.parse(target, "emulatorEndpoint"));
+                new ClientQueryPageReader(
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(target, "emulatorEndpoint")));
         try {
             Query page = reader.query(TestSources.DATABASE, request());
             Timestamp readTime = Timestamp.ofTimeSecondsAndNanos(1_700_000_000, 0);

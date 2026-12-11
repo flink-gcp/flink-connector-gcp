@@ -87,6 +87,13 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   would share an isolation pass's solo request). Buffered writes count against both in-flight
   bounds, and drawn-id creates bypass the sequencer. `PerKeyWriteSequencer` lives in `base.sink`
   since Bigtable adopted it (#1620, `docs/adr/0190`); Spanner (#1619) takes the same spelling.
+- **A production endpoint (`endpoint`, `docs/adr/0213`) is set on the Native client's channel
+  provider in `FirestoreClients.serviceOptions`, never through `setHost`**: `GrpcFirestoreRpc` opens
+  a plaintext, credential-less channel for any host containing `localhost`
+  (`FirestoreClientsTest.aServiceEndpointIsDialledOverTls` holds it). Beside it,
+  `FIRESTORE_EMULATOR_HOST` makes the client fail to open, since `FirestoreOptions.build()` would
+  swap in the emulator. Datastore mode sets it on `DatastoreSettings` and on the query splitter's
+  `DatastoreOptions.Builder.host`; every client of both modes takes one `ClientEndpoint`.
 - The emulator endpoint reaches the client through the builder; without one, a Native client
   follows `FIRESTORE_EMULATOR_HOST` as the library would, with a warning, and with one the variable
   is ignored, with a warning. **Native clients run on the event-loop group** (`docs/adr/0208`,

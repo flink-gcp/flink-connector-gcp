@@ -88,6 +88,7 @@ class FirestoreOptionParityTest {
                         "failedWriteHandler",
                         "preconditionFailurePolicy",
                         "serviceAccountKeyFile",
+                        "endpoint",
                         "emulatorEndpoint");
 
         // database is assembled from project and database, serializer from the physical schema,
@@ -103,6 +104,7 @@ class FirestoreOptionParityTest {
                         "reference-field-paths",
                         "sink.write-mode",
                         "service-account-key-file",
+                        "endpoint",
                         "emulator-endpoint");
     }
 
@@ -113,6 +115,7 @@ class FirestoreOptionParityTest {
                         "project",
                         "database",
                         "collection",
+                        "endpoint",
                         "emulator-endpoint",
                         "service-account-key-file",
                         "geo-point-field-paths",
@@ -162,6 +165,7 @@ class FirestoreOptionParityTest {
                         "readTime",
                         "pageSize",
                         "serviceAccountKeyFile",
+                        "endpoint",
                         "emulatorEndpoint");
 
         // database is assembled from project and database, deserializer from the physical schema,

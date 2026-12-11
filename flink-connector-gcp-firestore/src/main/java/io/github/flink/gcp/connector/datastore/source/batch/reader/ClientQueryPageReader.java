@@ -25,7 +25,7 @@ import com.google.auth.Credentials;
 import com.google.datastore.v1.QueryResultBatch;
 import com.google.datastore.v1.RunQueryRequest;
 import com.google.datastore.v1.RunQueryResponse;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.LazyDatastoreClient;
 
@@ -79,10 +79,10 @@ public final class ClientQueryPageReader implements QueryPageReader {
     /**
      * Creates the reader.
      *
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for the real service
+     * @param endpoint where the clients send their calls
      */
-    public ClientQueryPageReader(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this.client = new LazyDatastoreClient("page reader", emulatorEndpoint);
+    public ClientQueryPageReader(ClientEndpoint endpoint) {
+        this.client = new LazyDatastoreClient("page reader", endpoint);
         // A named class, not a lambda: the reader travels in the job graph (ADR-0125).
         this.pageCall = new GeneratedClientCall(client);
     }
@@ -90,8 +90,14 @@ public final class ClientQueryPageReader implements QueryPageReader {
     /** Creates a reader whose pages {@code pageCall} starts, for tests of its waits and close. */
     @VisibleForTesting
     ClientQueryPageReader(PageCall pageCall) {
-        this.client = new LazyDatastoreClient("page reader", null);
+        this.client = new LazyDatastoreClient("page reader", ClientEndpoint.serviceDefault());
         this.pageCall = pageCall;
+    }
+
+    /** Returns where the reader's client sends its calls. */
+    @VisibleForTesting
+    public ClientEndpoint getEndpoint() {
+        return client.getEndpoint();
     }
 
     @Override

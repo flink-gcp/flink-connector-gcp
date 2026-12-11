@@ -20,6 +20,7 @@ import com.google.api.gax.retrying.RetrySettings;
 import com.google.cloud.ServiceOptions;
 import com.google.cloud.firestore.BulkWriterOptions;
 import com.google.cloud.firestore.v1.FirestoreSettings;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.sink.FirestoreWriterOptions;
@@ -238,7 +239,7 @@ class DefaultFirestoreDatabaseAccessFactoryTest {
         return new DefaultFirestoreDatabaseAccessFactory(
                 DatabaseDestination.of("p"),
                 options,
-                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"),
+                ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")),
                 null);
     }
 }

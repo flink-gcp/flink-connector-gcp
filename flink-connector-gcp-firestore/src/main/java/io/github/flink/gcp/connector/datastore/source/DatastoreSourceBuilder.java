@@ -22,7 +22,9 @@ import org.apache.flink.api.connector.source.Source;
 import org.apache.flink.util.Preconditions;
 
 import com.google.datastore.v1.Query;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.source.batch.DatastoreBatchEnumeratorState;
 import io.github.flink.gcp.connector.datastore.source.batch.DatastoreBatchSource;
@@ -70,6 +72,7 @@ public class DatastoreSourceBuilder<T> {
     private @Nullable Instant readTime;
     private int pageSize = DEFAULT_PAGE_SIZE;
     private @Nullable String serviceAccountKeyFile;
+    private @Nullable ServiceEndpoint endpoint;
     private @Nullable EmulatorEndpoint emulatorEndpoint;
     private @Nullable QueryPlannerFactory plannerFactory;
     private @Nullable QueryPageReader pageReader;
@@ -300,6 +303,27 @@ public class DatastoreSourceBuilder<T> {
     }
 
     /**
+     * Sends the source's requests to the given Datastore endpoint instead of the default {@code
+     * datastore.googleapis.com}, over TLS with the source's credentials: a regional or
+     * multi-regional endpoint such as {@code datastore.us-east1.rep.googleapis.com}, or a Private
+     * Service Connect endpoint. Optional. It moves the query splitter's HTTPS calls as well as the
+     * gRPC ones.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public DatastoreSourceBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
      * Points the source at a Firestore emulator running in Datastore mode instead of the real
      * service. Optional; for tests.
      *
@@ -307,7 +331,8 @@ public class DatastoreSourceBuilder<T> {
      * any. This setting is the only way the source reaches an emulator: the client library's {@code
      * DATASTORE_EMULATOR_HOST} environment variable never chooses the endpoint. The emulator
      * answers the splitter's {@code __scatter__} sampling with no keys and keeps no statistics, so
-     * a read against it is never cut into more than one key range.
+     * a read against it is never cut into more than one key range. This setting cannot be combined
+     * with {@link #endpoint(String)}.
      *
      * @param emulatorEndpoint the emulator's endpoint as {@code host:port}
      * @return this builder
@@ -339,8 +364,8 @@ public class DatastoreSourceBuilder<T> {
      * @return the source
      * @throws IllegalStateException if a required option is missing, not exactly one of {@code
      *     kind}, {@code query} and {@code gqlQuery} is set, a split count is set for a query that
-     *     cannot be split, or both {@code serviceAccountKeyFile} and {@code emulatorEndpoint} are
-     *     set
+     *     cannot be split, or {@code emulatorEndpoint} is set beside {@code serviceAccountKeyFile}
+     *     or {@code endpoint}
      */
     public Source<T, QuerySplit, DatastoreBatchEnumeratorState> build() {
         Preconditions.checkState(
@@ -361,10 +386,16 @@ public class DatastoreSourceBuilder<T> {
                     reason);
         }
         Preconditions.checkState(
+                endpoint == null || emulatorEndpoint == null,
+                "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                        + " service over TLS with credentials, the second an emulator over plaintext"
+                        + " without them. Remove one of the two settings.");
+        Preconditions.checkState(
                 serviceAccountKeyFile == null || emulatorEndpoint == null,
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        ClientEndpoint clientEndpoint = ClientEndpoint.of(endpoint, emulatorEndpoint);
         return new DatastoreBatchSource<>(
                 new DatastoreSourceConfig<>(
                         database,
@@ -378,9 +409,9 @@ public class DatastoreSourceBuilder<T> {
                         serviceAccountKeyFile,
                         plannerFactory != null
                                 ? plannerFactory
-                                : new DefaultQueryPlannerFactory(emulatorEndpoint),
+                                : new DefaultQueryPlannerFactory(clientEndpoint),
                         pageReader != null
                                 ? pageReader
-                                : new ClientQueryPageReader(emulatorEndpoint)));
+                                : new ClientQueryPageReader(clientEndpoint)));
     }
 }

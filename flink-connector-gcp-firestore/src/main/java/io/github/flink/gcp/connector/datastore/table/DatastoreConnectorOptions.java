@@ -69,6 +69,21 @@ public final class DatastoreConnectorOptions {
                             "The namespace of the table's entities; absent for the default"
                                     + " namespace.");
 
+    /**
+     * The production endpoint the connector's clients reach over TLS with their credentials, in
+     * place of the default one: a regional, multi-regional or Private Service Connect endpoint,
+     * written as host, host:port, https://host or https://host:port.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The production endpoint the connector's clients reach over TLS with"
+                                    + " their credentials, in place of the default one: a regional,"
+                                    + " multi-regional or Private Service Connect endpoint, written"
+                                    + " as host, host:port, https://host or https://host:port.");
+
     /** The host:port of a Firestore emulator started in Datastore mode. */
     public static final ConfigOption<String> EMULATOR_ENDPOINT =
             ConfigOptions.key("emulator-endpoint")

@@ -24,6 +24,7 @@ import com.google.datastore.v1.PartitionId;
 import com.google.datastore.v1.QueryResultBatch;
 import com.google.datastore.v1.RunQueryRequest;
 import com.google.datastore.v1.RunQueryResponse;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
@@ -101,7 +102,9 @@ class ClientQueryPageReaderCloseTest {
             String target =
                     InetAddress.getLoopbackAddress().getHostAddress() + ":" + silent.getLocalPort();
             ClientQueryPageReader reader =
-                    new ClientQueryPageReader(EmulatorEndpoint.parse(target, "emulatorEndpoint"));
+                    new ClientQueryPageReader(
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(target, "emulatorEndpoint")));
             CompletableFuture<Throwable> page =
                     CompletableFuture.supplyAsync(
                             () -> {
@@ -212,7 +215,8 @@ class ClientQueryPageReaderCloseTest {
     void theReaderCrossesTheJobGraphWithoutALambda() throws Exception {
         ClientQueryPageReader reader =
                 new ClientQueryPageReader(
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
 
         byte[] bytes = InstantiationUtil.serializeObject(reader);
 

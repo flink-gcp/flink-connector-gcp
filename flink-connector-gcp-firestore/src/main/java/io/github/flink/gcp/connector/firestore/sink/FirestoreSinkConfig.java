@@ -19,7 +19,7 @@ package io.github.flink.gcp.connector.firestore.sink;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.sink.serializer.FirestoreWriteSerializationSchema;
 
@@ -44,7 +44,7 @@ public final class FirestoreSinkConfig<T> implements Serializable {
     private final FailureHandler<? super FailedWrite> failedWriteHandler;
     private final PreconditionFailurePolicy preconditionFailurePolicy;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     /**
      * Creates the configuration. The only caller is {@link FirestoreSinkBuilder#build()}, which has
@@ -57,14 +57,14 @@ public final class FirestoreSinkConfig<T> implements Serializable {
             FailureHandler<? super FailedWrite> failedWriteHandler,
             PreconditionFailurePolicy preconditionFailurePolicy,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
+            ClientEndpoint endpoint) {
         this.database = database;
         this.serializer = serializer;
         this.writerOptions = writerOptions;
         this.failedWriteHandler = failedWriteHandler;
         this.preconditionFailurePolicy = preconditionFailurePolicy;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
     }
 
     /** Returns the database to write to. */
@@ -100,9 +100,8 @@ public final class FirestoreSinkConfig<T> implements Serializable {
         return serviceAccountKeyFile;
     }
 
-    /** Returns the emulator endpoint, or {@code null} when writing to the real service. */
-    @Nullable
-    public EmulatorEndpoint getEmulatorEndpoint() {
-        return emulatorEndpoint;
+    /** Returns where the sink's clients send their calls. */
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 }

@@ -47,7 +47,12 @@ class FirestoreCollectionDocumentLookupITCase extends AbstractFirestoreEmulatorI
                 .get();
         FirestoreCollectionDocumentLookup lookup =
                 new FirestoreCollectionDocumentLookup(
-                        database(), collection, new String[] {"`a.b`"}, emulatorEndpoint(), null);
+                        database(),
+                        collection,
+                        new String[] {"`a.b`"},
+                        null,
+                        emulatorEndpoint(),
+                        null);
         lookup.open();
         try {
             DocumentSnapshot snapshot = read(lookup, "d");
@@ -65,7 +70,7 @@ class FirestoreCollectionDocumentLookupITCase extends AbstractFirestoreEmulatorI
         client().document(collection + "/d").set(Map.of("x", 1L)).get();
         FirestoreCollectionDocumentLookup lookup =
                 new FirestoreCollectionDocumentLookup(
-                        database(), collection, new String[0], emulatorEndpoint(), null);
+                        database(), collection, new String[0], null, emulatorEndpoint(), null);
         lookup.open();
         try {
             DocumentSnapshot snapshot = read(lookup, "d");

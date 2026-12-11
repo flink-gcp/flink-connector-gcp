@@ -76,7 +76,7 @@ public class FirestoreBulkWriterSink<T> implements CrossVersionSink<T>, LineageV
                 new DefaultFirestoreDatabaseAccessFactory(
                         config.getDatabase(),
                         config.getWriterOptions(),
-                        config.getEmulatorEndpoint(),
+                        config.getEndpoint(),
                         credentials));
     }
 

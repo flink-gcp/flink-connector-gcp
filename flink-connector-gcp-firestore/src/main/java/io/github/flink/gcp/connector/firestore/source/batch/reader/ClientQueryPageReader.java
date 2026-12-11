@@ -28,7 +28,7 @@ import com.google.cloud.firestore.Query;
 import com.google.cloud.firestore.QueryDocumentSnapshot;
 import com.google.cloud.firestore.QuerySnapshot;
 import com.google.firestore.v1.RunQueryRequest;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.LazyFirestoreClient;
 import io.github.flink.gcp.connector.firestore.source.batch.ReadTimeQueries;
@@ -80,10 +80,10 @@ public final class ClientQueryPageReader implements QueryPageReader {
     /**
      * Creates the reader.
      *
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for the real service
+     * @param endpoint where the clients send their calls
      */
-    public ClientQueryPageReader(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this.client = new LazyFirestoreClient("page reader", emulatorEndpoint);
+    public ClientQueryPageReader(ClientEndpoint endpoint) {
+        this.client = new LazyFirestoreClient("page reader", endpoint);
         // A named class, not a lambda: the reader travels in the job graph (ADR-0125).
         this.pageRead = new ReadAtReadTime();
     }
@@ -91,8 +91,14 @@ public final class ClientQueryPageReader implements QueryPageReader {
     /** Creates a reader whose pages {@code pageRead} starts, for tests of its waits and close. */
     @VisibleForTesting
     ClientQueryPageReader(PageRead pageRead) {
-        this.client = new LazyFirestoreClient("page reader", null);
+        this.client = new LazyFirestoreClient("page reader", ClientEndpoint.serviceDefault());
         this.pageRead = pageRead;
+    }
+
+    /** Returns where the reader's client sends its calls. */
+    @VisibleForTesting
+    public ClientEndpoint getEndpoint() {
+        return client.getEndpoint();
     }
 
     @Override

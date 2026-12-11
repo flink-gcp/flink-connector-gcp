@@ -17,11 +17,12 @@
 package io.github.flink.gcp.connector.firestore;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.Preconditions;
 
 import com.google.auth.Credentials;
 import com.google.cloud.firestore.Firestore;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 
 import javax.annotation.Nullable;
@@ -47,7 +48,7 @@ public final class LazyFirestoreClient implements Serializable {
     private static final long serialVersionUID = 1L;
 
     private final String owner;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     @Nullable private transient volatile GrpcEventLoops.LeasedClient<Firestore> client;
     @Nullable private transient volatile Credentials credentials;
@@ -57,11 +58,17 @@ public final class LazyFirestoreClient implements Serializable {
      * Creates the holder.
      *
      * @param owner how the holder names its seam in the closed-before-use failure
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for the real service
+     * @param endpoint where the clients send their calls
      */
-    public LazyFirestoreClient(String owner, @Nullable EmulatorEndpoint emulatorEndpoint) {
+    public LazyFirestoreClient(String owner, ClientEndpoint endpoint) {
         this.owner = Preconditions.checkNotNull(owner, "owner must not be null");
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
+    }
+
+    /** Returns where the client sends its calls. */
+    @VisibleForTesting
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     /**
@@ -87,9 +94,9 @@ public final class LazyFirestoreClient implements Serializable {
                     client =
                             FirestoreClients.open(
                                     database,
-                                    emulatorEndpoint,
+                                    endpoint,
                                     FirestoreClients.settings(
-                                            database, emulatorEndpoint, credentials, null));
+                                            database, endpoint, credentials, null));
                 }
                 existing = client;
             }

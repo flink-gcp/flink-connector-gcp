@@ -76,7 +76,7 @@ public class DatastoreCommitSink<T> implements CrossVersionSink<T>, LineageVerte
                 new DefaultDatastoreDatabaseAccessFactory(
                         config.getDatabase(),
                         config.getWriterOptions().getRequestTimeout(),
-                        config.getEmulatorEndpoint(),
+                        config.getEndpoint(),
                         credentials));
     }
 

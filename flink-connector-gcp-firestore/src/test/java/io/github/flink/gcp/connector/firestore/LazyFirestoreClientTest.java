@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.firestore;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import org.junit.jupiter.api.Test;
 
@@ -28,7 +29,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class LazyFirestoreClientTest {
 
     private static LazyFirestoreClient holder() {
-        return new LazyFirestoreClient("test seam", EmulatorEndpoint.parse("localhost:1", "e"));
+        return new LazyFirestoreClient(
+                "test seam", ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")));
     }
 
     @Test

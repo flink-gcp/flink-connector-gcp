@@ -21,6 +21,7 @@ import org.apache.flink.util.InstantiationUtil;
 
 import com.google.cloud.datastore.Key;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.sink.serializer.DatastoreMutationSerializationSchema;
 import org.junit.jupiter.api.Test;
@@ -48,7 +49,7 @@ class DatastoreSinkBuilderTest {
         assertThat(config.getFailedMutationHandler().toString())
                 .isEqualTo(FailureHandler.failJob().toString());
         assertThat(config.getServiceAccountKeyFile()).isNull();
-        assertThat(config.getEmulatorEndpoint()).isNull();
+        assertThat(config.getEndpoint().getEmulatorEndpoint()).isNull();
     }
 
     @Test
@@ -77,7 +78,11 @@ class DatastoreSinkBuilderTest {
                         .serializer(SERIALIZER)
                         .emulatorEndpoint("localhost:8081")
                         .build();
-        assertThat(((DatastoreCommitSink<String>) emulated).getConfig().getEmulatorEndpoint())
+        assertThat(
+                        ((DatastoreCommitSink<String>) emulated)
+                                .getConfig()
+                                .getEndpoint()
+                                .getEmulatorEndpoint())
                 .isNotNull();
     }
 
@@ -124,5 +129,38 @@ class DatastoreSinkBuilderTest {
 
         assertThat(DatastoreSink.<String>builder().database(DATABASE).serializer(general).build())
                 .isNotNull();
+    }
+
+    @Test
+    void carriesAProductionEndpointAndRefusesItWithAnEmulator() {
+        Sink<String> sink =
+                DatastoreSink.<String>builder()
+                        .database(DATABASE)
+                        .serializer(SERIALIZER)
+                        .endpoint("datastore.us-east1.rep.googleapis.com")
+                        .build();
+        assertThat(
+                        ((DatastoreCommitSink<String>) sink)
+                                .getConfig()
+                                .getEndpoint()
+                                .getServiceEndpoint())
+                .isEqualTo(ServiceEndpoint.parse("datastore.us-east1.rep.googleapis.com:443", "e"));
+
+        assertThatThrownBy(
+                        () ->
+                                DatastoreSink.<String>builder()
+                                        .database(DATABASE)
+                                        .serializer(SERIALIZER)
+                                        .endpoint("h.example")
+                                        .emulatorEndpoint("localhost:8080")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                                + " service over TLS with credentials, the second an emulator over"
+                                + " plaintext without them. Remove one of the two settings.");
+        assertThatThrownBy(() -> DatastoreSink.<String>builder().endpoint("h:0"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("endpoint must be host, host:port");
     }
 }

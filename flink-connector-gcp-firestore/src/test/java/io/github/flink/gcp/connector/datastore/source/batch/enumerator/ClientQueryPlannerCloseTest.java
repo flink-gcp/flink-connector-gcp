@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.datastore.source.batch.enumerator;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSourceConfig;
@@ -96,7 +97,9 @@ class ClientQueryPlannerCloseTest {
                     EventLoopObserver.loopStartsFromNow(
                             GrpcEventLoops::isRunning, GrpcEventLoops::loopsStartedWhileRunning);
             ClientQueryPlanner planner =
-                    new ClientQueryPlanner(EmulatorEndpoint.parse(target, "emulatorEndpoint"));
+                    new ClientQueryPlanner(
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(target, "emulatorEndpoint")));
             CompletableFuture<Throwable> plan =
                     CompletableFuture.supplyAsync(
                             () -> {

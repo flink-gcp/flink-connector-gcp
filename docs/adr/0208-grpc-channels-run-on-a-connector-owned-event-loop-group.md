@@ -892,8 +892,9 @@ same way.**
   - Every emulator client sets the emulator host itself, so `FirestoreOptions.Builder.build()`
     never reads `FIRESTORE_EMULATOR_HOST`; the provider and credentials it then sets are never
     used, since the RPC ignores them.
-    With an endpoint configured, the variable is ignored with a warning.
-    Without one, a client dials the emulator the variable names, which the library would have
+    With an emulator endpoint configured, the variable is ignored with a warning; beside a
+    production endpoint the client fails to open instead (ADR-0213).
+    Without either, a client dials the emulator the variable names, which the library would have
     dialled off the group, parsed as `host:port` under the variable's name, and the warning
     ADR-0171 kept still says so; failing the job on the variable stays declined (ADR-0171).
     A value with a `dns:///` or `http://` prefix, on which the library's provider failed at

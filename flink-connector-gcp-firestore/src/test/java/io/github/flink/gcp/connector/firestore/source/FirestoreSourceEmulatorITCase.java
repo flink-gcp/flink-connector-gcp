@@ -28,6 +28,7 @@ import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreOptions;
 import com.google.cloud.firestore.Query;
 import com.google.cloud.firestore.WriteBatch;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.firestore.AbstractFirestoreEmulatorITCase;
 import io.github.flink.gcp.connector.firestore.source.batch.FirestoreBatchSource;
@@ -132,7 +133,9 @@ class FirestoreSourceEmulatorITCase extends AbstractFirestoreEmulatorITCase {
                             .getConfig();
             try (ClientQueryPlanner planner =
                     new ClientQueryPlanner(
-                            EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"))) {
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(
+                                            emulatorEndpoint(), "emulatorEndpoint")))) {
                 assertThat(planner.plan(config, 1).getQueries())
                         .as(query.getKey())
                         .singleElement()

@@ -26,9 +26,12 @@ import com.google.cloud.firestore.FirestoreOptions;
 import com.google.cloud.firestore.spi.v1.FirestoreRpc;
 import com.google.cloud.firestore.v1.FirestoreSettings;
 import com.google.cloud.grpc.GrpcTransportOptions;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.testutils.FirstByteServer;
 import io.github.flink.gcp.connector.testutils.LogCapture;
 import io.grpc.ManagedChannelBuilder;
 import org.junit.jupiter.api.BeforeAll;
@@ -42,6 +45,7 @@ import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.lang.reflect.Proxy;
+import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -74,7 +78,9 @@ class FirestoreClientsTest {
     @Test
     void theDatabaseReachesTheSettings() {
         FirestoreOptions settings =
-                FirestoreClients.settings(DATABASE, null, credentials(), null).build();
+                FirestoreClients.settings(
+                                DATABASE, ClientEndpoint.serviceDefault(), credentials(), null)
+                        .build();
 
         assertThat(settings.getProjectId()).isEqualTo("p");
         assertThat(settings.getDatabaseId()).isEqualTo("orders");
@@ -82,7 +88,13 @@ class FirestoreClientsTest {
 
     @Test
     void credentialsCannotBeCombinedWithAnEmulator() {
-        assertThatThrownBy(() -> FirestoreClients.settings(DATABASE, EMULATOR, credentials(), null))
+        assertThatThrownBy(
+                        () ->
+                                FirestoreClients.settings(
+                                        DATABASE,
+                                        ClientEndpoint.emulator(EMULATOR),
+                                        credentials(),
+                                        null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
@@ -127,7 +139,8 @@ class FirestoreClientsTest {
                     return builder;
                 };
         FirestoreOptions.Builder settings =
-                FirestoreClients.settings(DATABASE, null, credentials(), null)
+                FirestoreClients.settings(
+                                DATABASE, ClientEndpoint.serviceDefault(), credentials(), null)
                         .setChannelProvider(
                                 FirestoreSettings.defaultGrpcTransportProviderBuilder()
                                         .setChannelConfigurator(library)
@@ -135,7 +148,7 @@ class FirestoreClientsTest {
 
         GrpcEventLoops.Lease lease = GrpcEventLoops.acquire();
         try {
-            FirestoreOptions options = FirestoreClients.serviceOptions(settings, lease);
+            FirestoreOptions options = FirestoreClients.serviceOptions(settings, null, lease);
 
             assertThat(options.getEmulatorHost()).isNull();
             InstantiatingGrpcChannelProvider provider =
@@ -176,7 +189,11 @@ class FirestoreClientsTest {
                     (InstantiatingGrpcChannelProvider)
                             FirestoreClients.serviceOptions(
                                             FirestoreClients.settings(
-                                                    DATABASE, null, credentials(), null),
+                                                    DATABASE,
+                                                    ClientEndpoint.serviceDefault(),
+                                                    credentials(),
+                                                    null),
+                                            null,
                                             lease)
                                     .getTransportChannelProvider();
 
@@ -187,6 +204,117 @@ class FirestoreClientsTest {
                     .isEqualTo(library.toBuilder().getMaxInboundMessageSize());
         } finally {
             lease.close();
+        }
+    }
+
+    /**
+     * A configured endpoint moves the provider the library built, keeping its configurator and its
+     * channel defaults, while the options keep the default host: {@code GrpcFirestoreRpc} would
+     * open a plaintext channel without credentials of its own for a host containing {@code
+     * localhost}, which this endpoint's name does.
+     */
+    @Test
+    void aServiceEndpointMovesTheProviderAndLeavesTheHost() {
+        AtomicInteger libraryConfigurations = new AtomicInteger();
+        ApiFunction<ManagedChannelBuilder, ManagedChannelBuilder> library =
+                builder -> {
+                    libraryConfigurations.incrementAndGet();
+                    return builder;
+                };
+        ServiceEndpoint service =
+                ServiceEndpoint.parse("https://my-localhost-proxy.example:8443", "endpoint");
+        FirestoreOptions.Builder settings =
+                FirestoreClients.settings(
+                                DATABASE, ClientEndpoint.service(service), credentials(), null)
+                        .setChannelProvider(
+                                FirestoreSettings.defaultGrpcTransportProviderBuilder()
+                                        .setChannelConfigurator(library)
+                                        .build());
+
+        GrpcEventLoops.Lease lease = GrpcEventLoops.acquire();
+        try {
+            FirestoreOptions options = FirestoreClients.serviceOptions(settings, service, lease);
+
+            InstantiatingGrpcChannelProvider provider =
+                    (InstantiatingGrpcChannelProvider) options.getTransportChannelProvider();
+            assertThat(provider.getEndpoint()).isEqualTo("my-localhost-proxy.example:8443");
+            assertThat(options.getHost()).isEqualTo(FirestoreSettings.getDefaultEndpoint());
+            assertThat(options.getEmulatorHost()).isNull();
+            assertThat(provider.toBuilder().getMaxInboundMessageSize())
+                    .isEqualTo(
+                            FirestoreSettings.defaultGrpcTransportProviderBuilder()
+                                    .build()
+                                    .toBuilder()
+                                    .getMaxInboundMessageSize());
+            provider.toBuilder()
+                    .getChannelConfigurator()
+                    .apply(ManagedChannelBuilder.forTarget("localhost:1"));
+            assertThat(libraryConfigurations).hasValue(1);
+        } finally {
+            lease.close();
+        }
+    }
+
+    /**
+     * Beside a configured endpoint, the library would replace the provider and the credentials with
+     * the emulator's whenever the variable is set, whatever it says; the client refuses to open
+     * instead.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"localhost:8080", "", "not an endpoint"})
+    void aServiceEndpointBesideTheEmulatorVariableFailsToOpen(String value) {
+        ClientEndpoint endpoint =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse("firestore.us-east1.rep.googleapis.com", "e"));
+        assertThat(GrpcEventLoops.isRunning()).as("a lease is open before the test").isFalse();
+
+        assertThatThrownBy(
+                        () ->
+                                FirestoreClients.open(
+                                        DATABASE,
+                                        endpoint,
+                                        FirestoreClients.settings(
+                                                DATABASE, endpoint, credentials(), null),
+                                        variable ->
+                                                FirestoreClients.EMULATOR_HOST_VARIABLE.equals(
+                                                                variable)
+                                                        ? value
+                                                        : null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "FIRESTORE_EMULATOR_HOST is set to '"
+                                + value
+                                + "' in this process's environment, and the client for"
+                                + " projects/p/databases/orders is configured with the endpoint"
+                                + " 'firestore.us-east1.rep.googleapis.com:443'. The Firestore"
+                                + " client library would send every request to the emulator the"
+                                + " variable names instead, over plaintext without the job's"
+                                + " credentials. Unset the variable, or remove the endpoint"
+                                + " setting if the emulator is intended.");
+        assertThat(GrpcEventLoops.isRunning()).as("a lease was taken before the refusal").isFalse();
+    }
+
+    /**
+     * The endpoint is dialled over TLS, even under a name containing {@code localhost}: the first
+     * byte the server sees opens a TLS handshake record (22), where a plaintext gRPC channel would
+     * open with HTTP/2's {@code PRI} preface.
+     */
+    @Test
+    void aServiceEndpointIsDialledOverTls() throws Exception {
+        // Bound where this JVM resolves localhost first, the name the endpoint must carry.
+        try (FirstByteServer server = new FirstByteServer(InetAddress.getByName("localhost"))) {
+            ClientEndpoint endpoint =
+                    ClientEndpoint.service(
+                            ServiceEndpoint.parse("localhost:" + server.port(), "endpoint"));
+            try (GrpcEventLoops.LeasedClient<Firestore> client =
+                    FirestoreClients.open(
+                            DATABASE,
+                            endpoint,
+                            FirestoreClients.settings(DATABASE, endpoint, credentials(), null),
+                            variable -> null)) {
+                assertThat(server.firstByte(client.client().document("c/d").get()))
+                        .isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+            }
         }
     }
 
@@ -202,7 +330,8 @@ class FirestoreClientsTest {
                         FirestoreSettings.defaultGrpcTransportProviderBuilder(), EMULATOR)) {
             FirestoreOptions options =
                     FirestoreClients.emulatorOptions(
-                            FirestoreClients.settings(DATABASE, EMULATOR, null, null),
+                            FirestoreClients.settings(
+                                    DATABASE, ClientEndpoint.emulator(EMULATOR), null, null),
                             EMULATOR,
                             channel.client());
             FirestoreRpc rpc = (FirestoreRpc) options.getRpc();
@@ -256,7 +385,8 @@ class FirestoreClientsTest {
         RecordingExecutorFactory executors = new RecordingExecutorFactory();
         // The factory goes in through the settings, where a caller would set one.
         FirestoreOptions.Builder settings =
-                FirestoreClients.settings(DATABASE, null, credentials(), null)
+                FirestoreClients.settings(
+                                DATABASE, ClientEndpoint.serviceDefault(), credentials(), null)
                         .setTransportOptions(
                                 GrpcTransportOptions.newBuilder()
                                         .setExecutorFactory(executors)
@@ -266,7 +396,13 @@ class FirestoreClientsTest {
                                         .setEndpoint("dns:///localhost:1")
                                         .build());
 
-        assertThatThrownBy(() -> FirestoreClients.open(DATABASE, null, settings, variable -> null))
+        assertThatThrownBy(
+                        () ->
+                                FirestoreClients.open(
+                                        DATABASE,
+                                        ClientEndpoint.serviceDefault(),
+                                        settings,
+                                        variable -> null))
                 .isInstanceOf(IOException.class);
         assertThat(executors.taken).as("an executor was taken").isPositive();
         assertThat(executors.given)
@@ -288,8 +424,9 @@ class FirestoreClientsTest {
         try (GrpcEventLoops.LeasedClient<Firestore> client =
                 FirestoreClients.open(
                         DATABASE,
-                        endpoint,
-                        FirestoreClients.settings(DATABASE, endpoint, null, null),
+                        ClientEndpoint.emulator(endpoint),
+                        FirestoreClients.settings(
+                                DATABASE, ClientEndpoint.emulator(endpoint), null, null),
                         variable -> null)) {
             assertThat(client.client().getOptions().getEmulatorHost()).isEqualTo(emulatorHost);
         }
@@ -341,8 +478,9 @@ class FirestoreClientsTest {
         GrpcEventLoops.LeasedClient<Firestore> client =
                 FirestoreClients.open(
                         DATABASE,
-                        null,
-                        FirestoreClients.settings(DATABASE, null, credentials(), null));
+                        ClientEndpoint.serviceDefault(),
+                        FirestoreClients.settings(
+                                DATABASE, ClientEndpoint.serviceDefault(), credentials(), null));
         try {
             assertThat(GrpcEventLoops.isRunning()).as("the client's lease").isTrue();
         } finally {

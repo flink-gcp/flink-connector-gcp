@@ -22,6 +22,7 @@ import com.google.firestore.v1.Cursor;
 import com.google.firestore.v1.PartitionQueryRequest;
 import com.google.firestore.v1.PartitionQueryResponse;
 import com.google.firestore.v1.Value;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -73,7 +74,7 @@ class ClientQueryPlannerTest {
     @Test
     void closingThePlannerDropsItsCredentials() throws Exception {
         GoogleCredentials credentials = GoogleCredentials.create(new AccessToken("t", null));
-        ClientQueryPlanner planner = new ClientQueryPlanner(null);
+        ClientQueryPlanner planner = new ClientQueryPlanner(ClientEndpoint.serviceDefault());
         planner.useCredentials(credentials);
         assertThat(planner.settings(DATABASE).build().getCredentials()).isSameAs(credentials);
 

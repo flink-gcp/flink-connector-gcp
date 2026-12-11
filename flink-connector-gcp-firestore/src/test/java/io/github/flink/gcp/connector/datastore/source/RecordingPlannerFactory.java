@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.datastore.source;
 
 import com.google.datastore.v1.PartitionId;
 import com.google.datastore.v1.Query;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.datastore.source.batch.enumerator.ClientQueryPlanner;
 import io.github.flink.gcp.connector.datastore.source.batch.enumerator.QueryPlanner;
 import io.github.flink.gcp.connector.datastore.source.batch.enumerator.QueryPlannerFactory;
@@ -40,7 +41,7 @@ public final class RecordingPlannerFactory implements QueryPlannerFactory {
 
     @Override
     public QueryPlanner create() {
-        return new ClientQueryPlanner(null) {
+        return new ClientQueryPlanner(ClientEndpoint.serviceDefault()) {
             @Override
             protected List<Query> split(Query query, PartitionId partition, int splitCount)
                     throws IOException {

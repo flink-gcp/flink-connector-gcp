@@ -109,6 +109,7 @@ public final class DatastoreDynamicSource
     private final DatastoreScanConfig scanConfig;
     private final DatastoreLookupConfig lookupConfig;
     private final TypeMismatchPolicy policy;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final Integer parallelism;
@@ -131,6 +132,7 @@ public final class DatastoreDynamicSource
      * @param lookupConfig the lookup's options
      * @param policy what a mismatched value does
      * @param physicalDataType the physical row type
+     * @param endpoint the production endpoint, or {@code null} for the service's default one
      * @param emulatorEndpoint the emulator endpoint, or {@code null} for the service
      * @param serviceAccountKeyFile the key file, or {@code null} for application default ones
      * @param parallelism the source parallelism, or {@code null} for the planner's
@@ -145,6 +147,7 @@ public final class DatastoreDynamicSource
             DatastoreLookupConfig lookupConfig,
             TypeMismatchPolicy policy,
             DataType physicalDataType,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
             @Nullable Integer parallelism,
@@ -157,6 +160,7 @@ public final class DatastoreDynamicSource
         this.lookupConfig =
                 Preconditions.checkNotNull(lookupConfig, "lookupConfig must not be null");
         this.policy = Preconditions.checkNotNull(policy, "policy must not be null");
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.parallelism = parallelism;
@@ -234,6 +238,9 @@ public final class DatastoreDynamicSource
         if (fullCacheLoad && splittable) {
             builder.splitCount(1);
         }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -261,7 +268,11 @@ public final class DatastoreDynamicSource
         DatastoreLookupKeys keys = keys();
         DatastoreEntityLookup lookup =
                 new DatastoreKindEntityLookup(
-                        database, propertiesRead(), emulatorEndpoint, serviceAccountKeyFile);
+                        database,
+                        propertiesRead(),
+                        endpoint,
+                        emulatorEndpoint,
+                        serviceAccountKeyFile);
         int maxRetries = lookupConfig.getMaxRetries();
         boolean partial = lookupConfig.getCacheType() == LookupCacheType.PARTIAL;
         if (lookupConfig.isAsync()) {
@@ -407,6 +418,7 @@ public final class DatastoreDynamicSource
                         lookupConfig,
                         policy,
                         producedDataType,
+                        endpoint,
                         emulatorEndpoint,
                         serviceAccountKeyFile,
                         parallelism,
@@ -440,6 +452,7 @@ public final class DatastoreDynamicSource
                 && scanConfig.equals(that.scanConfig)
                 && lookupConfig.equals(that.lookupConfig)
                 && policy == that.policy
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(parallelism, that.parallelism)
@@ -461,6 +474,7 @@ public final class DatastoreDynamicSource
                 scanConfig,
                 lookupConfig,
                 policy,
+                endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
                 parallelism,

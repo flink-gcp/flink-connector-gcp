@@ -19,7 +19,7 @@ package io.github.flink.gcp.connector.datastore.sink;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.sink.serializer.DatastoreMutationSerializationSchema;
 
@@ -43,7 +43,7 @@ public final class DatastoreSinkConfig<T> implements Serializable {
     private final DatastoreWriterOptions writerOptions;
     private final FailureHandler<? super FailedMutation> failedMutationHandler;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     /**
      * Creates the configuration. The only caller is {@link DatastoreSinkBuilder#build()}, which has
@@ -55,13 +55,13 @@ public final class DatastoreSinkConfig<T> implements Serializable {
             DatastoreWriterOptions writerOptions,
             FailureHandler<? super FailedMutation> failedMutationHandler,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
+            ClientEndpoint endpoint) {
         this.database = database;
         this.serializer = serializer;
         this.writerOptions = writerOptions;
         this.failedMutationHandler = failedMutationHandler;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
     }
 
     /** Returns the database to write to. */
@@ -92,9 +92,8 @@ public final class DatastoreSinkConfig<T> implements Serializable {
         return serviceAccountKeyFile;
     }
 
-    /** Returns the emulator endpoint, or {@code null} when writing to the real service. */
-    @Nullable
-    public EmulatorEndpoint getEmulatorEndpoint() {
-        return emulatorEndpoint;
+    /** Returns where the sink's clients send their calls. */
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 }

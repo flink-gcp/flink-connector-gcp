@@ -21,6 +21,7 @@ import com.google.cloud.datastore.Key;
 import com.google.datastore.v1.PartitionId;
 import com.google.datastore.v1.QueryResultBatch;
 import com.google.datastore.v1.RunQueryRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.datastore.sink.writer.DatastoreDatabaseAccess;
@@ -110,7 +111,10 @@ class DatastoreEventLoopITCase {
         EventLoopObserver.LoopStarts starts = loopStartsFromNow();
         DatastoreDatabaseAccess access =
                 new DefaultDatastoreDatabaseAccessFactory(
-                                DATABASE, Duration.ofSeconds(30), endpoint(prefix), null)
+                                DATABASE,
+                                Duration.ofSeconds(30),
+                                ClientEndpoint.emulator(endpoint(prefix)),
+                                null)
                         .create();
         try {
             assertThat(access.lookup(Key.newBuilder(DATABASE.getProject(), kind, "a").build()))
@@ -134,7 +138,8 @@ class DatastoreEventLoopITCase {
     @ValueSource(strings = {"", "dns:///", "http://"})
     void thePageReadersClientRunsOnTheGroupAndStopsItOnClose(String prefix) throws Exception {
         EventLoopObserver.LoopStarts starts = loopStartsFromNow();
-        ClientQueryPageReader reader = new ClientQueryPageReader(endpoint(prefix));
+        ClientQueryPageReader reader =
+                new ClientQueryPageReader(ClientEndpoint.emulator(endpoint(prefix)));
         try {
             QueryResultBatch batch = reader.read(DATABASE, request(TestNames.unique("K")));
             assertThat(batch.getEntityResultsList()).isEmpty();
@@ -168,7 +173,8 @@ class DatastoreEventLoopITCase {
                         .getConfig();
         AtomicReference<QueryPlan> planned = new AtomicReference<>();
         AtomicBoolean heldAtReturn = new AtomicBoolean();
-        try (ClientQueryPlanner planner = new ClientQueryPlanner(endpoint(prefix))) {
+        try (ClientQueryPlanner planner =
+                new ClientQueryPlanner(ClientEndpoint.emulator(endpoint(prefix)))) {
             assertThat(
                             EventLoopObserver.sawGroupDuring(
                                     GrpcEventLoops::isRunning,

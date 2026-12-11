@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.firestore;
 
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreOptions;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.testutils.TestNames;
@@ -58,7 +59,10 @@ class FirestoreEmulatorRoutingITCase {
         String path = TestNames.unique("c").toLowerCase(Locale.ROOT) + "/d";
         try (GrpcEventLoops.LeasedClient<Firestore> client =
                 FirestoreClients.open(
-                        named, endpoint, FirestoreClients.settings(named, endpoint, null, null))) {
+                        named,
+                        ClientEndpoint.emulator(endpoint),
+                        FirestoreClients.settings(
+                                named, ClientEndpoint.emulator(endpoint), null, null))) {
             client.client().document(path).set(Map.of("n", 1L)).get(30, TimeUnit.SECONDS);
         }
 

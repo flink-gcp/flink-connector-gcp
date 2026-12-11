@@ -37,6 +37,7 @@ import org.apache.flink.table.factories.utils.FactoryMocks;
 import org.apache.flink.table.functions.BuiltInFunctionDefinitions;
 import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContext;
 import org.apache.flink.table.types.DataType;
+import org.apache.flink.util.ExceptionUtils;
 
 import com.google.cloud.firestore.FieldPath;
 import com.google.cloud.firestore.Firestore;
@@ -44,13 +45,18 @@ import com.google.cloud.firestore.Query;
 import io.github.flink.gcp.connector.base.lineage.PhysicalResourceFacet;
 import io.github.flink.gcp.connector.base.lineage.ResourceIdentifier;
 import io.github.flink.gcp.connector.base.lineage.internal.TableLineageSource;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.TestDocuments;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
 import io.github.flink.gcp.connector.firestore.source.batch.FirestoreBatchSource;
+import io.github.flink.gcp.connector.firestore.source.batch.enumerator.DefaultQueryPlannerFactory;
+import io.github.flink.gcp.connector.firestore.source.batch.reader.ClientQueryPageReader;
 import io.github.flink.gcp.connector.firestore.table.source.FirestoreDynamicSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Instant;
@@ -435,6 +441,40 @@ class FirestoreDynamicTableSourceFactoryTest {
     }
 
     @Test
+    void theEndpointReachesTheScanAndIsCheckedAndKeptByACopy() {
+        assertThatThrownBy(
+                        () -> FactoryMocks.createTableSource(KEYED, options("endpoint", "host:0")))
+                .hasStackTraceContaining(
+                        "endpoint must be host, host:port, https://host or https://host:port");
+        assertThatThrownBy(
+                        () ->
+                                FactoryMocks.createTableSource(
+                                        KEYED,
+                                        options(
+                                                "endpoint", "firestore.us-east1.rep.googleapis.com",
+                                                "emulator-endpoint", "localhost:8085")))
+                .hasStackTraceContaining("endpoint cannot be combined with emulator-endpoint");
+
+        DynamicTableSource withEndpoint =
+                FactoryMocks.createTableSource(
+                        KEYED, options("endpoint", "firestore.us-east1.rep.googleapis.com"));
+        assertThat(withEndpoint.copy())
+                .isEqualTo(withEndpoint)
+                .hasSameHashCodeAs(withEndpoint)
+                .isNotEqualTo(FactoryMocks.createTableSource(KEYED, options()));
+
+        // The scan's planner and readers take it through the runtime source's builder.
+        ClientEndpoint expected =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse("firestore.us-east1.rep.googleapis.com", "endpoint"));
+        FirestoreSourceConfig<?> config = config(runtimeSource(withEndpoint));
+        assertThat(((DefaultQueryPlannerFactory) config.getPlannerFactory()).getEndpoint())
+                .isEqualTo(expected);
+        assertThat(((ClientQueryPageReader) config.getPageReader()).getEndpoint())
+                .isEqualTo(expected);
+    }
+
+    @Test
     void theSharedChecksRefuseOnTheScanPathToo() {
         assertThatThrownBy(
                         () ->
@@ -538,5 +578,47 @@ class FirestoreDynamicTableSourceFactoryTest {
 
         assertThatThrownBy(() -> FactoryMocks.createTableSource(UNKEYED, options))
                 .hasStackTraceContaining("Option '" + key + "' is invalid:");
+    }
+
+    /**
+     * Each endpoint's grammar is checked behind the refusals this direction makes outright, so a
+     * statement told to remove an option is not first told about an endpoint's shape.
+     */
+    @ParameterizedTest
+    @CsvSource({"endpoint, host:0", "emulator-endpoint, no-port"})
+    void aScanRefusalComesBeforeTheEndpointsGrammar(String key, String malformed) {
+        assertThatThrownBy(
+                        () ->
+                                FactoryMocks.createTableSource(
+                                        KEYED,
+                                        options("scan.collection-group", "true", key, malformed)))
+                .hasStackTraceContaining("so the table cannot declare a PRIMARY KEY")
+                .satisfies(
+                        e ->
+                                assertThat(ExceptionUtils.stringifyException(e))
+                                        .doesNotContain(key + " must be"));
+    }
+
+    /** A lookup option the source refuses is reported before either endpoint's grammar too. */
+    @ParameterizedTest
+    @CsvSource({"endpoint, host:0", "emulator-endpoint, no-port"})
+    void aLookupRefusalComesBeforeTheEndpointsGrammar(String key, String malformed) {
+        assertThatThrownBy(
+                        () ->
+                                FactoryMocks.createTableSource(
+                                        KEYED,
+                                        options(
+                                                "lookup.async",
+                                                "true",
+                                                "lookup.cache",
+                                                "FULL",
+                                                key,
+                                                malformed)))
+                .hasStackTraceContaining(
+                        "'lookup.async' cannot be true when 'lookup.cache' is FULL")
+                .satisfies(
+                        e ->
+                                assertThat(ExceptionUtils.stringifyException(e))
+                                        .doesNotContain(key + " must be"));
     }
 }

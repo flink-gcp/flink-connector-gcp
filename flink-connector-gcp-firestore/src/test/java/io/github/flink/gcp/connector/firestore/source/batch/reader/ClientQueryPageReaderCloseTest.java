@@ -22,6 +22,7 @@ import com.google.api.core.ApiFuture;
 import com.google.api.core.ApiFutures;
 import com.google.cloud.Timestamp;
 import com.google.cloud.firestore.QuerySnapshot;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -157,7 +158,8 @@ class ClientQueryPageReaderCloseTest {
     void theReaderCrossesTheJobGraphWithoutALambda() throws Exception {
         ClientQueryPageReader reader =
                 new ClientQueryPageReader(
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
 
         byte[] bytes = InstantiationUtil.serializeObject(reader);
 

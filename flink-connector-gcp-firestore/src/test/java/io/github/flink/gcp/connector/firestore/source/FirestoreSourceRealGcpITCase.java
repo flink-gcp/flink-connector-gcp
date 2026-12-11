@@ -30,6 +30,7 @@ import com.google.cloud.firestore.TransactionOptions;
 import com.google.cloud.firestore.WriteResult;
 import com.google.firestore.admin.v1.Database;
 import com.google.firestore.v1.RunQueryRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.firestore.AbstractFirestoreRealGcpITCase;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.source.batch.FirestoreBatchSource;
@@ -123,7 +124,7 @@ class FirestoreSourceRealGcpITCase extends AbstractFirestoreRealGcpITCase {
 
         QueryPlan plan;
         try (ClientQueryPlanner planner =
-                new ClientQueryPlanner(null) {
+                new ClientQueryPlanner(ClientEndpoint.serviceDefault()) {
                     @Override
                     protected int partitionPageSize() {
                         return 2;

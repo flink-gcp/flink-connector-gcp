@@ -27,8 +27,12 @@ import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.google.cloud.datastore.DatastoreOptions;
 import com.google.cloud.datastore.v1.DatastoreClient;
 import com.google.cloud.datastore.v1.DatastoreSettings;
+import com.google.datastore.v1.LookupRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.testutils.FirstByteServer;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -46,9 +50,58 @@ class DatastoreClientsTest {
 
     @Test
     void anEmulatorIsReachedWithoutCredentials() throws Exception {
-        DatastoreSettings settings = DatastoreClients.settings(EMULATOR, null, null).build();
+        DatastoreSettings settings =
+                DatastoreClients.settings(ClientEndpoint.emulator(EMULATOR), null, null).build();
 
         assertThat(settings.getCredentialsProvider()).isInstanceOf(NoCredentialsProvider.class);
+    }
+
+    @Test
+    void aServiceEndpointIsSetOnTheSettingsWithTheGivenCredentials() throws Exception {
+        GoogleCredentials credentials = GoogleCredentials.create(new AccessToken("t", null));
+        DatastoreSettings settings =
+                DatastoreClients.settings(
+                                ClientEndpoint.service(
+                                        ServiceEndpoint.parse(
+                                                "https://datastore.us-east1.rep.googleapis.com",
+                                                "endpoint")),
+                                credentials,
+                                null)
+                        .build();
+
+        assertThat(settings.getEndpoint()).isEqualTo("datastore.us-east1.rep.googleapis.com:443");
+        assertThat(settings.getCredentialsProvider().getCredentials()).isSameAs(credentials);
+    }
+
+    /**
+     * The endpoint is dialled over TLS: the first byte the server sees opens a TLS handshake
+     * record, where a plaintext gRPC channel would open with HTTP/2's {@code PRI} preface.
+     */
+    @Test
+    void aServiceEndpointIsDialledOverTls() throws Exception {
+        try (FirstByteServer server = new FirstByteServer()) {
+            ClientEndpoint endpoint =
+                    ClientEndpoint.service(
+                            ServiceEndpoint.parse("127.0.0.1:" + server.port(), "endpoint"));
+            try (GrpcEventLoops.LeasedClient<DatastoreClient> client =
+                    DatastoreClients.open(
+                            DatabaseDestination.of("p"),
+                            endpoint,
+                            DatastoreClients.settings(
+                                    endpoint,
+                                    GoogleCredentials.create(new AccessToken("t", null)),
+                                    DatastoreClients.singleAttempt(TIMEOUT)))) {
+                assertThat(
+                                server.firstByte(
+                                        client.client()
+                                                .lookupCallable()
+                                                .futureCall(
+                                                        LookupRequest.newBuilder()
+                                                                .setProjectId("p")
+                                                                .build())))
+                        .isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+            }
+        }
     }
 
     @Test
@@ -59,7 +112,9 @@ class DatastoreClientsTest {
         System.setProperty(DatastoreOptions.LOCAL_HOST_ENV_VAR, "localhost:9999");
         try {
             GoogleCredentials credentials = GoogleCredentials.create(new AccessToken("t", null));
-            DatastoreSettings settings = DatastoreClients.settings(null, credentials, null).build();
+            DatastoreSettings settings =
+                    DatastoreClients.settings(ClientEndpoint.serviceDefault(), credentials, null)
+                            .build();
 
             assertThat(settings.getEndpoint()).isEqualTo(DatastoreSettings.getDefaultEndpoint());
             assertThat(settings.getCredentialsProvider())
@@ -77,7 +132,10 @@ class DatastoreClientsTest {
     @Test
     void aSingleAttemptReachesEveryCallTheSinkMakes() throws Exception {
         DatastoreSettings settings =
-                DatastoreClients.settings(EMULATOR, null, DatastoreClients.singleAttempt(TIMEOUT))
+                DatastoreClients.settings(
+                                ClientEndpoint.emulator(EMULATOR),
+                                null,
+                                DatastoreClients.singleAttempt(TIMEOUT))
                         .build();
 
         for (RetrySettings retry :
@@ -104,7 +162,10 @@ class DatastoreClientsTest {
         assertThat(DatastoreClients.libraryRetrySettings().getMaxAttempts()).isGreaterThan(1);
 
         DatastoreSettings settings =
-                DatastoreClients.settings(EMULATOR, null, DatastoreClients.libraryRetrySettings())
+                DatastoreClients.settings(
+                                ClientEndpoint.emulator(EMULATOR),
+                                null,
+                                DatastoreClients.libraryRetrySettings())
                         .build();
         assertThat(settings.runQuerySettings().getRetrySettings())
                 .isEqualTo(DatastoreClients.libraryRetrySettings());
@@ -112,7 +173,8 @@ class DatastoreClientsTest {
 
     @Test
     void withoutRetrySettingsEachCallKeepsTheGeneratedClientsOwn() throws Exception {
-        DatastoreSettings settings = DatastoreClients.settings(EMULATOR, null, null).build();
+        DatastoreSettings settings =
+                DatastoreClients.settings(ClientEndpoint.emulator(EMULATOR), null, null).build();
 
         assertThat(settings.lookupSettings().getRetrySettings())
                 .isEqualTo(
@@ -131,8 +193,9 @@ class DatastoreClientsTest {
         GrpcEventLoops.LeasedClient<DatastoreClient> client =
                 DatastoreClients.open(
                         DatabaseDestination.of("p"),
-                        null,
-                        DatastoreClients.settings(null, credentials, null));
+                        ClientEndpoint.serviceDefault(),
+                        DatastoreClients.settings(
+                                ClientEndpoint.serviceDefault(), credentials, null));
         try {
             assertThat(GrpcEventLoops.isRunning()).as("the client's lease").isTrue();
             InstantiatingGrpcChannelProvider provider =
@@ -155,8 +218,11 @@ class DatastoreClientsTest {
                         () ->
                                 DatastoreClients.open(
                                         DatabaseDestination.of("p"),
-                                        EMULATOR,
-                                        DatastoreClients.settings(null, credentials, null)))
+                                        ClientEndpoint.emulator(EMULATOR),
+                                        DatastoreClients.settings(
+                                                ClientEndpoint.serviceDefault(),
+                                                credentials,
+                                                null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("must carry no credentials");
         assertThat(GrpcEventLoops.isRunning()).as("a lease was opened").isFalse();
@@ -176,7 +242,7 @@ class DatastoreClientsTest {
                 .isFalse();
 
         Credentials sent =
-                DatastoreClients.settings(null, loaded, null)
+                DatastoreClients.settings(ClientEndpoint.serviceDefault(), loaded, null)
                         .build()
                         .getCredentialsProvider()
                         .getCredentials();
@@ -194,7 +260,7 @@ class DatastoreClientsTest {
         assertThatThrownBy(
                         () ->
                                 DatastoreClients.settings(
-                                        EMULATOR,
+                                        ClientEndpoint.emulator(EMULATOR),
                                         GoogleCredentials.create(new AccessToken("t", null)),
                                         null))
                 .isInstanceOf(IllegalArgumentException.class);

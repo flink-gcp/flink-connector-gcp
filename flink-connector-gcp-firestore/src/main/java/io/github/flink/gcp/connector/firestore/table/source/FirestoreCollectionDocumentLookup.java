@@ -27,8 +27,10 @@ import com.google.cloud.firestore.FieldMask;
 import com.google.cloud.firestore.FieldPath;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreOptions;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.FirestoreClients;
 import io.github.flink.gcp.connector.firestore.FirestoreCredentials;
@@ -61,6 +63,7 @@ final class FirestoreCollectionDocumentLookup implements FirestoreDocumentLookup
     private final DatabaseDestination database;
     private final String collection;
     private final String[] fields;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private transient GrpcEventLoops.LeasedClient<Firestore> client;
@@ -84,6 +87,7 @@ final class FirestoreCollectionDocumentLookup implements FirestoreDocumentLookup
      * @param collection the collection path
      * @param fields the field paths to read, each in the client library's encoded form ({@code
      *     FieldPath.toString()}); an empty array reads none
+     * @param endpoint the production endpoint, or {@code null} for the service's default one
      * @param emulatorEndpoint the emulator endpoint, or {@code null} for the service
      * @param serviceAccountKeyFile the key file, or {@code null} for application default ones
      */
@@ -91,11 +95,13 @@ final class FirestoreCollectionDocumentLookup implements FirestoreDocumentLookup
             DatabaseDestination database,
             String collection,
             String[] fields,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile) {
         this.database = database;
         this.collection = collection;
         this.fields = fields.clone();
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
     }
@@ -121,8 +127,8 @@ final class FirestoreCollectionDocumentLookup implements FirestoreDocumentLookup
 
     @Override
     public void open() throws Exception {
-        EmulatorEndpoint endpoint = endpoint();
-        client = FirestoreClients.open(database, endpoint, settings(endpoint));
+        ClientEndpoint clientEndpoint = clientEndpoint();
+        client = FirestoreClients.open(database, clientEndpoint, settings(clientEndpoint));
         synchronized (this) {
             documents = client.client().collection(collection);
             mask = FieldMask.of(maskPaths(fields));
@@ -132,24 +138,34 @@ final class FirestoreCollectionDocumentLookup implements FirestoreDocumentLookup
     /** Builds the settings the one client is opened on; tests inspect them without a client. */
     @VisibleForTesting
     FirestoreOptions.Builder settings() throws Exception {
-        return settings(endpoint());
+        return settings(clientEndpoint());
     }
 
-    private FirestoreOptions.Builder settings(@Nullable EmulatorEndpoint endpoint)
-            throws Exception {
+    private FirestoreOptions.Builder settings(ClientEndpoint clientEndpoint) throws Exception {
         return FirestoreClients.settings(
                 database,
-                endpoint,
-                endpoint == null ? FirestoreCredentials.load(serviceAccountKeyFile) : null,
+                clientEndpoint,
+                clientEndpoint.isEmulator()
+                        ? null
+                        : FirestoreCredentials.load(serviceAccountKeyFile),
                 null);
     }
 
-    @Nullable
-    private EmulatorEndpoint endpoint() {
-        return emulatorEndpoint == null
-                ? null
-                : EmulatorEndpoint.parse(
-                        emulatorEndpoint, FirestoreConnectorOptions.EMULATOR_ENDPOINT.key());
+    /**
+     * Parses the two endpoints under their option keys: the check behind this package-private
+     * constructor, which the table factory's own parse precedes.
+     */
+    @VisibleForTesting
+    ClientEndpoint clientEndpoint() {
+        return ClientEndpoint.of(
+                endpoint == null
+                        ? null
+                        : ServiceEndpoint.parse(endpoint, FirestoreConnectorOptions.ENDPOINT.key()),
+                emulatorEndpoint == null
+                        ? null
+                        : EmulatorEndpoint.parse(
+                                emulatorEndpoint,
+                                FirestoreConnectorOptions.EMULATOR_ENDPOINT.key()));
     }
 
     /**

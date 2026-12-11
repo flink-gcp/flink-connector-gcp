@@ -79,6 +79,6 @@ The emulator needs no credentials, so the sink sends the emulator's placeholder 
 
 {{< java-snippet file="FirestoreExamplesEmulatorSink.java" tag="firestore-examples-emulator-sink" >}}
 
-Set the endpoint on the builder rather than exporting `FIRESTORE_EMULATOR_HOST`.
-The connector honors the variable too, as the client library would, and would then send a job meant for the real service to the emulator; the sink warns when the variable is set without an endpoint.
+Set the emulator endpoint on the builder rather than exporting `FIRESTORE_EMULATOR_HOST`.
+The connector honors the variable too, as the client library would, and would then send a job meant for the real service to the emulator; the sink warns when the variable is set without an emulator endpoint, and fails to start when it is set beside a production `endpoint(...)`.
 The emulator is not the service: it does not enforce the request-size limit or IAM, and the [deviation table]({{< relref "docs/connectors/datastream/firestore" >}}#emulator-deviations) lists what is known to differ.

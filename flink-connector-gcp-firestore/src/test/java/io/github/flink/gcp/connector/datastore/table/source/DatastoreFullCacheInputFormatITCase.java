@@ -28,6 +28,7 @@ import com.google.auth.Credentials;
 import com.google.cloud.datastore.Entity;
 import com.google.datastore.v1.QueryResultBatch;
 import com.google.datastore.v1.RunQueryRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.AbstractDatastoreEmulatorITCase;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
@@ -305,7 +306,9 @@ class DatastoreFullCacheInputFormatITCase extends AbstractDatastoreEmulatorITCas
 
         FailingPageReader(String emulatorEndpoint, int freePages, boolean refuseCredentials) {
             this.delegate =
-                    new ClientQueryPageReader(EmulatorEndpoint.parse(emulatorEndpoint, "endpoint"));
+                    new ClientQueryPageReader(
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(emulatorEndpoint, "endpoint")));
             this.freePages = freePages;
             this.refuseCredentials = refuseCredentials;
         }

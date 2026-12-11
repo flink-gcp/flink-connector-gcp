@@ -23,7 +23,7 @@ import org.apache.flink.util.Preconditions;
 import com.google.auth.Credentials;
 import com.google.cloud.datastore.v1.DatastoreClient;
 import com.google.cloud.datastore.v1.DatastoreSettings;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 
 import javax.annotation.Nullable;
@@ -53,7 +53,7 @@ public final class LazyDatastoreClient implements Serializable {
     private static final long serialVersionUID = 1L;
 
     private final String owner;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     @Nullable private transient volatile GrpcEventLoops.LeasedClient<DatastoreClient> client;
     @Nullable private transient volatile Credentials credentials;
@@ -63,11 +63,17 @@ public final class LazyDatastoreClient implements Serializable {
      * Creates the holder.
      *
      * @param owner how the holder names its seam in the closed-before-use failure
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for the real service
+     * @param endpoint where the clients send their calls
      */
-    public LazyDatastoreClient(String owner, @Nullable EmulatorEndpoint emulatorEndpoint) {
+    public LazyDatastoreClient(String owner, ClientEndpoint endpoint) {
         this.owner = Preconditions.checkNotNull(owner, "owner must not be null");
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
+    }
+
+    /** Returns where the client sends its calls. */
+    @VisibleForTesting
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     /**
@@ -90,7 +96,7 @@ public final class LazyDatastoreClient implements Serializable {
                                     + " was closed before use.");
                 }
                 if (client == null) {
-                    client = DatastoreClients.open(database, emulatorEndpoint, settings());
+                    client = DatastoreClients.open(database, endpoint, settings());
                 }
                 existing = client;
             }
@@ -102,7 +108,7 @@ public final class LazyDatastoreClient implements Serializable {
     @VisibleForTesting
     DatastoreSettings.Builder settings() {
         return DatastoreClients.settings(
-                emulatorEndpoint, credentials, DatastoreClients.libraryRetrySettings());
+                endpoint, credentials, DatastoreClients.libraryRetrySettings());
     }
 
     /**

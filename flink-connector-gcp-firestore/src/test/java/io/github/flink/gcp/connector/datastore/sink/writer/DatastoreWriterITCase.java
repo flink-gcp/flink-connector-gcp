@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.datastore.sink.writer;
 import com.google.cloud.datastore.Entity;
 import com.google.cloud.datastore.FullEntity;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.AbstractDatastoreEmulatorITCase;
 import io.github.flink.gcp.connector.datastore.DatastoreMetricNames;
@@ -237,7 +238,8 @@ class DatastoreWriterITCase extends AbstractDatastoreEmulatorITCase {
                 new DefaultDatastoreDatabaseAccessFactory(
                         database(),
                         Duration.ofSeconds(30),
-                        EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"),
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")),
                         null),
                 1,
                 metrics);

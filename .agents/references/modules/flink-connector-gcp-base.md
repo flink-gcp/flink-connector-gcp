@@ -265,12 +265,21 @@ record — context, evidence, declined alternatives — is the named ADR under `
   knobs (`toRetrySchedule()`), never in the consumer.
 - `Retries.sleep` call sites name what is being waited for. `StatusCodes.codeOf` inspects one
   throwable and never walks the cause chain — traversal and classification stay per-connector.
-- `EmulatorEndpoint` is the only form an endpoint travels in past the setter; whitespace is
+- `EmulatorEndpoint` is the only form an emulator endpoint travels in past the setter; whitespace is
   rejected, never trimmed, and the host splits at the last colon, kept verbatim. Public
   signatures stay `String`. **`parse` takes the setting's name and has no one-argument form**
   (#895): both messages name what the caller was given — the setter for a builder, the option key
   for a table factory — and a defaulted name is exactly how BigQuery's two `emulatorRestEndpoint`
   setters spent their life naming a setter the user may not have called.
+- **A production endpoint is a `ServiceEndpoint`, never an `EmulatorEndpoint`** (`docs/adr/0213`):
+  TLS with the connector's credentials, `host`, `host:port` or `https://host[:port]` reduced to
+  `getTarget()`'s `host:port` with 443 supplied, IPv6 only in brackets, and `http://`, other
+  schemes, paths and user information refused. No host suffix or universe check. A connector's
+  choice travels as one `ClientEndpoint` (default, service or emulator, never both); builders refuse
+  the pair in `build()` and table factories before either value is parsed, each under its own
+  names. The table layer carries the two option strings, as it did the emulator endpoint alone. A further
+  host (Bigtable admin, BigQuery REST/GCS) gets a qualified setting and a half-moved
+  configuration is refused; never derive one host from another.
 - **An HTTP scheme on an endpoint is removed by `EmulatorEndpoint.withoutHttpScheme()`**, the one
   copy both Firestore modes call before they build a gRPC channel (#2343); a `dns:` resolver
   scheme is kept, and the scheme is matched in ASCII letter case only. A client that takes an

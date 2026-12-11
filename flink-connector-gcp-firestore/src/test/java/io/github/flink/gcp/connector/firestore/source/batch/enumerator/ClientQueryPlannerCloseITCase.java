@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.firestore.source.batch.enumerator;
 
 import com.google.firestore.v1.RunQueryRequest;
 import com.google.firestore.v1.RunQueryResponse;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
@@ -129,7 +130,9 @@ class ClientQueryPlannerCloseITCase {
         EventLoopObserver.LoopStarts starts =
                 EventLoopObserver.loopStartsFromNow(
                         GrpcEventLoops::isRunning, GrpcEventLoops::loopsStartedWhileRunning);
-        ClientQueryPlanner planner = new ClientQueryPlanner(EmulatorEndpoint.parse(target, "e"));
+        ClientQueryPlanner planner =
+                new ClientQueryPlanner(
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse(target, "e")));
         try {
             CompletableFuture<QueryPlan> plan =
                     CompletableFuture.supplyAsync(

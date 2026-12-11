@@ -17,10 +17,9 @@
 package io.github.flink.gcp.connector.firestore.source.batch.enumerator;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
-
-import javax.annotation.Nullable;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 
 /**
  * Mints {@link ClientQueryPlanner}s.
@@ -33,19 +32,25 @@ public final class DefaultQueryPlannerFactory implements QueryPlannerFactory {
 
     private static final long serialVersionUID = 1L;
 
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     /**
      * Creates the factory.
      *
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for the real service
+     * @param endpoint where the clients send their calls
      */
-    public DefaultQueryPlannerFactory(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this.emulatorEndpoint = emulatorEndpoint;
+    public DefaultQueryPlannerFactory(ClientEndpoint endpoint) {
+        this.endpoint = endpoint;
+    }
+
+    /** Returns where the planners this factory mints send their calls. */
+    @VisibleForTesting
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     @Override
     public QueryPlanner create() {
-        return new ClientQueryPlanner(emulatorEndpoint);
+        return new ClientQueryPlanner(endpoint);
     }
 }

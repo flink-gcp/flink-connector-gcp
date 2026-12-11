@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.datastore.source.batch.enumerator;
 import com.google.datastore.v1.PartitionId;
 import com.google.datastore.v1.Query;
 import com.google.datastore.v1.RunQueryRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.AbstractDatastoreEmulatorITCase;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSource;
@@ -70,7 +71,9 @@ class SplitterClientITCase extends AbstractDatastoreEmulatorITCase {
 
         try (SplitterClient client =
                 new SplitterClient(
-                        EmulatorEndpoint.parse(prefix + emulatorEndpoint(), "emulatorEndpoint"))) {
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(
+                                        prefix + emulatorEndpoint(), "emulatorEndpoint")))) {
             assertThat(client.get(PROJECT).runQuery(request).getBatch().getEntityResultsList())
                     .isEmpty();
         }
@@ -93,7 +96,9 @@ class SplitterClientITCase extends AbstractDatastoreEmulatorITCase {
         AtomicInteger splits = new AtomicInteger();
 
         try (ClientQueryPlanner planner =
-                new ClientQueryPlanner(EmulatorEndpoint.parse(endpoint, "emulatorEndpoint")) {
+                new ClientQueryPlanner(
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(endpoint, "emulatorEndpoint"))) {
                     @Override
                     protected List<Query> split(Query query, PartitionId partition, int splitCount)
                             throws IOException {

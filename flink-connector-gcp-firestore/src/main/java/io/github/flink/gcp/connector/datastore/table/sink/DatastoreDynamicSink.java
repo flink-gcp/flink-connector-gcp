@@ -52,6 +52,7 @@ public final class DatastoreDynamicSink implements DynamicTableSink {
     private final String kind;
     private final WriteMode writeMode;
     private final DatastoreWriterOptions writerOptions;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final Integer parallelism;
@@ -67,6 +68,7 @@ public final class DatastoreDynamicSink implements DynamicTableSink {
                 Preconditions.checkNotNull(builder.writeMode, "writeMode must not be null");
         this.writerOptions =
                 Preconditions.checkNotNull(builder.writerOptions, "writerOptions must not be null");
+        this.endpoint = builder.endpoint;
         this.emulatorEndpoint = builder.emulatorEndpoint;
         this.serviceAccountKeyFile = builder.serviceAccountKeyFile;
         this.parallelism = builder.parallelism;
@@ -108,6 +110,9 @@ public final class DatastoreDynamicSink implements DynamicTableSink {
                                 new RowDataSerializationSchema(
                                         schema, database, namespace, kind, writeMode))
                         .writerOptions(writerOptions);
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -127,6 +132,7 @@ public final class DatastoreDynamicSink implements DynamicTableSink {
                 .kind(kind)
                 .writeMode(writeMode)
                 .writerOptions(writerOptions)
+                .endpoint(endpoint)
                 .emulatorEndpoint(emulatorEndpoint)
                 .serviceAccountKeyFile(serviceAccountKeyFile)
                 .parallelism(parallelism)
@@ -153,6 +159,7 @@ public final class DatastoreDynamicSink implements DynamicTableSink {
                 && kind.equals(that.kind)
                 && writeMode == that.writeMode
                 && writerOptions.equals(that.writerOptions)
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(parallelism, that.parallelism)
@@ -168,6 +175,7 @@ public final class DatastoreDynamicSink implements DynamicTableSink {
                 kind,
                 writeMode,
                 writerOptions,
+                endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
                 parallelism,
@@ -182,6 +190,7 @@ public final class DatastoreDynamicSink implements DynamicTableSink {
         private String kind;
         private WriteMode writeMode = WriteMode.MERGE;
         private DatastoreWriterOptions writerOptions;
+        @Nullable private String endpoint;
         @Nullable private String emulatorEndpoint;
         @Nullable private String serviceAccountKeyFile;
         @Nullable private Integer parallelism;
@@ -221,6 +230,12 @@ public final class DatastoreDynamicSink implements DynamicTableSink {
         /** Sets the writer options. */
         public Builder writerOptions(DatastoreWriterOptions writerOptions) {
             this.writerOptions = writerOptions;
+            return this;
+        }
+
+        /** Sets the production endpoint, or {@code null} for the service's default one. */
+        public Builder endpoint(@Nullable String endpoint) {
+            this.endpoint = endpoint;
             return this;
         }
 
