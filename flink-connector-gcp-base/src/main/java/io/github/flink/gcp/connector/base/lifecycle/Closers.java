@@ -121,6 +121,12 @@ public final class Closers {
      * suppressed onto the first, which is suppressed onto {@code failure}. Nothing is lost;
      * printing a stack trace walks suppressed exceptions recursively.
      *
+     * <p>A close that throws {@code failure} itself, such as an instance a resource shares with the
+     * caller, adds nothing to it, whichever resource throws it: suppressed onto itself, {@link
+     * Throwable#addSuppressed(Throwable)} would throw an {@code IllegalArgumentException} in the
+     * failure's place, and suppressed onto an earlier close failure it would close a cycle back to
+     * {@code failure}.
+     *
      * @param failure the exception the caller is about to rethrow
      * @param first the first resource to release; may be {@code null}
      * @param rest any further resources, released in order; entries may be {@code null}
@@ -128,8 +134,10 @@ public final class Closers {
     public static void closeAllSuppressing(
             Throwable failure, @Nullable AutoCloseable first, AutoCloseable... rest) {
         List<AutoCloseable> closeables = new ArrayList<>(rest.length + 1);
-        closeables.add(first);
-        closeables.addAll(Arrays.asList(rest));
+        closeables.add(ignoringFailure(first, failure));
+        for (AutoCloseable closeable : rest) {
+            closeables.add(ignoringFailure(closeable, failure));
+        }
         try {
             closeAll(closeables);
         } catch (Throwable e) {
@@ -141,5 +149,23 @@ public final class Closers {
             }
             failure.addSuppressed(e);
         }
+    }
+
+    /** Closes {@code closeable}, treating {@code failure} itself as no failure of its close. */
+    @Nullable
+    private static AutoCloseable ignoringFailure(
+            @Nullable AutoCloseable closeable, Throwable failure) {
+        if (closeable == null) {
+            return null;
+        }
+        return () -> {
+            try {
+                closeable.close();
+            } catch (Throwable e) {
+                if (e != failure) {
+                    ExceptionUtils.rethrowException(e);
+                }
+            }
+        };
     }
 }

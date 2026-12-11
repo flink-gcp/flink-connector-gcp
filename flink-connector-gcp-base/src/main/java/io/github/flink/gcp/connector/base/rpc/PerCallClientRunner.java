@@ -398,8 +398,19 @@ public final class PerCallClientRunner {
      * an interrupt ends that wait. A client still being built is not waited for; the thread
      * building it closes it.
      *
-     * @throws RuntimeException if this call closed the client and that close failed with an
-     *     exception; an {@link Error} from that close is thrown as itself
+     * <p>A cancellation that throws an exception after the call's future is done is logged at DEBUG
+     * and the client closed as usual: a future that completes before it passes the cancellation on,
+     * such as one {@code ApiFutures.transform} derived, wakes the caller first, and the transport
+     * can refuse the cancellation once that caller has closed the client (#2451, ADR-0208). A
+     * cancellation that throws an {@link Error}, or an exception that leaves the future not done,
+     * is thrown once the client has closed, with a failure of that close suppressed onto it, save
+     * for a JVM-fatal one, which takes its place; a caller still waiting on such a future may then
+     * wait until it is interrupted.
+     *
+     * @throws RuntimeException if the cancellation of the call in flight failed and left its future
+     *     not done, or this call closed the client and that close failed with an exception
+     * @throws Error if the cancellation threw one, or this call closed the client and that close
+     *     did
      */
     public void close() {
         GrpcEventLoops.LeasedClient<?> open;
@@ -416,7 +427,21 @@ public final class PerCallClientRunner {
             // nothing in flight and the waiting call() returns at once; one that lands while gax
             // is between two attempts can miss it, and the wait then ends on an interrupt (see the
             // class Javadoc).
-            future.cancel(true);
+            try {
+                future.cancel(true);
+            } catch (RuntimeException | Error e) {
+                if (e instanceof Error || !future.isDone()) {
+                    if (open != null) {
+                        closeAfterFailure(open, e);
+                    }
+                    throw e;
+                }
+                LOG.debug(
+                        "Cancelling the {} call in flight failed after its future completed;"
+                                + " closing the client as usual.",
+                        owner,
+                        e);
+            }
         }
         if (open != null) {
             open.closeWithInterruptHeldBack();
