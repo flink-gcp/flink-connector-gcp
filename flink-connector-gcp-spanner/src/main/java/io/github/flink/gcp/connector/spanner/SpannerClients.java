@@ -25,6 +25,7 @@ import com.google.auth.Credentials;
 import com.google.cloud.spanner.CustomOpenTelemetryMetricsProvider;
 import com.google.cloud.spanner.Spanner;
 import com.google.cloud.spanner.SpannerOptions;
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
@@ -180,7 +181,15 @@ public final class SpannerClients {
     }
 
     /**
-     * Builds client settings for a runtime component, with its client-metrics choices.
+     * Builds client settings for a source's runtime component, which also routes every read its
+     * client makes by directed-read options.
+     *
+     * <p>The options become the client's default rather than an option of each request, so that
+     * they reach every read-only request the client sends, metadata queries included, and so that a
+     * restored bounded read follows the configuration the job runs with now: a partition keeps the
+     * request options it was planned with in the checkpoint, and an option set there would outrank
+     * the client's default. The client does not apply the default to a read-write transaction,
+     * which no source opens.
      *
      * @param database the database the handle will reach
      * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service
@@ -190,6 +199,8 @@ public final class SpannerClients {
      *     nothing to Flink
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
+     * @param directedReadOptions the replicas or regions the reads go to, or {@code null} to leave
+     *     the routing to Spanner
      * @return the settings
      */
     public static SpannerOptions settings(
@@ -197,19 +208,25 @@ public final class SpannerClients {
             @Nullable EmulatorEndpoint emulatorEndpoint,
             @Nullable Credentials credentialsOverride,
             @Nullable ClientMetrics clientMetrics,
-            boolean exportClientMetricsToCloudMonitoring) {
-        return settingsBuilder(
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable DirectedReadOptions directedReadOptions) {
+        SpannerOptions.Builder settings =
+                settingsBuilder(
                         database,
                         emulatorEndpoint,
                         credentialsOverride,
                         clientMetrics,
-                        exportClientMetricsToCloudMonitoring)
-                .build();
+                        exportClientMetricsToCloudMonitoring);
+        if (directedReadOptions != null) {
+            settings.setDirectedReadOptions(directedReadOptions);
+        }
+        return settings.build();
     }
 
     /**
      * Returns the builder {@link #settings(DatabaseDestination, EmulatorEndpoint, Credentials,
-     * ClientMetrics, boolean)} builds, for a component that sets more on it.
+     * ClientMetrics, boolean, DirectedReadOptions)} builds without directed-read options, for a
+     * component that sets more on it.
      *
      * <p>Set it here rather than on a {@code toBuilder()} copy of built settings: the copy is a
      * plain builder, whose {@code build()} replaces the channel configurator when an emulator host

@@ -33,6 +33,7 @@ import com.google.cloud.spanner.Spanner;
 import com.google.cloud.spanner.SpannerException;
 import com.google.cloud.spanner.SpannerOptions;
 import com.google.cloud.spanner.TimestampBound;
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
@@ -111,6 +112,7 @@ public final class BatchClientPartitionPlanner implements PartitionPlanner {
     private final DatabaseDestination database;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
     private final boolean exportClientMetricsToCloudMonitoring;
+    @Nullable private final DirectedReadOptions directedReadOptions;
 
     /**
      * The call {@link #plan} is making, and the handle it opened for it, or {@code null} between
@@ -149,36 +151,30 @@ public final class BatchClientPartitionPlanner implements PartitionPlanner {
     private boolean closed;
 
     /**
-     * Creates the planner.
+     * Creates the planner with the Cloud Monitoring choice and the directed-read options.
      *
-     * @param database the database to read
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for the real service
-     */
-    public BatchClientPartitionPlanner(
-            DatabaseDestination database, @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(
-                database,
-                emulatorEndpoint,
-                SpannerClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_CLOUD_MONITORING);
-    }
-
-    /**
-     * Creates the planner with the Cloud Monitoring choice.
+     * <p>The options route the reads the planner's client makes itself, which are the queries a
+     * deferred read operation resolves through. They do not travel with the partitions: the {@code
+     * PartitionQuery} and {@code PartitionRead} requests have no field for them, and the readers'
+     * clients route the reads that move the rows by the same options.
      *
      * @param database the database to read
      * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
      *     for the real service
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
+     * @param directedReadOptions the replicas or regions the client's reads go to, or {@code null}
+     *     to leave the routing to Spanner
      */
     public BatchClientPartitionPlanner(
             DatabaseDestination database,
             @Nullable EmulatorEndpoint emulatorEndpoint,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable DirectedReadOptions directedReadOptions) {
         this.database = database;
         this.emulatorEndpoint = emulatorEndpoint;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.directedReadOptions = directedReadOptions;
     }
 
     @Override
@@ -408,8 +404,8 @@ public final class BatchClientPartitionPlanner implements PartitionPlanner {
     }
 
     /**
-     * Builds settings exposed for verifying that the enumerator injects its runtime credentials and
-     * client-metrics choices.
+     * Builds settings exposed for verifying that the enumerator injects its runtime credentials,
+     * client-metrics choices and directed-read options.
      */
     @VisibleForTesting
     SpannerOptions settings() throws IOException {
@@ -418,7 +414,8 @@ public final class BatchClientPartitionPlanner implements PartitionPlanner {
                 emulatorEndpoint,
                 credentials,
                 clientMetrics,
-                exportClientMetricsToCloudMonitoring);
+                exportClientMetricsToCloudMonitoring,
+                directedReadOptions);
     }
 
     @GuardedBy("this")

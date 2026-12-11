@@ -24,6 +24,7 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
+import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,7 +42,8 @@ class BatchClientStructStreamOpenerCredentialsTest {
         GoogleCredentials loaded =
                 SpannerCredentials.load(ServiceAccountKeyFiles.create(tempDir).toString());
         BatchClientStructStreamOpener opener =
-                new BatchClientStructStreamOpener(DatabaseDestination.of("p", "i", "d"), null);
+                new BatchClientStructStreamOpener(
+                        DatabaseDestination.of("p", "i", "d"), null, true, null);
 
         opener.useCredentials(loaded);
 
@@ -53,7 +55,7 @@ class BatchClientStructStreamOpenerCredentialsTest {
         ClientMetrics metrics = ClientMetricsProbe.create();
         BatchClientStructStreamOpener opener =
                 new BatchClientStructStreamOpener(
-                        DatabaseDestination.of("p", "i", "d"), null, false);
+                        DatabaseDestination.of("p", "i", "d"), null, false, null);
         opener.useCredentials(
                 GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE))));
 
@@ -73,11 +75,27 @@ class BatchClientStructStreamOpenerCredentialsTest {
     void closesTheClientMetricsItWasHandedEvenWhenItNeverRead() throws Exception {
         ClientMetrics metrics = ClientMetricsProbe.create();
         BatchClientStructStreamOpener opener =
-                new BatchClientStructStreamOpener(DatabaseDestination.of("p", "i", "d"), null);
+                new BatchClientStructStreamOpener(
+                        DatabaseDestination.of("p", "i", "d"), null, true, null);
         opener.useClientMetrics(metrics);
 
         opener.close();
 
         assertThat(ClientMetricsProbe.isOpen(metrics)).isFalse();
+    }
+
+    @Test
+    void carriesTheDirectedReadOptionsIntoTheClientSettings() throws Exception {
+        BatchClientStructStreamOpener opener =
+                new BatchClientStructStreamOpener(
+                        DatabaseDestination.of("p", "i", "d"),
+                        null,
+                        true,
+                        TestDirectedReads.US_EAST1_READ_ONLY);
+        opener.useCredentials(
+                GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE))));
+
+        assertThat(opener.settings().getDirectedReadOptions())
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
     }
 }

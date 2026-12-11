@@ -35,6 +35,7 @@ import com.google.cloud.spanner.Value;
 import io.github.flink.gcp.connector.spanner.AbstractSpannerEmulatorITCase;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
+import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -625,6 +626,46 @@ class SpannerTableSourceITCase extends AbstractSpannerEmulatorITCase {
 
     @ParameterizedTest
     @MethodSource("lookupCases")
+    void looksUpWithADirectedReadOption(Dialect dialect, boolean async) throws Exception {
+        // The emulator has no replicas to route to: this holds that a lookup's reads carry the
+        // option without being refused. Whether the service routes them is the real-GCP
+        // measurement's.
+        DatabaseDestination database = lookupDatabase(dialect);
+        client(database)
+                .write(
+                        List.of(
+                                Mutation.newInsertBuilder("lookup_records")
+                                        .set("id")
+                                        .to(1L)
+                                        .set("tenant")
+                                        .to(1L)
+                                        .set("name")
+                                        .to("Ada")
+                                        .build()));
+        TableEnvironment table =
+                TableEnvironment.create(EnvironmentSettings.newInstance().inBatchMode().build());
+        table.getConfig().set("parallelism.default", "1");
+        table.executeSql(lookupTableDdl(database, dialect, async));
+        table.executeSql(
+                "CREATE TABLE facts (id BIGINT, tenant BIGINT, event_time AS PROCTIME()) WITH ("
+                        + "'connector'='datagen', 'number-of-rows'='1', "
+                        + "'fields.id.kind'='sequence', 'fields.id.start'='1', "
+                        + "'fields.id.end'='1', 'fields.tenant.kind'='sequence', "
+                        + "'fields.tenant.start'='1', 'fields.tenant.end'='1')");
+
+        assertThat(
+                        rows(
+                                table,
+                                "SELECT f.id, s.name FROM facts AS f LEFT JOIN lookup_source "
+                                        + DIRECTED_READ_HINT
+                                        + " FOR SYSTEM_TIME AS OF f.event_time AS s "
+                                        + "ON f.tenant = s.tenant AND f.id = s.id"))
+                .extracting(row -> row.getField(1))
+                .containsExactly("Ada");
+    }
+
+    @ParameterizedTest
+    @MethodSource("lookupCases")
     void looksUpUuidCompositeKeysInBothDialects(Dialect dialect, boolean async) throws Exception {
         DatabaseDestination database = uuidLookupDatabase(dialect);
         UUID id = UUID.fromString("f81d4fae-7dec-11d0-a765-00a0c91e6bf6");
@@ -1168,6 +1209,38 @@ class SpannerTableSourceITCase extends AbstractSpannerEmulatorITCase {
         assertThat(rows(table, "SELECT id FROM source WHERE name = 'Grace'"))
                 .isEqualTo(rows(table, "SELECT id FROM source WHERE UPPER(name) = 'GRACE'"));
     }
+
+    @ParameterizedTest
+    @EnumSource(Dialect.class)
+    void scansASecondaryIndexWithADirectedReadOption(Dialect dialect) throws Exception {
+        // Through scan.index, so the planner's own metadata queries run on the routed client as
+        // well as the readers' partition reads. The emulator has no replicas to route to: this
+        // holds that both carry the option without being refused.
+        DatabaseDestination database = indexedDatabase(dialect);
+        client(database)
+                .write(
+                        List.of(
+                                Mutation.newInsertBuilder("records")
+                                        .set("id")
+                                        .to(1L)
+                                        .set("name")
+                                        .to("Ada")
+                                        .build()));
+        TableEnvironment table =
+                TableEnvironment.create(EnvironmentSettings.newInstance().inBatchMode().build());
+        table.executeSql(tableDdl(database, dialect, "records_by_name"));
+
+        assertThat(
+                        rows(
+                                table,
+                                "SELECT id FROM source "
+                                        + DIRECTED_READ_HINT
+                                        + " WHERE name = 'Ada'"))
+                .containsExactly(Row.of(1L));
+    }
+
+    private static final String DIRECTED_READ_HINT =
+            "/*+ OPTIONS('directed-read'='" + TestDirectedReads.US_EAST1_READ_ONLY_JSON + "') */";
 
     private static List<Row> rows(TableEnvironment table, String sql) throws Exception {
         List<Row> rows = new ArrayList<>();

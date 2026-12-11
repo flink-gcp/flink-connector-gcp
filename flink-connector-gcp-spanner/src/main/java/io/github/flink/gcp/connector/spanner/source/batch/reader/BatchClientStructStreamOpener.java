@@ -29,6 +29,7 @@ import com.google.cloud.spanner.ResultSet;
 import com.google.cloud.spanner.Spanner;
 import com.google.cloud.spanner.SpannerOptions;
 import com.google.cloud.spanner.Struct;
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
@@ -59,6 +60,7 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
     private final DatabaseDestination database;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
     private final boolean exportClientMetricsToCloudMonitoring;
+    @Nullable private final DirectedReadOptions directedReadOptions;
 
     /**
      * The client, built on first use.
@@ -88,36 +90,29 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
     private transient volatile boolean closed;
 
     /**
-     * Creates the opener.
+     * Creates the opener with the Cloud Monitoring choice and the directed-read options.
      *
-     * @param database the database to read
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for the real service
-     */
-    public BatchClientStructStreamOpener(
-            DatabaseDestination database, @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(
-                database,
-                emulatorEndpoint,
-                SpannerClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_CLOUD_MONITORING);
-    }
-
-    /**
-     * Creates the opener with the Cloud Monitoring choice.
+     * <p>The options are the client's default rather than an option of each partition's read, so
+     * that a reader restored with different options reads its restored partitions by the new ones:
+     * the partitions themselves were planned without directed-read options and carry none.
      *
      * @param database the database to read
      * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
      *     for the real service
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
+     * @param directedReadOptions the replicas or regions the partitions' reads go to, or {@code
+     *     null} to leave the routing to Spanner
      */
     public BatchClientStructStreamOpener(
             DatabaseDestination database,
             @Nullable EmulatorEndpoint emulatorEndpoint,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable DirectedReadOptions directedReadOptions) {
         this.database = database;
         this.emulatorEndpoint = emulatorEndpoint;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.directedReadOptions = directedReadOptions;
     }
 
     @Override
@@ -202,8 +197,8 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
     }
 
     /**
-     * Builds settings exposed for verifying that the reader injects its runtime credentials and
-     * client-metrics choices.
+     * Builds settings exposed for verifying that the reader injects its runtime credentials,
+     * client-metrics choices and directed-read options.
      */
     @VisibleForTesting
     SpannerOptions settings() throws IOException {
@@ -212,7 +207,8 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
                 emulatorEndpoint,
                 credentials,
                 clientMetrics,
-                exportClientMetricsToCloudMonitoring);
+                exportClientMetricsToCloudMonitoring,
+                directedReadOptions);
     }
 
     /**

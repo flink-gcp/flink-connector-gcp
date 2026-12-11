@@ -425,11 +425,23 @@ class SpannerSourceRealGcpITCase extends AbstractSpannerRealGcpITCase {
                                 LogCapture.Level.INFO);
                 SpannerChangeStreamCoordinatorClient all =
                         new DefaultSpannerChangeStreamCoordinatorClientFactory(
-                                        changeStreamDatabase, ALL_CHANGES, null)
+                                        changeStreamDatabase,
+                                        ALL_CHANGES,
+                                        Duration.ofDays(7),
+                                        null,
+                                        null,
+                                        true,
+                                        null)
                                 .create(null);
                 SpannerChangeStreamCoordinatorClient explicit =
                         new DefaultSpannerChangeStreamCoordinatorClientFactory(
-                                        changeStreamDatabase, EXPLICIT_CHANGES, null)
+                                        changeStreamDatabase,
+                                        EXPLICIT_CHANGES,
+                                        Duration.ofDays(7),
+                                        null,
+                                        null,
+                                        true,
+                                        null)
                                 .create(null)) {
             assertThat(all.initialize()).isEqualTo(Duration.ofDays(1));
             assertThat(explicit.initialize()).isEqualTo(Duration.ofDays(7));

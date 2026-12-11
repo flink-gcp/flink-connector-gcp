@@ -24,6 +24,7 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
+import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,7 +42,8 @@ class BatchClientPartitionPlannerCredentialsTest {
         GoogleCredentials loaded =
                 SpannerCredentials.load(ServiceAccountKeyFiles.create(tempDir).toString());
         BatchClientPartitionPlanner planner =
-                new BatchClientPartitionPlanner(DatabaseDestination.of("p", "i", "d"), null);
+                new BatchClientPartitionPlanner(
+                        DatabaseDestination.of("p", "i", "d"), null, true, null);
 
         planner.useCredentials(loaded);
 
@@ -55,7 +57,7 @@ class BatchClientPartitionPlannerCredentialsTest {
         BatchClientPartitionPlanner planner =
                 (BatchClientPartitionPlanner)
                         new DefaultPartitionPlannerFactory(
-                                        DatabaseDestination.of("p", "i", "d"), null, false)
+                                        DatabaseDestination.of("p", "i", "d"), null, false, null)
                                 .create();
         planner.useCredentials(
                 GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE))));
@@ -76,12 +78,37 @@ class BatchClientPartitionPlannerCredentialsTest {
     void neverClosesTheSourcesClientMetrics() throws Exception {
         ClientMetrics metrics = ClientMetricsProbe.create();
         BatchClientPartitionPlanner planner =
-                new BatchClientPartitionPlanner(DatabaseDestination.of("p", "i", "d"), null);
+                new BatchClientPartitionPlanner(
+                        DatabaseDestination.of("p", "i", "d"), null, true, null);
         planner.useClientMetrics(metrics);
 
         planner.close();
 
         // They belong to the source and are shared by every enumerator it builds.
         assertThat(ClientMetricsProbe.isOpen(metrics)).isTrue();
+    }
+
+    @Test
+    void carriesTheDirectedReadOptionsIntoTheClientSettings() throws Exception {
+        // Through the factory, which is what carries the options from the source configuration.
+        BatchClientPartitionPlanner planner =
+                (BatchClientPartitionPlanner)
+                        new DefaultPartitionPlannerFactory(
+                                        DatabaseDestination.of("p", "i", "d"),
+                                        null,
+                                        true,
+                                        TestDirectedReads.US_EAST1_READ_ONLY)
+                                .create();
+        planner.useCredentials(
+                GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE))));
+
+        assertThat(planner.settings().getDirectedReadOptions())
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+        BatchClientPartitionPlanner undirected =
+                new BatchClientPartitionPlanner(
+                        DatabaseDestination.of("p", "i", "d"), null, true, null);
+        undirected.useCredentials(
+                GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE))));
+        assertThat(undirected.settings().getDirectedReadOptions()).isNull();
     }
 }

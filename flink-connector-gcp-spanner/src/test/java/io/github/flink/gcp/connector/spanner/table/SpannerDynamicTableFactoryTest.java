@@ -45,6 +45,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
+import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.spanner.sink.OrderingMode;
 import io.github.flink.gcp.connector.spanner.sink.SpannerMutationsSink;
 import io.github.flink.gcp.connector.spanner.sink.SpannerSinkConfig;
@@ -1196,6 +1197,68 @@ class SpannerDynamicTableFactoryTest {
         assertThat(config.getTimestampBound().getExactStaleness(TimeUnit.SECONDS)).isEqualTo(15);
         assertThat(provider.getParallelism()).contains(3);
         assertThat(source.copy()).isEqualTo(source).hasSameHashCodeAs(source);
+    }
+
+    @Test
+    void routesTheBoundedScansReadsByTheDirectedReadOption() {
+        Map<String, String> options = options();
+        options.put("directed-read", TestDirectedReads.US_EAST1_READ_ONLY_JSON);
+
+        SpannerSourceConfig<?> config = builtSource(SCHEMA, options);
+
+        assertThat(config.getOpener())
+                .extracting("directedReadOptions")
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+        assertThat(config.getPlannerFactory())
+                .extracting("directedReadOptions")
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+    }
+
+    @Test
+    void routesTheChangeStreamsQueriesByTheDirectedReadOption() {
+        Map<String, String> options = changeStreamOptions("full");
+        options.put("directed-read", TestDirectedReads.US_EAST1_READ_ONLY_JSON);
+        ScanTableSource dynamic = (ScanTableSource) source(SCHEMA, options);
+        SpannerChangeStreamSourceConfig<?> config =
+                TestSources.changeStreamConfig(
+                        runtimeSource(
+                                ((SourceProvider)
+                                                dynamic.getScanRuntimeProvider(
+                                                        ScanRuntimeProviderContext.INSTANCE))
+                                        .createSource()));
+
+        assertThat(config.getQueryClientFactory())
+                .extracting("directedReadOptions")
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+        assertThat(config.getCoordinatorClientFactory())
+                .extracting("directedReadOptions")
+                .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+        assertThat(dynamic.copy()).isEqualTo(dynamic).hasSameHashCodeAs(dynamic);
+        assertThat(dynamic).isNotEqualTo(source(SCHEMA, changeStreamOptions("full")));
+    }
+
+    @Test
+    void refusesADirectedReadValueThatSelectsNoReplicaInEitherScanMode() {
+        Map<String, String> bounded = options();
+        bounded.put("directed-read", "{}");
+        Map<String, String> changeStream = changeStreamOptions("full");
+        changeStream.put("directed-read", "{\"excludeReplicas\":{}}");
+
+        assertThatThrownBy(() -> source(SCHEMA, bounded))
+                .hasStackTraceContaining(
+                        "Option 'directed-read' is invalid: the value must set includeReplicas or excludeReplicas");
+        assertThatThrownBy(() -> source(SCHEMA, changeStream))
+                .hasStackTraceContaining(
+                        "Option 'directed-read' is invalid: the value must name at least one replica"
+                                + " selection in excludeReplicas");
+    }
+
+    @Test
+    void aSinkAcceptsTheDirectedReadOptionItHasNoReadsFor() {
+        Map<String, String> options = options();
+        options.put("directed-read", TestDirectedReads.US_EAST1_READ_ONLY_JSON);
+
+        assertThat(sink(SCHEMA, options)).isNotNull();
     }
 
     @Test

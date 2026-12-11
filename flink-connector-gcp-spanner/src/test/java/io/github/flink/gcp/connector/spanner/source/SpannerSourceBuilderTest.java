@@ -24,6 +24,9 @@ import org.apache.flink.util.InstantiationUtil;
 import com.google.cloud.Timestamp;
 import com.google.cloud.spanner.Statement;
 import com.google.cloud.spanner.TimestampBound;
+import com.google.spanner.v1.DirectedReadOptions;
+import com.google.spanner.v1.DirectedReadOptions.IncludeReplicas;
+import com.google.spanner.v1.DirectedReadOptions.ReplicaSelection;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.source.batch.BatchReadSplit;
@@ -289,10 +292,10 @@ class SpannerSourceBuilderTest {
         assertThat(config.isExportClientMetricsToFlink()).isFalse();
         assertThat(config.getPlannerFactory())
                 .usingRecursiveComparison()
-                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, true));
+                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, true, null));
         assertThat(config.getOpener())
                 .usingRecursiveComparison()
-                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, true));
+                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, true, null));
     }
 
     @Test
@@ -306,9 +309,59 @@ class SpannerSourceBuilderTest {
         assertThat(config.isExportClientMetricsToFlink()).isTrue();
         assertThat(config.getPlannerFactory())
                 .usingRecursiveComparison()
-                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, false));
+                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, false, null));
         assertThat(config.getOpener())
                 .usingRecursiveComparison()
-                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, false));
+                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, false, null));
+    }
+
+    private static final DirectedReadOptions DIRECTED =
+            DirectedReadOptions.newBuilder()
+                    .setIncludeReplicas(
+                            IncludeReplicas.newBuilder()
+                                    .addReplicaSelections(
+                                            ReplicaSelection.newBuilder().setLocation("us-east1")))
+                    .build();
+
+    @Test
+    void carriesTheDirectedReadOptionsToTheEnumeratorAndTheReaders() {
+        SpannerSourceConfig<Long> config = configOf(builder().directedReadOptions(DIRECTED));
+
+        assertThat(config.getPlannerFactory())
+                .usingRecursiveComparison()
+                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, true, DIRECTED));
+        assertThat(config.getOpener())
+                .usingRecursiveComparison()
+                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, true, DIRECTED));
+    }
+
+    @Test
+    void theDirectedReadOptionsSurviveTheJobGraph() throws Exception {
+        Source<Long, BatchReadSplit, SpannerBatchReadEnumeratorState> restored =
+                InstantiationUtil.deserializeObject(
+                        InstantiationUtil.serializeObject(
+                                builder().directedReadOptions(DIRECTED).build()),
+                        getClass().getClassLoader());
+
+        SpannerSourceConfig<Long> config = ((SpannerBatchReadSource<Long>) restored).getConfig();
+        assertThat(config.getOpener())
+                .usingRecursiveComparison()
+                .withEqualsForType(Object::equals, DirectedReadOptions.class)
+                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, true, DIRECTED));
+        assertThat(config.getPlannerFactory())
+                .usingRecursiveComparison()
+                .withEqualsForType(Object::equals, DirectedReadOptions.class)
+                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, true, DIRECTED));
+    }
+
+    @Test
+    void refusesDirectedReadOptionsThatSelectNoReplica() {
+        assertThatThrownBy(
+                        () ->
+                                builder()
+                                        .directedReadOptions(
+                                                DirectedReadOptions.getDefaultInstance()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("directedReadOptions must set includeReplicas or excludeReplicas.");
     }
 }

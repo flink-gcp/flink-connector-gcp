@@ -91,6 +91,7 @@ public final class SpannerDynamicTableFactory
                         SpannerConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         SpannerConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK,
                         SpannerConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING,
+                        SpannerConnectorOptions.DIRECTED_READ,
                         SpannerConnectorOptions.DIALECT,
                         SpannerConnectorOptions.NAMED_SCHEMA,
                         SpannerConnectorOptions.JSON_FIELD_PATHS,

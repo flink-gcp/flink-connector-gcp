@@ -22,6 +22,9 @@ import org.apache.flink.api.connector.source.SplitEnumerator;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.InstantiationUtil;
 
+import com.google.spanner.v1.DirectedReadOptions;
+import com.google.spanner.v1.DirectedReadOptions.ExcludeReplicas;
+import com.google.spanner.v1.DirectedReadOptions.ReplicaSelection;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
@@ -389,7 +392,7 @@ class SpannerChangeStreamSourceBuilderTest {
                 .usingRecursiveComparison()
                 .isEqualTo(
                         new DefaultSpannerChangeStreamCoordinatorClientFactory(
-                                DATABASE, "changes", Duration.ofDays(7), null, null, true));
+                                DATABASE, "changes", Duration.ofDays(7), null, null, true, null));
     }
 
     @Test
@@ -405,7 +408,7 @@ class SpannerChangeStreamSourceBuilderTest {
                 .usingRecursiveComparison()
                 .isEqualTo(
                         new DefaultSpannerChangeStreamCoordinatorClientFactory(
-                                DATABASE, "changes", Duration.ofDays(7), null, null, false));
+                                DATABASE, "changes", Duration.ofDays(7), null, null, false, null));
         assertThat(config.getQueryClientFactory())
                 .usingRecursiveComparison()
                 .isEqualTo(
@@ -416,7 +419,8 @@ class SpannerChangeStreamSourceBuilderTest {
                                 config.getMaxConcurrentQueriesPerSubtask(),
                                 null,
                                 null,
-                                false));
+                                false,
+                                null));
     }
 
     private static final List<ClientMetrics> RECEIVED_CLIENT_METRICS = new ArrayList<>();
@@ -471,5 +475,60 @@ class SpannerChangeStreamSourceBuilderTest {
                             };
                         })
                 .build();
+    }
+
+    @Test
+    void carriesTheDirectedReadOptionsToTheCoordinatorAndTheReaders() {
+        DirectedReadOptions directed =
+                DirectedReadOptions.newBuilder()
+                        .setExcludeReplicas(
+                                ExcludeReplicas.newBuilder()
+                                        .addReplicaSelections(
+                                                ReplicaSelection.newBuilder()
+                                                        .setType(ReplicaSelection.Type.READ_WRITE)))
+                        .build();
+        SpannerChangeStreamSourceConfig<Long> config =
+                config(builderWithoutEndpoint().directedReadOptions(directed));
+
+        assertThat(config.getCoordinatorClientFactory())
+                .usingRecursiveComparison()
+                .isEqualTo(
+                        new DefaultSpannerChangeStreamCoordinatorClientFactory(
+                                DATABASE,
+                                "changes",
+                                Duration.ofDays(7),
+                                null,
+                                null,
+                                true,
+                                directed));
+        assertThat(config.getQueryClientFactory())
+                .usingRecursiveComparison()
+                .isEqualTo(
+                        new DefaultSpannerChangeStreamQueryClientFactory(
+                                DATABASE,
+                                "changes",
+                                config.getRpcPriority(),
+                                config.getMaxConcurrentQueriesPerSubtask(),
+                                null,
+                                null,
+                                true,
+                                directed));
+    }
+
+    @Test
+    void refusesDirectedReadOptionsThatSelectNoReplica() {
+        assertThatThrownBy(
+                        () ->
+                                builderWithoutEndpoint()
+                                        .directedReadOptions(
+                                                DirectedReadOptions.newBuilder()
+                                                        .setExcludeReplicas(
+                                                                ExcludeReplicas
+                                                                        .getDefaultInstance())
+                                                        .build()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                        "directedReadOptions must name at least one replica selection in"
+                                + " excludeReplicas.");
     }
 }

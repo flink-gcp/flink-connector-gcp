@@ -310,9 +310,11 @@ repository whose package is outside `io.github.flink.gcp.*` — ADR-0067 records
 It is taken here because ADR-0067's bar is met on both halves: neither type has a public
 constructor, factory or reachable super-constructor, *and* the behaviour under test genuinely
 reads the value — the split serializer round-trips it, the enumerator builds splits from it, and
-the reader hands it to `execute`. The helper reaches two package-private factories and one
-package-private constructor, its javadoc names them and the SDK version they were verified
-against, and an SDK release that moves any of them fails a test at compile time.
+the reader hands it to `execute`. The helper reaches package-private members of the client
+library, including, since [#2012](https://github.com/flink-gcp/flink-connector-gcp/issues/2012)
+(ADR-0216), accessors that tell whether a planned partition carries directed-read options of its
+own; its javadoc names every member it reaches and the SDK version each was verified against, and
+an SDK release that moves any of them fails a test at compile time.
 
 [#36]: https://github.com/flink-gcp/flink-connector-gcp/issues/36
 [#221]: https://github.com/flink-gcp/flink-connector-gcp/issues/221

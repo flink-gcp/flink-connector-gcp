@@ -48,6 +48,7 @@ import com.google.cloud.Timestamp;
 import com.google.cloud.spanner.Dialect;
 import com.google.cloud.spanner.KeySet;
 import com.google.cloud.spanner.TimestampBound;
+import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.table.FullCacheLookupKeys;
 import io.github.flink.gcp.connector.base.table.LookupKeyFilter;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
@@ -59,6 +60,7 @@ import io.github.flink.gcp.connector.spanner.source.SpannerReadOperationResoluti
 import io.github.flink.gcp.connector.spanner.source.SpannerSource;
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceBuilder;
 import io.github.flink.gcp.connector.spanner.source.batch.SpannerBatchReadSource;
+import io.github.flink.gcp.connector.spanner.table.DirectedReadOptionMapper;
 import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
 import io.github.flink.gcp.connector.spanner.table.SpannerConnectorOptions;
 import io.github.flink.gcp.connector.spanner.table.SpannerLookupConfig;
@@ -96,6 +98,7 @@ public final class SpannerDynamicSource
     @Nullable private final Long maxBytesPerFetch;
     @Nullable private final Boolean dataBoostEnabled;
     @Nullable private final SpannerRpcPriority rpcPriority;
+    @Nullable private final DirectedReadOptions directedReadOptions;
     private final TimestampBound timestampBound;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
@@ -141,6 +144,7 @@ public final class SpannerDynamicSource
                         .orElse(null),
                 config.getOptional(SpannerConnectorOptions.SCAN_DATA_BOOST_ENABLED).orElse(null),
                 config.getOptional(SpannerConnectorOptions.SCAN_RPC_PRIORITY).orElse(null),
+                DirectedReadOptionMapper.map(config),
                 timestampBound(config),
                 config.getOptional(SpannerConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 config.getOptional(SpannerConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
@@ -176,6 +180,7 @@ public final class SpannerDynamicSource
             @Nullable Long maxBytesPerFetch,
             @Nullable Boolean dataBoostEnabled,
             @Nullable SpannerRpcPriority rpcPriority,
+            @Nullable DirectedReadOptions directedReadOptions,
             TimestampBound timestampBound,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
@@ -195,6 +200,7 @@ public final class SpannerDynamicSource
         this.maxBytesPerFetch = maxBytesPerFetch;
         this.dataBoostEnabled = dataBoostEnabled;
         this.rpcPriority = rpcPriority;
+        this.directedReadOptions = directedReadOptions;
         this.timestampBound = timestampBound;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
@@ -300,6 +306,9 @@ public final class SpannerDynamicSource
         }
         if (dataBoostEnabled != null) {
             builder.dataBoostEnabled(dataBoostEnabled);
+        }
+        if (directedReadOptions != null) {
+            builder.directedReadOptions(directedReadOptions);
         }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
@@ -408,6 +417,7 @@ public final class SpannerDynamicSource
                                     emulatorEndpoint,
                                     serviceAccountKeyFile,
                                     clientMetrics,
+                                    directedReadOptions,
                                     lookupConfig.getMaxRetries(),
                                     filterState.runtime()));
             return lookupConfig.getCacheType() == LookupCacheType.PARTIAL
@@ -427,6 +437,7 @@ public final class SpannerDynamicSource
                                 emulatorEndpoint,
                                 serviceAccountKeyFile,
                                 clientMetrics,
+                                directedReadOptions,
                                 lookupConfig.getMaxRetries(),
                                 filterState.runtime()));
         return lookupConfig.getCacheType() == LookupCacheType.PARTIAL
@@ -506,6 +517,7 @@ public final class SpannerDynamicSource
                         maxBytesPerFetch,
                         dataBoostEnabled,
                         rpcPriority,
+                        directedReadOptions,
                         timestampBound,
                         emulatorEndpoint,
                         serviceAccountKeyFile,
@@ -545,6 +557,7 @@ public final class SpannerDynamicSource
                 && Objects.equals(maxRowsPerFetch, that.maxRowsPerFetch)
                 && Objects.equals(maxBytesPerFetch, that.maxBytesPerFetch)
                 && rpcPriority == that.rpcPriority
+                && Objects.equals(directedReadOptions, that.directedReadOptions)
                 && timestampBound.equals(that.timestampBound)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
@@ -570,6 +583,7 @@ public final class SpannerDynamicSource
                 maxBytesPerFetch,
                 dataBoostEnabled,
                 rpcPriority,
+                directedReadOptions,
                 timestampBound,
                 emulatorEndpoint,
                 serviceAccountKeyFile,

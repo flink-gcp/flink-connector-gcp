@@ -27,6 +27,7 @@ import com.google.spanner.v1.BeginTransactionRequest;
 import com.google.spanner.v1.CreateSessionRequest;
 import com.google.spanner.v1.ExecuteSqlRequest;
 import com.google.spanner.v1.PartialResultSet;
+import com.google.spanner.v1.ReadRequest;
 import com.google.spanner.v1.Session;
 import com.google.spanner.v1.SpannerGrpc;
 import com.google.spanner.v1.Transaction;
@@ -53,16 +54,19 @@ import static org.assertj.core.api.Assertions.assertThat;
  * A plaintext Spanner endpoint that answers the client's emulator check (unless the server was
  * started to hold it) and leaves the calls a component starts with open until the server is closed:
  * {@code CreateSession} and {@code BatchCreateSessions} (unless the server was started to answer
- * sessions), {@code BeginTransaction} and {@code ExecuteStreamingSql}. Every other Spanner method
- * fails at once as unimplemented. For tests that close a component while its call is in flight;
- * {@link #calls()} names what arrived. Started to hold the emulator check, it leaves that check
- * unanswered until {@link #answerEmulatorCheck()}, for tests that close a component while it builds
- * its client.
+ * sessions), {@code BeginTransaction}, {@code ExecuteStreamingSql} and {@code StreamingRead}. Every
+ * other Spanner method fails at once as unimplemented. For tests that close a component while its
+ * call is in flight; {@link #calls()} names what arrived, and {@link #queries()} and {@link
+ * #reads()} hold the requests of the two read methods, for tests of what a read carried. Started to
+ * hold the emulator check, it leaves that check unanswered until {@link #answerEmulatorCheck()},
+ * for tests that close a component while it builds its client.
  */
 public final class StallingSpannerServer implements AutoCloseable {
 
     private final Server server;
     private final List<String> calls = new CopyOnWriteArrayList<>();
+    private final List<ExecuteSqlRequest> queries = new CopyOnWriteArrayList<>();
+    private final List<ReadRequest> reads = new CopyOnWriteArrayList<>();
     private final CountDownLatch firstCall = new CountDownLatch(1);
     private final boolean answerSessions;
     private final boolean holdEmulatorCheck;
@@ -166,6 +170,24 @@ public final class StallingSpannerServer implements AutoCloseable {
         return firstCall.await(seconds, TimeUnit.SECONDS);
     }
 
+    /**
+     * Returns the {@code ExecuteStreamingSql} requests that arrived, in arrival order.
+     *
+     * @return the requests
+     */
+    public List<ExecuteSqlRequest> queries() {
+        return queries;
+    }
+
+    /**
+     * Returns the {@code StreamingRead} requests that arrived, in arrival order.
+     *
+     * @return the requests
+     */
+    public List<ReadRequest> reads() {
+        return reads;
+    }
+
     /** Returns the data calls received so far, by method name. */
     public List<String> calls() {
         return calls;
@@ -249,7 +271,15 @@ public final class StallingSpannerServer implements AutoCloseable {
         @Override
         public void executeStreamingSql(
                 ExecuteSqlRequest request, StreamObserver<PartialResultSet> responseObserver) {
+            queries.add(request);
             stall("ExecuteStreamingSql");
+        }
+
+        @Override
+        public void streamingRead(
+                ReadRequest request, StreamObserver<PartialResultSet> responseObserver) {
+            reads.add(request);
+            stall("StreamingRead");
         }
     }
 }

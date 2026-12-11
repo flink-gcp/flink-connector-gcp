@@ -24,6 +24,7 @@ import com.google.cloud.spanner.Mutation;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.AbstractSpannerEmulatorITCase;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
+import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
 import io.github.flink.gcp.connector.testutils.EventLoopObserver;
 import io.github.flink.gcp.connector.testutils.GrpcEventLoopThreads;
 import org.junit.jupiter.api.Test;
@@ -67,7 +68,15 @@ class SpannerLookupEventLoopITCase extends AbstractSpannerEmulatorITCase {
                         GrpcEventLoops::isRunning, GrpcEventLoops::loopsStartedWhileRunning);
         SpannerDatabaseRowLookup lookup =
                 new SpannerDatabaseRowLookup(
-                        database, "people", Arrays.asList("id", "name"), emulatorEndpoint());
+                        database,
+                        "people",
+                        Arrays.asList("id", "name"),
+                        emulatorEndpoint(),
+                        null,
+                        SpannerClientMetricsConfig.unset(),
+                        null,
+                        null,
+                        null);
         try {
             lookup.open(new UnregisteredMetricsGroup());
             assertThat(lookup.read(Key.of(1L))).isNotNull();
