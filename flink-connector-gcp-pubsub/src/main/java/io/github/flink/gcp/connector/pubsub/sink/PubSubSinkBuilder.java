@@ -22,7 +22,7 @@ import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
-import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
 import io.github.flink.gcp.connector.pubsub.sink.writer.DefaultPublisherFactory;
@@ -287,7 +287,7 @@ public class PubSubSinkBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
-        PubSubTracing.checkAvailable(openTelemetrySupplier);
+        PubSubTracing.TRACING.checkAvailable(openTelemetrySupplier);
         // Refuses a retry pair gax would reject, before the job is submitted rather than when a
         // writer opens its first publisher.
         DefaultPublisherFactory.checkRetryPairs(publisherOptions);

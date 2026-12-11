@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package io.github.flink.gcp.connector.pubsub;
+package io.github.flink.gcp.connector.base.tracing;
 
 import org.apache.flink.annotation.Public;
 
@@ -24,14 +24,14 @@ import io.opentelemetry.api.OpenTelemetry;
 import java.io.Serializable;
 
 /**
- * Supplies the {@link OpenTelemetry} instance the Pub/Sub client library records its spans into
- * when the sink or the source enables OpenTelemetry tracing.
+ * Supplies the {@link OpenTelemetry} instance a connector's client library records its spans into
+ * when the connector enables OpenTelemetry tracing.
  *
- * <p>The supplier is serialized with the job and called on the TaskManager, once for each sink
- * writer or source reader as it is created. Return a shared instance, such as one held in a static
- * field: every writer and reader calls the supplier, and the connector never closes what it
- * returns, so building a new SDK on each call would leave its exporter running once the writer or
- * reader is gone.
+ * <p>The supplier is serialized with the job and called on the TaskManager, once for each runtime
+ * component that owns the connector's clients, as that connector's builder documents. Return a
+ * shared instance, such as one held in a static field: every such component calls the supplier, and
+ * the connector never closes what it returns, so building a new SDK on each call would leave its
+ * exporter running once the component is gone.
  *
  * <p>A static field in the job jar lives as long as the job's class loader. On a session cluster
  * that loader is released when the job ends while an export thread the SDK started keeps running,
@@ -58,6 +58,6 @@ public interface OpenTelemetrySupplier extends Serializable {
      * @return the supplier of the global instance
      */
     static OpenTelemetrySupplier global() {
-        return PubSubTracing.GlobalOpenTelemetrySupplier.INSTANCE;
+        return GlobalOpenTelemetrySupplier.INSTANCE;
     }
 }

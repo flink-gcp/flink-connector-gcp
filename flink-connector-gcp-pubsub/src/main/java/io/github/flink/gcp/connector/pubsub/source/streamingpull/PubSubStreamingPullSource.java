@@ -153,7 +153,8 @@ public class PubSubStreamingPullSource<T>
         CredentialsProvider credentials = PubSubCredentials.load(config.getServiceAccountKeyFile());
         // Resolved once per reader, so every split's subscriber, and every one rebuilt after a
         // pause, records into the same instance.
-        OpenTelemetry openTelemetry = PubSubTracing.resolve(config.getOpenTelemetrySupplier());
+        OpenTelemetry openTelemetry =
+                PubSubTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
         String ackExtensionWarning =
                 ackExtensionHeadroomWarning(context.getConfiguration(), options);
         if (ackExtensionWarning != null) {

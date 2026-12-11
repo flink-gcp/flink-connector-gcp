@@ -8,12 +8,16 @@ record — context, evidence, declined alternatives — is the named ADR under `
 - **Main-code shared infrastructure only** — test-support code stays in
   `flink-connector-gcp-test-utils`, whose detailed guidance records the mirror-image rule. Everything
   here is `@Internal` **except `base.lineage`'s two listener values** (ADR-0160), **`base.failure`** (a user-implemented SPI cannot be internal —
-  `docs/adr/0036`) and `base.source.StartPosition` (the user-configured value shared by the
-  Bigtable and Spanner change-stream sources — `docs/adr/0094`). **A type only moves in once it
-  has multiple consumers.**
+  `docs/adr/0036`), `base.source.StartPosition` (the user-configured value shared by the
+  Bigtable and Spanner change-stream sources — `docs/adr/0094`) and
+  `base.tracing.OpenTelemetrySupplier` (named by `@Public` connector builders, ADR-0141's closure —
+  `docs/adr/0214`). **A type only moves in once it has multiple consumers.**
 - Lineage is the explicit shared-prerequisite exception to the multiple-consumer rule (ADR-0160).
   `base.catalog` is the second: it moved in with the BigQuery catalog as its only merged consumer,
   ahead of the Spanner catalog that was designed on it (ADR-0168's "Shared code", #1582).
+  `base.tracing` is the third: it moved in with Pub/Sub as its only consumer, so that v1.6.0 would
+  not release the `@Public` supplier from a connector package, ahead of the adopters planned under
+  #2453 (ADR-0214, #2452).
   Keep factories and vertices internal; only the two immutable listener values stay unrelocated
   in SQL jars. No connector builder gains a manual lineage setter.
 - `TableLineageSource` and `TableLineageSink` are the shared Table wrappers for a connector whose
@@ -32,8 +36,9 @@ record — context, evidence, declined alternatives — is the named ADR under `
 - Dependencies are `flink-core`, `flink-runtime`, `flink-streaming-java` and `flink-table-common`
   (provided) plus `gax`/`gax-grpc`/`grpc-api`/`grpc-netty-shaded` (for `GrpcEventLoops`)/`protobuf-java`/`google-auth-library-oauth2-http`
   (BOM-managed) and `opentelemetry-api` (managed by the root `opentelemetry-bom` import,
-  **optional**: a connector adopting `ClientMetrics` declares it itself, and base adds it to no
-  other connector's SQL jar, though a client may bring it; `docs/adr/0186`). **No OpenTelemetry SDK**: `ClientMetrics` implements
+  **optional**: a connector adopting `ClientMetrics` or `base.tracing` declares it itself, and base
+  adds it to no other connector's SQL jar, though a client may bring it; `docs/adr/0186`,
+  `docs/adr/0214`). **No OpenTelemetry SDK**: `ClientMetrics` implements
   the API. `flink-table-common` serves `base.catalog` and `base.table`; base has no other
   table-layer type.
   Consumers depend on this module at **compile** scope, so it is bundled into the
@@ -109,6 +114,27 @@ record — context, evidence, declined alternatives — is the named ADR under `
   enumerator's `ClientMetrics` is a `shared` value of `EnumeratorMetrics` (the adapters'
   `registerForEnumerators`); see `base.source` below. `ClientMetrics.close()`
   only freezes the counters; a component whose group ends with it need not call it.
+
+## `base.tracing` (`docs/adr/0214`)
+
+- A connector that enables its client library's OpenTelemetry tracing takes the instance through
+  `OpenTelemetrySupplier` and checks it through one `ClientTracing`, configured once in the
+  connector (`PubSubTracing.TRACING`): `checkAvailable(supplier)` in each builder's `build()`,
+  `optionRefusal(enabled, option)` in the table factory, which raises the message as a
+  `ValidationException`, and `resolve` where the supplier is called. Do not copy the checks into a
+  module. `ClientTracing` names no table-layer type: the builders load it on a DataStream classpath
+  without `flink-table-common`, where such a type fails the class (`ClientTracingClassLoadingTest`). Name the builder methods
+  `enableOpenTelemetryTracing` (ADR-0137), which the builder refusal names, and declare
+  `opentelemetry-api` in the connector, because base's copy is optional.
+- `ClientTracing.of`'s module word is the artifact's (`pubsub`, `firestore` for Datastore mode
+  too), because the SQL jar relocates `io.opentelemetry` under
+  `io.github.flink.gcp.connector.<module>.shaded`. Never derive that prefix from a class: a SQL jar
+  relocates base itself, and one jar can hold two connector roots. Never compare against a literal
+  that starts with a relocated package; the shade plugin rewrites it.
+- Applying the instance to a client's settings, which components resolve the supplier, the builder
+  methods and the table option stay in the connector, and each adopter keeps a test against its
+  packaged SQL jar for the refusal. The user's instance is never the OpenTelemetry view of
+  `ClientMetrics`, whose tracer provider is the no-op one, and base adds no OpenTelemetry SDK.
 
 ## `base.source` enumerator metrics (`docs/adr/0188`)
 

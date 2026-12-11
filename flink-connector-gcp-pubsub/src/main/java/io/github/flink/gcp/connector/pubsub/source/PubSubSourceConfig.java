@@ -19,7 +19,7 @@ package io.github.flink.gcp.connector.pubsub.source;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
-import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
 
 import javax.annotation.Nullable;

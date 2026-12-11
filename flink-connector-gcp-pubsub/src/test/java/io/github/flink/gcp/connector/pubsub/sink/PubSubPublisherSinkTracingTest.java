@@ -22,7 +22,7 @@ import org.apache.flink.api.connector.sink2.SinkWriter;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.failure.FailureHandlerContext;
-import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
 import io.github.flink.gcp.connector.testutils.StubWriterInitContext;
 import io.opentelemetry.api.OpenTelemetry;
@@ -63,7 +63,8 @@ class PubSubPublisherSinkTracingTest {
                                 sink(OpenTelemetry::noop, handler)
                                         .createWriter(new StubWriterInitContext(0)))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("no-op tracer provider");
+                .hasMessageContaining("no-op tracer provider, so the Pub/Sub client")
+                .hasMessageContaining("before the job's Pub/Sub sources and sinks start");
         assertThat(handler.opens).isEqualTo(1);
         assertThat(handler.closes).isEqualTo(1);
     }
