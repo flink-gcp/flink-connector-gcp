@@ -28,6 +28,7 @@ import org.apache.flink.util.CloseableIterator;
 import com.google.pubsub.v1.PushConfig;
 import com.google.pubsub.v1.SubscriptionName;
 import com.google.pubsub.v1.TopicName;
+import io.github.flink.gcp.connector.pubsub.deadletter.PubSubDeadLetterQueue;
 import io.github.flink.gcp.connector.pubsub.sink.PubSubSink;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
@@ -208,9 +209,9 @@ class PubSubSqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
     }
 
     /**
-     * A DataStream job built against this jar meets the same refusal from the builders. The
-     * connector's own packages are not relocated, so the builders are reachable here without naming
-     * an OpenTelemetry type.
+     * A DataStream job built against this jar meets the same refusal from the builders, the
+     * dead-letter queue's included. The connector's own packages are not relocated, so the builders
+     * are reachable here without naming an OpenTelemetry type.
      */
     @Test
     void openTelemetryTracingIsRefusedByTheBuilders() {
@@ -237,6 +238,14 @@ class PubSubSqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
                                         .deserializer(
                                                 PubSubDeserializationSchema.payload(
                                                         new SimpleStringSchema()))
+                                        .enableOpenTelemetryTracing()
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(refusal);
+        assertThatThrownBy(
+                        () ->
+                                PubSubDeadLetterQueue.builder()
+                                        .topic(TopicDestination.of(PROJECT, "sql-tracing"))
                                         .enableOpenTelemetryTracing()
                                         .build())
                 .isInstanceOf(IllegalStateException.class)

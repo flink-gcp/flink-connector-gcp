@@ -134,7 +134,7 @@ consuming capacity; [Ordering and parallelism](#ordering-and-parallelism) explai
 |---|---|---|
 | `message-id` | `STRING NOT NULL` | The service-assigned id, unique within the topic |
 | `publish-time` | `TIMESTAMP_LTZ(3) NOT NULL` | When the service received the message. Pub/Sub stamps nanoseconds; this is **truncated** to milliseconds, never rounded up. The natural column for `WATERMARK FOR` |
-| `attributes` | `MAP<STRING, STRING> NOT NULL` | Never null; empty when the message carries none. On a subscription with a dead-letter policy the client library injects `googclient_deliveryattempt`, and a publisher with [OpenTelemetry tracing](#shared) enabled writes `googclient_traceparent`; both are passed through rather than stripped |
+| `attributes` | `MAP<STRING, STRING> NOT NULL` | Never null; empty when the message carries none. On a subscription with a dead-letter policy the client library injects `googclient_deliveryattempt`, and a publisher with [OpenTelemetry tracing](#shared) enabled can write `googclient_traceparent`; both are passed through rather than stripped |
 | `ordering-key` | `STRING` | **`NULL` when the message has no key.** Pub/Sub represents "no key" as the empty string, which would be a wrong SQL value — an unordered message has no key rather than an empty one |
 | `subscription` | `STRING NOT NULL` | The subscription's **resource name**, `projects/<project>/subscriptions/<subscription>` — **not** the bare id the `subscription` option takes, so `WHERE subscription = 'orders-sub'` matches nothing. See below for why |
 
@@ -455,7 +455,7 @@ Raw JSON, Base64-encoded JSON, access tokens, and custom credential-provider cla
 
 `opentelemetry-tracing.enabled` makes the Pub/Sub client record OpenTelemetry spans into the global OpenTelemetry instance of each TaskManager, which an OpenTelemetry Java agent attached to the TaskManagers provides.
 A writer or reader whose global instance cannot record spans, because no agent is attached and nothing registered one, fails to start rather than running without them.
-The publisher writes the span context into every message as the `googclient_traceparent` attribute, which a reading table's `attributes` column then shows.
+The publisher writes the span context into a message as the `googclient_traceparent` attribute whenever that context is valid, sampled or not, and a reading table's `attributes` column then shows it.
 `flink-sql-connector-gcp-pubsub` relocates the OpenTelemetry API, so no agent can reach the instance its client would record into, and the option is refused when the statement is planned; tracing needs the plain `flink-connector-gcp-pubsub` artifact with its dependencies.
 The DataStream page's [OpenTelemetry tracing]({{< relref "docs/connectors/datastream/pubsub" >}}#opentelemetry-tracing) section describes the spans and what the attribute costs.
 

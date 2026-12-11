@@ -78,23 +78,24 @@ Left unset, the client records no spans and writes nothing into the messages.
 ### Where the instance comes from
 
 Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
-An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs, for example through `env.java.opts.taskmanager`, provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Pub/Sub sources and sinks start.
+An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs, for example through `env.java.opts.taskmanager`, provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Pub/Sub sources, sinks and dead-letter queues start.
 Such code must run in the class loader the connector loads the OpenTelemetry API from, which is the job's own when the job jar bundles the API, as the plain artifact's dependencies do; a global registered from a `lib/` jar with its own copy of the API is not the one the connector reads.
 A global the job's `main()` registers does not reach a TaskManager in another JVM, because `main()` runs on the client or the JobManager.
 
 `enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead.
 `OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`, which the plain artifact depends on.
-The supplier is serialized with the job and called on the TaskManager, once for each sink writer or source reader as it starts, and every publisher or subscriber that writer or reader creates shares the instance.
+The supplier is serialized with the job and called on the TaskManager, once for each sink writer or source reader as it starts, and every publisher or subscriber that writer or reader creates shares the instance, as does the admin client a writer creates a missing topic with.
+A [dead-letter queue](#dead-lettering-to-a-pubsub-topic) calls its own supplier once each time a host sink writer opens it.
 It must return an instance that outlives the writer or reader, such as one held in a static field, because the connector never closes it; building a new SDK on each call would leave one exporter running for every writer and reader that ever started.
 A static field in the job jar lives as long as the job's class loader, and on a session cluster that loader is released when the job ends while an export thread the SDK started, such as a batch span processor's, keeps running, so every later run of the job adds another.
 Shut such an SDK down on each TaskManager that created one, when that TaskManager releases the job's class loader, or use an agent, whose SDK belongs to the TaskManager process.
 
 A writer or reader whose instance has a no-op tracer provider fails to start, naming the cause.
 That is what the global instance is when no agent is attached and nothing registered one, and tracing that was asked for and then records nothing would otherwise go unnoticed.
-Reading the global while it is unset also fixes it to the no-op instance for the rest of that class loader's life, so a `GlobalOpenTelemetry.set(...)` that runs afterwards throws; register the global before the job's Pub/Sub sources and sinks start.
+Reading the global while it is unset also fixes it to the no-op instance for the rest of that class loader's life, so a `GlobalOpenTelemetry.set(...)` that runs afterwards throws; register the global before the job's Pub/Sub sources, sinks and dead-letter queues start.
 
 The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
-The option and both builder methods are refused there when the job is planned; use the plain `flink-connector-gcp-pubsub` artifact with its dependencies for tracing.
+The option and the builder methods, the dead-letter queue's included, are refused there when the job is planned; use the plain `flink-connector-gcp-pubsub` artifact with its dependencies for tracing.
 
 ### What the client records
 
@@ -107,7 +108,17 @@ The source acknowledges a message only after a checkpoint covering it completes,
 A message the source settles at once, such as a redelivery [restore deduplication](#restore-deduplication) suppresses or a message nacked on shutdown, ends them sooner.
 The SDK keeps a recorded span in memory until it ends, so the recorded spans of every message the source holds unacknowledged stay in memory until the message is settled.
 
-The dead-letter queue's publisher and the topic and subscription administration are not traced.
+### Topic creation, dead letters and subscription administration
+
+A sink writer that creates a missing topic records the admin client's spans for that call into the same instance as its publishers.
+The admin client has no tracing switch of its own, so these spans are those of gax, the library beneath it; among them is a span of kind `CLIENT` whose `rpc.method` attribute is `google.pubsub.v1.Publisher/CreateTopic`.
+gax marks its tracing as not yet stable, so their names and attributes may change with the library.
+
+`PubSubDeadLetterQueue` does not follow the host sink's setting; `enableOpenTelemetryTracing()` on its own builder turns it on, as [described with the queue](#dead-lettering-to-a-pubsub-topic).
+
+The source's subscription administration (the startup check, creation and seek) is not traced.
+It runs on the JobManager, when the job starts and when it restores, while the instance is resolved on the TaskManagers.
+Resolving one on the JobManager too would fail a job whose agent is attached to the TaskManagers alone, and skipping the spans there would leave tracing that was asked for recording nothing without a sign.
 
 ### Trace context in the message
 
@@ -1644,6 +1655,16 @@ If the DLQ setting is absent, the queue uses application-default credentials eve
 sink uses an explicit key file.
 The [credential file deployment](#credential-file-deployment) note covers Kubernetes Secret
 mounts, session clusters and rotation.
+
+`PubSubDeadLetterQueue.builder().enableOpenTelemetryTracing()` records the dead-letter publisher's
+[OpenTelemetry spans](#opentelemetry-tracing) into the TaskManager's global instance, or, given an
+`OpenTelemetrySupplier`, into the instance it returns.
+It does not follow the host sink's tracing setting, as it does not follow its credentials: the
+host may be a connector with no tracing switch.
+Each host sink writer resolves the instance when it opens the queue, and fails to start if the
+instance has a no-op tracer provider.
+With tracing on, a dead letter can carry `googclient_traceparent`, and `googclient_tracestate` when
+the trace state is not empty, beside the five attributes below, whether or not its span is sampled.
 
 | Attribute | Value |
 |---|---|

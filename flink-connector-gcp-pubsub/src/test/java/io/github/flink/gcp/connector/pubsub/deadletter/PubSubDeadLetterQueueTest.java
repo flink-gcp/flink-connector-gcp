@@ -30,11 +30,15 @@ import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandlerContext;
 import io.github.flink.gcp.connector.base.lifecycle.BoundedShutdown;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.PubSubShutdownResidue;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import io.github.flink.gcp.connector.testutils.StubWriterInitContext;
 import io.github.flink.gcp.connector.testutils.TestSinkWriterMetricGroup;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,6 +60,8 @@ import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 import static io.github.flink.gcp.connector.pubsub.deadletter.PubSubDeadLetterQueue.MAX_ATTRIBUTE_VALUE_BYTES;
@@ -64,6 +70,7 @@ import static io.github.flink.gcp.connector.pubsub.deadletter.PubSubDeadLetterQu
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.assertj.core.api.Assertions.entry;
 
 /**
@@ -523,6 +530,97 @@ class PubSubDeadLetterQueueTest {
         PubSubDeadLetterQueue.configureCredentials(builder, configured);
 
         assertThat(field(builder, "credentialsProvider")).isSameAs(configured);
+    }
+
+    @Test
+    void rejectsANullOpenTelemetrySupplier() {
+        assertThatThrownBy(() -> PubSubDeadLetterQueue.builder().enableOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("openTelemetrySupplier must not be null");
+    }
+
+    /**
+     * Resolved on the TaskManager when the host writer opens the queue, and before the transport:
+     * the supplier runs while no event-loop lease is held, and a refused instance fails the open
+     * naming the cause and leaves none behind.
+     */
+    @Test
+    void anInstanceThatCannotRecordFailsTheOpenAndHoldsNoLease() {
+        assertThat(GrpcEventLoops.isRunning()).as("no lease before the open").isFalse();
+        AtomicBoolean leaseHeldWhenResolved = new AtomicBoolean();
+        PubSubDeadLetterQueue queue =
+                PubSubDeadLetterQueue.builder()
+                        .topic(TOPIC)
+                        .emulatorEndpoint("localhost:1")
+                        .enableOpenTelemetryTracing(
+                                () -> {
+                                    leaseHeldWhenResolved.set(GrpcEventLoops.isRunning());
+                                    return OpenTelemetry.noop();
+                                })
+                        .build();
+
+        Throwable thrown =
+                catchThrowable(
+                        () ->
+                                queue.open(
+                                        DefaultFailureHandlerContext.of(
+                                                new StubWriterInitContext(0))));
+
+        // First, so that a resolve moved after the transport is reported as that rather than as
+        // the wrapped exception it would also produce.
+        assertThat(leaseHeldWhenResolved)
+                .as("the supplier ran before the transport took a lease")
+                .isFalse();
+        assertThat(thrown)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider, so the Pub/Sub client")
+                .hasMessageContaining(
+                        "before the job's Pub/Sub sources, sinks and dead-letter queues start");
+        assertThat(GrpcEventLoops.isRunning()).as("no lease was left behind").isFalse();
+    }
+
+    /** The supplier crosses job-graph serialization and is called once per open, not per build. */
+    @Test
+    void theSupplierSurvivesSerializationAndIsCalledOncePerOpen() throws Exception {
+        CountingSupplier.CALLS.set(0);
+        PubSubDeadLetterQueue queue =
+                PubSubDeadLetterQueue.builder()
+                        .topic(TOPIC)
+                        .emulatorEndpoint("localhost:1")
+                        .enableOpenTelemetryTracing(new CountingSupplier())
+                        .build();
+        PubSubDeadLetterQueue restored =
+                InstantiationUtil.deserializeObject(
+                        InstantiationUtil.serializeObject(queue), getClass().getClassLoader());
+        assertThat(CountingSupplier.CALLS).hasValue(0);
+
+        try {
+            restored.open(DefaultFailureHandlerContext.of(new StubWriterInitContext(0)));
+            restored.close();
+            restored.open(DefaultFailureHandlerContext.of(new StubWriterInitContext(0)));
+            assertThat(CountingSupplier.CALLS).hasValue(2);
+        } finally {
+            restored.close();
+        }
+    }
+
+    /** Counts its calls in a static, since the instance the queue calls is a deserialized copy. */
+    private static final class CountingSupplier implements OpenTelemetrySupplier {
+        private static final long serialVersionUID = 1L;
+
+        private static final AtomicInteger CALLS = new AtomicInteger();
+
+        /** No span processor, so nothing runs that would need closing. */
+        private static final OpenTelemetrySdk SDK =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build();
+
+        @Override
+        public OpenTelemetry get() {
+            CALLS.incrementAndGet();
+            return SDK;
+        }
     }
 
     @Test

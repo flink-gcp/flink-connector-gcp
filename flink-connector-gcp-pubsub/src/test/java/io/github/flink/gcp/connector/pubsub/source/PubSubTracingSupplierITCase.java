@@ -31,6 +31,7 @@ import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationS
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
@@ -45,6 +46,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import static io.github.flink.gcp.connector.testutils.Drains.drainDistinct;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,7 +56,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * job publishes through a sink and another reads through a source, both given a supplier of an SDK
  * this test owns, against the Pub/Sub emulator. The global instance is left unset, so a writer or
  * reader that handed the client the global instance instead of the supplied one would record
- * nothing.
+ * nothing. A sink that creates its topic records the admin client's span there too.
  */
 class PubSubTracingSupplierITCase extends AbstractPubSubSourceEmulatorITCase {
 
@@ -109,7 +111,38 @@ class PubSubTracingSupplierITCase extends AbstractPubSubSourceEmulatorITCase {
         assertThat(consumer.getParentSpanId()).isEqualTo(producer.getSpanId());
     }
 
+    /**
+     * The admin client records gax's span for the creation call into the writer's instance. Its
+     * method attribute tells it apart from the publisher's spans, and it would be missing if gax
+     * fell back to its no-op tracer, which it does without a word when the stub settings declare no
+     * library metadata.
+     */
+    @Test
+    void topicCreationRecordsTheAdminClientsSpan() throws Exception {
+        String name = "supplier-tracing-created";
+
+        publish(name, CreateDisposition.CREATE_IF_NEEDED);
+
+        SpanData creation =
+                awaitSpan(
+                        "CreateTopic",
+                        span ->
+                                "google.pubsub.v1.Publisher/CreateTopic"
+                                        .equals(
+                                                span.getAttributes()
+                                                        .get(
+                                                                AttributeKey.stringKey(
+                                                                        "rpc.method"))));
+        assertThat(creation.getKind()).isEqualTo(SpanKind.CLIENT);
+        assertThat(awaitSpan(SpanKind.PRODUCER)).isNotNull();
+    }
+
     private static void publish(String topic) throws Exception {
+        publish(topic, CreateDisposition.CREATE_NEVER);
+    }
+
+    private static void publish(String topic, CreateDisposition createDisposition)
+            throws Exception {
         StreamExecutionEnvironment env = environment();
         env.fromData("a")
                 .sinkTo(
@@ -117,7 +150,7 @@ class PubSubTracingSupplierITCase extends AbstractPubSubSourceEmulatorITCase {
                                 .topic(TopicDestination.of(PROJECT, topic))
                                 .serializer(
                                         PubSubSerializationSchema.payload(new SimpleStringSchema()))
-                                .createDisposition(CreateDisposition.CREATE_NEVER)
+                                .createDisposition(createDisposition)
                                 .emulatorEndpoint(emulatorEndpoint())
                                 .enableOpenTelemetryTracing(PubSubTracingSupplierITCase::sdk)
                                 .build());
@@ -161,17 +194,23 @@ class PubSubTracingSupplierITCase extends AbstractPubSubSourceEmulatorITCase {
      * Waits for the first finished span of the kind; the subscriber's span can end after the drain.
      */
     private static SpanData awaitSpan(SpanKind kind) throws InterruptedException {
+        return awaitSpan(kind.toString(), span -> span.getKind() == kind);
+    }
+
+    /** Waits for the first finished span the predicate accepts, described for the failure. */
+    private static SpanData awaitSpan(String description, Predicate<SpanData> accepted)
+            throws InterruptedException {
         long deadline = System.nanoTime() + SPAN_TIMEOUT.toNanos();
         while (true) {
             Optional<SpanData> span =
-                    exporter.getFinishedSpanItems().stream()
-                            .filter(s -> s.getKind() == kind)
-                            .findFirst();
+                    exporter.getFinishedSpanItems().stream().filter(accepted).findFirst();
             if (span.isPresent()) {
                 return span.get();
             }
             assertThat(System.nanoTime())
-                    .as("no finished %s span within %s", kind, SPAN_TIMEOUT)
+                    .as(
+                            "no finished %s span within %s; finished: %s",
+                            description, SPAN_TIMEOUT, exporter.getFinishedSpanItems())
                     .isLessThan(deadline);
             Thread.sleep(50);
         }

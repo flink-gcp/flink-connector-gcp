@@ -64,7 +64,8 @@ class PubSubPublisherSinkTracingTest {
                                         .createWriter(new StubWriterInitContext(0)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no-op tracer provider, so the Pub/Sub client")
-                .hasMessageContaining("before the job's Pub/Sub sources and sinks start");
+                .hasMessageContaining(
+                        "before the job's Pub/Sub sources, sinks and dead-letter queues start");
         assertThat(handler.opens).isEqualTo(1);
         assertThat(handler.closes).isEqualTo(1);
     }

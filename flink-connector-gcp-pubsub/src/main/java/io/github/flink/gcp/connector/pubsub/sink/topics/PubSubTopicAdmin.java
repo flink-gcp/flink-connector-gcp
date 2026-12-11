@@ -22,6 +22,7 @@ import org.apache.flink.annotation.VisibleForTesting;
 import com.google.api.gax.core.CredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.rpc.AlreadyExistsException;
+import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import com.google.cloud.pubsub.v1.TopicAdminClient;
 import com.google.cloud.pubsub.v1.TopicAdminSettings;
 import com.google.pubsub.v1.MessageStoragePolicy;
@@ -32,6 +33,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.pubsub.sink.TopicCreateOptions;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -52,6 +54,13 @@ import java.time.Duration;
  * With an emulator endpoint the client is handed a plaintext channel opened for it, with no
  * credentials, and closed after it. Creation conflicts ({@code ALREADY_EXISTS}, the topic was
  * created concurrently — for example by a parallel subtask) are treated as success.
+ *
+ * <p>Given an {@link OpenTelemetry} instance, the client records gax's spans for its calls into it,
+ * on the emulator arm as on the production one (ADR-0214). The admin client has no {@code
+ * setOpenTelemetry} switch of its own, so the instance reaches it as gax's {@link
+ * OpenTelemetryTracingFactory} on the stub settings. {@code setTracerFactory} is {@code @BetaApi}
+ * in the pinned gax, and the factory records nothing unless the stub settings declare their library
+ * metadata, which {@code google-cloud-pubsub} 1.162.0 does; reread both on a BOM bump.
  */
 @Internal
 public class PubSubTopicAdmin implements TopicAdmin {
@@ -60,10 +69,11 @@ public class PubSubTopicAdmin implements TopicAdmin {
 
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
+    @Nullable private final OpenTelemetry openTelemetry;
 
     /** Creates an admin using application-default credentials. */
     public PubSubTopicAdmin() {
-        this(null, null);
+        this(null, null, null);
     }
 
     /**
@@ -73,20 +83,24 @@ public class PubSubTopicAdmin implements TopicAdmin {
      *     for production Pub/Sub with application-default credentials
      */
     public PubSubTopicAdmin(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(emulatorEndpoint, null);
+        this(emulatorEndpoint, null, null);
     }
 
     /**
-     * Creates an admin with an optional production credentials override.
+     * Creates an admin with an optional production credentials override and OpenTelemetry tracing.
      *
      * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Pub/Sub
      * @param credentialsOverride credentials to use in production, or {@code null} for ADC
+     * @param openTelemetry the instance the client records its spans into, or {@code null} to
+     *     record none
      */
     public PubSubTopicAdmin(
             @Nullable EmulatorEndpoint emulatorEndpoint,
-            @Nullable CredentialsProvider credentialsOverride) {
+            @Nullable CredentialsProvider credentialsOverride,
+            @Nullable OpenTelemetry openTelemetry) {
         this.emulatorEndpoint = emulatorEndpoint;
         this.credentialsOverride = credentialsOverride;
+        this.openTelemetry = openTelemetry;
     }
 
     @Override
@@ -159,9 +173,11 @@ public class PubSubTopicAdmin implements TopicAdmin {
                     emulatorEndpoint,
                     channel ->
                             TopicAdminClient.create(
-                                    TopicAdminSettings.newBuilder()
-                                            .setCredentialsProvider(NoCredentialsProvider.create())
-                                            .setTransportChannelProvider(channel)
+                                    withTracing(
+                                                    TopicAdminSettings.newBuilder()
+                                                            .setCredentialsProvider(
+                                                                    NoCredentialsProvider.create())
+                                                            .setTransportChannelProvider(channel))
                                             .build()));
         } catch (IOException | RuntimeException e) {
             throw new IOException("Failed to create the Pub/Sub admin client", e);
@@ -174,6 +190,15 @@ public class PubSubTopicAdmin implements TopicAdmin {
         TopicAdminSettings.Builder settings = TopicAdminSettings.newBuilder();
         if (credentialsOverride != null) {
             settings.setCredentialsProvider(credentialsOverride);
+        }
+        return withTracing(settings);
+    }
+
+    /** Installs the tracer factory when tracing is on; leaves gax's default otherwise. */
+    private TopicAdminSettings.Builder withTracing(TopicAdminSettings.Builder settings) {
+        if (openTelemetry != null) {
+            settings.getStubSettingsBuilder()
+                    .setTracerFactory(new OpenTelemetryTracingFactory(openTelemetry));
         }
         return settings;
     }
