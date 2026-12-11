@@ -19,13 +19,19 @@ package io.github.flink.gcp.connector.bigquery.sink.storage;
 import org.apache.flink.util.InstantiationUtil;
 
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+import io.github.flink.gcp.connector.bigquery.sink.MissingValueInterpretation;
 import io.github.flink.gcp.connector.bigquery.sink.OrderingMode;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 
 /** Tests for {@link DefaultStreamOptions}. */
 class DefaultStreamOptionsTest {
@@ -437,5 +443,105 @@ class DefaultStreamOptionsTest {
                 .isNotEqualTo(defaults);
         assertThat(DefaultStreamOptions.builder().orderingMode(OrderingMode.PER_TABLE).build())
                 .isNotEqualTo(defaults);
+    }
+
+    @Test
+    void theMissingValueInterpretationIsPartOfTheValue() throws Exception {
+        DefaultStreamOptions defaults = DefaultStreamOptions.builder().build();
+        assertThat(defaults.getMissingValueInterpretation())
+                .isEqualTo(MissingValueInterpretation.NULL_VALUE);
+        assertThat(defaults.getMissingValueInterpretations()).isEmpty();
+
+        Map<String, MissingValueInterpretation> overrides = new HashMap<>();
+        overrides.put("created_at", MissingValueInterpretation.NULL_VALUE);
+        DefaultStreamOptions options =
+                DefaultStreamOptions.builder()
+                        .missingValueInterpretation(MissingValueInterpretation.DEFAULT_VALUE)
+                        .missingValueInterpretations(overrides)
+                        .build();
+        overrides.put("updated_at", MissingValueInterpretation.DEFAULT_VALUE);
+
+        assertThat(options.getMissingValueInterpretation())
+                .isEqualTo(MissingValueInterpretation.DEFAULT_VALUE);
+        assertThat(options.getMissingValueInterpretations())
+                .containsExactly(entry("created_at", MissingValueInterpretation.NULL_VALUE));
+        assertThatThrownBy(
+                        () ->
+                                options.getMissingValueInterpretations()
+                                        .put("x", MissingValueInterpretation.NULL_VALUE))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThat(options.toString())
+                .contains("missingValueInterpretation=default-value")
+                .contains("missingValueInterpretations={created_at=null-value}");
+        assertThat(InstantiationUtil.clone(options)).isEqualTo(options);
+        assertThat(options).isNotEqualTo(defaults);
+        assertThat(
+                        DefaultStreamOptions.builder()
+                                .missingValueInterpretation(
+                                        MissingValueInterpretation.DEFAULT_VALUE)
+                                .build())
+                .isNotEqualTo(defaults)
+                .isNotEqualTo(options);
+        assertThat(
+                        DefaultStreamOptions.builder()
+                                .missingValueInterpretations(
+                                        Collections.singletonMap(
+                                                "created_at",
+                                                MissingValueInterpretation.NULL_VALUE))
+                                .build())
+                .isNotEqualTo(defaults)
+                .hasSameHashCodeAs(
+                        DefaultStreamOptions.builder()
+                                .missingValueInterpretations(
+                                        Collections.singletonMap(
+                                                "created_at",
+                                                MissingValueInterpretation.NULL_VALUE))
+                                .build());
+    }
+
+    @Test
+    void rejectsAMissingInterpretationOrABlankColumn() {
+        assertThatThrownBy(() -> DefaultStreamOptions.builder().missingValueInterpretation(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("missingValueInterpretation must not be null");
+        assertThatThrownBy(() -> DefaultStreamOptions.builder().missingValueInterpretations(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("missingValueInterpretations must not be null");
+        assertThatThrownBy(
+                        () ->
+                                DefaultStreamOptions.builder()
+                                        .missingValueInterpretations(
+                                                Collections.singletonMap(
+                                                        " ",
+                                                        MissingValueInterpretation.NULL_VALUE)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("a missingValueInterpretations column name must not be blank");
+        assertThatThrownBy(
+                        () ->
+                                DefaultStreamOptions.builder()
+                                        .missingValueInterpretations(
+                                                Collections.singletonMap("created_at", null)))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage(
+                        "the missingValueInterpretations entry for column created_at must not be"
+                                + " null");
+        Map<String, MissingValueInterpretation> sameColumn = new LinkedHashMap<>();
+        sameColumn.put("created_at", MissingValueInterpretation.NULL_VALUE);
+        sameColumn.put("Created_At", MissingValueInterpretation.DEFAULT_VALUE);
+        assertThatThrownBy(
+                        () ->
+                                DefaultStreamOptions.builder()
+                                        .missingValueInterpretations(sameColumn))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                        "missingValueInterpretations names the columns created_at and Created_At,"
+                                + " which BigQuery reads as one column");
+        Map<String, MissingValueInterpretation> dottedI = new LinkedHashMap<>();
+        dottedI.put("\u0130d", MissingValueInterpretation.NULL_VALUE);
+        dottedI.put("i\u0307d", MissingValueInterpretation.DEFAULT_VALUE);
+        assertThatThrownBy(
+                        () -> DefaultStreamOptions.builder().missingValueInterpretations(dottedI))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("which BigQuery reads as one column");
     }
 }

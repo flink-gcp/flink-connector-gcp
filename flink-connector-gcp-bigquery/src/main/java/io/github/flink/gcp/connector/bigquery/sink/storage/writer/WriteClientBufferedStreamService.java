@@ -143,6 +143,11 @@ public final class WriteClientBufferedStreamService implements BufferedStreamSer
                         .setRetrySettings(StreamWriterRowAppenderFactory.toRetrySettings(options))
                         .setMaxRetryDuration(options.getMaxRetryDuration())
                         .setTraceId(StreamWriterRowAppenderFactory.TRACE_ID);
+        StreamWriterRowAppenderFactory.applyMissingValueInterpretationMap(
+                builder,
+                rowDescriptor,
+                options.getMissingValueInterpretation(),
+                options.getMissingValueInterpretations());
         if (location != null) {
             builder.setLocation(location);
         }

@@ -144,6 +144,13 @@ adopts whichever stream writer is built first.
 |---|---|---|
 | `orderingMode` | `NONE` | `PER_TABLE` commits a table's append requests in the order the subtask sent them, by sending the table's next append only after the previous one has committed or been repaired. A table then has one append in flight at a time, so its throughput is one round trip per `maxAppendRequestBytes` request. For a CDC sink, a request also ends before a row whose primary key it already holds. See [Commit order]({{< relref "docs/connectors/datastream/bigquery" >}}#commit-order) |
 
+**Missing values.**
+
+| Option | Default | What it does |
+|---|---|---|
+| `missingValueInterpretation` | `NULL_VALUE` | What BigQuery writes into a column whose field is in the row schema but has no value in the row. `DEFAULT_VALUE` writes the column's default expression, or what `NULL_VALUE` writes where it declares none. See [Column default values]({{< relref "docs/connectors/datastream/bigquery" >}}#column-default-values) |
+| `missingValueInterpretations` | no overrides | Per-column overrides of `missingValueInterpretation`, keyed by top-level column name |
+
 ## `BufferedStreamOptions`
 
 Required by `STORAGE_API_EXACTLY_ONCE` and rejected by the other two methods; every knob is
@@ -166,6 +173,13 @@ creation, transient re-appends, the restore probe and the committer's flush retr
 
 Unlike the default-stream path these appenders never enter the SDK's connection pool, so there is no
 pool-sizing knob here.
+
+**Missing values.**
+
+| Option | Default | What it does |
+|---|---|---|
+| `missingValueInterpretation` | `NULL_VALUE` | What BigQuery writes into a column whose field is in the row schema but has no value in the row. `DEFAULT_VALUE` writes the column's default expression, or what `NULL_VALUE` writes where it declares none. See [Column default values]({{< relref "docs/connectors/datastream/bigquery" >}}#column-default-values) |
+| `missingValueInterpretations` | no overrides | Per-column overrides of `missingValueInterpretation`, keyed by top-level column name |
 
 ## `FileLoadsOptions`
 

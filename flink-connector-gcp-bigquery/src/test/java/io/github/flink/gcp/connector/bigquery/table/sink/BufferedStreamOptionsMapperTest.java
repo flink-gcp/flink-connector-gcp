@@ -20,6 +20,7 @@ import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.table.api.ValidationException;
 
+import io.github.flink.gcp.connector.bigquery.sink.MissingValueInterpretation;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
 import io.github.flink.gcp.connector.bigquery.table.BigQueryConnectorOptions;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 
 /** Tests for {@link BufferedStreamOptionsMapper}. */
 class BufferedStreamOptionsMapperTest {
@@ -83,6 +85,12 @@ class BufferedStreamOptionsMapperTest {
         SETTER_TO_OPTION.put(
                 "maxRetryDuration",
                 BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_MAX_DURATION);
+        SETTER_TO_OPTION.put(
+                "missingValueInterpretation",
+                BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATION);
+        SETTER_TO_OPTION.put(
+                "missingValueInterpretations",
+                BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATIONS);
     }
 
     private static String key(String setter) {
@@ -164,6 +172,8 @@ class BufferedStreamOptionsMapperTest {
         options.put(key("retryMaxDelay"), "40 s");
         options.put(key("retryMaxAttempts"), "6");
         options.put(key("maxRetryDuration"), "9 min");
+        options.put(key("missingValueInterpretation"), "default-value");
+        options.put(key("missingValueInterpretations"), "created_at:null-value");
 
         BufferedStreamOptions mapped = map(options);
 
@@ -177,6 +187,10 @@ class BufferedStreamOptionsMapperTest {
         assertThat(mapped.getRetryMaxDelay()).isEqualTo(Duration.ofSeconds(40));
         assertThat(mapped.getRetryMaxAttempts()).isEqualTo(6);
         assertThat(mapped.getMaxRetryDuration()).isEqualTo(Duration.ofMinutes(9));
+        assertThat(mapped.getMissingValueInterpretation())
+                .isEqualTo(MissingValueInterpretation.DEFAULT_VALUE);
+        assertThat(mapped.getMissingValueInterpretations())
+                .containsExactly(entry("created_at", MissingValueInterpretation.NULL_VALUE));
     }
 
     @Test
@@ -199,5 +213,34 @@ class BufferedStreamOptionsMapperTest {
                 .hasMessageContaining(
                         "Option 'sink.buffered-stream.recovery.max-attempts' is invalid")
                 .hasMessageContaining("recoveryMaxAttempts must be positive");
+    }
+
+    @Test
+    void mapsColumnOverridesWhateverTheCaseOfTheirSpelling() {
+        Map<String, String> options = new HashMap<>();
+        options.put(key("missingValueInterpretations"), "updated_at:DEFAULT-VALUE,Note:null-value");
+
+        BufferedStreamOptions mapped = map(options);
+
+        Map<String, MissingValueInterpretation> expected = new LinkedHashMap<>();
+        expected.put("updated_at", MissingValueInterpretation.DEFAULT_VALUE);
+        expected.put("Note", MissingValueInterpretation.NULL_VALUE);
+        assertThat(mapped.getMissingValueInterpretations()).isEqualTo(expected);
+        assertThat(mapped.getMissingValueInterpretation())
+                .isEqualTo(MissingValueInterpretation.NULL_VALUE);
+    }
+
+    @Test
+    void namesTheOptionKeyWhenAColumnOverrideNamesNoInterpretation() {
+        Map<String, String> options = new HashMap<>();
+        options.put("sink.buffered-stream.missing-value-interpretations", "updated_at:default");
+
+        assertThatThrownBy(() -> map(options))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(
+                        "Option 'sink.buffered-stream.missing-value-interpretations' is invalid")
+                .hasMessageContaining(
+                        "column updated_at names the interpretation 'default', which is not one"
+                                + " of [null-value, default-value]");
     }
 }

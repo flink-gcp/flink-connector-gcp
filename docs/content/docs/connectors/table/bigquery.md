@@ -558,6 +558,29 @@ The option belongs to `storage-api-at-least-once` and is rejected with the other
 `storage-api-exactly-once` appends with offsets, so a failed append cannot be overtaken by a later one, and `file-loads` makes rows visible one checkpoint commit at a time, the finest order it offers.
 [ADR-0192]({{< param BookRepo >}}/blob/main/docs/adr/0192-the-bigquery-default-stream-keeps-arrival-order-per-table-on-opt-in.md) records the decision and why Pub/Sub and Cloud Tasks take no such option.
 
+### Column default values
+
+A BigQuery column that declares a default expression receives it when the DDL leaves the column
+out.
+The sink's row schema is the DDL's physical columns, and BigQuery fills a column absent from it with
+its default under either write method that appends through the Storage Write API.
+
+A column the DDL declares receives `NULL` for a `NULL` value, or no elements in an `ARRAY`, `MAP` or
+`MULTISET` column, unless
+`sink.default-stream.missing-value-interpretation`, or `sink.buffered-stream.missing-value-interpretation`
+under `storage-api-exactly-once`, is `default-value`, which writes the column's default expression
+instead.
+The matching `missing-value-interpretations` option maps named columns to `null-value` or
+`default-value` and takes precedence.
+A name matches a physical column ignoring case, and a name that matches none fails the sink when it
+is planned.
+Every `NULL` the sink writes to such a column takes the default, and so does an empty `ARRAY`, `MAP`
+or `MULTISET`, which the row carries as no elements, as it does a `NULL` one.
+Under [change data capture](#change-data-capture), an `UPSERT` replaces the whole row, so a column
+it carries no value for takes its default on every upsert.
+[Column default values]({{< relref "docs/connectors/datastream/bigquery" >}}#column-default-values)
+on the DataStream page describes when BigQuery evaluates the expression.
+
 ## Change data capture
 
 Experimental ([#706]({{< param BookRepo >}}/issues/706)), with the DataStream CDC surface it maps
@@ -1075,6 +1098,8 @@ defaults.
 | `sink.default-stream.flush-interval` | Duration | `flushInterval(...)` |
 | `sink.default-stream.metrics.per-destination` | Boolean | `perDestinationMetrics(...)` |
 | `sink.ordering-mode` | Enum: `none`, `per-table` | `orderingMode(...)` |
+| `sink.default-stream.missing-value-interpretation` | Enum: `null-value`, `default-value` | `missingValueInterpretation(...)` |
+| `sink.default-stream.missing-value-interpretations` | Map: column name to `null-value` or `default-value` | `missingValueInterpretations(...)` |
 
 ### Sink tuning — `storage-api-exactly-once`
 
@@ -1107,6 +1132,8 @@ the SDK's connection pool, so there is nothing for its sizing knobs to size.
 | `sink.buffered-stream.retry.max-delay` | Duration | `retryMaxDelay(...)` |
 | `sink.buffered-stream.retry.max-attempts` | Integer | `retryMaxAttempts(...)` |
 | `sink.buffered-stream.retry.max-duration` | Duration | `maxRetryDuration(...)` |
+| `sink.buffered-stream.missing-value-interpretation` | Enum: `null-value`, `default-value` | `missingValueInterpretation(...)` |
+| `sink.buffered-stream.missing-value-interpretations` | Map: column name to `null-value` or `default-value` | `missingValueInterpretations(...)` |
 
 ### Sink tuning — `file-loads`
 

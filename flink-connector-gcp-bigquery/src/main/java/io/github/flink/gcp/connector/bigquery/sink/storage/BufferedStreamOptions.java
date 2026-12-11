@@ -23,16 +23,20 @@ import org.apache.flink.util.Preconditions;
 import io.github.flink.gcp.connector.base.options.OptionChecks;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkBuilder;
+import io.github.flink.gcp.connector.bigquery.sink.MissingValueInterpretation;
 import io.github.flink.gcp.connector.bigquery.sink.WriteMethod;
 
 import java.io.Serializable;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.Map;
 import java.util.Objects;
 
 /**
  * Options specific to {@link WriteMethod#STORAGE_API_EXACTLY_ONCE}: how large append requests may
  * grow, how long inactive destinations stay cached, how the connector-driven recovery schedule
- * backs off, and how the SDK retries retriable append failures in-stream.
+ * backs off, how the SDK retries retriable append failures in-stream, and what BigQuery writes for
+ * a field without a value ({@code missingValueInterpretation*}).
  *
  * <p>Two groups of knobs configure two distinct layers:
  *
@@ -117,6 +121,8 @@ public final class BufferedStreamOptions implements Serializable {
     private final Duration retryMaxDelay;
     private final int retryMaxAttempts;
     private final Duration maxRetryDuration;
+    private final MissingValueInterpretation missingValueInterpretation;
+    private final Map<String, MissingValueInterpretation> missingValueInterpretations;
 
     private BufferedStreamOptions(Builder builder) {
         this.retryInitialDelay = builder.retryInitialDelay;
@@ -129,6 +135,8 @@ public final class BufferedStreamOptions implements Serializable {
         this.recoveryInitialBackoff = builder.recoveryInitialBackoff;
         this.recoveryMaxBackoff = builder.recoveryMaxBackoff;
         this.recoveryMaxAttempts = builder.recoveryMaxAttempts;
+        this.missingValueInterpretation = builder.missingValueInterpretation;
+        this.missingValueInterpretations = builder.missingValueInterpretations;
     }
 
     /**
@@ -190,6 +198,18 @@ public final class BufferedStreamOptions implements Serializable {
         return maxRetryDuration;
     }
 
+    /** Returns what BigQuery writes for a field without a value, unless a column overrides it. */
+    public MissingValueInterpretation getMissingValueInterpretation() {
+        return missingValueInterpretation;
+    }
+
+    /**
+     * Returns the per-column overrides of {@link #getMissingValueInterpretation()}, unmodifiable.
+     */
+    public Map<String, MissingValueInterpretation> getMissingValueInterpretations() {
+        return missingValueInterpretations;
+    }
+
     /**
      * Returns the connector-driven recovery schedule the {@code recovery*} knobs describe, shared
      * by the writer and the committer. Jittered: the writer, the committer and every parallel
@@ -222,7 +242,9 @@ public final class BufferedStreamOptions implements Serializable {
                 && Double.compare(retryDelayMultiplier, that.retryDelayMultiplier) == 0
                 && retryInitialDelay.equals(that.retryInitialDelay)
                 && retryMaxDelay.equals(that.retryMaxDelay)
-                && maxRetryDuration.equals(that.maxRetryDuration);
+                && maxRetryDuration.equals(that.maxRetryDuration)
+                && missingValueInterpretation == that.missingValueInterpretation
+                && missingValueInterpretations.equals(that.missingValueInterpretations);
     }
 
     @Override
@@ -237,7 +259,9 @@ public final class BufferedStreamOptions implements Serializable {
                 retryDelayMultiplier,
                 retryMaxDelay,
                 retryMaxAttempts,
-                maxRetryDuration);
+                maxRetryDuration,
+                missingValueInterpretation,
+                missingValueInterpretations);
     }
 
     @Override
@@ -262,6 +286,10 @@ public final class BufferedStreamOptions implements Serializable {
                 + retryMaxAttempts
                 + ", maxRetryDuration="
                 + maxRetryDuration
+                + ", missingValueInterpretation="
+                + missingValueInterpretation
+                + ", missingValueInterpretations="
+                + missingValueInterpretations
                 + "}";
     }
 
@@ -279,6 +307,10 @@ public final class BufferedStreamOptions implements Serializable {
         private Duration retryMaxDelay = DEFAULT_RETRY_MAX_DELAY;
         private int retryMaxAttempts = DEFAULT_RETRY_MAX_ATTEMPTS;
         private Duration maxRetryDuration = DEFAULT_MAX_RETRY_DURATION;
+        private MissingValueInterpretation missingValueInterpretation =
+                MissingValueInterpretation.NULL_VALUE;
+        private Map<String, MissingValueInterpretation> missingValueInterpretations =
+                Collections.emptyMap();
 
         private Builder() {}
 
@@ -449,6 +481,55 @@ public final class BufferedStreamOptions implements Serializable {
         public Builder maxRetryDuration(Duration maxRetryDuration) {
             OptionChecks.checkAtLeastOneMilliOrZero(maxRetryDuration, "maxRetryDuration");
             this.maxRetryDuration = maxRetryDuration;
+            return this;
+        }
+
+        /**
+         * Sets what BigQuery writes into a column whose field is in the row schema but has no value
+         * in the row. Defaults to {@link MissingValueInterpretation#NULL_VALUE}.
+         *
+         * <p>{@link MissingValueInterpretation#DEFAULT_VALUE} writes the column's default
+         * expression instead, which BigQuery evaluates for each row, so a row the writer appends
+         * again is evaluated again: a restored writer that abandons its stream replays its rows on
+         * a new one. A serialized row cannot tell an explicit {@code NULL} from an omitted value,
+         * so a {@code NULL} written to a column with a default becomes the default too; {@link
+         * #missingValueInterpretations(Map)} scopes that to chosen columns. A column absent from
+         * the row schema receives its default under either value.
+         *
+         * <p>The writer names each field that takes its default in the append request itself and
+         * never sets the table-wide interpretation, which would also write {@code NULL} into a
+         * column absent from the row schema.
+         *
+         * @param missingValueInterpretation the interpretation for every column the overrides do
+         *     not name
+         * @return this builder
+         */
+        public Builder missingValueInterpretation(
+                MissingValueInterpretation missingValueInterpretation) {
+            this.missingValueInterpretation =
+                    Preconditions.checkNotNull(
+                            missingValueInterpretation,
+                            "missingValueInterpretation must not be null");
+            return this;
+        }
+
+        /**
+         * Sets per-column overrides of {@link
+         * #missingValueInterpretation(MissingValueInterpretation)}, keyed by top-level column name
+         * and matched ignoring case, as BigQuery matches column names; a nested field path names no
+         * column. Defaults to no overrides.
+         *
+         * <p>A name that matches no top-level column of a destination's row schema fails the writer
+         * when it opens that destination, and again when it reopens it after the serializer's
+         * schema changes.
+         *
+         * @param missingValueInterpretations the interpretation of each named column
+         * @return this builder
+         */
+        public Builder missingValueInterpretations(
+                Map<String, MissingValueInterpretation> missingValueInterpretations) {
+            this.missingValueInterpretations =
+                    MissingValueInterpretationChecks.checkOverrides(missingValueInterpretations);
             return this;
         }
 

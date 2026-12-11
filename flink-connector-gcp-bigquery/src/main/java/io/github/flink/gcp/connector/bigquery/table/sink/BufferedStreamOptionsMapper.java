@@ -62,7 +62,9 @@ public final class BufferedStreamOptionsMapper {
                     BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_DELAY_MULTIPLIER,
                     BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_MAX_DELAY,
                     BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_MAX_ATTEMPTS,
-                    BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_MAX_DURATION);
+                    BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_MAX_DURATION,
+                    BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATION,
+                    BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATIONS);
 
     private BufferedStreamOptionsMapper() {}
 
@@ -128,6 +130,16 @@ public final class BufferedStreamOptionsMapper {
                 config,
                 BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_MAX_DURATION,
                 builder::maxRetryDuration);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATION,
+                builder::missingValueInterpretation);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATIONS,
+                overrides ->
+                        builder.missingValueInterpretations(
+                                MissingValueInterpretationsParser.parse(overrides)));
 
         return builder.build();
     }

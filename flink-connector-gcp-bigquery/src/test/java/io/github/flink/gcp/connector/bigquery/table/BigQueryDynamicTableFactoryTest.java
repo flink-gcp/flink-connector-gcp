@@ -46,6 +46,7 @@ import org.apache.flink.util.InstantiationUtil;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkConfig;
 import io.github.flink.gcp.connector.bigquery.sink.CdcTableOptions;
 import io.github.flink.gcp.connector.bigquery.sink.CdcTableReconciliationPolicy;
+import io.github.flink.gcp.connector.bigquery.sink.MissingValueInterpretation;
 import io.github.flink.gcp.connector.bigquery.sink.OrderingMode;
 import io.github.flink.gcp.connector.bigquery.sink.TableCreateOptions;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
@@ -56,6 +57,7 @@ import io.github.flink.gcp.connector.bigquery.sink.fileloads.FileLoadsOptions;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BigQueryBufferedStreamSink;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BigQueryDefaultStreamSink;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
+import io.github.flink.gcp.connector.bigquery.sink.storage.DefaultStreamOptions;
 import io.github.flink.gcp.connector.bigquery.source.BigQuerySourceConfig;
 import io.github.flink.gcp.connector.bigquery.source.BigQueryStorageReadSource;
 import io.github.flink.gcp.connector.bigquery.source.QueryPriority;
@@ -80,6 +82,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.entry;
 
 /** Tests for {@link BigQueryDynamicTableFactory}. */
 class BigQueryDynamicTableFactoryTest {
@@ -1137,6 +1140,88 @@ class BigQueryDynamicTableFactoryTest {
                     .as("under '%s'", selected)
                     .hasStackTraceContaining("but this table's write method is")
                     .hasStackTraceContaining("[sink.ordering-mode]");
+        }
+    }
+
+    @Test
+    void theMissingValueInterpretationReachesBothStorageWriteMethods() {
+        Map<String, String> atLeastOnce = optionsFor(WriteMethod.STORAGE_API_AT_LEAST_ONCE);
+        atLeastOnce.put("sink.default-stream.missing-value-interpretation", "default-value");
+        atLeastOnce.put("sink.default-stream.missing-value-interpretations", "AMOUNT:null-value");
+        DefaultStreamOptions defaultStream =
+                ((BigQueryDefaultStreamSink<?>) built(atLeastOnce)).getOptions();
+        assertThat(defaultStream.getMissingValueInterpretation())
+                .isEqualTo(MissingValueInterpretation.DEFAULT_VALUE);
+        assertThat(defaultStream.getMissingValueInterpretations())
+                .containsExactly(entry("AMOUNT", MissingValueInterpretation.NULL_VALUE));
+
+        Map<String, String> exactlyOnce = optionsFor(WriteMethod.STORAGE_API_EXACTLY_ONCE);
+        exactlyOnce.put("sink.buffered-stream.missing-value-interpretations", "id:default-value");
+        BufferedStreamOptions buffered =
+                ((BigQueryBufferedStreamSink<?>) built(exactlyOnce)).getOptions();
+        assertThat(buffered.getMissingValueInterpretation())
+                .isEqualTo(MissingValueInterpretation.NULL_VALUE);
+        assertThat(buffered.getMissingValueInterpretations())
+                .containsExactly(entry("id", MissingValueInterpretation.DEFAULT_VALUE));
+    }
+
+    @Test
+    void aMissingValueOverrideNamingNoPhysicalColumnIsRejectedNamingTheKey() {
+        Map<String, String> atLeastOnce = optionsFor(WriteMethod.STORAGE_API_AT_LEAST_ONCE);
+        atLeastOnce.put(
+                "sink.default-stream.missing-value-interpretations",
+                "id:default-value,updated_at:default-value");
+        assertThatThrownBy(() -> sink(atLeastOnce))
+                .hasStackTraceContaining(
+                        "Option 'sink.default-stream.missing-value-interpretations' names"
+                                + " [updated_at], which this table has no physical column for. Its"
+                                + " physical columns are [id, amount].");
+
+        Map<String, String> exactlyOnce = optionsFor(WriteMethod.STORAGE_API_EXACTLY_ONCE);
+        exactlyOnce.put("sink.buffered-stream.missing-value-interpretations", "nope:null-value");
+        assertThatThrownBy(() -> sink(exactlyOnce))
+                .hasStackTraceContaining(
+                        "Option 'sink.buffered-stream.missing-value-interpretations' names"
+                                + " [nope], which this table has no physical column for. Its"
+                                + " physical columns are [id, amount].");
+    }
+
+    @Test
+    void aMissingValueOverrideMatchesAColumnAsTheRowDescriptorNamesIt() {
+        // The row descriptor names the column U+0130 'd' by its Locale.ROOT lower-casing, three
+        // chars long, so "id", which equals the DDL name ignoring case, names no column there.
+        ResolvedSchema dottedI = ResolvedSchema.of(Column.physical("\u0130d", DataTypes.STRING()));
+        Map<String, String> matching = optionsFor(WriteMethod.STORAGE_API_AT_LEAST_ONCE);
+        matching.put("sink.default-stream.missing-value-interpretations", "\u0130d:default-value");
+        assertThat(FactoryMocks.createTableSink(dottedI, matching)).isNotNull();
+
+        Map<String, String> caseOnly = optionsFor(WriteMethod.STORAGE_API_AT_LEAST_ONCE);
+        caseOnly.put("sink.default-stream.missing-value-interpretations", "id:default-value");
+        assertThatThrownBy(() -> FactoryMocks.createTableSink(dottedI, caseOnly))
+                .hasStackTraceContaining(
+                        "Option 'sink.default-stream.missing-value-interpretations' names [id],"
+                                + " which this table has no physical column for.");
+    }
+
+    @Test
+    void theMissingValueInterpretationIsRejectedUnderFileLoads() {
+        // Each key on its own: the family check reports only the keys its family list holds, so a
+        // key missing from DefaultStreamOptionsMapper's or BufferedStreamOptionsMapper's list
+        // would be accepted here and ignored.
+        String[][] keysAndValues = {
+            {"sink.default-stream.missing-value-interpretation", "default-value"},
+            {"sink.default-stream.missing-value-interpretations", "id:default-value"},
+            {"sink.buffered-stream.missing-value-interpretation", "default-value"},
+            {"sink.buffered-stream.missing-value-interpretations", "id:default-value"}
+        };
+        for (String[] keyAndValue : keysAndValues) {
+            String key = keyAndValue[0];
+            Map<String, String> options = optionsFor(WriteMethod.FILE_LOADS);
+            options.put(key, keyAndValue[1]);
+            assertThatThrownBy(() -> sink(options))
+                    .as("key '%s'", key)
+                    .hasStackTraceContaining("but this table's write method is")
+                    .hasStackTraceContaining("[" + key + "]");
         }
     }
 

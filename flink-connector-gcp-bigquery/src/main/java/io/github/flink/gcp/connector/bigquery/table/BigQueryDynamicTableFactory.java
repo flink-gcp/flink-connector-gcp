@@ -42,6 +42,7 @@ import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.WriteDisposition;
 import io.github.flink.gcp.connector.bigquery.sink.WriteMethod;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.FileLoadsOptions;
+import io.github.flink.gcp.connector.bigquery.sink.serializer.RowDescriptors;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
 import io.github.flink.gcp.connector.bigquery.table.sink.BigQueryDynamicSink;
 import io.github.flink.gcp.connector.bigquery.table.sink.BufferedStreamOptionsMapper;
@@ -62,6 +63,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -180,6 +182,8 @@ public class BigQueryDynamicTableFactory
                         BigQueryConnectorOptions.SINK_DEFAULT_STREAM_FLUSH_INTERVAL,
                         BigQueryConnectorOptions.SINK_DEFAULT_STREAM_METRICS_PER_DESTINATION,
                         BigQueryConnectorOptions.SINK_ORDERING_MODE,
+                        BigQueryConnectorOptions.SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATION,
+                        BigQueryConnectorOptions.SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATIONS,
                         BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MAX_APPEND_REQUEST_BYTES,
                         BigQueryConnectorOptions.SINK_BUFFERED_STREAM_DESTINATION_IDLE_TIMEOUT,
                         BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RECOVERY_INITIAL_BACKOFF,
@@ -190,6 +194,8 @@ public class BigQueryDynamicTableFactory
                         BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_MAX_DELAY,
                         BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_MAX_ATTEMPTS,
                         BigQueryConnectorOptions.SINK_BUFFERED_STREAM_RETRY_MAX_DURATION,
+                        BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATION,
+                        BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATIONS,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_PATH,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_TEMP_DATASET,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_TEMP_TABLE_EXPIRATION,
@@ -246,6 +252,8 @@ public class BigQueryDynamicTableFactory
         SchemaUpdateOptions schemaUpdateOptions = schemaUpdateOptions(config);
         checkCdcConfiguration(context, config, writeMethod, cdcEnabled);
         checkFamiliesMatchTheWriteMethod(config, writeMethod);
+        checkMissingValueOverridesNameColumns(
+                config, (RowType) context.getPhysicalRowDataType().getLogicalType());
         checkEmulatorEndpointsAreSupported(config, writeMethod);
         checkCredentials(config);
         TableDestination destination = destination(config, "sink");
@@ -634,6 +642,44 @@ public class BigQueryDynamicTableFactory
                 BufferedStreamOptionsMapper.presentKeys(config));
         rejectForeignFamily(
                 writeMethod, WriteMethod.FILE_LOADS, FileLoadsOptionsMapper.presentKeys(config));
+    }
+
+    /**
+     * Rejects a {@code *.missing-value-interpretations} entry naming no physical column.
+     *
+     * <p>The stream writer refuses it too, when it is built, naming {@code
+     * missingValueInterpretations}; this names the key, and fails at {@code CREATE TABLE} rather
+     * than on a TaskManager. The physical columns are the row schema the sink writes, and a column
+     * name matches ignoring case, as BigQuery matches it. Only the family of the selected write
+     * method can be present here, {@link #checkFamiliesMatchTheWriteMethod} having refused the
+     * other.
+     */
+    private static void checkMissingValueOverridesNameColumns(
+            ReadableConfig config, RowType physicalRowType) {
+        List<String> columns = physicalRowType.getFieldNames();
+        for (ConfigOption<Map<String, String>> option :
+                Arrays.asList(
+                        BigQueryConnectorOptions.SINK_DEFAULT_STREAM_MISSING_VALUE_INTERPRETATIONS,
+                        BigQueryConnectorOptions
+                                .SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATIONS)) {
+            Map<String, String> overrides = config.getOptional(option).orElse(null);
+            if (overrides == null) {
+                continue;
+            }
+            List<String> unknown = new ArrayList<>();
+            for (String name : overrides.keySet()) {
+                if (columns.stream().noneMatch(column -> RowDescriptors.sameColumn(name, column))) {
+                    unknown.add(name);
+                }
+            }
+            if (!unknown.isEmpty()) {
+                throw new ValidationException(
+                        String.format(
+                                "Option '%s' names %s, which this table has no physical column"
+                                        + " for. Its physical columns are %s.",
+                                option.key(), unknown, columns));
+            }
+        }
     }
 
     private static void rejectForeignFamily(
