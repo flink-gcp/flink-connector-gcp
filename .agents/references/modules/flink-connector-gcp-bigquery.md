@@ -954,3 +954,8 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   collections are cleared in `close()`; `loadJobsSubmitted` counts load jobs only.
   FILE_LOADS commit concurrency adds only aggregate queued, active, current-duration and
   last-duration gauges; never add destination labels to them.
+- The Storage Write client's health-check `WARNING` line is documented, not bridged into metrics
+  (`docs/adr/0034`, #2004). The DataStream page's § Storage Write client health-check warnings
+  states the client's fixed window, thresholds, field names, `MULTIPLEXING` value and logger name,
+  none of which a test holds; reread them in `ConnectionWorker` on a BOM bump that moves
+  `google-cloud-bigquerystorage`.

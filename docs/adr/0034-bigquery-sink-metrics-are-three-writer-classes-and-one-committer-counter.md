@@ -19,11 +19,12 @@ limitations under the License.
 - Status: Accepted
 - Date: 2026-08-03; copy hierarchy wording revised by [#598] (2026-08-13); retry-volume
   wording corrected by [#1051] (2026-08-23); commit concurrency metrics added by [#1129]
-  (2026-08-29)
-- Issues: [#210] (the [#37] series' last metrics sub-issue), [#76], [#77], [#598], [#1051], [#1129]
+  (2026-08-29); Storage Write client health-check log left unbridged by [#2004] (2026-12-11)
+- Issues: [#210] (the [#37] series' last metrics sub-issue), [#76], [#77], [#598], [#1051], [#1129],
+  [#2004]
 - Modules: bigquery
-- Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § Metrics, § Committer
-  metrics
+- Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § Metrics, § Storage
+  Write client health-check warnings, § Committer metrics
 
 ## Decision
 
@@ -91,6 +92,18 @@ FILE_LOADS makes no per-record request and therefore has no error-class dimensio
   The gauges are registered once per committer and use atomic state because worker threads update
   them while reporters may sample them.
   No gauge names a table, so a dynamic-destination job cannot grow this metric set.
+- **The Storage Write client's health-check log stays a log** ([#2004]). The client checks each
+  connection in 15-second windows and, when a window crosses one of its fixed thresholds, logs that
+  window's counters as one JSON line at `WARNING` through `java.util.logging`. Read from
+  `google-cloud-bigquerystorage` 3.40.0, the counters sit in a package-private class held in a
+  private field of `ConnectionWorker`, and they leave the client only as that line and as the
+  window statistics it attaches to requests for the service. Turning them into writer metrics was
+  declined: it would take a `java.util.logging` handler parsing a format the client does not promise
+  to keep, and on the default stream a pooled connection can serve the writers of several subtasks
+  and destinations, so its counts could not be attributed to one writer, the same gap that holds
+  back the client's OpenTelemetry route ([#1918]). The DataStream page documents the line, its
+  thresholds and fields, and how often a healthy job logs it (one run per Storage Write method,
+  measured 2026-12-11), and the module reference asks for a reread of them on a BOM bump.
 - Coverage is one `*MetricsTest` per writer, `FileLoadsCommitterMetricsTest` for committer metric
   registration, duration and late-worker semantics, and the destination-executor test for live
   queue and active counts, asserting **by registered name** through the matching test metric group.
@@ -103,3 +116,5 @@ FILE_LOADS makes no per-record request and therefore has no error-class dimensio
 [#598]: https://github.com/flink-gcp/flink-connector-gcp/issues/598
 [#1051]: https://github.com/flink-gcp/flink-connector-gcp/issues/1051
 [#1129]: https://github.com/flink-gcp/flink-connector-gcp/issues/1129
+[#1918]: https://github.com/flink-gcp/flink-connector-gcp/issues/1918
+[#2004]: https://github.com/flink-gcp/flink-connector-gcp/issues/2004

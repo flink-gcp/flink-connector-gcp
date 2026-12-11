@@ -3721,6 +3721,91 @@ for an append again must not go on reporting one as in flight.
 table creation and a schema update, so the interval this writer could measure would describe its own
 repair budget rather than the service's response time. A missing number beats a wrong one.
 
+### Storage Write client health-check warnings
+
+The Storage Write API client behind `STORAGE_API_AT_LEAST_ONCE` and `STORAGE_API_EXACTLY_ONCE`
+checks each of its connections in 15-second windows.
+When a window crosses one of the thresholds below, the client logs a one-line JSON summary of
+that window at `WARNING`.
+The thresholds are fixed inside the client, and no public setting changes them.
+
+| The window | Threshold |
+|---|---|
+| opened a connection | 1 |
+| saw a connection close | 1 |
+| waited for the response to a sent append | 5 s or more |
+| saw an append's latency | 5 s or more |
+| held appends queued or in flight | 100 or more at once |
+| held bytes not yet acknowledged | 50 MiB or more at once |
+| had peak retries against its peak of queued appends | 25 % or more |
+| received error responses | 10 % or more of its responses |
+
+**A healthy job logs one of these whenever it opens a connection.**
+The connection-opened threshold is 1, so the window in which a connection opens crosses it,
+whether the connection is a pooled one on the default stream or a buffered stream's own.
+A connection opens with the first append it has to send, so a job opens them as it starts
+writing, and can open more later, as the client's connection pool grows under load or the
+connector rebuilds a stream writer for a schema change or a repaired append.
+A connection the client closes before its first check logs no summary.
+Measured on 2026-12-11 from a workstation against BigQuery in `us-central1`, one run per write
+method of a ten-minute streaming job at parallelism 2, writing 20 rows a second with a checkpoint
+every 10 seconds, logged one warning per connection, in that connection's first window, and none
+in the windows after it.
+Those first windows reported a largest latency under half a second.
+A warning from a connection's first window is therefore routine when its other fields stay
+below the thresholds; the same window can also carry a slow or failed first append.
+
+Three more behaviours were read from the client's source rather than measured:
+
+- **Inactivity**: the service closes a connection that stays idle, and the client counts the close
+  and, at the next append, the reconnect. That logs one warning, or two when the two fall in
+  different windows.
+- **Rejected appends**: every response that carries an error status counts, so appends the
+  service rejects cross the error threshold once they reach a tenth of the connection's responses
+  in the window.
+- **Closing**: a connection the client closes at the connector's request, as when the task stops,
+  logs nothing for the close, because the checks run in the connection's send loop, which ends
+  before the close is counted.
+
+The client logs through `java.util.logging`, under the logger
+`com.google.cloud.bigquery.storage.v1.StreamWriter`.
+In the `flink-sql-connector-gcp-bigquery` uber-jar the client's classes are relocated, and the
+logger is `io.github.flink.gcp.connector.bigquery.shaded.com.google.cloud.bigquery.storage.v1.StreamWriter`.
+A Flink distribution logs through Log4j 2 and installs no bridge from `java.util.logging`, so these
+records go to the TaskManager's standard error, which a standalone TaskManager writes to its
+`.out` file, and not to its log.
+To route them into the TaskManager log, install a `java.util.logging` bridge: Log4j's `log4j-jul`,
+in the version of the distribution's other Log4j jars, goes into `lib/`, and
+`-Djava.util.logging.manager=org.apache.logging.log4j.jul.LogManager` into
+`env.java.opts.taskmanager`, because the bridge has to be in place before the JVM's first logging
+call.
+Without a bridge the logger's level is a `java.util.logging` setting, made in the file that
+`-Djava.util.logging.config.file` names, and a Log4j configuration does not reach it.
+Raising that level above `WARNING` silences the summaries, and with them the other warnings the
+client's stream writer and its connections log under the same name.
+
+The summary's values are the client's own counters for its window, sampled where the client
+chooses to sample them.
+They show which threshold a window crossed and roughly by how much, not exact counts of appends
+or bytes:
+
+| Field | What it reports |
+|---|---|
+| `streamName` | the write stream, or `MULTIPLEXING` for a pooled default-stream connection |
+| `writerId` | the client's connection worker, which keeps its identifier across reconnects |
+| `windowStartTime` / `windowDuration` | when the window began, and its nominal length (`PT15S`) |
+| `isConnected` | whether the connection was up when the window closed |
+| `connectionAttemptCount` / `connectionClosedCount` | connections opened and closed |
+| `msecMaxLatency` / `msecAvgLatency` / `msecLongestResponseWaitTime` | response latency, and the time spent waiting for a response, in milliseconds |
+| `requestsSentCount` / `responseCount` / `sendBps` / `receiveBps` | traffic: appends and responses, and bytes a second over the nominal length |
+| `responseCodes` | responses by gRPC status code number; `0` is `OK` |
+| `queuedRequestCountMax` / `queuedRetryCountMax` / `inflightBytesMax` | the backlog: appends queued or in flight, the retries among them, and bytes not yet acknowledged |
+
+None of these values becomes a Flink metric.
+The writer's own metrics above are what to alert on: `inFlightBatches` and `appendRetries` for
+`STORAGE_API_AT_LEAST_ONCE`, `inFlightAppends` and `appendRetries` for `STORAGE_API_EXACTLY_ONCE`.
+A summary adds the client's view of one connection in a window that went wrong.
+
 ### Committer metrics
 
 The two write methods with a commit phase — `STORAGE_API_EXACTLY_ONCE` and `FILE_LOADS` — get
