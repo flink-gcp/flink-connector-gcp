@@ -83,6 +83,7 @@ Such code must run in the class loader the connector loads the OpenTelemetry API
 A global the job's `main()` registers does not reach a TaskManager in another JVM, because `main()` runs on the client or the JobManager.
 
 `enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead.
+`OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`, which the plain artifact depends on.
 The supplier is serialized with the job and called on the TaskManager, once for each sink writer or source reader as it starts, and every publisher or subscriber that writer or reader creates shares the instance.
 It must return an instance that outlives the writer or reader, such as one held in a static field, because the connector never closes it; building a new SDK on each call would leave one exporter running for every writer and reader that ever started.
 A static field in the job jar lives as long as the job's class loader, and on a session cluster that loader is released when the job ends while an export thread the SDK started, such as a batch span processor's, keeps running, so every later run of the job adds another.

@@ -23,7 +23,7 @@ import org.apache.flink.util.InstantiationUtil;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
-import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
 import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;

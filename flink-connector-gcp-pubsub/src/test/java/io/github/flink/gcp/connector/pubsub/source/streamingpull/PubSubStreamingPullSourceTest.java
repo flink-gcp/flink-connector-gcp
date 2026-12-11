@@ -22,7 +22,7 @@ import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.metrics.groups.UnregisteredMetricsGroup;
 
-import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSource;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSubscriberOptions;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
@@ -95,7 +95,8 @@ class PubSubStreamingPullSourceTest {
 
         assertThatThrownBy(() -> source.createReader(readerContext()))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("no-op tracer provider");
+                .hasMessageContaining("no-op tracer provider, so the Pub/Sub client")
+                .hasMessageContaining("before the job's Pub/Sub sources and sinks start");
     }
 
     /** The configured supplier, not the global one, and once per reader rather than per split. */

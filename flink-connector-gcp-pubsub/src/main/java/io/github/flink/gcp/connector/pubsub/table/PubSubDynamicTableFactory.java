@@ -332,12 +332,11 @@ public class PubSubDynamicTableFactory
         boolean enabled =
                 config.getOptional(PubSubConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
                         .orElse(false);
-        if (enabled && PubSubTracing.isApiRelocated()) {
-            throw new ValidationException(
-                    PubSubTracing.relocatedApiMessage(
-                            String.format(
-                                    "Option '%s' = 'true'",
-                                    PubSubConnectorOptions.OPENTELEMETRY_TRACING_ENABLED.key())));
+        String refusal =
+                PubSubTracing.TRACING.optionRefusal(
+                        enabled, PubSubConnectorOptions.OPENTELEMETRY_TRACING_ENABLED);
+        if (refusal != null) {
+            throw new ValidationException(refusal);
         }
         return enabled;
     }

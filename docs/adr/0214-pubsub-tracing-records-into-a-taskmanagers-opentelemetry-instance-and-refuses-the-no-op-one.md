@@ -18,8 +18,10 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-12-10
-- Issues: [#2013]
-- Modules: pubsub, `flink-sql-connector-gcp-pubsub`
+- Updated: 2026-12-11 (the supplier and the checks move to the base module before v1.6.0 releases
+  them, [#2452])
+- Issues: [#2013], [#2452]
+- Modules: pubsub, base, `flink-sql-connector-gcp-pubsub`
 - Current behavior: `docs/content/docs/connectors/datastream/pubsub.md` § OpenTelemetry tracing;
   `docs/content/docs/connectors/table/pubsub.md` § Shared;
   `docs/content/docs/reference/pubsub.md`
@@ -74,8 +76,9 @@ behavior was measured against the Pub/Sub emulator in `PubSubTableTracingITCase`
 both directions of a table, as `service-account-key-file` does. When enabled, the factories set both
 SDK properties on every publisher or subscriber. Left unset, nothing changes from before.
 
-**The instance comes from the TaskManager.** `OpenTelemetrySupplier` is a `@Public` serializable
-functional interface, `@Public` because a `@Public` builder names it ([ADR-0141]'s closure). The
+**The instance comes from the TaskManager.** `OpenTelemetrySupplier`, in the base module's
+`base.tracing` package, is a `@Public` serializable functional interface, `@Public` because a
+`@Public` builder names it ([ADR-0141]'s closure). The
 no-argument form uses `OpenTelemetrySupplier.global()`, an enum singleton returning
 `GlobalOpenTelemetry.get()`. The supplier is called on the TaskManager once per sink writer or
 source reader, in `createWriter` and `createReader`, and the instance is shared by every client that
@@ -84,18 +87,20 @@ closes it. `get()` rather than `getOrNoop()`: it covers autoconfiguration and ev
 and the pinning it causes only happens when nothing is registered, which the next rule turns into a
 failure anyway.
 
-**An instance with the no-op tracer provider fails the writer or reader.** `PubSubTracing.resolve` refuses a
+**An instance with the no-op tracer provider fails the writer or reader.** `ClientTracing.resolve` refuses a
 `null` instance and one whose tracer provider is `TracerProvider.noop()`, which is what an unset
 global yields; `ObfuscatedOpenTelemetry` delegates `getTracerProvider()`, so the identity holds
 through the global wrapper. Tracing was asked for explicitly, and a job that runs without it is a
 loss nobody would notice. The check is on the provider's identity and detects exactly the no-op
 provider; how a real SDK is configured is the user's.
 
-**The SQL connector jar refuses the option when the job is planned.** `PubSubTracing.isApiRelocated()`
-compares the API's class name with the connector's own package plus `.shaded.`, assembled at run time.
-A literal naming `io.opentelemetry` would not work: the shade plugin rewrites string constants that
-start with a relocated package along with the classes, so both sides of the comparison would be
-relocated. The table factory raises a `ValidationException` naming the option, and both builders'
+**The SQL connector jar refuses the option when the job is planned.** `ClientTracing.isApiRelocated()`
+compares the API's class name with `io.github.flink.gcp.connector.<module>.shaded.`, assembled at
+run time from the module word `pubsub`. A literal naming `io.opentelemetry` would not work: the
+shade plugin rewrites string constants that start with a relocated package along with the classes,
+so both sides of the comparison would be relocated. Nor is the prefix taken from a class's package:
+the SQL jar relocates the base module too, and the Firestore jar holds two connector roots under
+one relocation root. The table factory raises a `ValidationException` naming the option, and both builders'
 `build()` refuse too. `PubSubSqlConnectorSmokeITCase` holds the jar case against the packaged jar.
 
 **Only the client's own propagation is in scope.** The connector neither strips nor adds
@@ -128,18 +133,23 @@ stub settings take an `ApiTracerFactory`, which this change leaves untouched.
   same factory class serves the plain artifact, where the option works with an agent. Unrelocating
   the API would reopen [ADR-0015]'s isolation rule and let the jar's API collide with another SQL
   jar's or the job's own.
-- **Placing `OpenTelemetrySupplier` in the base module.** Nothing in it is Pub/Sub's, and base
-  already carries the OpenTelemetry API for [ADR-0186]. But Pub/Sub is the only adopter, and no
-  issue proposes tracing for another connector. Another client's hook can differ in what it needs
-  around the instance (Spanner's `SpannerOptions.Builder.setOpenTelemetry` also serves the client's
-  own metrics), so a shared type is decided with a second adopter rather than shaped ahead of one;
-  moving a `@Public` type is a minor-release change with a release-notes entry ([ADR-0199]).
+- **Keeping `OpenTelemetrySupplier` in the Pub/Sub module until a second adopter.** The record first
+  chose this, because no issue then proposed tracing for another connector. [#2453] since planned
+  it for Cloud Tasks, Datastore mode, Firestore and BigQuery, and an investigation for Spanner and
+  Bigtable, and once v1.6.0 released the type from the Pub/Sub package, moving it would have
+  changed the public builders' signatures at a minor release ([ADR-0199]).
+  [#2452] moved it to base before that release, with the connector-independent checks as
+  `base.tracing.ClientTracing`. What stays per connector is what differs between client libraries:
+  how the instance reaches the client (Spanner's `setOpenTelemetry` also serves its own metrics),
+  which components resolve the supplier, and the option.
 - **A boolean setter beside a separate supplier setter.** Two knobs where one implies the other
   admit a supplier without tracing; one method family has no such state.
 - **`getOrNoop()` for the global.** It avoids pinning, but loses autoconfiguration and any agent
   older than its 1.57 bridge, and the no-op refusal already covers the case pinning arises in.
 
 [#2013]: https://github.com/flink-gcp/flink-connector-gcp/issues/2013
+[#2452]: https://github.com/flink-gcp/flink-connector-gcp/issues/2452
+[#2453]: https://github.com/flink-gcp/flink-connector-gcp/issues/2453
 [ADR-0015]: 0015-everything-bundled-in-a-sql-uber-jar-is-relocated-and-its-notice-is-generated.md
 [ADR-0141]: 0141-a-surfaces-stability-tier-is-set-by-what-can-reshape-its-inputs-and-outputs.md
 [ADR-0186]: 0186-client-library-metrics-reach-flink-reporters-through-a-narrow-opentelemetry-api.md

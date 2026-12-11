@@ -22,7 +22,7 @@ import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.options.OptionChecks;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
-import io.github.flink.gcp.connector.pubsub.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubEnumeratorState;
@@ -416,7 +416,7 @@ public class PubSubSourceBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
-        PubSubTracing.checkAvailable(openTelemetrySupplier);
+        PubSubTracing.TRACING.checkAvailable(openTelemetrySupplier);
         Preconditions.checkState(
                 restoreDeduplication || restoreDeduplicationTtl == null,
                 "restoreDeduplicationTtl(%s) is set but restoreDeduplication is off. Set"

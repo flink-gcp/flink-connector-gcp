@@ -118,7 +118,8 @@ public class PubSubPublisherSink<T> implements CrossVersionSink<T>, LineageVerte
                     PubSubCredentials.load(config.getServiceAccountKeyFile());
             // Resolved once per writer, so every destination's publisher, and every one rebuilt
             // after an eviction, records into the same instance.
-            OpenTelemetry openTelemetry = PubSubTracing.resolve(config.getOpenTelemetrySupplier());
+            OpenTelemetry openTelemetry =
+                    PubSubTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
             topicAdmin = new PubSubTopicAdmin(emulatorEndpoint, credentials);
             return createWriter(
                     new DefaultPublisherFactory(
