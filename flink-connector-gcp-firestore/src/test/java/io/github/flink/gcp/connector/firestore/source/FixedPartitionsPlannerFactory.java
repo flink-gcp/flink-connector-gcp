@@ -22,6 +22,7 @@ import com.google.cloud.firestore.FieldPath;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.Query;
 import com.google.cloud.firestore.QueryPartition;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 import io.github.flink.gcp.connector.firestore.source.batch.enumerator.ClientQueryPlanner;
@@ -59,7 +60,8 @@ public final class FixedPartitionsPlannerFactory implements QueryPlannerFactory 
     @Override
     public QueryPlanner create() {
         return new ClientQueryPlanner(
-                EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint")) {
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint"))) {
             @Override
             protected List<QueryPartition> partitions(
                     PerCallClientRunner.ClientSession<Firestore> session,

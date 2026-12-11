@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.datastore.source.batch.enumerator;
 
 import org.apache.flink.util.InstantiationUtil;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +31,8 @@ class DefaultQueryPlannerFactoryTest {
     void theFactoryTravelsInTheJobGraphAndThePlannerDoesNot() throws Exception {
         DefaultQueryPlannerFactory factory =
                 new DefaultQueryPlannerFactory(
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
 
         DefaultQueryPlannerFactory back =
                 InstantiationUtil.deserializeObject(

@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.datastore.sink.writer;
 
 import com.google.api.gax.rpc.StatusCode;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreMutation;
@@ -43,7 +44,7 @@ final class RejectionProbes {
     static DatastoreDatabaseAccess open(DatabaseDestination database, EmulatorEndpoint emulator)
             throws Exception {
         return new DefaultDatastoreDatabaseAccessFactory(
-                        database, Duration.ofSeconds(30), emulator, null)
+                        database, Duration.ofSeconds(30), ClientEndpoint.emulator(emulator), null)
                 .create();
     }
 
@@ -58,7 +59,7 @@ final class RejectionProbes {
      */
     static DefaultDatastoreDatabaseAccessFactory service(DatabaseDestination database) {
         return new DefaultDatastoreDatabaseAccessFactory(
-                database, Duration.ofSeconds(60), null, null);
+                database, Duration.ofSeconds(60), ClientEndpoint.serviceDefault(), null);
     }
 
     /**

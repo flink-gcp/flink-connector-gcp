@@ -43,8 +43,9 @@ A deployment must therefore mount the same path in every container that runs the
 A loading failure is sanitized, so neither the path nor the key's contents enter the exception.
 
 The client library also reads the `FIRESTORE_EMULATOR_HOST` environment variable on its own, and sends every request to the host it names, over plaintext, with the emulator's placeholder token in place of the job's credentials.
-The connector keeps that behaviour where the library would apply it: a writer or a source that starts in an environment carrying the variable, with no `emulatorEndpoint(...)` configured, sends every request to that emulator, and logs a warning naming the variable and its value; the variable must then hold the emulator's `host:port`, or the client fails to start with a message naming it, and a `dns:///` or `http://` prefix, which the library could not dial, is accepted as in `emulatorEndpoint(...)`.
+The connector keeps that behaviour where the library would apply it: a writer or a source that starts in an environment carrying the variable, with neither `emulatorEndpoint(...)` nor `endpoint(...)` configured, sends every request to that emulator, and logs a warning naming the variable and its value; the variable must then hold the emulator's `host:port`, or the client fails to start with a message naming it, and a `dns:///` or `http://` prefix, which the library could not dial, is accepted as in `emulatorEndpoint(...)`.
 With an emulator endpoint configured, the variable is ignored, with a warning naming both.
+With a production endpoint configured, the client fails to start instead, as [Regional and private endpoints](#regional-and-private-endpoints) describes.
 Either way the client runs on the connector's own channel and event-loop group ([gRPC threads and job shutdown]({{< relref "docs/connectors" >}}#grpc-threads-and-job-shutdown)).
 Without either, a job reaches the Firestore service, so unset the variable unless the job is meant to reach the emulator.
 With `GOOGLE_API_USE_CLIENT_CERTIFICATE=true`, the client libraries still read the client-certificate configuration while an emulator client of either mode is built, for a TLS channel provider the emulator client never uses, so a `GOOGLE_API_CERTIFICATE_CONFIG` that names a missing file makes the client fail to start, while with the variable unset and no certificate configuration in its default location the client starts (measured 2026-11-27 and 2026-11-28); the emulator channel itself stays plaintext.
@@ -52,6 +53,23 @@ The Datastore-mode source and sink are not exposed to the same lookup: they alwa
 
 The identity the job runs as needs permission to read documents for the sources, and to create, update and delete them for the sinks; [`roles/datastore.user`](https://cloud.google.com/firestore/docs/security/iam) carries all four, in either mode (the Datastore-mode sink also reads, through the lookup it makes before routing an update's `NOT_FOUND`), and `roles/datastore.viewer` is enough for a job that only reads.
 Nothing creates anything else: collections and kinds need no creating, and the database must exist.
+
+## Regional and private endpoints
+
+Both sources and both sinks reach the service's global endpoint, `firestore.googleapis.com` in Native mode and `datastore.googleapis.com` in Datastore mode, unless `endpoint(...)` names another one.
+The endpoint the builder takes is a production endpoint, which the clients reach over TLS with the job's credentials: a regional or multi-regional endpoint such as `firestore.us-east1.rep.googleapis.com` or `datastore.us-east1.rep.googleapis.com`, or a Private Service Connect endpoint.
+It is written as `host`, `host:port`, `https://host` or `https://host:port`, with an IPv6 address in brackets, and a value without a port takes 443.
+The builder refuses `http://`, any other scheme, a path, user information, a port outside 1..65535, and a host that is not a host name of ASCII letters, digits, hyphens and dots or an IP address when it is given the value; it does not check that the host exists, so whether the endpoint serves the database is the service's answer.
+
+{{< java-snippet file="FirestoreConnectorEndpoint.java" tag="firestore-connector-endpoint" >}}
+
+Every client the connector builds follows the endpoint: the sink's writer, the source's planner and readers, the Table API lookup, and in Datastore mode also the HTTP client that the planner's query splitter calls.
+The endpoint moves the API calls only, not the requests the credentials make to obtain an access token, so a network that admits only the API endpoint must still let those through.
+`endpoint(...)` and `emulatorEndpoint(...)` are mutually exclusive, and `serviceAccountKeyFile(...)` combines with an endpoint as it does with the global one.
+
+In Native mode, a client configured with an endpoint fails to start in a process whose environment sets `FIRESTORE_EMULATOR_HOST`, whatever its value.
+The client library reads the variable while it builds the client and replaces the channel and the credentials with the emulator's, so the client would otherwise send every request to the emulator over plaintext without the job's credentials.
+The Native-mode client takes the endpoint on its channel rather than as the library's host, because the library opens a plaintext channel without credentials for any host whose name contains `localhost`; the library's tracing, when enabled, therefore records the global host in its `settings.host` attribute ([ADR-0213]({{< param BookRepo >}}/blob/main/docs/adr/0213-connectors-reach-a-configured-production-endpoint-over-tls.md)).
 
 ## Lineage
 
@@ -642,7 +660,7 @@ At 50,000 ranges the splitter samples and holds about 1.6 million keys on the Jo
 A `splitCount(...)` on a query that cannot be split is refused when the source is built, or, for a GQL query, when the read is planned.
 
 The splitter samples the keys at the current time, not at the read time: its read-time variant is a beta API, and the ranges cover the whole key space between them, so an entity of the snapshot falls in exactly one range however the kind has changed since.
-The splitter runs over its own HTTP client, the one the `datastore-v1-proto-client` library takes, built on the JobManager only while the read is planned, with the source's credentials or the emulator endpoint.
+The splitter runs over its own HTTP client, the one the `datastore-v1-proto-client` library takes, built on the JobManager only while the read is planned, with the source's credentials at the global endpoint or the configured `endpoint(...)`, or at the emulator endpoint.
 The readers use a gRPC client built as the sink's is, except that it keeps the client library's retries where the sink's makes one attempt per call.
 
 ### Pages and recovery in Datastore mode
@@ -696,7 +714,7 @@ A JobManager failover, or a JobManager that loses and regains leadership, starts
 Functional coverage runs against the Firestore emulator, the `gcloud emulators firestore` binary in the same `google-cloud-cli` image the Bigtable and Pub/Sub tests use, through testcontainers.
 The sink tests drive the production writer-creation path, so the client and `BulkWriter` are the real ones, and a MiniCluster job covers checkpoint-driven and end-of-input flushes.
 The source tests read through the production planner and page reader, and a MiniCluster job that fails once after a checkpoint shows a restored split resuming after its last document.
-The endpoint reaches the client through the builder, never through `FIRESTORE_EMULATOR_HOST`.
+The emulator endpoint reaches the client through the builder, never through `FIRESTORE_EMULATOR_HOST`.
 
 The gated suite runs the Native-mode sink and source against the service, over application-default credentials, when `FIRESTORE_IT_PROJECT` names a project and only through `just e2e`.
 Each gated class creates a Standard-edition database of its own, and an Enterprise-edition one where a test measures that edition, and deletes them afterwards ([ADR-0185]({{< param BookRepo >}}/blob/main/docs/adr/0185-the-firestore-e2e-suite-creates-an-ephemeral-database-per-gated-class.md)).

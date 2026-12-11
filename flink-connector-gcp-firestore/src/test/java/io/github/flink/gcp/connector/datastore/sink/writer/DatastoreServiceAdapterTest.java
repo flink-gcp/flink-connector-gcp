@@ -29,6 +29,7 @@ import com.google.datastore.v1.CommitResponse;
 import com.google.datastore.v1.EntityResult;
 import com.google.datastore.v1.LookupResponse;
 import com.google.datastore.v1.Value;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.DatastoreClients;
@@ -61,7 +62,10 @@ class DatastoreServiceAdapterTest {
         Duration timeout = Duration.ofSeconds(7);
         DatastoreSettings.Builder settings =
                 new DefaultDatastoreDatabaseAccessFactory(
-                                DATABASE, timeout, EmulatorEndpoint.parse("localhost:1", "e"), null)
+                                DATABASE,
+                                timeout,
+                                ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")),
+                                null)
                         .settings();
 
         assertThat(settings.commitSettings().getRetrySettings())

@@ -24,6 +24,7 @@ import com.google.firestore.v1.RunQueryResponse;
 import com.google.firestore.v1.StructuredQuery;
 import com.google.firestore.v1.Value;
 import com.google.protobuf.Timestamp;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
@@ -207,7 +208,8 @@ class ClientQueryPlannerPartitionPagesITCase {
                 };
 
         try (ClientQueryPlanner planner =
-                new ClientQueryPlanner(EmulatorEndpoint.parse(target(), "e")) {
+                new ClientQueryPlanner(
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse(target(), "e"))) {
                     @Override
                     protected int partitionPageSize() {
                         return 2;
@@ -285,7 +287,8 @@ class ClientQueryPlannerPartitionPagesITCase {
     }
 
     private ClientQueryPlanner planner() {
-        return new ClientQueryPlanner(EmulatorEndpoint.parse(target(), "e"));
+        return new ClientQueryPlanner(
+                ClientEndpoint.emulator(EmulatorEndpoint.parse(target(), "e")));
     }
 
     private FirestoreSourceConfig<String> config(int partitionCount) {

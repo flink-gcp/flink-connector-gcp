@@ -21,7 +21,7 @@ import org.apache.flink.annotation.VisibleForTesting;
 
 import com.google.auth.Credentials;
 import com.google.cloud.datastore.v1.DatastoreSettings;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.DatastoreClients;
 
@@ -36,7 +36,7 @@ public final class DefaultDatastoreDatabaseAccessFactory implements DatastoreDat
 
     private final DatabaseDestination database;
     private final Duration requestTimeout;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final Credentials credentials;
 
     /**
@@ -44,30 +44,30 @@ public final class DefaultDatastoreDatabaseAccessFactory implements DatastoreDat
      *
      * @param database the database to write to
      * @param requestTimeout the bound on each call: a commit, a lookup or an id allocation
-     * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service
+     * @param endpoint where the clients send their calls
      * @param credentials credentials loaded from a configured key file, or {@code null} for ADC
      */
     public DefaultDatastoreDatabaseAccessFactory(
             DatabaseDestination database,
             Duration requestTimeout,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable Credentials credentials) {
         this.database = database;
         this.requestTimeout = requestTimeout;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.credentials = credentials;
     }
 
     @Override
     public DatastoreDatabaseAccess create() throws IOException {
         return new DatastoreServiceAdapter(
-                database, DatastoreClients.open(database, emulatorEndpoint, settings()));
+                database, DatastoreClients.open(database, endpoint, settings()));
     }
 
     /** The client's settings: one attempt per call, bounded by the request timeout. */
     @VisibleForTesting
     DatastoreSettings.Builder settings() {
         return DatastoreClients.settings(
-                emulatorEndpoint, credentials, DatastoreClients.singleAttempt(requestTimeout));
+                endpoint, credentials, DatastoreClients.singleAttempt(requestTimeout));
     }
 }

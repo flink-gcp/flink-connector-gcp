@@ -20,6 +20,7 @@ import com.google.auth.Credentials;
 import com.google.datastore.v1.Query;
 import com.google.datastore.v1.QueryResultBatch;
 import com.google.datastore.v1.RunQueryRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.source.batch.reader.ClientQueryPageReader;
@@ -77,7 +78,9 @@ final class GatedPageReader implements QueryPageReader {
 
     GatedPageReader(String emulatorEndpoint, int freePages) {
         this.delegate =
-                new ClientQueryPageReader(EmulatorEndpoint.parse(emulatorEndpoint, "endpoint"));
+                new ClientQueryPageReader(
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(emulatorEndpoint, "endpoint")));
         this.freePages = freePages;
     }
 

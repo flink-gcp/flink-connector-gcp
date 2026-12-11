@@ -30,8 +30,10 @@ import org.apache.flink.table.types.logical.RowType;
 
 import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
+import io.github.flink.gcp.connector.firestore.sink.FirestoreWriterOptions;
 import io.github.flink.gcp.connector.firestore.table.sink.FirestoreDynamicSink;
 import io.github.flink.gcp.connector.firestore.table.sink.WriterOptionsMapper;
 import io.github.flink.gcp.connector.firestore.table.source.FirestoreDynamicSource;
@@ -73,6 +75,7 @@ public final class FirestoreDynamicTableFactory
         return new HashSet<>(
                 Arrays.asList(
                         FirestoreConnectorOptions.DATABASE,
+                        FirestoreConnectorOptions.ENDPOINT,
                         FirestoreConnectorOptions.EMULATOR_ENDPOINT,
                         FirestoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         FirestoreConnectorOptions.GEO_POINT_FIELD_PATHS,
@@ -123,13 +126,16 @@ public final class FirestoreDynamicTableFactory
         FirestoreTableSchema schema = schema(context, config);
         WriteMode writeMode = config.get(FirestoreConnectorOptions.SINK_WRITE_MODE);
         validateWriteMode(context, schema, writeMode);
+        FirestoreWriterOptions writerOptions = WriterOptionsMapper.map(config);
+        validateEndpoints(config);
 
         return FirestoreDynamicSink.builder()
                 .schema(schema)
                 .database(database)
                 .collection(collection)
                 .writeMode(writeMode)
-                .writerOptions(WriterOptionsMapper.map(config))
+                .writerOptions(writerOptions)
+                .endpoint(config.getOptional(FirestoreConnectorOptions.ENDPOINT).orElse(null))
                 .emulatorEndpoint(
                         config.getOptional(FirestoreConnectorOptions.EMULATOR_ENDPOINT)
                                 .orElse(null))
@@ -161,15 +167,18 @@ public final class FirestoreDynamicTableFactory
                             + " across them, so the table cannot declare a PRIMARY KEY. Read"
                             + " the 'document-path' metadata column, which is unique, instead.");
         }
+        FirestoreLookupConfig lookupConfig = FirestoreLookupConfig.from(config);
+        validateEndpoints(config);
         String logicalName = context.getObjectIdentifier().asSummaryString();
         return new FirestoreDynamicSource(
                 schema,
                 database,
                 collection,
                 scanConfig,
-                FirestoreLookupConfig.from(config),
+                lookupConfig,
                 config.get(FirestoreConnectorOptions.TYPE_MISMATCH_POLICY),
                 context.getPhysicalRowDataType(),
+                config.getOptional(FirestoreConnectorOptions.ENDPOINT).orElse(null),
                 config.getOptional(FirestoreConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 config.getOptional(FirestoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
                 config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null),
@@ -182,19 +191,15 @@ public final class FirestoreDynamicTableFactory
     }
 
     /**
-     * Validates the options and the checks every direction shares: the credentials mode, and the
-     * emulator endpoint's grammar under its key.
+     * Validates the options and the credentials mode every direction shares. Both endpoints'
+     * grammar is checked by {@link #validateEndpoints(ReadableConfig)} once each direction has made
+     * the checks that refuse an option outright.
      */
     private ReadableConfig validatedOptions(Context context) {
         FactoryUtil.TableFactoryHelper helper = FactoryUtil.createTableFactoryHelper(this, context);
         helper.validate();
         ReadableConfig config = helper.getOptions();
         validateCredentialsMode(config);
-        config.getOptional(FirestoreConnectorOptions.EMULATOR_ENDPOINT)
-                .ifPresent(
-                        value ->
-                                EmulatorEndpoint.parse(
-                                        value, FirestoreConnectorOptions.EMULATOR_ENDPOINT.key()));
         return config;
     }
 
@@ -209,8 +214,27 @@ public final class FirestoreDynamicTableFactory
     }
 
     /**
-     * Refuses a blank key file, and a key file beside an emulator endpoint, which connects without
-     * credentials; the sink's builder refuses both too, but in its setters' names.
+     * Checks the production and the emulator endpoint's grammar, each under its key, behind every
+     * check of the direction that refuses an option outright, so that a statement told to remove an
+     * option is not first told about an endpoint's shape (ADR-0127).
+     */
+    private static void validateEndpoints(ReadableConfig config) {
+        config.getOptional(FirestoreConnectorOptions.ENDPOINT)
+                .ifPresent(
+                        value ->
+                                ServiceEndpoint.parse(
+                                        value, FirestoreConnectorOptions.ENDPOINT.key()));
+        config.getOptional(FirestoreConnectorOptions.EMULATOR_ENDPOINT)
+                .ifPresent(
+                        value ->
+                                EmulatorEndpoint.parse(
+                                        value, FirestoreConnectorOptions.EMULATOR_ENDPOINT.key()));
+    }
+
+    /**
+     * Refuses a blank key file, a key file beside an emulator endpoint, which connects without
+     * credentials, and a production endpoint beside an emulator endpoint; the builders refuse each
+     * too, but in their setters' names.
      */
     private static void validateCredentialsMode(ReadableConfig config) {
         String keyFile =
@@ -227,6 +251,15 @@ public final class FirestoreDynamicTableFactory
                             + " cannot be combined with "
                             + FirestoreConnectorOptions.EMULATOR_ENDPOINT.key()
                             + ": an emulator connects without credentials.");
+        }
+        if (config.getOptional(FirestoreConnectorOptions.ENDPOINT).isPresent()
+                && config.getOptional(FirestoreConnectorOptions.EMULATOR_ENDPOINT).isPresent()) {
+            throw new ValidationException(
+                    FirestoreConnectorOptions.ENDPOINT.key()
+                            + " cannot be combined with "
+                            + FirestoreConnectorOptions.EMULATOR_ENDPOINT.key()
+                            + ": the first reaches the service over TLS with credentials, the"
+                            + " second an emulator over plaintext without them.");
         }
     }
 

@@ -262,4 +262,23 @@ class DatastoreSourceBuilderTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("cannot be combined with emulatorEndpoint");
     }
+
+    @Test
+    void refusesAnEndpointWithAnEmulatorAndAMalformedOne() {
+        assertThatThrownBy(
+                        () ->
+                                TestSources.source(
+                                        builder ->
+                                                builder.kind("Task")
+                                                        .endpoint(
+                                                                "datastore.us-east1.rep.googleapis.com")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                                + " service over TLS with credentials, the second an emulator over"
+                                + " plaintext without them. Remove one of the two settings.");
+        assertThatThrownBy(() -> DatastoreSource.builder().endpoint("http://h"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("endpoint must not be an http:// endpoint");
+    }
 }

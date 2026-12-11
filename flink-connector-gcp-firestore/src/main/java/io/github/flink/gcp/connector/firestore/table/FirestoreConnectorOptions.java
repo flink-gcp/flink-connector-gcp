@@ -66,6 +66,21 @@ public final class FirestoreConnectorOptions {
                                     + " relative to the database: a collection id, or a path such"
                                     + " as 'users/alice/orders' for a subcollection.");
 
+    /**
+     * The production endpoint the connector's clients reach over TLS with their credentials, in
+     * place of the default one: a regional, multi-regional or Private Service Connect endpoint,
+     * written as host, host:port, https://host or https://host:port.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The production endpoint the connector's clients reach over TLS with"
+                                    + " their credentials, in place of the default one: a regional,"
+                                    + " multi-regional or Private Service Connect endpoint, written"
+                                    + " as host, host:port, https://host or https://host:port.");
+
     /** The host:port of a Firestore emulator. */
     public static final ConfigOption<String> EMULATOR_ENDPOINT =
             ConfigOptions.key("emulator-endpoint")

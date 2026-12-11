@@ -27,7 +27,9 @@ import com.google.cloud.datastore.v1.DatastoreSettings;
 import com.google.datastore.v1.client.Datastore;
 import com.google.datastore.v1.client.DatastoreFactory;
 import com.google.datastore.v1.client.DatastoreOptions;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 
 import javax.annotation.Nullable;
 
@@ -40,12 +42,14 @@ import java.io.IOException;
  * datastore-v1-proto-client} {@link Datastore}, an HTTP client of its own, which neither the gRPC
  * client the rest of the source reads through nor a subclass can stand in for: its constructor is
  * package-private. This builds one through the same factory the client library's own HTTP transport
- * ({@code HttpDatastoreRpc}) uses: the service at its default host with the credentials adapted to
- * HTTP requests, and an emulator as a plaintext local host with no credentials — for any emulator
- * endpoint, as everywhere in this connector, where the library does so only for a loopback one
- * ({@code docs/adr/0177}). The emulator endpoint reaches it as an HTTP authority ({@link
- * EmulatorEndpoint#httpAuthority()}). The splitter is the only caller, and only while a read is
- * planned.
+ * ({@code HttpDatastoreRpc}) uses: the service at its default host, or at a configured production
+ * endpoint over HTTPS (ADR-0213), with the credentials adapted to HTTP requests, and an emulator as
+ * a plaintext local host with no credentials — for any emulator endpoint, as everywhere in this
+ * connector, where the library does so only for a loopback one ({@code docs/adr/0177}). The
+ * emulator endpoint reaches it as an HTTP authority ({@link EmulatorEndpoint#httpAuthority()}). The
+ * splitter is the only caller, and only while a read is planned. A configured endpoint moves the
+ * API calls only: the credentials still exchange a signed assertion for an access token at the
+ * OAuth token endpoint.
  *
  * <p>The client makes one attempt per call, which is the proto client's own behaviour (the
  * credentials adapter alone re-sends a request once after refreshing an expired token), and gives
@@ -56,7 +60,7 @@ import java.io.IOException;
 @Internal
 final class SplitterClient implements AutoCloseable {
 
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     @Nullable private Credentials credentials;
     @Nullable private NetHttpTransport transport;
@@ -66,10 +70,10 @@ final class SplitterClient implements AutoCloseable {
     /**
      * Creates the holder.
      *
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for the real service
+     * @param endpoint where the client sends its calls
      */
-    SplitterClient(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this.emulatorEndpoint = emulatorEndpoint;
+    SplitterClient(ClientEndpoint endpoint) {
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
     }
 
     /**
@@ -101,12 +105,19 @@ final class SplitterClient implements AutoCloseable {
             NetHttpTransport newTransport = new NetHttpTransport();
             DatastoreOptions.Builder options =
                     new DatastoreOptions.Builder().projectId(project).transport(newTransport);
+            @Nullable EmulatorEndpoint emulatorEndpoint = endpoint.getEmulatorEndpoint();
+            @Nullable ServiceEndpoint service = endpoint.getServiceEndpoint();
             if (emulatorEndpoint != null) {
                 // The proto client builds http://<authority>/v1/projects/<project> from this
                 // (datastore-v1-proto-client 3.11.0), so it takes the endpoint's host:port, not
                 // the gRPC target the other Datastore clients dial (#2338).
                 options.localHost(emulatorEndpoint.httpAuthority());
             } else {
+                if (service != null) {
+                    // https://<host:port>/v1/projects/<project>, the authority the gRPC clients
+                    // dial.
+                    options.host(service.getTarget());
+                }
                 options.initializer(new HttpCredentialsAdapter(credentials()));
             }
             client = DatastoreFactory.get().create(options.build());

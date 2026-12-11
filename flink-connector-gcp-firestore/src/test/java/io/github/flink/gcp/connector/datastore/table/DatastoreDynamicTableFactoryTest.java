@@ -29,11 +29,14 @@ import org.apache.flink.table.factories.utils.FactoryMocks;
 import org.apache.flink.table.runtime.connector.sink.SinkRuntimeProviderContext;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.types.RowKind;
+import org.apache.flink.util.ExceptionUtils;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.lineage.PhysicalResourceFacet;
 import io.github.flink.gcp.connector.base.lineage.internal.TableLineageSink;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreCommitSink;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreSinkConfig;
@@ -41,6 +44,7 @@ import io.github.flink.gcp.connector.datastore.sink.DatastoreWriterOptions;
 import io.github.flink.gcp.connector.datastore.table.sink.RowDataSerializationSchema;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
@@ -123,7 +127,7 @@ class DatastoreDynamicTableFactoryTest {
                                 "",
                                 "Order",
                                 WriteMode.MERGE));
-        assertThat(config.getEmulatorEndpoint()).isNull();
+        assertThat(config.getEndpoint().getEmulatorEndpoint()).isNull();
         assertThat(config.getServiceAccountKeyFile()).isNull();
     }
 
@@ -138,7 +142,7 @@ class DatastoreDynamicTableFactoryTest {
 
         assertThat(config.getDatabase())
                 .isEqualTo(DatabaseDestination.of("my-project", "orders-db"));
-        assertThat(config.getEmulatorEndpoint()).isNotNull();
+        assertThat(config.getEndpoint().getEmulatorEndpoint()).isNotNull();
         assertThat(config.getSerializer())
                 .isEqualTo(
                         new RowDataSerializationSchema(
@@ -275,6 +279,7 @@ class DatastoreDynamicTableFactoryTest {
 
         assertThat(
                         config(KEYED, options("emulator-endpoint", "localhost:8085"))
+                                .getEndpoint()
                                 .getEmulatorEndpoint())
                 .isEqualTo(EmulatorEndpoint.parse("localhost:8085", "emulator-endpoint"));
     }
@@ -343,6 +348,63 @@ class DatastoreDynamicTableFactoryTest {
                                         UNKEYED, options("sink.write-mode", "merge")))
                 .hasStackTraceContaining("sink.write-mode needs a PRIMARY KEY");
         assertThat(FactoryMocks.createTableSink(UNKEYED, options())).isNotNull();
+    }
+
+    @Test
+    void theProductionEndpointReachesTheSink() {
+        assertThat(
+                        config(
+                                        KEYED,
+                                        options(
+                                                "endpoint",
+                                                "https://datastore.us-east1.rep.googleapis.com"))
+                                .getEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "datastore.us-east1.rep.googleapis.com:443", "endpoint")));
+
+        DynamicTableSink withEndpoint =
+                FactoryMocks.createTableSink(
+                        KEYED, options("endpoint", "datastore.us-east1.rep.googleapis.com"));
+        assertThat(withEndpoint.copy())
+                .isEqualTo(withEndpoint)
+                .hasSameHashCodeAs(withEndpoint)
+                .isNotEqualTo(FactoryMocks.createTableSink(KEYED, options()));
+    }
+
+    @Test
+    void aMalformedEndpointIsRefusedWhenPlannedUnderItsKey() {
+        assertThatThrownBy(() -> FactoryMocks.createTableSink(KEYED, options("endpoint", "host:0")))
+                .hasStackTraceContaining(
+                        "endpoint must be host, host:port, https://host or https://host:port,"
+                                + " with an IPv6 address in brackets and a port in 1..65535, was"
+                                + " 'host:0'");
+        assertThatThrownBy(
+                        () ->
+                                FactoryMocks.createTableSink(
+                                        KEYED, options("endpoint", "http://host")))
+                .hasStackTraceContaining(
+                        "endpoint must not be an http:// endpoint, was 'http://host'");
+    }
+
+    /**
+     * The pair is refused before either value is parsed: a DDL told to remove one of them is not
+     * helped by an answer about the other's shape.
+     */
+    @Test
+    void theEndpointAndTheEmulatorAreRefusedTogetherBeforeEitherIsParsed() {
+        Map<String, String> both = options("endpoint", "host:0");
+        both.put("emulator-endpoint", "no-port");
+
+        assertThatThrownBy(() -> FactoryMocks.createTableSink(KEYED, both))
+                .hasStackTraceContaining(
+                        "endpoint cannot be combined with emulator-endpoint: the first reaches"
+                                + " the service over TLS with credentials")
+                .satisfies(
+                        e ->
+                                assertThat(ExceptionUtils.stringifyException(e))
+                                        .doesNotContain("must be host"));
     }
 
     @Test
@@ -435,5 +497,38 @@ class DatastoreDynamicTableFactoryTest {
                 .hasStackTraceContaining(
                         "'sink.recovery.max-backoff' (PT10S) must be at least"
                                 + " 'sink.recovery.initial-backoff' (PT20S)");
+    }
+
+    /**
+     * Each endpoint's grammar is checked behind the refusals this direction makes outright, so a
+     * statement told to remove an option is not first told about an endpoint's shape.
+     */
+    @ParameterizedTest
+    @CsvSource({"endpoint, host:0", "emulator-endpoint, no-port"})
+    void theWriteModeRefusalComesBeforeTheEndpointsGrammar(String key, String malformed) {
+        Map<String, String> options = options("sink.write-mode", "merge");
+        options.put(key, malformed);
+
+        assertThatThrownBy(() -> FactoryMocks.createTableSink(UNKEYED, options))
+                .hasStackTraceContaining("sink.write-mode needs a PRIMARY KEY")
+                .satisfies(
+                        e ->
+                                assertThat(ExceptionUtils.stringifyException(e))
+                                        .doesNotContain(key + " must be"));
+    }
+
+    /** A writer option the sink refuses is reported before either endpoint's grammar too. */
+    @ParameterizedTest
+    @CsvSource({"endpoint, host:0", "emulator-endpoint, no-port"})
+    void aWriterOptionRefusalComesBeforeTheEndpointsGrammar(String key, String malformed) {
+        Map<String, String> options = options("sink.buffer-flush.max-size", "11 mb");
+        options.put(key, malformed);
+
+        assertThatThrownBy(() -> FactoryMocks.createTableSink(KEYED, options))
+                .hasStackTraceContaining("Option 'sink.buffer-flush.max-size' is invalid")
+                .satisfies(
+                        e ->
+                                assertThat(ExceptionUtils.stringifyException(e))
+                                        .doesNotContain(key + " must be"));
     }
 }

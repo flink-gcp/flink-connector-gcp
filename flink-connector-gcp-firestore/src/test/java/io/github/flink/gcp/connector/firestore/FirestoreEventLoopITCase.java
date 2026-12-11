@@ -23,6 +23,7 @@ import com.google.cloud.Timestamp;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.Query;
 import com.google.cloud.firestore.WriteResult;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.firestore.sink.FirestoreWrite;
@@ -122,7 +123,7 @@ class FirestoreEventLoopITCase {
                 new DefaultFirestoreDatabaseAccessFactory(
                                 TestSources.DATABASE,
                                 FirestoreWriterOptions.builder().build(),
-                                endpoint(),
+                                ClientEndpoint.emulator(endpoint()),
                                 null)
                         .create(TestRetryPolicies.singleAttempt());
         try {
@@ -144,7 +145,8 @@ class FirestoreEventLoopITCase {
     @ValueSource(strings = {"", "dns:///", "http://"})
     void thePageReadersClientRunsOnTheGroupAndStopsItOnClose(String prefix) throws Exception {
         EventLoopObserver.LoopStarts starts = loopStartsFromNow();
-        ClientQueryPageReader reader = new ClientQueryPageReader(endpoint(prefix));
+        ClientQueryPageReader reader =
+                new ClientQueryPageReader(ClientEndpoint.emulator(endpoint(prefix)));
         try {
             Query page = reader.query(TestSources.DATABASE, scan(uniqueCollection()));
             // A second back, so the emulator, on this machine's clock, never sees a future time.
@@ -193,7 +195,8 @@ class FirestoreEventLoopITCase {
                                                 .partitionCount(1)
                                                 .emulatorEndpoint(prefix + target()))
                         .getConfig();
-        try (ClientQueryPlanner planner = new ClientQueryPlanner(endpoint(prefix))) {
+        try (ClientQueryPlanner planner =
+                new ClientQueryPlanner(ClientEndpoint.emulator(endpoint(prefix)))) {
             QueryPlan plan = planOnTheGroup(planner, config);
 
             assertThat(plan.getQueries()).hasSize(1);
@@ -215,7 +218,8 @@ class FirestoreEventLoopITCase {
                                                                         .offset(2))
                                                 .emulatorEndpoint(target()))
                         .getConfig();
-        try (ClientQueryPlanner planner = new ClientQueryPlanner(endpoint())) {
+        try (ClientQueryPlanner planner =
+                new ClientQueryPlanner(ClientEndpoint.emulator(endpoint()))) {
             QueryPlan plan = planOnTheGroup(planner, config);
 
             assertThat(plan.getQueries())
@@ -239,12 +243,12 @@ class FirestoreEventLoopITCase {
         GrpcEventLoops.LeasedClient<Firestore> client =
                 FirestoreClients.open(
                         TestSources.DATABASE,
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         // A stand-in token rather than Application Default Credentials, so a client
                         // that missed the variable could reach no project with real credentials.
                         FirestoreClients.settings(
                                 TestSources.DATABASE,
-                                null,
+                                ClientEndpoint.serviceDefault(),
                                 GoogleCredentials.create(new AccessToken("t", null)),
                                 null),
                         name ->

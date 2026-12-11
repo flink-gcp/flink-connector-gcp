@@ -52,7 +52,10 @@ See [Lineage]({{< relref "docs/connectors/lineage" >}}) for the class loader con
 When it and `emulator-endpoint` are absent, all three use Application Default Credentials.
 The option stores only the path in the job graph: a scan reads the file on the JobManager, where it plans the read, and on each TaskManager that reads a split, while each lookup and sink subtask reads it on its TaskManager, so mount the same path in every container.
 The option is mutually exclusive with `emulator-endpoint`, because the emulator channel carries no credentials.
-See the [DataStream credentials]({{< relref "docs/connectors/datastream/firestore" >}}#credentials) for the `FIRESTORE_EMULATOR_HOST` variable, which a table without `emulator-endpoint` follows as the client library would.
+See the [DataStream credentials]({{< relref "docs/connectors/datastream/firestore" >}}#credentials) for the `FIRESTORE_EMULATOR_HOST` variable, which a table without `emulator-endpoint` or `endpoint` follows as the client library would.
+
+`endpoint` sends the scan, the lookup and the sink to a regional, multi-regional or Private Service Connect endpoint, such as `firestore.us-east1.rep.googleapis.com`, over TLS with the table's credentials.
+It is checked when a statement over the table is planned, refused with `emulator-endpoint`, and makes a client fail to start where `FIRESTORE_EMULATOR_HOST` is set; [Regional and private endpoints]({{< relref "docs/connectors/datastream/firestore" >}}#regional-and-private-endpoints) covers the forms it takes and what it moves.
 
 ## Schema and type mapping
 
@@ -346,6 +349,7 @@ No table write carries a precondition.
 | `project` | **required** | The Google Cloud project containing the database |
 | `database` | *unset ⇒ `(default)`* | The id of the Firestore database in Native mode |
 | `collection` | **required** | The collection path the table's documents are in, relative to the database; an odd number of `/`-separated segments, each without leading or trailing whitespace |
+| `endpoint` | *unset ⇒ `firestore.googleapis.com`* | Production endpoint reached over TLS with the table's credentials: a regional, multi-regional or Private Service Connect endpoint, as `host`, `host:port`, `https://host` or `https://host:port`, with port 443 when it is left out. Rejected with `emulator-endpoint`. See [Regional and private endpoints]({{< relref "docs/connectors/datastream/firestore" >}}#regional-and-private-endpoints) |
 | `emulator-endpoint` | *unset ⇒ the real service, unless `FIRESTORE_EMULATOR_HOST` names a host* | `host:port` of a Firestore emulator (also as `dns:///host:port` or another gRPC `dns` target, or with an `http://` or `https://` scheme, which is removed); setting it also stops credential discovery. Parsed when a statement over the table is planned, not at `CREATE TABLE` |
 | `service-account-key-file` | *unset ⇒ ADC for the real service* | Service-account JSON key-file path, read by the scan's JobManager and readers and by each lookup and sink subtask; rejected with `emulator-endpoint` |
 | `geo-point-field-paths` | empty | Semicolon-separated field paths of `ROW<latitude DOUBLE, longitude DOUBLE>` values written as geographical points |

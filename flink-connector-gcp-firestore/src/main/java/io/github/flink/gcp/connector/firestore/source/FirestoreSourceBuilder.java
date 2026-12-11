@@ -23,7 +23,9 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.firestore.FieldPath;
 import io.github.flink.gcp.connector.base.options.ResourceNames;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.source.batch.FirestoreBatchEnumeratorState;
 import io.github.flink.gcp.connector.firestore.source.batch.FirestoreBatchSource;
@@ -67,6 +69,7 @@ public class FirestoreSourceBuilder<T> {
     private @Nullable Instant readTime;
     private int pageSize = DEFAULT_PAGE_SIZE;
     private @Nullable String serviceAccountKeyFile;
+    private @Nullable ServiceEndpoint endpoint;
     private @Nullable EmulatorEndpoint emulatorEndpoint;
     private @Nullable QueryPlannerFactory plannerFactory;
     private @Nullable QueryPageReader pageReader;
@@ -283,13 +286,36 @@ public class FirestoreSourceBuilder<T> {
     }
 
     /**
+     * Sends the source's requests to the given Firestore endpoint instead of the default {@code
+     * firestore.googleapis.com}, over TLS with the source's credentials: a regional or
+     * multi-regional endpoint such as {@code firestore.us-east1.rep.googleapis.com}, or a Private
+     * Service Connect endpoint. Optional.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}. A client configured with
+     * it fails to open in a process whose environment sets {@code FIRESTORE_EMULATOR_HOST}, which
+     * the client library would otherwise follow instead.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public FirestoreSourceBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
      * Points the source at a Firestore emulator instead of the real service. Optional; for tests.
      *
      * <p>The emulator needs no credentials, so setting this also stops the client from looking for
-     * any. Without this setting, the client library reads the {@code FIRESTORE_EMULATOR_HOST}
-     * environment variable on its own and, when it names a host, sends every request to that host,
-     * and the source logs a warning; with it, this endpoint wins over the variable, and a warning
-     * names both when the variable is set too. The emulator does not implement partitioning, so a
+     * any. Without this setting or {@link #endpoint(String)}, the client library reads the {@code
+     * FIRESTORE_EMULATOR_HOST} environment variable on its own and, when it names a host, sends
+     * every request to that host, and the source logs a warning; with it, this endpoint wins over
+     * the variable, and a warning names both when the variable is set too. This setting cannot be
+     * combined with {@link #endpoint(String)}. The emulator does not implement partitioning, so a
      * collection-group scan against it needs a partition count of one.
      *
      * @param emulatorEndpoint the emulator's gRPC endpoint as {@code host:port}
@@ -322,7 +348,8 @@ public class FirestoreSourceBuilder<T> {
      * @return the source
      * @throws IllegalStateException if a required option is missing, both or neither of {@code
      *     collectionGroup} and {@code query} are set, a projection or a partition count is set for
-     *     a query, or both {@code serviceAccountKeyFile} and {@code emulatorEndpoint} are set
+     *     a query, or {@code emulatorEndpoint} is set beside {@code serviceAccountKeyFile} or
+     *     {@code endpoint}
      */
     public Source<T, QuerySplit, FirestoreBatchEnumeratorState> build() {
         Preconditions.checkState(
@@ -342,10 +369,16 @@ public class FirestoreSourceBuilder<T> {
                 "partitionCount(...) applies to a collection-group scan; a query is read as one"
                         + " split.");
         Preconditions.checkState(
+                endpoint == null || emulatorEndpoint == null,
+                "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                        + " service over TLS with credentials, the second an emulator over plaintext"
+                        + " without them. Remove one of the two settings.");
+        Preconditions.checkState(
                 serviceAccountKeyFile == null || emulatorEndpoint == null,
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        ClientEndpoint clientEndpoint = ClientEndpoint.of(endpoint, emulatorEndpoint);
         return new FirestoreBatchSource<>(
                 new FirestoreSourceConfig<>(
                         database,
@@ -359,9 +392,9 @@ public class FirestoreSourceBuilder<T> {
                         serviceAccountKeyFile,
                         plannerFactory != null
                                 ? plannerFactory
-                                : new DefaultQueryPlannerFactory(emulatorEndpoint),
+                                : new DefaultQueryPlannerFactory(clientEndpoint),
                         pageReader != null
                                 ? pageReader
-                                : new ClientQueryPageReader(emulatorEndpoint)));
+                                : new ClientQueryPageReader(clientEndpoint)));
     }
 }

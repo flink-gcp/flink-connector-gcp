@@ -28,7 +28,7 @@ import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreOptions;
 import com.google.cloud.firestore.v1.FirestoreSettings;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.FirestoreClients;
@@ -68,7 +68,7 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
 
     private final DatabaseDestination database;
     private final FirestoreWriterOptions writerOptions;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final Credentials credentials;
 
     /**
@@ -76,24 +76,24 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
      *
      * @param database the database to write to
      * @param writerOptions the writer options the {@code BulkWriter}s are configured from
-     * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service
+     * @param endpoint where the clients send their calls
      * @param credentials credentials loaded from a configured key file, or {@code null} for ADC
      */
     public DefaultFirestoreDatabaseAccessFactory(
             DatabaseDestination database,
             FirestoreWriterOptions writerOptions,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable Credentials credentials) {
         this.database = database;
         this.writerOptions = writerOptions;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.credentials = credentials;
     }
 
     @Override
     public FirestoreDatabaseAccess create(BulkWriterRetryPolicy retryPolicy) throws IOException {
         GrpcEventLoops.LeasedClient<Firestore> client =
-                FirestoreClients.open(database, emulatorEndpoint, clientSettings());
+                FirestoreClients.open(database, endpoint, clientSettings());
         ScheduledExecutorService executor = null;
         try {
             executor =
@@ -143,7 +143,7 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
     @VisibleForTesting
     FirestoreOptions.Builder clientSettings() {
         return FirestoreClients.settings(
-                database, emulatorEndpoint, credentials, retrySettings(writerOptions));
+                database, endpoint, credentials, retrySettings(writerOptions));
     }
 
     /**

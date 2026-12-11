@@ -36,6 +36,7 @@ import com.google.datastore.v1.RunQueryResponse;
 import com.google.datastore.v1.Value;
 import com.google.datastore.v1.client.DatastoreHelper;
 import com.google.protobuf.Int32Value;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.DatastoreClients;
 import io.github.flink.gcp.connector.datastore.source.batch.SplittableQueries;
@@ -458,7 +459,8 @@ class ClientQueryPlannerTest {
     @Test
     void eachPlansClientKeepsTheLibrarysRetrySettings() throws Exception {
         try (ClientQueryPlanner planner =
-                new ClientQueryPlanner(EmulatorEndpoint.parse("localhost:1", "e"))) {
+                new ClientQueryPlanner(
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")))) {
             DatastoreSettings settings = planner.settings().build();
 
             assertThat(settings.runQuerySettings().getRetrySettings())
@@ -469,7 +471,7 @@ class ClientQueryPlannerTest {
     /** A closed planner keeps no reference to the credentials it was given. */
     @Test
     void closingThePlannerDropsItsCredentials() throws Exception {
-        ClientQueryPlanner planner = new ClientQueryPlanner(null);
+        ClientQueryPlanner planner = new ClientQueryPlanner(ClientEndpoint.serviceDefault());
         planner.useCredentials(GoogleCredentials.create(new AccessToken("t", null)));
         assertThat(planner.settings().getCredentialsProvider())
                 .isInstanceOf(FixedCredentialsProvider.class);

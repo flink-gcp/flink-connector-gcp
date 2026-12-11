@@ -52,6 +52,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
     private final String collection;
     private final WriteMode writeMode;
     private final FirestoreWriterOptions writerOptions;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final Integer parallelism;
@@ -66,6 +67,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
                 Preconditions.checkNotNull(builder.writeMode, "writeMode must not be null");
         this.writerOptions =
                 Preconditions.checkNotNull(builder.writerOptions, "writerOptions must not be null");
+        this.endpoint = builder.endpoint;
         this.emulatorEndpoint = builder.emulatorEndpoint;
         this.serviceAccountKeyFile = builder.serviceAccountKeyFile;
         this.parallelism = builder.parallelism;
@@ -106,6 +108,9 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
                         .database(database)
                         .serializer(new RowDataSerializationSchema(schema, collection, writeMode))
                         .writerOptions(writerOptions);
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -124,6 +129,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
                 .collection(collection)
                 .writeMode(writeMode)
                 .writerOptions(writerOptions)
+                .endpoint(endpoint)
                 .emulatorEndpoint(emulatorEndpoint)
                 .serviceAccountKeyFile(serviceAccountKeyFile)
                 .parallelism(parallelism)
@@ -149,6 +155,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
                 && collection.equals(that.collection)
                 && writeMode == that.writeMode
                 && writerOptions.equals(that.writerOptions)
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(parallelism, that.parallelism)
@@ -163,6 +170,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
                 collection,
                 writeMode,
                 writerOptions,
+                endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
                 parallelism,
@@ -176,6 +184,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
         private String collection;
         private WriteMode writeMode = WriteMode.MERGE;
         private FirestoreWriterOptions writerOptions;
+        @Nullable private String endpoint;
         @Nullable private String emulatorEndpoint;
         @Nullable private String serviceAccountKeyFile;
         @Nullable private Integer parallelism;
@@ -209,6 +218,12 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
         /** Sets the writer options. */
         public Builder writerOptions(FirestoreWriterOptions writerOptions) {
             this.writerOptions = writerOptions;
+            return this;
+        }
+
+        /** Sets the production endpoint, or {@code null} for the service's default one. */
+        public Builder endpoint(@Nullable String endpoint) {
+            this.endpoint = endpoint;
             return this;
         }
 

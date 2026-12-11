@@ -50,6 +50,9 @@ Without it and without `emulator-endpoint`, all three use Application Default Cr
 The option is mutually exclusive with `emulator-endpoint`, because the emulator channel carries no credentials.
 Only `emulator-endpoint` reaches an emulator, one started with `--database-mode=datastore-mode`: none of the three reads `DATASTORE_EMULATOR_HOST`.
 
+`endpoint` sends the scan, its query splitter, the lookup and the sink to a regional, multi-regional or Private Service Connect endpoint, such as `datastore.us-east1.rep.googleapis.com`, over TLS with the table's credentials.
+It is checked when a statement over the table is planned and refused with `emulator-endpoint`; [Regional and private endpoints]({{< relref "docs/connectors/datastream/firestore" >}}#regional-and-private-endpoints) covers the forms it takes and what it moves.
+
 ## Keys and type mapping
 
 A table names one kind with `kind`, in the namespace `namespace` names or in the default namespace without it.
@@ -383,6 +386,7 @@ All of this is streaming behaviour: in batch execution Flink 2.3 plans such a st
 | `database` | *unset ⇒ the default database* | The id of the Firestore database in Datastore mode |
 | `kind` | **required** | The kind of the table's entities |
 | `namespace` | *unset ⇒ the default namespace* | The namespace of the table's entities |
+| `endpoint` | *unset ⇒ `datastore.googleapis.com`* | Production endpoint reached over TLS with the table's credentials: a regional, multi-regional or Private Service Connect endpoint, as `host`, `host:port`, `https://host` or `https://host:port`, with port 443 when it is left out. Rejected with `emulator-endpoint`. See [Regional and private endpoints]({{< relref "docs/connectors/datastream/firestore" >}}#regional-and-private-endpoints) |
 | `emulator-endpoint` | *unset ⇒ the real service* | `host:port` of a Firestore emulator started in Datastore mode (also as `dns:///host:port` or another gRPC `dns` target, or with an `http://` or `https://` scheme, which is removed); setting it also stops credential discovery |
 | `service-account-key-file` | *unset ⇒ ADC for the real service* | Service-account JSON key-file path, read by the scan's JobManager and readers and by each lookup and sink subtask; rejected with `emulator-endpoint` |
 | `geo-point-field-paths` | empty | Semicolon-separated field paths of `ROW<latitude DOUBLE, longitude DOUBLE>` values written and read as geographical points |

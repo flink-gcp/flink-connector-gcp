@@ -75,6 +75,7 @@ class DatastoreOptionParityTest {
                         "writerOptions",
                         "failedMutationHandler",
                         "serviceAccountKeyFile",
+                        "endpoint",
                         "emulatorEndpoint");
 
         // database is assembled from project and database, serializer from the physical schema,
@@ -92,6 +93,7 @@ class DatastoreOptionParityTest {
                         "reference-field-paths",
                         "sink.write-mode",
                         "service-account-key-file",
+                        "endpoint",
                         "emulator-endpoint");
     }
 
@@ -103,6 +105,7 @@ class DatastoreOptionParityTest {
                         "database",
                         "kind",
                         "namespace",
+                        "endpoint",
                         "emulator-endpoint",
                         "service-account-key-file",
                         "geo-point-field-paths",
@@ -147,6 +150,7 @@ class DatastoreOptionParityTest {
                         "readTime",
                         "pageSize",
                         "serviceAccountKeyFile",
+                        "endpoint",
                         "emulatorEndpoint");
 
         // database is assembled from project and database, deserializer from the physical schema,

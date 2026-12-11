@@ -26,8 +26,10 @@ import com.google.datastore.v1.Key;
 import com.google.datastore.v1.LookupRequest;
 import com.google.datastore.v1.LookupResponse;
 import com.google.datastore.v1.PropertyMask;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.DatastoreClients;
 import io.github.flink.gcp.connector.datastore.DatastoreCredentials;
@@ -58,6 +60,7 @@ final class DatastoreKindEntityLookup implements DatastoreEntityLookup {
 
     private final DatabaseDestination database;
     private final String[] paths;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private transient GrpcEventLoops.LeasedClient<DatastoreClient> client;
@@ -69,16 +72,19 @@ final class DatastoreKindEntityLookup implements DatastoreEntityLookup {
      * @param database the database
      * @param properties the property names to read, each one top-level property; an empty array
      *     reads none
+     * @param endpoint the production endpoint, or {@code null} for the service's default one
      * @param emulatorEndpoint the emulator endpoint, or {@code null} for the service
      * @param serviceAccountKeyFile the key file, or {@code null} for application default ones
      */
     DatastoreKindEntityLookup(
             DatabaseDestination database,
             String[] properties,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile) {
         this.database = database;
         this.paths = maskPaths(properties);
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
     }
@@ -98,30 +104,40 @@ final class DatastoreKindEntityLookup implements DatastoreEntityLookup {
 
     @Override
     public void open() throws Exception {
-        EmulatorEndpoint endpoint = endpoint();
-        client = DatastoreClients.open(database, endpoint, settings(endpoint));
+        ClientEndpoint clientEndpoint = clientEndpoint();
+        client = DatastoreClients.open(database, clientEndpoint, settings(clientEndpoint));
     }
 
     /** Builds the settings the one client is opened on; tests inspect them without a client. */
     @VisibleForTesting
     DatastoreSettings.Builder settings() throws Exception {
-        return settings(endpoint());
+        return settings(clientEndpoint());
     }
 
-    private DatastoreSettings.Builder settings(@Nullable EmulatorEndpoint endpoint)
-            throws Exception {
+    private DatastoreSettings.Builder settings(ClientEndpoint clientEndpoint) throws Exception {
         return DatastoreClients.settings(
-                endpoint,
-                endpoint == null ? DatastoreCredentials.load(serviceAccountKeyFile) : null,
+                clientEndpoint,
+                clientEndpoint.isEmulator()
+                        ? null
+                        : DatastoreCredentials.load(serviceAccountKeyFile),
                 null);
     }
 
-    @Nullable
-    private EmulatorEndpoint endpoint() {
-        return emulatorEndpoint == null
-                ? null
-                : EmulatorEndpoint.parse(
-                        emulatorEndpoint, DatastoreConnectorOptions.EMULATOR_ENDPOINT.key());
+    /**
+     * Parses the two endpoints under their option keys: the check behind this package-private
+     * constructor, which the table factory's own parse precedes.
+     */
+    @VisibleForTesting
+    ClientEndpoint clientEndpoint() {
+        return ClientEndpoint.of(
+                endpoint == null
+                        ? null
+                        : ServiceEndpoint.parse(endpoint, DatastoreConnectorOptions.ENDPOINT.key()),
+                emulatorEndpoint == null
+                        ? null
+                        : EmulatorEndpoint.parse(
+                                emulatorEndpoint,
+                                DatastoreConnectorOptions.EMULATOR_ENDPOINT.key()));
     }
 
     /**

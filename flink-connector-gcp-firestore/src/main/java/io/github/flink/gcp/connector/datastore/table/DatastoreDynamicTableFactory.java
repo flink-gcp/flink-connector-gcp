@@ -31,8 +31,10 @@ import org.apache.flink.table.types.logical.RowType;
 import com.google.cloud.datastore.Key;
 import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
+import io.github.flink.gcp.connector.datastore.sink.DatastoreWriterOptions;
 import io.github.flink.gcp.connector.datastore.table.sink.DatastoreDynamicSink;
 import io.github.flink.gcp.connector.datastore.table.sink.WriterOptionsMapper;
 import io.github.flink.gcp.connector.datastore.table.source.DatastoreDynamicSource;
@@ -77,6 +79,7 @@ public final class DatastoreDynamicTableFactory
                 Arrays.asList(
                         DatastoreConnectorOptions.DATABASE,
                         DatastoreConnectorOptions.NAMESPACE,
+                        DatastoreConnectorOptions.ENDPOINT,
                         DatastoreConnectorOptions.EMULATOR_ENDPOINT,
                         DatastoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         DatastoreConnectorOptions.GEO_POINT_FIELD_PATHS,
@@ -122,6 +125,8 @@ public final class DatastoreDynamicTableFactory
         DatastoreTableSchema schema = schema(context, config);
         WriteMode writeMode = config.get(DatastoreConnectorOptions.SINK_WRITE_MODE);
         validateWriteMode(context, schema, writeMode);
+        DatastoreWriterOptions writerOptions = WriterOptionsMapper.map(config);
+        validateEndpoints(config);
 
         return DatastoreDynamicSink.builder()
                 .schema(schema)
@@ -129,7 +134,8 @@ public final class DatastoreDynamicTableFactory
                 .namespace(namespace)
                 .kind(kind)
                 .writeMode(writeMode)
-                .writerOptions(WriterOptionsMapper.map(config))
+                .writerOptions(writerOptions)
+                .endpoint(config.getOptional(DatastoreConnectorOptions.ENDPOINT).orElse(null))
                 .emulatorEndpoint(
                         config.getOptional(DatastoreConnectorOptions.EMULATOR_ENDPOINT)
                                 .orElse(null))
@@ -146,15 +152,20 @@ public final class DatastoreDynamicTableFactory
         DatabaseDestination database = database(config);
         String namespace = namespace(config);
         String kind = kind(config, true);
+        DatastoreTableSchema schema = schema(context, config);
+        DatastoreScanConfig scanConfig = DatastoreScanConfig.from(config);
+        DatastoreLookupConfig lookupConfig = DatastoreLookupConfig.from(config);
+        validateEndpoints(config);
         return new DatastoreDynamicSource(
-                schema(context, config),
+                schema,
                 database,
                 namespace,
                 kind,
-                DatastoreScanConfig.from(config),
-                DatastoreLookupConfig.from(config),
+                scanConfig,
+                lookupConfig,
                 config.get(DatastoreConnectorOptions.TYPE_MISMATCH_POLICY),
                 context.getPhysicalRowDataType(),
+                config.getOptional(DatastoreConnectorOptions.ENDPOINT).orElse(null),
                 config.getOptional(DatastoreConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 config.getOptional(DatastoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
                 config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null),
@@ -206,25 +217,40 @@ public final class DatastoreDynamicTableFactory
     }
 
     /**
-     * Validates the options and the checks every direction shares: the credentials mode, and the
-     * emulator endpoint's grammar under its key.
+     * Validates the options and the credentials mode every direction shares. Both endpoints'
+     * grammar is checked by {@link #validateEndpoints(ReadableConfig)} once each direction has made
+     * the checks that refuse an option outright.
      */
     private ReadableConfig validatedOptions(Context context) {
         FactoryUtil.TableFactoryHelper helper = FactoryUtil.createTableFactoryHelper(this, context);
         helper.validate();
         ReadableConfig config = helper.getOptions();
         validateCredentialsMode(config);
+        return config;
+    }
+
+    /**
+     * Checks the production and the emulator endpoint's grammar, each under its key, behind every
+     * check of the direction that refuses an option outright, so that a statement told to remove an
+     * option is not first told about an endpoint's shape (ADR-0127).
+     */
+    private static void validateEndpoints(ReadableConfig config) {
+        config.getOptional(DatastoreConnectorOptions.ENDPOINT)
+                .ifPresent(
+                        value ->
+                                ServiceEndpoint.parse(
+                                        value, DatastoreConnectorOptions.ENDPOINT.key()));
         config.getOptional(DatastoreConnectorOptions.EMULATOR_ENDPOINT)
                 .ifPresent(
                         value ->
                                 EmulatorEndpoint.parse(
                                         value, DatastoreConnectorOptions.EMULATOR_ENDPOINT.key()));
-        return config;
     }
 
     /**
-     * Refuses a blank key file, and a key file beside an emulator endpoint, which connects without
-     * credentials; the sink's builder refuses both too, but in its setters' names.
+     * Refuses a blank key file, a key file beside an emulator endpoint, which connects without
+     * credentials, and a production endpoint beside an emulator endpoint; the builders refuse each
+     * too, but in their setters' names.
      */
     private static void validateCredentialsMode(ReadableConfig config) {
         String keyFile =
@@ -241,6 +267,15 @@ public final class DatastoreDynamicTableFactory
                             + " cannot be combined with "
                             + DatastoreConnectorOptions.EMULATOR_ENDPOINT.key()
                             + ": an emulator connects without credentials.");
+        }
+        if (config.getOptional(DatastoreConnectorOptions.ENDPOINT).isPresent()
+                && config.getOptional(DatastoreConnectorOptions.EMULATOR_ENDPOINT).isPresent()) {
+            throw new ValidationException(
+                    DatastoreConnectorOptions.ENDPOINT.key()
+                            + " cannot be combined with "
+                            + DatastoreConnectorOptions.EMULATOR_ENDPOINT.key()
+                            + ": the first reaches the service over TLS with credentials, the"
+                            + " second an emulator over plaintext without them.");
         }
     }
 

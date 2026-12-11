@@ -39,7 +39,7 @@ import com.google.firestore.v1.Cursor;
 import com.google.firestore.v1.PartitionQueryRequest;
 import com.google.firestore.v1.PartitionQueryResponse;
 import com.google.firestore.v1.RunQueryRequest;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 import io.github.flink.gcp.connector.base.rpc.StatusCodes;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
@@ -90,17 +90,17 @@ public class ClientQueryPlanner implements QueryPlanner {
     private static final String PARTITION_FAILURE =
             "Failed to partition the Firestore collection group scan.";
 
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final PerCallClientRunner runner = new PerCallClientRunner("Firestore query planner");
     @Nullable private volatile Credentials credentials;
 
     /**
      * Creates the planner.
      *
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for the real service
+     * @param endpoint where the clients send their calls
      */
-    public ClientQueryPlanner(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this.emulatorEndpoint = emulatorEndpoint;
+    public ClientQueryPlanner(ClientEndpoint endpoint) {
+        this.endpoint = endpoint;
     }
 
     @Override
@@ -119,7 +119,7 @@ public class ClientQueryPlanner implements QueryPlanner {
         DatabaseDestination database = config.getDatabase();
         return runner.session(
                 () -> settings(database),
-                settings -> FirestoreClients.open(database, emulatorEndpoint, settings),
+                settings -> FirestoreClients.open(database, endpoint, settings),
                 session -> plan(session, config, defaultPartitionCount));
     }
 
@@ -133,7 +133,7 @@ public class ClientQueryPlanner implements QueryPlanner {
     /** Returns the settings a plan's client is built from. */
     @VisibleForTesting
     FirestoreOptions.Builder settings(DatabaseDestination database) {
-        return FirestoreClients.settings(database, emulatorEndpoint, credentials, null);
+        return FirestoreClients.settings(database, endpoint, credentials, null);
     }
 
     private QueryPlan plan(

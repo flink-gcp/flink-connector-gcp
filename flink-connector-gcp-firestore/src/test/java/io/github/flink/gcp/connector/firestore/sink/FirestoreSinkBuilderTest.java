@@ -23,6 +23,7 @@ import com.google.api.gax.retrying.RetrySettings;
 import com.google.cloud.ServiceOptions;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.sink.serializer.FirestoreWriteSerializationSchema;
 import org.junit.jupiter.api.Test;
@@ -48,7 +49,7 @@ class FirestoreSinkBuilderTest {
         FirestoreSinkConfig<String> config = ((FirestoreBulkWriterSink<String>) sink).getConfig();
         assertThat(config.getDatabase()).isEqualTo(DATABASE);
         assertThat(config.getWriterOptions()).isEqualTo(FirestoreWriterOptions.defaults());
-        assertThat(config.getEmulatorEndpoint()).isNull();
+        assertThat(config.getEndpoint().getEmulatorEndpoint()).isNull();
         assertThat(config.getFailedWriteHandler()).hasToString("FailureHandler.failJob()");
     }
 
@@ -70,8 +71,9 @@ class FirestoreSinkBuilderTest {
         FirestoreSinkConfig<String> config = ((FirestoreBulkWriterSink<String>) sink).getConfig();
         assertThat(config.getWriterOptions()).isSameAs(options);
         assertThat(config.getFailedWriteHandler()).isSameAs(handler);
-        assertThat(config.getEmulatorEndpoint()).isNotNull();
-        assertThat(config.getEmulatorEndpoint().getTarget()).isEqualTo("localhost:8080");
+        assertThat(config.getEndpoint().getEmulatorEndpoint()).isNotNull();
+        assertThat(config.getEndpoint().getEmulatorEndpoint().getTarget())
+                .isEqualTo("localhost:8080");
     }
 
     @Test
@@ -230,5 +232,38 @@ class FirestoreSinkBuilderTest {
 
     private static FirestoreWriteSerializationSchema<String> serializer() {
         return (element, context) -> FirestoreWrite.set("orders/" + element, java.util.Map.of());
+    }
+
+    @Test
+    void carriesAProductionEndpointAndRefusesItWithAnEmulator() {
+        Sink<String> sink =
+                FirestoreSink.<String>builder()
+                        .database(DATABASE)
+                        .serializer(serializer())
+                        .endpoint("firestore.us-east1.rep.googleapis.com")
+                        .build();
+        assertThat(
+                        ((FirestoreBulkWriterSink<String>) sink)
+                                .getConfig()
+                                .getEndpoint()
+                                .getServiceEndpoint())
+                .isEqualTo(ServiceEndpoint.parse("firestore.us-east1.rep.googleapis.com:443", "e"));
+
+        assertThatThrownBy(
+                        () ->
+                                FirestoreSink.<String>builder()
+                                        .database(DATABASE)
+                                        .serializer(serializer())
+                                        .endpoint("h.example")
+                                        .emulatorEndpoint("localhost:8080")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                                + " service over TLS with credentials, the second an emulator over"
+                                + " plaintext without them. Remove one of the two settings.");
+        assertThatThrownBy(() -> FirestoreSink.<String>builder().endpoint("h:0"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("endpoint must be host, host:port");
     }
 }

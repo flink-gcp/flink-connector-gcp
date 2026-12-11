@@ -39,6 +39,8 @@ import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.LogicalType;
 
 import com.google.cloud.firestore.FieldPath;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
 import io.github.flink.gcp.connector.firestore.table.FirestoreDynamicTableFactory;
@@ -538,8 +540,32 @@ class FirestoreLookupSourceTest {
     void aMalformedEmulatorEndpointIsRefusedUnderItsKeyWhenTheClientIsBuilt() {
         FirestoreCollectionDocumentLookup lookup =
                 new FirestoreCollectionDocumentLookup(
-                        DatabaseDestination.of("p"), "c", new String[0], "no-port", null);
+                        DatabaseDestination.of("p"), "c", new String[0], null, "no-port", null);
 
         assertThatThrownBy(lookup::settings).hasMessageContaining("emulator-endpoint");
+    }
+
+    @Test
+    void aProductionEndpointReachesTheLookup() throws Exception {
+        FirestoreCollectionDocumentLookup lookup =
+                documentLookup(
+                        source(KEYED, "endpoint", "https://firestore.us-east1.rep.googleapis.com")
+                                .getLookupRuntimeProvider(context(new int[] {0})));
+
+        assertThat(lookup.clientEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "firestore.us-east1.rep.googleapis.com", "e")));
+    }
+
+    @Test
+    void aMalformedEndpointIsRefusedUnderItsKeyWhenTheClientIsBuilt() {
+        FirestoreCollectionDocumentLookup lookup =
+                new FirestoreCollectionDocumentLookup(
+                        DatabaseDestination.of("p"), "c", new String[0], "host:0", null, null);
+
+        assertThatThrownBy(lookup::settings)
+                .hasMessageStartingWith("endpoint must be host, host:port");
     }
 }

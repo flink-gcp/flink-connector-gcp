@@ -22,6 +22,7 @@ import com.google.datastore.v1.PartitionId;
 import com.google.datastore.v1.PropertyFilter;
 import com.google.datastore.v1.Query;
 import com.google.datastore.v1.client.DatastoreHelper;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.source.batch.enumerator.ClientQueryPlanner;
 import io.github.flink.gcp.connector.datastore.source.batch.enumerator.QueryPlanner;
@@ -65,7 +66,8 @@ public final class FixedSplitsPlannerFactory implements QueryPlannerFactory {
     @Override
     public QueryPlanner create() {
         return new ClientQueryPlanner(
-                EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint")) {
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint"))) {
             @Override
             protected List<Query> split(Query query, PartitionId partition, int splitCount) {
                 ASKED.add(splitCount);

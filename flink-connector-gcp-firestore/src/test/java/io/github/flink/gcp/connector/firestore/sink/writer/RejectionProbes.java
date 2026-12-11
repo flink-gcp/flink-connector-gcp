@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.firestore.sink.writer;
 import com.google.api.core.ApiFuture;
 import com.google.api.gax.rpc.StatusCode;
 import com.google.cloud.firestore.WriteResult;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.sink.FirestoreWrite;
@@ -51,7 +52,7 @@ final class RejectionProbes {
         return new DefaultFirestoreDatabaseAccessFactory(
                         database,
                         FirestoreWriterOptions.builder().retryMaxAttempts(1).build(),
-                        emulatorEndpoint,
+                        ClientEndpoint.of(null, emulatorEndpoint),
                         null)
                 .create(
                         new BulkWriterRetryPolicy(

@@ -50,6 +50,8 @@ import org.apache.flink.table.types.logical.LogicalType;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.datastore.v1.Key;
 import com.google.datastore.v1.LookupRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSourceConfig;
 import io.github.flink.gcp.connector.datastore.table.DatastoreDynamicTableFactory;
@@ -678,8 +680,34 @@ class DatastoreLookupSourceTest {
     void aMalformedEmulatorEndpointIsRefusedUnderItsKeyWhenTheClientIsBuilt() {
         DatastoreKindEntityLookup lookup =
                 new DatastoreKindEntityLookup(
-                        DatabaseDestination.of("p"), new String[0], "no-port", null);
+                        DatabaseDestination.of("p"), new String[0], null, "no-port", null);
 
         assertThatThrownBy(lookup::settings).hasMessageContaining("emulator-endpoint");
+    }
+
+    @Test
+    void aProductionEndpointReachesTheLookup() throws Exception {
+        DatastoreKindEntityLookup lookup =
+                entityLookup(
+                        source(KEYED, "endpoint", "https://datastore.us-east1.rep.googleapis.com")
+                                .getLookupRuntimeProvider(context(new int[] {0})));
+
+        assertThat(lookup.clientEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "datastore.us-east1.rep.googleapis.com", "e")));
+        assertThat(lookup.settings().getEndpoint())
+                .isEqualTo("datastore.us-east1.rep.googleapis.com:443");
+    }
+
+    @Test
+    void aMalformedEndpointIsRefusedUnderItsKeyWhenTheClientIsBuilt() {
+        DatastoreKindEntityLookup lookup =
+                new DatastoreKindEntityLookup(
+                        DatabaseDestination.of("p"), new String[0], "host:0", null, null);
+
+        assertThatThrownBy(lookup::settings)
+                .hasMessageStartingWith("endpoint must be host, host:port");
     }
 }

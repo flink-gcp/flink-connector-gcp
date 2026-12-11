@@ -40,7 +40,7 @@ import com.google.datastore.v1.client.DatastoreException;
 import com.google.datastore.v1.client.DatastoreHelper;
 import com.google.protobuf.Int32Value;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 import io.github.flink.gcp.connector.base.rpc.StatusCodes;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
@@ -114,7 +114,7 @@ public class ClientQueryPlanner implements QueryPlanner {
     /** The kind size each estimated split stands for: 64 MiB, Beam's bundle size. */
     static final long BYTES_PER_SPLIT = 64L * 1024 * 1024;
 
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final PerCallClientRunner runner;
     private final SplitterClient splitterClient;
     @Nullable private volatile Credentials credentials;
@@ -122,12 +122,12 @@ public class ClientQueryPlanner implements QueryPlanner {
     /**
      * Creates the planner.
      *
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for the real service
+     * @param endpoint where the clients send their calls
      */
-    public ClientQueryPlanner(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this.emulatorEndpoint = emulatorEndpoint;
+    public ClientQueryPlanner(ClientEndpoint endpoint) {
+        this.endpoint = endpoint;
         this.runner = new PerCallClientRunner("Datastore query planner");
-        this.splitterClient = new SplitterClient(emulatorEndpoint);
+        this.splitterClient = new SplitterClient(endpoint);
     }
 
     @Override
@@ -157,7 +157,7 @@ public class ClientQueryPlanner implements QueryPlanner {
                         // Read under the runner's monitor, which close() takes first, so nothing
                         // is built from credentials after the planner closed.
                         this::settings,
-                        settings -> DatastoreClients.open(database, emulatorEndpoint, settings),
+                        settings -> DatastoreClients.open(database, endpoint, settings),
                         session ->
                                 probe(
                                         request ->
@@ -183,7 +183,7 @@ public class ClientQueryPlanner implements QueryPlanner {
     @VisibleForTesting
     DatastoreSettings.Builder settings() {
         return DatastoreClients.settings(
-                emulatorEndpoint, credentials, DatastoreClients.libraryRetrySettings());
+                endpoint, credentials, DatastoreClients.libraryRetrySettings());
     }
 
     /**

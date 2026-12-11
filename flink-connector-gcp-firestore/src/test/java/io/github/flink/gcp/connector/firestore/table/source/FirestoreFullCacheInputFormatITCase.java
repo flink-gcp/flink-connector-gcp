@@ -29,6 +29,7 @@ import com.google.cloud.firestore.DocumentSnapshot;
 import com.google.cloud.firestore.FieldPath;
 import com.google.cloud.firestore.Query;
 import com.google.firestore.v1.RunQueryRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.firestore.AbstractFirestoreEmulatorITCase;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
@@ -310,7 +311,9 @@ class FirestoreFullCacheInputFormatITCase extends AbstractFirestoreEmulatorITCas
 
         FailingPageReader(String emulatorEndpoint, int freePages, boolean refuseCredentials) {
             this.delegate =
-                    new ClientQueryPageReader(EmulatorEndpoint.parse(emulatorEndpoint, "endpoint"));
+                    new ClientQueryPageReader(
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(emulatorEndpoint, "endpoint")));
             this.freePages = freePages;
             this.refuseCredentials = refuseCredentials;
         }

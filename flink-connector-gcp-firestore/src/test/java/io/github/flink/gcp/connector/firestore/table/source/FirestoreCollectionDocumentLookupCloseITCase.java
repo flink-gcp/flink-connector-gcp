@@ -115,6 +115,7 @@ class FirestoreCollectionDocumentLookupCloseITCase {
                         TestSources.DATABASE,
                         "c",
                         new String[0],
+                        null,
                         "127.0.0.1:" + server.getPort(),
                         null);
         lookup.open();

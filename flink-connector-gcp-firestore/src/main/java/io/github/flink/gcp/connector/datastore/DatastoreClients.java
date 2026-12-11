@@ -27,9 +27,11 @@ import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.google.cloud.ServiceOptions;
 import com.google.cloud.datastore.v1.DatastoreClient;
 import com.google.cloud.datastore.v1.DatastoreSettings;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 
 import javax.annotation.Nullable;
 
@@ -50,13 +52,15 @@ import java.time.Duration;
  * lease, and closing the holder bounds its close. Its calls return futures, which a JobManager-side
  * owner cancels when it closes.
  *
- * <p><b>The endpoint is always chosen here</b>: the generated client's default endpoint, or an
- * emulator's caller-owned channel ({@link EmulatorChannels#openLeasedClient}), built from the
- * endpoint's gRPC target, a resolver scheme such as {@code dns:///} included and an {@code http://}
- * or {@code https://} one removed ({@link EmulatorEndpoint#withoutHttpScheme()}), with the API's
- * channel defaults, such as its unbounded inbound message size. The client never reads {@code
- * DATASTORE_EMULATOR_HOST}: this connector reaches an emulator only through the builder's {@code
- * emulatorEndpoint(...)} (ADR-0064), over plaintext with no credentials.
+ * <p><b>The endpoint is always chosen here</b>: the generated client's default endpoint, a
+ * configured production endpoint set on the settings ({@code endpoint(...)}, or the Table API's
+ * {@code endpoint}, ADR-0213), or an emulator's caller-owned channel ({@link
+ * EmulatorChannels#openLeasedClient}), built from the endpoint's gRPC target, a resolver scheme
+ * such as {@code dns:///} included and an {@code http://} or {@code https://} one removed ({@link
+ * EmulatorEndpoint#withoutHttpScheme()}), with the API's channel defaults, such as its unbounded
+ * inbound message size. The client never reads {@code DATASTORE_EMULATOR_HOST}: this connector
+ * reaches an emulator only through the builder's {@code emulatorEndpoint(...)} (ADR-0064), over
+ * plaintext with no credentials.
  *
  * <p><b>Retry settings are each caller's.</b> The sink's client makes exactly one attempt per call,
  * bounded by its request timeout ({@link #singleAttempt(Duration)}): the sink owns its retry loop.
@@ -72,7 +76,7 @@ public final class DatastoreClients {
     /**
      * Builds a client's settings, without its transport, which {@link #open} chooses.
      *
-     * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service
+     * @param endpoint where the client sends its calls
      * @param credentialsOverride credentials loaded by the runtime component, or {@code null} for
      *     ADC
      * @param retrySettings the retry settings every unary call takes, or {@code null} to keep the
@@ -80,14 +84,19 @@ public final class DatastoreClients {
      * @return the settings builder
      */
     public static DatastoreSettings.Builder settings(
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride,
             @Nullable RetrySettings retrySettings) {
+        Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         Preconditions.checkArgument(
-                emulatorEndpoint == null || credentialsOverride == null,
+                !endpoint.isEmulator() || credentialsOverride == null,
                 "credentialsOverride cannot be combined with an emulator endpoint");
         DatastoreSettings.Builder settings = DatastoreSettings.newBuilder();
-        if (emulatorEndpoint != null) {
+        @Nullable ServiceEndpoint service = endpoint.getServiceEndpoint();
+        if (service != null) {
+            settings.setEndpoint(service.getTarget());
+        }
+        if (endpoint.isEmulator()) {
             settings.setCredentialsProvider(NoCredentialsProvider.create());
         } else if (credentialsOverride != null) {
             settings.setCredentialsProvider(
@@ -124,9 +133,8 @@ public final class DatastoreClients {
      * then any emulator channel.
      *
      * @param database the database the client reaches, for the failure message
-     * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service; the same
-     *     one the settings were built for
-     * @param settings the settings from {@link #settings(EmulatorEndpoint, Credentials,
+     * @param endpoint where the client sends its calls; the same one the settings were built for
+     * @param settings the settings from {@link #settings(ClientEndpoint, Credentials,
      *     RetrySettings)}
      * @return the client with its lease, which the caller owns and must close
      * @throws IOException if the client cannot be created
@@ -135,11 +143,13 @@ public final class DatastoreClients {
      */
     public static GrpcEventLoops.LeasedClient<DatastoreClient> open(
             DatabaseDestination database,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             DatastoreSettings.Builder settings)
             throws IOException {
         Preconditions.checkNotNull(database, "database must not be null");
+        Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         Preconditions.checkNotNull(settings, "settings must not be null");
+        @Nullable EmulatorEndpoint emulatorEndpoint = endpoint.getEmulatorEndpoint();
         Preconditions.checkArgument(
                 emulatorEndpoint == null
                         || settings.getCredentialsProvider() instanceof NoCredentialsProvider,
