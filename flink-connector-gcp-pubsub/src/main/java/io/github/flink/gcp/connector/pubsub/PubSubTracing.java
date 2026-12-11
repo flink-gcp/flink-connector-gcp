@@ -26,7 +26,7 @@ public final class PubSubTracing {
 
     /** The checks, naming the Pub/Sub artifacts and the components that resolve the supplier. */
     public static final ClientTracing TRACING =
-            ClientTracing.of("pubsub", "Pub/Sub", "Pub/Sub sources and sinks");
+            ClientTracing.of("pubsub", "Pub/Sub", "Pub/Sub sources, sinks and dead-letter queues");
 
     private PubSubTracing() {}
 }

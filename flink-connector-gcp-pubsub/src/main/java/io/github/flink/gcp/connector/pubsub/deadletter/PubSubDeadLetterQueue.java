@@ -34,10 +34,13 @@ import io.github.flink.gcp.connector.base.lifecycle.BoundedShutdown;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.options.OptionChecks;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.PubSubCredentials;
 import io.github.flink.gcp.connector.pubsub.PubSubShutdownResidue;
+import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.PubSubTransports;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -144,6 +147,13 @@ import java.util.concurrent.TimeoutException;
  * Parsed credentials are never stored in the job graph. The queue does not inherit the host
  * connector's credential setting, so the dead-letter publisher may use a separate identity.
  *
+ * <h2>Tracing</h2>
+ *
+ * <p>The publisher records the Pub/Sub client library's OpenTelemetry spans only when {@link
+ * Builder#enableOpenTelemetryTracing(OpenTelemetrySupplier)} is set, independently of the host
+ * connector's tracing. A dead letter can then carry trace-context attributes beside the five above;
+ * that method says which and when, and why the host's setting does not apply.
+ *
  * <p>Instances are configured on the job graph and serialized to the tasks; the publisher itself is
  * created in {@link #open(FailureHandlerContext)}. Lifecycle, and the at-least-once guarantee that
  * comes with it, are the {@link DeadLetterQueue} contract's.
@@ -189,6 +199,7 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
     private final int maxInFlightMessages;
     private final Duration shutdownTimeout;
     private final Duration flushTimeout;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     private transient Publisher publisher;
 
@@ -226,13 +237,15 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
             @Nullable EmulatorEndpoint emulatorEndpoint,
             int maxInFlightMessages,
             Duration shutdownTimeout,
-            Duration flushTimeout) {
+            Duration flushTimeout,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.topic = Preconditions.checkNotNull(topic, "topic must not be null");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.emulatorEndpoint = emulatorEndpoint;
         this.maxInFlightMessages = maxInFlightMessages;
         this.shutdownTimeout = shutdownTimeout;
         this.flushTimeout = flushTimeout;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /**
@@ -250,6 +263,8 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
         subtaskIndex = context.getSubtaskIndex();
         inFlightPublishes = new ArrayList<>();
         CredentialsProvider credentials = PubSubCredentials.load(serviceAccountKeyFile);
+        // Before the transport, so a refused instance leaves nothing to release.
+        OpenTelemetry openTelemetry = PubSubTracing.TRACING.resolve(openTelemetrySupplier);
         PubSubTransports.Transport transport = null;
         try {
             transport = PubSubTransports.openForPublisher(emulatorEndpoint);
@@ -260,6 +275,10 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
                 builder.setCredentialsProvider(NoCredentialsProvider.create());
             } else {
                 configureCredentials(builder, credentials);
+            }
+            if (openTelemetry != null) {
+                // The client traces only when both are set.
+                builder.setOpenTelemetry(openTelemetry).setEnableOpenTelemetryTracing(true);
             }
             publisher = builder.build();
             // The transport is released by transportRelease, the next entry in close()'s list,
@@ -565,6 +584,7 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
         private int maxInFlightMessages = DEFAULT_MAX_IN_FLIGHT_MESSAGES;
         private Duration shutdownTimeout = DEFAULT_SHUTDOWN_TIMEOUT;
         private Duration flushTimeout = DEFAULT_FLUSH_TIMEOUT;
+        @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
 
         private Builder() {}
 
@@ -708,9 +728,51 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
         }
 
         /**
+         * Enables the Pub/Sub client library's OpenTelemetry tracing for the dead-letter publisher,
+         * recording into the global OpenTelemetry instance of each TaskManager; see {@link
+         * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+         *
+         * @return this builder
+         */
+        public Builder enableOpenTelemetryTracing() {
+            return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+        }
+
+        /**
+         * Enables the Pub/Sub client library's OpenTelemetry tracing for the dead-letter publisher,
+         * recording into the instance the supplier returns. Optional; when unset the publisher
+         * records no spans.
+         *
+         * <p>The queue does not follow the host connector's tracing setting, as it does not follow
+         * its credentials: the host may be a connector without one, and the failure-handler context
+         * carries no instance.
+         *
+         * <p>The client starts a span for each dead letter it publishes and writes that span's
+         * context into the message as the {@code googclient_traceparent} attribute, and {@code
+         * googclient_tracestate} when the trace state is not empty, beside the envelope's five. It
+         * writes them whenever the span context is valid, including for a span the sampler does not
+         * record.
+         *
+         * <p>Each host sink writer calls the supplier once, on the TaskManager, when it opens the
+         * queue, and fails to start if the instance it returns has a no-op tracer provider.
+         *
+         * @param openTelemetrySupplier supplies the instance the client records into
+         * @return this builder
+         */
+        public Builder enableOpenTelemetryTracing(OpenTelemetrySupplier openTelemetrySupplier) {
+            this.openTelemetrySupplier =
+                    Preconditions.checkNotNull(
+                            openTelemetrySupplier, "openTelemetrySupplier must not be null");
+            return this;
+        }
+
+        /**
          * Builds the queue.
          *
          * @return the queue
+         * @throws IllegalStateException if the topic is missing, a service-account key file is
+         *     combined with an emulator endpoint, or OpenTelemetry tracing is enabled in the SQL
+         *     connector jar, whose relocated OpenTelemetry API nothing outside the jar can supply
          */
         public PubSubDeadLetterQueue build() {
             Preconditions.checkState(topic != null, "A dead-letter topic is required.");
@@ -719,13 +781,15 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
                     "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                             + " emulator uses a plaintext channel with no credentials. Remove one"
                             + " of the two settings.");
+            PubSubTracing.TRACING.checkAvailable(openTelemetrySupplier);
             return new PubSubDeadLetterQueue(
                     topic,
                     serviceAccountKeyFile,
                     emulatorEndpoint,
                     maxInFlightMessages,
                     shutdownTimeout,
-                    flushTimeout);
+                    flushTimeout,
+                    openTelemetrySupplier);
         }
     }
 }

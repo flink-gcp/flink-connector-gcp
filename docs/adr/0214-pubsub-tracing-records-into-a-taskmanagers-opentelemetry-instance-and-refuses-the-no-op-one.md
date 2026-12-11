@@ -19,8 +19,9 @@ limitations under the License.
 - Status: Accepted
 - Date: 2026-12-10
 - Updated: 2026-12-11 (the supplier and the checks move to the base module before v1.6.0 releases
-  them, [#2452])
-- Issues: [#2013], [#2452]
+  them, [#2452]); 2026-12-12 (the dead-letter queue gains a switch of its own and topic creation
+  follows the sink's, [#2460])
+- Issues: [#2013], [#2452], [#2460]
 - Modules: pubsub, base, `flink-sql-connector-gcp-pubsub`
 - Current behavior: `docs/content/docs/connectors/datastream/pubsub.md` § OpenTelemetry tracing;
   `docs/content/docs/connectors/table/pubsub.md` § Shared;
@@ -64,6 +65,20 @@ behavior was measured against the Pub/Sub emulator in `PubSubTableTracingITCase`
 - **The source holds spans open until a checkpoint.** The subscriber's `subscribe` span ends when
   the message's acknowledgement or nack reaches the service, and its `process` child when the source
   settles the message, which this source does after a covering checkpoint completes.
+- **The admin clients trace only through gax, and run in two places.** `TopicAdminSettings` and
+  `SubscriptionAdminSettings` have no OpenTelemetry switch. Their stub settings take an
+  `ApiTracerFactory` through `setTracerFactory`, which gax 2.92.0 marks `@BetaApi`, and gax's
+  `OpenTelemetryTracingFactory` records into a given instance. That factory turns itself into a
+  no-op one, without a sign, when the stub settings declare no library metadata; Pub/Sub 1.162.0's
+  `PublisherStubSettings` and `SubscriberStubSettings` declare it. Against the emulator, topic
+  creation then exported a `CLIENT` span whose `rpc.method` was
+  `google.pubsub.v1.Publisher/CreateTopic`. The topic admin runs inside the sink writer, on the
+  TaskManager, when a missing topic is created; the subscription admin runs in the split
+  enumerator, on the JobManager, when the job starts and when it restores.
+- **The dead-letter queue is not only the Pub/Sub sink's.** `PubSubDeadLetterQueue` builds its own
+  publisher when a host sink writer opens it, and every connector's sinks can host it, none of the
+  others with a tracing switch yet. It already takes its credentials independently of the
+  host's, and the `FailureHandlerContext` it is opened with carries no OpenTelemetry instance.
 - **Flink's trace API cannot hold these spans.** `org.apache.flink.traces.Span` (1.20, 2.2 and 2.3)
   carries a scope, a name, millisecond timestamps, attributes and, from 2.2, children, but no trace
   id, parent id or link, so the producer-to-consumer relation would be lost.
@@ -112,10 +127,18 @@ writer's `maxInFlightBytes` counts the message before the attribute is added, th
 `attributes` column passes it through, a job that copies attributes onward can republish a stale
 context, and a republished message takes the context current at its republish.
 
-**Dead-letter publishing and administration are not traced.** `PubSubDeadLetterQueue` builds its own
-publisher and is usable from other connectors, so it would need a switch of its own. The topic and
-subscription admin clients lack the publisher's and subscriber's OpenTelemetry switch; their gax
-stub settings take an `ApiTracerFactory`, which this change leaves untouched.
+**The dead-letter queue has a switch of its own.** `PubSubDeadLetterQueue.Builder` gains the same
+two `enableOpenTelemetryTracing` methods, refused in the SQL connector jar by `build()`. The queue
+resolves the supplier when a host sink writer opens it, on the TaskManager, before it takes a
+transport, and refuses a no-op instance there, as the sink's writer does. It does not follow the
+host sink's setting, as it does not follow its credentials ([#2460]).
+
+**Topic creation follows the sink's setting; subscription administration is not traced.** The
+writer hands the instance it resolved to the topic admin, which sets `OpenTelemetryTracingFactory`
+on its stub settings, on the emulator arm as on the production one. No setting is added: creating
+a topic is part of what the writer does, on the TaskManager the instance belongs to. The spans are
+gax's, so the connector promises that they are recorded, not their names. The subscription admin
+gets no tracer, because it runs on the JobManager (see Context).
 
 ## Declined alternatives
 
@@ -142,6 +165,16 @@ stub settings take an `ApiTracerFactory`, which this change leaves untouched.
   `base.tracing.ClientTracing`. What stays per connector is what differs between client libraries:
   how the instance reaches the client (Spanner's `setOpenTelemetry` also serves its own metrics),
   which components resolve the supplier, and the option.
+- **The dead-letter queue following its host's setting.** A default method on
+  `FailureHandlerContext` could have carried the host's instance, but the context is `@Public`, the
+  Pub/Sub writer opens its failure handler before it resolves the instance, and a queue hosted by a
+  connector with no tracing switch would still need a switch of its own.
+- **Tracing the subscription admin from the source's setting.** The instance would be resolved on
+  the JobManager, so user supplier code would run there, and a job whose agent is attached to the
+  TaskManagers alone, the deployment this record documents, would fail its enumerator at start and
+  at every restore under the no-op refusal. Accepting a no-op instance there instead would make a
+  setting that was asked for record nothing without a sign. A coordinator-side switch with its own
+  refusal remains possible if start-up spans are ever wanted.
 - **A boolean setter beside a separate supplier setter.** Two knobs where one implies the other
   admit a supplier without tracing; one method family has no such state.
 - **`getOrNoop()` for the global.** It avoids pinning, but loses autoconfiguration and any agent
@@ -150,6 +183,7 @@ stub settings take an `ApiTracerFactory`, which this change leaves untouched.
 [#2013]: https://github.com/flink-gcp/flink-connector-gcp/issues/2013
 [#2452]: https://github.com/flink-gcp/flink-connector-gcp/issues/2452
 [#2453]: https://github.com/flink-gcp/flink-connector-gcp/issues/2453
+[#2460]: https://github.com/flink-gcp/flink-connector-gcp/issues/2460
 [ADR-0015]: 0015-everything-bundled-in-a-sql-uber-jar-is-relocated-and-its-notice-is-generated.md
 [ADR-0141]: 0141-a-surfaces-stability-tier-is-set-by-what-can-reshape-its-inputs-and-outputs.md
 [ADR-0186]: 0186-client-library-metrics-reach-flink-reporters-through-a-narrow-opentelemetry-api.md

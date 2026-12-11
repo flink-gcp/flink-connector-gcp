@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.pubsub.sink.topics;
 
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.rpc.TransportChannelProvider;
+import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import com.google.cloud.pubsub.v1.TopicAdminClient;
 import com.google.pubsub.v1.Topic;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
@@ -26,6 +27,8 @@ import io.github.flink.gcp.connector.pubsub.EventLoopChannelChecks;
 import io.github.flink.gcp.connector.pubsub.sink.TopicCreateOptions;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.testutils.EventLoopObserver;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -48,7 +51,7 @@ class PubSubTopicAdminTest {
         NoCredentialsProvider credentials = NoCredentialsProvider.create();
 
         assertThat(
-                        new PubSubTopicAdmin(null, credentials)
+                        new PubSubTopicAdmin(null, credentials, null)
                                 .productionSettings()
                                 .getCredentialsProvider())
                 .isSameAs(credentials);
@@ -66,7 +69,8 @@ class PubSubTopicAdminTest {
             // channel check uses it.
             EventLoopObserver.LoopStarts starts = EventLoopChannelChecks.loopStartsFromNow();
             GrpcEventLoops.LeasedClient<TopicAdminClient> client =
-                    new PubSubTopicAdmin(endpoint, NoCredentialsProvider.create()).newClient();
+                    new PubSubTopicAdmin(endpoint, NoCredentialsProvider.create(), null)
+                            .newClient();
             try {
                 assertThat(GrpcEventLoops.isRunning()).as("the client holds a lease").isTrue();
                 TransportChannelProvider provider =
@@ -82,6 +86,37 @@ class PubSubTopicAdminTest {
                 client.close();
             }
             assertThat(GrpcEventLoops.isRunning()).as("closing released the lease").isFalse();
+        }
+    }
+
+    /**
+     * The instance reaches the client as gax's tracer factory on both arms, and gax's default stays
+     * when there is none. {@code PubSubTracingSupplierITCase} shows the factory records a span.
+     */
+    @Test
+    void anInstanceInstallsTheTracerFactoryOnBothArms() throws Exception {
+        try (OpenTelemetrySdk sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build()) {
+            for (EmulatorEndpoint endpoint :
+                    new EmulatorEndpoint[] {
+                        null, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")
+                    }) {
+                try (GrpcEventLoops.LeasedClient<TopicAdminClient> traced =
+                                new PubSubTopicAdmin(endpoint, NoCredentialsProvider.create(), sdk)
+                                        .newClient();
+                        GrpcEventLoops.LeasedClient<TopicAdminClient> untraced =
+                                new PubSubTopicAdmin(endpoint, NoCredentialsProvider.create(), null)
+                                        .newClient()) {
+                    assertThat(traced.client().getSettings().getStubSettings().getTracerFactory())
+                            .as("traced, emulator endpoint %s", endpoint)
+                            .isInstanceOf(OpenTelemetryTracingFactory.class);
+                    assertThat(untraced.client().getSettings().getStubSettings().getTracerFactory())
+                            .as("untraced, emulator endpoint %s", endpoint)
+                            .isNotInstanceOf(OpenTelemetryTracingFactory.class);
+                }
+            }
         }
     }
 

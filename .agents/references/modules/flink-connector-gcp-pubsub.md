@@ -84,7 +84,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   on a character boundary; the cause chain stays out of the envelope.
 - Both its budgets (`shutdownTimeout`, `flushTimeout`) are wait-side, one deadline per wait —
   never one per future — and both reject a `Duration` too large for `toNanos()`. Expiry throws;
-  futures are not cancelled. Its six knobs are documented once, as a
+  futures are not cancelled. Its knobs are documented once, as a
   `## PubSubDeadLetterQueue.builder()` section of `reference/pubsub.md`, with the other three
   reference pages linking to it; the datastream pages' dead-lettering prose keeps what they are
   *for*. `check-option-docs` reaches the class only because `option-docs.toml` names its file in
@@ -140,7 +140,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   caused it. A deterministic rejection that lands after the close is logged at INFO too, and the
   next start rejects it again.
 
-## OpenTelemetry tracing (`docs/adr/0214`, #2013)
+## OpenTelemetry tracing (`docs/adr/0214`, #2013, #2460)
 
 - Tracing is the client library's: the factories set both `setOpenTelemetry` and
   `setEnableOpenTelemetryTracing(true)` in `newBuilder`, and set neither when the instance is
@@ -155,8 +155,15 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   word `pubsub` at run time. A literal naming `io.opentelemetry` is rewritten by the shade plugin
   and compares equal inside the jar; only `PubSubSqlConnectorSmokeITCase`, run in the
   `integration-tests` execution after packaging, can show the jar case.
-- `PubSubDeadLetterQueue` and the admin clients are not traced. Tracing the queue needs its own
-  builder switch, not the host's.
+- `PubSubDeadLetterQueue` has its own `enableOpenTelemetryTracing` switch, checked in `build()` and
+  resolved in `open()` before the transport; it never follows the host's setting, because the host
+  may be a connector with no tracing switch.
+- `PubSubTopicAdmin` takes the writer's resolved instance and installs gax's
+  `OpenTelemetryTracingFactory` through the `@BetaApi` `setTracerFactory` on both arms. gax falls
+  back to a no-op tracer without a word when the stub settings declare no library metadata;
+  `PubSubTracingSupplierITCase` holds the `CreateTopic` span, so rerun it on a BOM bump.
+- `PubSubSubscriptionAdmin` runs on the JobManager and stays untraced: resolving there would fail
+  a TaskManager-only agent deployment, and skipping would be the silent no-op the record refuses.
 
 ## Metrics (`docs/adr/0010`; conventions in the base module's detailed guidance)
 

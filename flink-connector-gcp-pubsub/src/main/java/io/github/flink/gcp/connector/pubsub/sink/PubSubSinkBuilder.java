@@ -238,8 +238,9 @@ public class PubSubSinkBuilder<T> {
      * not counted by the writer's {@code maxInFlightBytes}.
      *
      * <p>Each writer calls the supplier once, on the TaskManager, and fails to start if the
-     * instance it returns has a no-op tracer provider. Dead-letter publishing through {@code
-     * PubSubDeadLetterQueue} and topic creation are not traced.
+     * instance it returns has a no-op tracer provider. A writer that creates a missing topic
+     * records the admin client's spans for that call into the same instance. A {@code
+     * PubSubDeadLetterQueue} does not follow this setting; it has a switch of its own.
      *
      * @param openTelemetrySupplier supplies the instance the client records into
      * @return this builder

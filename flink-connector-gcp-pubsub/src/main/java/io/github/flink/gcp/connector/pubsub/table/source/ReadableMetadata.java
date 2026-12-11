@@ -78,7 +78,7 @@ enum ReadableMetadata {
      * <p>Not always only what the publishing application wrote: on a subscription with a
      * dead-letter policy the client library injects {@code googclient_deliveryattempt} before the
      * message reaches the deserialization schema, and a publisher with OpenTelemetry tracing
-     * enabled writes {@code googclient_traceparent}. Passed through rather than stripped, so
+     * enabled can write {@code googclient_traceparent}. Passed through rather than stripped, so
      * nothing the service sends is hidden.
      */
     ATTRIBUTES(

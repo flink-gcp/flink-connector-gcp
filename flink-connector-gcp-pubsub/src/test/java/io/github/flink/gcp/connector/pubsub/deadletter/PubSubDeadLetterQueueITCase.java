@@ -32,6 +32,13 @@ import io.github.flink.gcp.connector.testutils.StubWriterInitContext;
 import io.github.flink.gcp.connector.testutils.TestSinkWriterMetricGroup;
 import io.github.flink.gcp.connector.testutils.pubsub.PubSubEmulatorContainers;
 import io.github.flink.gcp.connector.testutils.pubsub.PubSubTestClients;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -48,12 +55,14 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Round trip for {@link PubSubDeadLetterQueue} against the Pub/Sub emulator: what a handler offers
- * comes back out of a subscription with its payload and its five attributes.
+ * comes back out of a subscription with its payload and its five attributes, and a traced queue's
+ * span context with them.
  *
  * <p>Emulator evidence is enough for this one, unusually: nothing here depends on a behaviour the
  * emulator is known to fake — it is a plain publish and pull, with no create-option knob, no
@@ -294,6 +303,103 @@ class PubSubDeadLetterQueueITCase {
         }
     }
 
+    /**
+     * With tracing enabled the client records a {@code PRODUCER} span per dead letter into the
+     * supplied instance and writes its context into the message, beside the envelope's attributes.
+     */
+    @Test
+    void aTracedQueueRecordsTheClientsSpanAndCarriesItsContext() throws Exception {
+        InMemorySpanExporter exporter = InMemorySpanExporter.create();
+        try (OpenTelemetrySdk sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(
+                                SdkTracerProvider.builder()
+                                        .addSpanProcessor(SimpleSpanProcessor.create(exporter))
+                                        .build())
+                        .build()) {
+            try (Fixture fixture =
+                    newFixture(
+                            PubSubDeadLetterQueue.DEFAULT_MAX_IN_FLIGHT_MESSAGES,
+                            builder -> builder.enableOpenTelemetryTracing(() -> sdk))) {
+                fixture.queue.open(DefaultFailureHandlerContext.of(new StubWriterInitContext(0)));
+                fixture.queue.offer(new StubElement(ByteString.copyFromUtf8("traced")));
+                fixture.queue.flush();
+
+                List<PubsubMessage> pulled =
+                        clients.pullMessagesUntil(fixture.subscriptionPath, 1, PULL_DEADLINE);
+
+                assertThat(pulled).hasSize(1);
+                SpanData producer = awaitProducerSpan(exporter);
+                assertThat(pulled.get(0).getAttributesMap())
+                        .containsEntry("dlq-connector", "bigquery")
+                        .hasEntrySatisfying(
+                                "googclient_traceparent",
+                                traceparent ->
+                                        // W3C form, so that a subscriber can extract the context.
+                                        assertThat(traceparent)
+                                                .matches(
+                                                        "00-"
+                                                                + producer.getTraceId()
+                                                                + "-"
+                                                                + producer.getSpanId()
+                                                                + "-[0-9a-f]{2}"));
+            }
+        }
+    }
+
+    /**
+     * Left unset, the queue records nothing even where the global instance would record, and writes
+     * no trace context into the dead letter: an untraced queue must not fall back to the global.
+     */
+    @Test
+    void anUntracedQueueIgnoresARecordingGlobalInstance() throws Exception {
+        InMemorySpanExporter exporter = InMemorySpanExporter.create();
+        GlobalOpenTelemetry.resetForTest();
+        try (OpenTelemetrySdk sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(
+                                SdkTracerProvider.builder()
+                                        .addSpanProcessor(SimpleSpanProcessor.create(exporter))
+                                        .build())
+                        .buildAndRegisterGlobal()) {
+            try (Fixture fixture = newFixture()) {
+                fixture.queue.open(DefaultFailureHandlerContext.of(new StubWriterInitContext(0)));
+                fixture.queue.offer(new StubElement(ByteString.copyFromUtf8("untraced")));
+                fixture.queue.flush();
+
+                List<PubsubMessage> pulled =
+                        clients.pullMessagesUntil(fixture.subscriptionPath, 1, PULL_DEADLINE);
+
+                assertThat(pulled).hasSize(1);
+                assertThat(pulled.get(0).getAttributesMap())
+                        .containsEntry("dlq-connector", "bigquery")
+                        .doesNotContainKeys("googclient_traceparent", "googclient_tracestate");
+            }
+            assertThat(exporter.getFinishedSpanItems()).isEmpty();
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+        }
+    }
+
+    /** The span ends on the client's callback thread, which may run after the flush returns. */
+    private static SpanData awaitProducerSpan(InMemorySpanExporter exporter)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + PULL_DEADLINE.toNanos();
+        while (true) {
+            for (SpanData span : exporter.getFinishedSpanItems()) {
+                if (span.getKind() == SpanKind.PRODUCER) {
+                    return span;
+                }
+            }
+            assertThat(System.nanoTime())
+                    .as(
+                            "no finished PRODUCER span within %s; finished: %s",
+                            PULL_DEADLINE, exporter.getFinishedSpanItems())
+                    .isLessThan(deadline);
+            Thread.sleep(50);
+        }
+    }
+
     @Test
     void servesAHandlerThroughSendToDeadLetterQueue() throws Exception {
         Fixture fixture = newFixture();
@@ -322,6 +428,12 @@ class PubSubDeadLetterQueueITCase {
 
     /** Creates a topic and a subscription of its own, plus a queue publishing to that topic. */
     private Fixture newFixture(int maxInFlightMessages) {
+        return newFixture(maxInFlightMessages, UnaryOperator.identity());
+    }
+
+    /** As {@link #newFixture(int)}, with further settings applied to the queue's builder. */
+    private Fixture newFixture(
+            int maxInFlightMessages, UnaryOperator<PubSubDeadLetterQueue.Builder> settings) {
         String name = "dlq-" + NAMES.incrementAndGet();
         TopicDestination topic = TopicDestination.of(PROJECT, name);
         clients.topicAdmin().createTopic(TopicName.of(PROJECT, name));
@@ -333,10 +445,11 @@ class PubSubDeadLetterQueueITCase {
                         PushConfig.getDefaultInstance(),
                         10);
         return new Fixture(
-                PubSubDeadLetterQueue.builder()
-                        .topic(topic)
-                        .emulatorEndpoint(EMULATOR.getEmulatorEndpoint())
-                        .maxInFlightMessages(maxInFlightMessages)
+                settings.apply(
+                                PubSubDeadLetterQueue.builder()
+                                        .topic(topic)
+                                        .emulatorEndpoint(EMULATOR.getEmulatorEndpoint())
+                                        .maxInFlightMessages(maxInFlightMessages))
                         .build(),
                 subscriptionPath);
     }
