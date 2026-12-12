@@ -93,6 +93,11 @@ public class BigtableMutateRowsSink<T> implements CrossVersionSink<T>, LineageVe
         Preconditions.checkArgument(
                 (initialDestination == null) == (expectedFamilies == null),
                 "initialDestination and expectedFamilies must both be supplied or both be absent");
+        // The startup validation reads the table's schema, which a principal granted only a view
+        // cannot; the Table factory refuses the aggregate mode that supplies these (docs/adr/0217).
+        Preconditions.checkArgument(
+                initialDestination == null || config.getAuthorizedViewId() == null,
+                "a validated initialDestination cannot be combined with an authorized view");
         this.config = config;
         this.initialDestination = initialDestination;
         this.expectedFamilies = expectedFamilies;
@@ -110,7 +115,8 @@ public class BigtableMutateRowsSink<T> implements CrossVersionSink<T>, LineageVe
 
     @Override
     public LineageVertex getLineageVertex() {
-        return BigtableLineage.sink(config.getDestinationResolver(), lineage);
+        return BigtableLineage.sink(
+                config.getDestinationResolver(), config.getAuthorizedViewId(), lineage);
     }
 
     /** Returns the sink configuration. */
@@ -146,6 +152,7 @@ public class BigtableMutateRowsSink<T> implements CrossVersionSink<T>, LineageVe
             @Nullable ClientMetrics clientMetrics) {
         return new DefaultMutationBatcherFactory(
                 config.getAppProfileId(),
+                config.getAuthorizedViewId(),
                 config.getWriterOptions(),
                 config.getEmulatorEndpoint(),
                 credentials,

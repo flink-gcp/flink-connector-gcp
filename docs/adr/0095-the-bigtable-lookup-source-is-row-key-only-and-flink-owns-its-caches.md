@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0095: The Bigtable lookup source is row-key-only, and Flink owns its caches
 
 - Status: Accepted
-- Date: 2026-08-11, revised 2026-10-04, 2026-11-05, 2026-11-07 and 2026-11-20
+- Date: 2026-08-11, revised 2026-10-04, 2026-11-05, 2026-11-07 and 2026-11-20; authorized views added by ADR-0217 (2026-12-12)
 - Issues: [#460](https://github.com/flink-gcp/flink-connector-gcp/issues/460),
   [#518](https://github.com/flink-gcp/flink-connector-gcp/issues/518) (under
   [#217](https://github.com/flink-gcp/flink-connector-gcp/issues/217)),
@@ -107,6 +107,8 @@ Point-range membership is distinct from split planning: a key equal to a closed 
 the range even though it cannot split a non-empty left side from that range.
 The lookup path now uses the shared membership operation instead of the stricter split-cut
 operation, correcting the prior rejection of a closed-start key.
+
+**Authorized views ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)).** The point reads and the `FULL` cache's load go through `authorized-view-id` when it is set, built by the same target helper as the scan.
 
 ## Consequences
 

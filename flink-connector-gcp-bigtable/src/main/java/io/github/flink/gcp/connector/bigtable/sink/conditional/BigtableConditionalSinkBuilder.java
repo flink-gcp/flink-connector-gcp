@@ -22,6 +22,7 @@ import org.apache.flink.util.Preconditions;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.DestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.FixedDestinationResolver;
@@ -38,6 +39,7 @@ public final class BigtableConditionalSinkBuilder<T> {
     private DestinationResolver<? super T> destinationResolver;
     private ConditionalSerializationSchema<? super T> serializer;
     private String appProfileId;
+    private String authorizedViewId;
     private BigtableRequestOptions requestOptions = BigtableRequestOptions.builder().build();
     private EmptyBranchPolicy emptyBranchPolicy = EmptyBranchPolicy.IGNORE;
     private String serviceAccountKeyFile;
@@ -100,6 +102,29 @@ public final class BigtableConditionalSinkBuilder<T> {
         Preconditions.checkNotNull(appProfileId, "appProfileId must not be null");
         Preconditions.checkArgument(!appProfileId.isBlank(), "appProfileId must not be blank");
         this.appProfileId = appProfileId;
+        return this;
+    }
+
+    /**
+     * Writes through an authorized view of each destination table instead of the table itself.
+     * Optional; the tables are addressed directly when this is not set.
+     *
+     * <p>An authorized view exposes a subset of a table's rows, column families and qualifiers to
+     * principals who need not be able to reach the table. Every request then addresses the view of
+     * the table its record is routed to, so the credentials need permissions on the view and
+     * nothing on the table, and a view of that name must exist on every table the destination
+     * resolver names. Bigtable refuses a request whose condition names a column family the view
+     * excludes, or whose mutations reach a row or column outside it, with {@code
+     * PERMISSION_DENIED}, which fails the job. A {@link ConditionalMutation#deleteRow()} branch is
+     * always refused, because a view cannot delete a whole row.
+     *
+     * @param authorizedViewId the authorized view id, a bare id rather than a resource path
+     * @return this builder
+     * @throws IllegalArgumentException if the id is null or blank, has leading or trailing
+     *     whitespace, contains {@code '/'}, or is exactly {@code .} or {@code ..}
+     */
+    public BigtableConditionalSinkBuilder<T> authorizedViewId(String authorizedViewId) {
+        this.authorizedViewId = BigtableTargets.checkAuthorizedViewId(authorizedViewId);
         return this;
     }
 
@@ -221,6 +246,7 @@ public final class BigtableConditionalSinkBuilder<T> {
                         destinationResolver,
                         serializer,
                         appProfileId,
+                        authorizedViewId,
                         requestOptions,
                         emptyBranchPolicy,
                         serviceAccountKeyFile,

@@ -16,18 +16,21 @@
 
 package io.github.flink.gcp.connector.bigtable.source;
 
+import com.google.api.gax.rpc.NotFoundException;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.KeyOffset;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableEmulatorITCase;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.grpc.StatusRuntimeException;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 /**
@@ -137,6 +140,28 @@ class BigtableEmulatorReadDeviationITCase extends AbstractBigtableEmulatorITCase
         appendCell(table, "", "q", "v");
 
         assertThat(catchThrowable(() -> readRows(table))).hasMessageContaining("rowKey missing");
+    }
+
+    @Test
+    void theEmulatorImplementsNoAuthorizedView() {
+        // Measured 2026-12-12 against 594.0.1-emulators (#1997): the admin service refuses
+        // CreateAuthorizedView and GetAuthorizedView outright, and the data service, which reads
+        // only a request's table_name, answers every view-scoped call tried as one on the table
+        // named "". This pins the creation and a read. Reads and writes through a
+        // view are therefore proven against a recording service (AuthorizedViewWireTest) and the
+        // gated suite, never here. An image that starts answering either call differently fails
+        // this, which is the moment to move that coverage onto the emulator.
+        TableDestination table = createTable("deviation-view");
+        seedRows(table, "a1", "b1");
+
+        assertThatThrownBy(() -> createAuthorizedView(table, "v"))
+                .hasRootCauseInstanceOf(StatusRuntimeException.class)
+                .rootCause()
+                .hasMessage(
+                        "UNIMPLEMENTED: the emulator does not currently support authorized views");
+        assertThatThrownBy(() -> readRowsThroughView(table, "v"))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessageContaining("table \"\" not found");
     }
 
     @Test

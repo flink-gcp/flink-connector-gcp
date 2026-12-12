@@ -39,6 +39,7 @@ public final class BigtableSinkConfig<T> implements Serializable {
     private final DestinationResolver<? super T> destinationResolver;
     private final BigtableSerializationSchema<? super T> serializer;
     @Nullable private final String appProfileId;
+    @Nullable private final String authorizedViewId;
     private final BigtableWriterOptions writerOptions;
     private final FailureHandler<? super FailedMutation> failedMutationHandler;
     @Nullable private final String serviceAccountKeyFile;
@@ -52,6 +53,7 @@ public final class BigtableSinkConfig<T> implements Serializable {
             DestinationResolver<? super T> destinationResolver,
             BigtableSerializationSchema<? super T> serializer,
             @Nullable String appProfileId,
+            @Nullable String authorizedViewId,
             BigtableWriterOptions writerOptions,
             FailureHandler<? super FailedMutation> failedMutationHandler,
             @Nullable String serviceAccountKeyFile,
@@ -63,6 +65,7 @@ public final class BigtableSinkConfig<T> implements Serializable {
         this.destinationResolver = destinationResolver;
         this.serializer = serializer;
         this.appProfileId = appProfileId;
+        this.authorizedViewId = authorizedViewId;
         this.writerOptions = writerOptions;
         this.failedMutationHandler = failedMutationHandler;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
@@ -90,6 +93,15 @@ public final class BigtableSinkConfig<T> implements Serializable {
     @Nullable
     public String getAppProfileId() {
         return appProfileId;
+    }
+
+    /**
+     * Returns the authorized view of each destination table every write goes through, or {@code
+     * null} when the tables are written directly.
+     */
+    @Nullable
+    public String getAuthorizedViewId() {
+        return authorizedViewId;
     }
 
     /** Returns the writer tuning options. */

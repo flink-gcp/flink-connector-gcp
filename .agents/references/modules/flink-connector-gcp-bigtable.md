@@ -413,6 +413,27 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   unset one through `BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_*`, which the builders
   start from too. Never write a literal `true`/`false` default for either. The seams' `useClientMetrics` is defaulted, unlike `useCredentials`.
 
+## Authorized views (`docs/adr/0217`, #1997)
+
+- **The view is a setting beside the table, never a `TableDestination` component.**
+  `authorizedViewId(...)` lives on the source, sink, conditional and read-modify-write builders, the
+  Table key `authorized-view-id` and the SQL function setting `authorized-view-id`; a sink applies
+  the one id to every table its resolver names. Destination identity, metric labels, `TableRowKey`
+  ordering and every serializer stay table-only.
+- **Every data request builds its target through `BigtableTargets.of(table, view)`**; a new
+  `TableId.of(...)` on a data path is a bypass that reads or writes the table behind the view. The
+  sampler, opener, batcher factory and lookup classes carry the view as a constructor argument, and
+  the single-row runtimes resolve it once into `DestinationState.target`.
+- **Refused with a view, each where its surface assembles**: Change Streams (the protos carry no view
+  name), `CREATE_IF_NEEDED` (the writer re-checks it, so a view's `NOT_FOUND` never enters the table
+  repair), `sink.write-mode = aggregate` (its family-type check reads table metadata) and
+  `EXACTLY_ONCE` (#2474). Admin calls and the catalog stay table-only.
+- **The emulator implements no view RPC** (`BigtableEmulatorReadDeviationITCase` pins it). Target
+  tests run against `RecordingBigtableService`, a loopback gRPC fake on the emulator-endpoint path,
+  asserting both `table_name` and `authorized_view_name`; service behaviour is in
+  `BigtableAuthorizedViewRealGcpITCase`, which impersonates the role-less `e2e-bigtable-view-only`
+  account (#2473) granted on a view of its own ephemeral instance.
+
 ## Scan source (`docs/adr/0080`, `0083`)
 
 - **One coordinator client belongs to one Change Streams enumerator** (`docs/adr/0128`).

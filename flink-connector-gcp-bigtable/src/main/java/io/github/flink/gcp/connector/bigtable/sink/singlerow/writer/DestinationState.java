@@ -18,8 +18,12 @@ package io.github.flink.gcp.connector.bigtable.sink.singlerow.writer;
 
 import org.apache.flink.annotation.Internal;
 
+import com.google.cloud.bigtable.data.v2.models.TargetId;
 import io.github.flink.gcp.connector.base.metrics.DestinationMetrics;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
+
+import javax.annotation.Nullable;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -36,6 +40,16 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class DestinationState {
 
     final TableDestination destination;
+
+    /** What each request addresses: the table, or its authorized view when one is configured. */
+    final TargetId target;
+
+    /** The authorized view each request goes through, or {@code null}; named in failures. */
+    @Nullable final String authorizedViewId;
+
+    /** The target as failure messages name it: the table, and the view when one is configured. */
+    final String description;
+
     final String instanceKey;
     final SingleRowClient client;
     final DestinationMetrics.Counters counters;
@@ -53,18 +67,22 @@ final class DestinationState {
 
     DestinationState(
             TableDestination destination,
+            @Nullable String authorizedViewId,
             String instanceKey,
             SingleRowClient client,
             DestinationMetrics.Counters counters,
             long createdNanos) {
         this.destination = destination;
+        this.target = BigtableTargets.of(destination, authorizedViewId);
+        this.authorizedViewId = authorizedViewId;
+        this.description = BigtableTargets.describe(destination, authorizedViewId);
         this.instanceKey = instanceKey;
         this.client = client;
         // Resolved once per destination, not per record: the handle is stable, and composing the
         // table's name per record is what DestinationMetrics exists to avoid.
         this.counters = counters;
-        this.completionDescription = "Complete a Bigtable single-row request to " + destination;
-        this.failureDescription = "Fail a Bigtable single-row request to " + destination;
+        this.completionDescription = "Complete a Bigtable single-row request to " + description;
+        this.failureDescription = "Fail a Bigtable single-row request to " + description;
         this.lastAccessNanos = createdNanos;
     }
 }

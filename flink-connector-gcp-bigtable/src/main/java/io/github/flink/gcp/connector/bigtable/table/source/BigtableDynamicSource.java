@@ -106,6 +106,7 @@ public final class BigtableDynamicSource
     private final String nullStringLiteral;
     private final TrailingBytes trailingBytes;
     @Nullable private final String appProfileId;
+    @Nullable private final String authorizedViewId;
     @Nullable private final Integer maxRowsPerFetch;
     @Nullable private final Long maxBytesPerFetch;
     @Nullable private final String serviceAccountKeyFile;
@@ -141,6 +142,7 @@ public final class BigtableDynamicSource
         this.trailingBytes =
                 Preconditions.checkNotNull(builder.trailingBytes, "trailingBytes must not be null");
         this.appProfileId = builder.appProfileId;
+        this.authorizedViewId = builder.authorizedViewId;
         this.maxRowsPerFetch = builder.maxRowsPerFetch;
         this.maxBytesPerFetch = builder.maxBytesPerFetch;
         this.serviceAccountKeyFile = builder.serviceAccountKeyFile;
@@ -230,6 +232,10 @@ public final class BigtableDynamicSource
             builder.appProfileId(appProfileId);
         }
         OptionSetters.accept(
+                BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key(),
+                authorizedViewId,
+                builder::authorizedViewId);
+        OptionSetters.accept(
                 BigtableConnectorOptions.SCAN_MAX_ROWS_PER_FETCH.key(),
                 maxRowsPerFetch,
                 builder::maxRowsPerFetch);
@@ -272,6 +278,7 @@ public final class BigtableDynamicSource
                     InputFormatProvider.of(
                             new BigtableFullCacheInputFormat(
                                     destination,
+                                    authorizedViewId,
                                     schema,
                                     projectedFields,
                                     nullStringLiteral,
@@ -291,6 +298,7 @@ public final class BigtableDynamicSource
                     equalityKeys.wrap(
                             new BigtableRowDataAsyncLookupFunction(
                                     destination,
+                                    authorizedViewId,
                                     schema,
                                     projectedFields,
                                     nullStringLiteral,
@@ -312,6 +320,7 @@ public final class BigtableDynamicSource
                 equalityKeys.wrap(
                         new BigtableRowDataLookupFunction(
                                 destination,
+                                authorizedViewId,
                                 schema,
                                 projectedFields,
                                 nullStringLiteral,
@@ -451,6 +460,7 @@ public final class BigtableDynamicSource
                 .nullStringLiteral(nullStringLiteral)
                 .trailingBytes(trailingBytes)
                 .appProfileId(appProfileId)
+                .authorizedViewId(authorizedViewId)
                 .maxRowsPerFetch(maxRowsPerFetch)
                 .maxBytesPerFetch(maxBytesPerFetch)
                 .serviceAccountKeyFile(serviceAccountKeyFile)
@@ -489,6 +499,7 @@ public final class BigtableDynamicSource
                 && nullStringLiteral.equals(that.nullStringLiteral)
                 && trailingBytes == that.trailingBytes
                 && Objects.equals(appProfileId, that.appProfileId)
+                && Objects.equals(authorizedViewId, that.authorizedViewId)
                 && Objects.equals(maxRowsPerFetch, that.maxRowsPerFetch)
                 && Objects.equals(maxBytesPerFetch, that.maxBytesPerFetch)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
@@ -517,6 +528,7 @@ public final class BigtableDynamicSource
                 nullStringLiteral,
                 trailingBytes,
                 appProfileId,
+                authorizedViewId,
                 maxRowsPerFetch,
                 maxBytesPerFetch,
                 serviceAccountKeyFile,
@@ -542,6 +554,7 @@ public final class BigtableDynamicSource
         private String nullStringLiteral;
         private TrailingBytes trailingBytes;
         @Nullable private String appProfileId;
+        @Nullable private String authorizedViewId;
         @Nullable private Integer maxRowsPerFetch;
         @Nullable private Long maxBytesPerFetch;
         @Nullable private String serviceAccountKeyFile;
@@ -613,6 +626,16 @@ public final class BigtableDynamicSource
          */
         public Builder appProfileId(@Nullable String appProfileId) {
             this.appProfileId = appProfileId;
+            return this;
+        }
+
+        /**
+         * @param authorizedViewId the authorized view of the destination every read addresses, or
+         *     {@code null} to read the table itself
+         * @return this builder
+         */
+        public Builder authorizedViewId(@Nullable String authorizedViewId) {
+            this.authorizedViewId = authorizedViewId;
             return this;
         }
 

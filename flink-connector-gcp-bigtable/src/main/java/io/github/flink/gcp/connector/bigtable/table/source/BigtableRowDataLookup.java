@@ -60,6 +60,7 @@ final class BigtableRowDataLookup implements Serializable {
     /** Creates the support, reading through a client of its own. */
     BigtableRowDataLookup(
             TableDestination destination,
+            @Nullable String authorizedViewId,
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
             String nullStringLiteral,
@@ -78,6 +79,7 @@ final class BigtableRowDataLookup implements Serializable {
                 trailingBytes,
                 new BigtableDataClientRowLookup(
                         destination,
+                        authorizedViewId,
                         filter,
                         ranges,
                         appProfileId,

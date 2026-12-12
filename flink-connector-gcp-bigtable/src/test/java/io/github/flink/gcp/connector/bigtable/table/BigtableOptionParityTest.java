@@ -100,6 +100,7 @@ class BigtableOptionParityTest {
         // accounting test below is what keeps them from going unnoticed.
         map.put("table", BigtableConnectorOptions.TABLE);
         map.put("appProfileId", BigtableConnectorOptions.SINK_APP_PROFILE_ID);
+        map.put("authorizedViewId", BigtableConnectorOptions.AUTHORIZED_VIEW_ID);
         map.put("serviceAccountKeyFile", BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE);
         map.put("emulatorEndpoint", BigtableConnectorOptions.EMULATOR_ENDPOINT);
         map.put("createDisposition", BigtableConnectorOptions.SINK_CREATE_DISPOSITION);
@@ -156,6 +157,7 @@ class BigtableOptionParityTest {
         map.put("table", BigtableConnectorOptions.TABLE);
         map.put("prefix", BigtableConnectorOptions.SCAN_ROW_PREFIX);
         map.put("appProfileId", BigtableConnectorOptions.SCAN_APP_PROFILE_ID);
+        map.put("authorizedViewId", BigtableConnectorOptions.AUTHORIZED_VIEW_ID);
         map.put("maxRowsPerFetch", BigtableConnectorOptions.SCAN_MAX_ROWS_PER_FETCH);
         map.put("maxBytesPerFetch", BigtableConnectorOptions.SCAN_MAX_BYTES_PER_FETCH);
         map.put("serviceAccountKeyFile", BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE);
@@ -535,6 +537,7 @@ class BigtableOptionParityTest {
         assertThat(shared)
                 .containsExactlyInAnyOrder(
                         BigtableConnectorOptions.TABLE.key(),
+                        BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key(),
                         BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE.key(),
                         BigtableConnectorOptions.EMULATOR_ENDPOINT.key(),
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK.key(),

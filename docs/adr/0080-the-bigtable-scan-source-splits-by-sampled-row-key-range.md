@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0080: The Bigtable scan source splits by sampled row-key range, and a checkpoint truncates the range
 
 - Status: Accepted
-- Date: 2026-08-09, revised by [#587] (2026-08-13), [#947] (2026-08-17), [#1012] (2026-08-22) and [#1139] (2026-08-29)
+- Date: 2026-08-09, revised by [#587] (2026-08-13), [#947] (2026-08-17), [#1012] (2026-08-22) and [#1139] (2026-08-29); authorized views added by ADR-0217 (2026-12-12)
 - Issues: [#216], [#34], [#248], [#481], [#587], [#910], [#947], [#1012], [#1139]
 - Modules: bigtable (module root, `source`, `source.readrows`, `table`, `sink`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md` § Source
@@ -277,6 +277,8 @@ The permanent regression is not the throughput benchmark.
 A constrained 192 MiB child-JVM test reads 384 generated 256 KiB rows while holding four batches and pins the default to 31 rows in the largest batch; boundary unit tests separately pin exact-target, look-ahead, oversized-row, cancellation, and reopen behavior.
 
 [#1139]: https://github.com/flink-gcp/flink-connector-gcp/issues/1139
+
+**Authorized views ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)).** With an authorized view configured, the enumerator samples through the view and every split reads through it; nothing falls back to the table. Measured 2026-12-12 on a three-row table, `SampleRowKeys` through a view answered only the end of the view's row range and nothing of the table past it; the planner cuts the configured ranges at whatever comes back, as it does for a table.
 
 ## Alternatives declined
 

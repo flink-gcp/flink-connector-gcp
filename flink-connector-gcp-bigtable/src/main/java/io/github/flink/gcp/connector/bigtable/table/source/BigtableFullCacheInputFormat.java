@@ -29,12 +29,12 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
-import com.google.cloud.bigtable.data.v2.models.TableId;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableConnectorOptions;
@@ -69,6 +69,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
     private static final long serialVersionUID = 1L;
 
     private final TableDestination destination;
+    @Nullable private final String authorizedViewId;
     private final Filters.Filter filter;
     private final List<ByteStringRange> ranges;
     @Nullable private final String appProfileId;
@@ -96,6 +97,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
 
     BigtableFullCacheInputFormat(
             TableDestination destination,
+            @Nullable String authorizedViewId,
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
             String nullStringLiteral,
@@ -108,6 +110,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
             @Nullable RowStreamOpener rowStreamOpener,
             boolean exportClientMetricsToCloudMonitoring) {
         this.destination = destination;
+        this.authorizedViewId = authorizedViewId;
         this.filter = filter;
         this.ranges = ranges;
         this.appProfileId = appProfileId;
@@ -201,7 +204,10 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
             rows = rowStreamOpener.open(range);
             return;
         }
-        Query query = Query.create(TableId.of(destination.getTable())).range(range).filter(filter);
+        Query query =
+                Query.create(BigtableTargets.of(destination, authorizedViewId))
+                        .range(range)
+                        .filter(filter);
         stream = client.client().readRows(query);
         rows = stream.iterator();
     }

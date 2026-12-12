@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0178: The Bigtable catalog maps an instance's tables and column families to Flink tables
 
 - Status: Accepted
-- Date: 2026-10-03
+- Date: 2026-10-03; authorized views added by ADR-0217 (2026-12-12)
 - Issues: [#1216](https://github.com/flink-gcp/flink-connector-gcp/issues/1216), [#1212](https://github.com/flink-gcp/flink-connector-gcp/issues/1212)
 - Modules: bigtable
 - Refines: four answers of ADR-0168 — "a required `default-database`" (Scope), "a column whose type the connector cannot carry fails `getTable`" (Schema), "no catalog option has a default" (Key type), and the type-mapping table's "Read back through the catalog as" column, which this catalog replaces with a table from family value type to column type (Documentation)
@@ -119,6 +119,8 @@ Statistics are `UNKNOWN`: Bigtable's metadata carries no row count a planner can
 ### Documentation
 
 The Catalog section of the Table page follows ADR-0168, with one change: the type-mapping table gains no "Read back through the catalog as" column, because the catalog maps a family's value type rather than a Flink type, so the section carries its own table from family value type to column type.
+
+**Authorized views ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)).** Listing stays table-only. An `OPTIONS('authorized-view-id' = ...)` hint on a catalog table reads and writes through the view, but the schema is still derived from the table through `GetTable`, so a principal granted only the view declares its table by hand.
 
 ## Evidence
 

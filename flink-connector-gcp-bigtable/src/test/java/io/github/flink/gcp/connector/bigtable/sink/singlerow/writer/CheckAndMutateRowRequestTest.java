@@ -21,6 +21,7 @@ import com.google.cloud.bigtable.data.v2.internal.RequestContext;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Mutation;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
 import org.junit.jupiter.api.Test;
@@ -45,7 +46,7 @@ class CheckAndMutateRowRequestTest {
                         Mutation.create().setCell("cf", "matched", "yes"),
                         Mutation.create().setCell("cf", "matched", "no"));
 
-        ApiFuture<Boolean> future = request.start(client, TABLE);
+        ApiFuture<Boolean> future = request.start(client, BigtableTargets.of(TABLE, null));
 
         // The table is the destination's, taken at start time, not something the request carries:
         // a destination resolved per record must be able to route one request type anywhere.
@@ -70,7 +71,7 @@ class CheckAndMutateRowRequestTest {
         CheckAndMutateRowRequest request =
                 new CheckAndMutateRowRequest(KEY, null, null, Mutation.create().deleteRow());
 
-        request.start(client, TABLE);
+        request.start(client, BigtableTargets.of(TABLE, null));
 
         com.google.bigtable.v2.CheckAndMutateRowRequest proto = sent(client, 0);
         // No predicate means "the row has any value": the service's semantics, not a default the
@@ -89,8 +90,8 @@ class CheckAndMutateRowRequestTest {
         CheckAndMutateRowRequest request =
                 new CheckAndMutateRowRequest(KEY, null, Mutation.create().deleteRow(), null);
 
-        request.start(client, TABLE);
-        request.start(client, TableDestination.of("p", "i", "other"));
+        request.start(client, BigtableTargets.of(TABLE, null));
+        request.start(client, BigtableTargets.of(TableDestination.of("p", "i", "other"), null));
 
         assertThat(client.conditionalMutations.get(0))
                 .isNotSameAs(client.conditionalMutations.get(1));

@@ -48,6 +48,7 @@ public final class BigtableRowDataAsyncLookupFunction extends AsyncLookupFunctio
 
     BigtableRowDataAsyncLookupFunction(
             TableDestination destination,
+            @Nullable String authorizedViewId,
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
             String nullStringLiteral,
@@ -63,6 +64,7 @@ public final class BigtableRowDataAsyncLookupFunction extends AsyncLookupFunctio
         this.lookup =
                 new BigtableRowDataLookup(
                         destination,
+                        authorizedViewId,
                         schema,
                         projectedFields,
                         nullStringLiteral,

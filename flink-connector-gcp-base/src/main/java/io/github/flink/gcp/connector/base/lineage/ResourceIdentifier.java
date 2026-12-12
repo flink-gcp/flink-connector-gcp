@@ -96,8 +96,10 @@ public final class ResourceIdentifier implements Serializable {
      *
      * <p>Keys are the applicable subset of {@code project}, {@code dataset}, {@code table}, {@code
      * topic}, {@code subscription}, {@code instance}, {@code database}, {@code schema}, {@code
-     * stream}, {@code location}, and {@code queue}. An absent schema is omitted. Spanner schema and
-     * table values retain their configured syntax rather than being split from {@link #name()}.
+     * stream}, {@code location}, {@code queue}, and {@code authorizedView}. An absent schema is
+     * omitted, and so is an authorized view when a Bigtable table is addressed directly. Spanner
+     * schema and table values retain their configured syntax rather than being split from {@link
+     * #name()}.
      */
     public Map<String, String> identity() {
         return identity;

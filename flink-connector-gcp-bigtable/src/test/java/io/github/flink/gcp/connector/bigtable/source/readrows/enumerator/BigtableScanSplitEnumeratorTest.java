@@ -191,6 +191,27 @@ class BigtableScanSplitEnumeratorTest {
     }
 
     @Test
+    void aSamplingFailureThroughAViewNamesTheView() throws Exception {
+        FakeSplitEnumeratorContext<RowRangeSplit> context = new FakeSplitEnumeratorContext<>(1);
+        BigtableScanSplitEnumerator enumerator =
+                new BigtableScanSplitEnumerator(
+                        context,
+                        TestSources.config(builder -> builder.authorizedViewId("orders-view")),
+                        ScriptedRowKeySampler.failingWith(
+                                new IllegalStateException("permission denied")),
+                        null);
+
+        enumerator.start();
+
+        assertThatThrownBy(context::runAsyncCalls)
+                .hasMessageContaining(
+                        "Failed to sample the row keys of "
+                                + TestSources.TABLE
+                                + " through authorized view orders-view;");
+        enumerator.close();
+    }
+
+    @Test
     void closesTheSamplerItOwns() throws Exception {
         FakeSplitEnumeratorContext<RowRangeSplit> context = new FakeSplitEnumeratorContext<>(1);
         ScriptedRowKeySampler sampler = ScriptedRowKeySampler.answering();

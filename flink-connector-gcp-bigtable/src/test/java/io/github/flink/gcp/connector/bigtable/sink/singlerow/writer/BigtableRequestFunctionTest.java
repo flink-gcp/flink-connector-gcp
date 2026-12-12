@@ -21,6 +21,7 @@ import org.apache.flink.api.common.functions.RuntimeContext;
 import org.apache.flink.metrics.ThreadSafeSimpleCounter;
 
 import com.google.api.gax.rpc.StatusCode;
+import com.google.cloud.bigtable.data.v2.models.AuthorizedViewId;
 import io.github.flink.gcp.connector.bigtable.BigtableMetricNames;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
@@ -57,6 +58,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @Timeout(30)
 class BigtableRequestFunctionTest {
+
+    /** The authorized view the function is built with; none unless a test says otherwise. */
+    private String viewId;
 
     private static final TableDestination TABLE = TableDestination.of("p", "i", "orders");
     private static final TableDestination OTHER_TABLE = TableDestination.of("p", "i", "events");
@@ -166,6 +170,24 @@ class BigtableRequestFunctionTest {
 
         assertThat(result.failure())
                 .hasMessageContaining("table or one of its column families does not exist");
+    }
+
+    @Test
+    void aMissingTargetThroughAViewIsNamedWithTheView() throws Exception {
+        viewId = "v";
+        TestFunction function = open(options());
+        FakeResultFuture<String> result = new FakeResultFuture<>();
+        function.asyncInvoke("row-1", result.asResultFuture());
+
+        request("row-1").fail(StatusCode.Code.NOT_FOUND);
+
+        assertThat(result.failure())
+                .hasMessageContaining(TABLE + " through authorized view v failed")
+                .hasMessageContaining(
+                        "the table, the authorized view or one of its column families does not"
+                                + " exist");
+        assertThat(request("row-1").startedFor)
+                .isEqualTo(AuthorizedViewId.of(TABLE.getTable(), "v"));
     }
 
     @Test
@@ -871,7 +893,7 @@ class BigtableRequestFunctionTest {
         @Nullable private RuntimeException resultFailure;
 
         private TestFunction(SingleRowClientFactory clientFactory, BigtableRequestOptions options) {
-            super(clientFactory, options, clock);
+            super(clientFactory, BigtableRequestFunctionTest.this.viewId, options, clock);
         }
 
         @Override

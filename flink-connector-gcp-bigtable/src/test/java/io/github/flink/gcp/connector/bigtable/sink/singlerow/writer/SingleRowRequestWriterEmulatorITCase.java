@@ -291,7 +291,16 @@ class SingleRowRequestWriterEmulatorITCase extends AbstractBigtableEmulatorITCas
             BigtableRequestOptions options) {
         return new SingleRowRequestWriter<>(
                 new SingleRowRequestConfig<>(
-                        resolver, serializer, null, options, handler, null, null, false, true),
+                        resolver,
+                        serializer,
+                        null,
+                        null,
+                        options,
+                        handler,
+                        null,
+                        null,
+                        false,
+                        true),
                 new DefaultSingleRowClientFactory(
                         null,
                         options,

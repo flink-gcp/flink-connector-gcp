@@ -174,6 +174,7 @@ A dynamic resolver produces an empty dataset list and is never evaluated for lin
 
 The dataset namespace is `bigtable://{project}/{instance}` and its name is `{table}`, following this project's naming convention.
 Its `gcp` physical-resource facet contains kind `bigtable-table` and the configured project, instance and table.
+A scan or a fixed-destination sink that goes through an [authorized view](#authorized-views) keeps that dataset, because it reads and writes the table's cells, and adds the view to the facet's identity as `authorizedView`.
 App profiles, column families, row ranges, filters and projections do not create additional datasets.
 Change Streams reports the data table, with no external metadata table, and retains its actual boundedness: an end timestamp makes the source bounded.
 Conditional predicate outcomes and RPC results do not affect the configured identity.
@@ -183,6 +184,49 @@ The supported Flink 2.x versions extract this metadata during graph construction
 See [Lineage]({{< relref "docs/connectors/lineage" >}}) for listener setup and SQL class loader configuration.
 Lookup joins and the Conditional/ReadModifyWrite Async I/O and Async SQL functions are outside this Source/Sink extraction path.
 Runtime resource discovery and manual dataset declarations are not supported.
+
+## Authorized views
+
+An **authorized view** names a subset of one table (row-key prefixes, and per column family the qualifiers or qualifier prefixes) and carries IAM of its own, so a principal can read or write that subset without any permission on the table.
+`authorizedViewId(id)` on `BigtableSource`, `BigtableSink`, and the conditional and read-modify-write sink and Async I/O builders makes every request of that component address the view instead of the table.
+The table is still set with `table(...)` or a destination resolver, and the id is a bare view id.
+A sink applies the one id to every table its resolver names, so each of those tables needs a view of that name.
+
+Every request goes through the view, with no fallback to the table:
+
+- **Scan source**: the enumerator's `SampleRowKeys`, which plans the splits, and each split's `ReadRows`.
+- **Sinks and Async I/O**: `MutateRows`, `CheckAndMutateRow` and `ReadModifyWriteRow`.
+
+For the data requests, `roles/bigtable.reader` granted on the view is enough for the source, and `roles/bigtable.user` granted on the view for the sinks; neither needs a grant on the table.
+The client's built-in export of its own metrics to Cloud Monitoring, on by default for readers and writers, is a separate request to the project and needs `monitoring.timeSeries.create` there; a principal granted only the view cannot make it, so either grant that permission or turn the export off with `exportClientMetricsToCloudMonitoring(false)` (`client-metrics.export-to-cloud-monitoring` = `false` in SQL).
+Measured on a three-row table, `SampleRowKeys` through a view answered only the end of the view's row range, and nothing of the table past it.
+
+What the view excludes is not returned, and the service refuses a request that would reach it.
+Measured on 2026-12-12 against a view of the `a` rows and one of two column families, and against one exposing only some qualifiers of a family, every such refusal was `PERMISSION_DENIED`:
+
+| Request through the view | Answer |
+|---|---|
+| A mutation of a row outside the view, or of a family or qualifier the view excludes | `PERMISSION_DENIED`, "the mutation contains cells outside the Authorized View" |
+| `DeleteFromRow`, whether or not the row holds cells outside the view | The same refusal: a view cannot delete a whole row |
+| `DeleteFromFamily` of a family the view exposes in full, or `DeleteFromColumn` of a cell it exposes | Applied; the row's cells outside the view are left |
+| A read filter or a `CheckAndMutateRow` condition naming a family the view excludes | `PERMISSION_DENIED`, "Family name … is not present in this Authorized View" |
+| A read, sample or write naming a view that does not exist, from a principal granted only views | `PERMISSION_DENIED`, missing `bigtable.authorizedViews.*` on that name, not `NOT_FOUND` |
+| A `CheckAndMutateRow` with no condition on a row holding only cells outside the view | No match: the row counts as absent, and the false branch is applied |
+
+The sinks route no service status but `INVALID_ARGUMENT` to the failed-mutation or failed-request handler ([Error handling](#error-handling)), so each of these fails the job rather than dropping the record.
+That includes every whole-row delete: the Table API sink turns a `DELETE` change into `DeleteFromRow`, and a conditional request's `ConditionalMutation.deleteRow()` is one too, so a job writing through a view fails on its first one.
+Deleting a family the view exposes in full, or single cells it exposes, goes through.
+A condition sees only the view, too: a row in the view's range whose cells the view all hides counts as absent, as the table above records for `CheckAndMutateRow`.
+
+Three features read or change the table itself, so they cannot go through a view and are refused where the job is assembled:
+
+- **Change Streams**: neither of its requests can name a view, and `BigtableChangeStreamSource.builder()` has no such setter.
+- **`createDisposition(CREATE_IF_NEEDED)`**: a view is written through and never created, so a missing table or view cannot be repaired.
+- **`EXACTLY_ONCE`**: the staged sink checks the app profile and the marker family's policy through `GetAppProfile` and `GetTable`, which a view-only principal cannot call ([#2474]({{< param BookRepo >}}/issues/2474)).
+
+A `NOT_FOUND` through a view fails the job with a message naming the view, because the status does not say whether the table, the view or a column family is missing.
+The emulator does not model authorized views (see [Where the emulator differs from the service](#where-the-emulator-differs-from-the-service)).
+[ADR-0217]({{< param BookRepo >}}/blob/main/docs/adr/0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md) records why the view is a setting beside the table rather than part of `TableDestination`.
 
 ## Source
 
@@ -867,7 +911,7 @@ Build a schema that changes the name only when its latest stored value equals th
 The true branch contains the replacement, and the false branch is empty.
 `latestCellValueEquals` selects the exact family and qualifier, then the newest version, then tests byte equality.
 A matching historical value cannot satisfy it.
-`rowExists` checks any cell in the entire row; `cellExists` checks any version of one column.
+`rowExists` checks any cell in the entire row, or, through an [authorized view](#authorized-views), any cell the view exposes; `cellExists` checks any version of one column.
 Family, qualifier, value, timestamp and cell-count selections compose through `chain` and `interleave`.
 A chain filters one cell set in order; it does not express boolean AND across distinct cells.
 Branches preserve mutation order and support SetCell, DeleteCells, DeleteFamily, DeleteRow, AddToCell and MergeToCell.
@@ -1160,7 +1204,7 @@ mailbox, so the writer's state is touched from one thread only — and routed by
 |---|---|---|
 | Row-level | `INVALID_ARGUMENT` — a cell timestamp that is not a multiple of 1000, an empty row key | Routed to the configured [failed-mutation handler](#failed-mutation-policy) once confirmed against the one mutation (below); applying the same mutation again could not succeed |
 | Missing application profile | `NOT_FOUND` whose description names the profile (`Profile <id> not found.`): `appProfileId` names a profile the instance does not have | Fatal under either disposition, with the profile named in the failure; never repaired, since creating a table cannot supply a profile |
-| Missing table | `NOT_FOUND` — the table or one of its column families does not exist, or any other `NOT_FOUND` | [Repaired](#table-auto-creation) under `CREATE_IF_NEEDED`; fatal under the default `CREATE_NEVER`, with the disposition named in the failure |
+| Missing table | `NOT_FOUND` — the table or one of its column families does not exist, or any other `NOT_FOUND` | [Repaired](#table-auto-creation) under `CREATE_IF_NEEDED`; fatal under the default `CREATE_NEVER`, with the disposition named in the failure. Through an [authorized view](#authorized-views), fatal and naming the view, which may be the missing one |
 | Fatal | `PERMISSION_DENIED`, `UNAUTHENTICATED`, `FAILED_PRECONDITION`, `OUT_OF_RANGE`; an outage the client's own retries gave up on (`UNAVAILABLE`, `DEADLINE_EXCEEDED`, the two it retries) or a contended or overloaded service it does not retry at all (`ABORTED`, `RESOURCE_EXHAUSTED`); failures carrying no status at all | Fail the ongoing write or checkpoint |
 
 The row-level examples are the ones measured against the service, and they are the whole list this
@@ -1869,6 +1913,10 @@ The first row is why **split planning is never an emulator test**: every plan bu
 emulator is effectively one split, so an emulator suite could not tell a working planner from one
 that loses the tail of a table. The third is why a configured `appProfileId` is covered only by the
 gated suite.
+
+The emulator does not model authorized views at all.
+Measured 2026-12-12 against `google-cloud-cli:594.0.1-emulators`, `CreateAuthorizedView` and `GetAuthorizedView` answered `UNIMPLEMENTED`, and every view-scoped data request tried (read, point read, sample, mutate) answered `NOT_FOUND: table "" not found`, because the emulator reads only a request's table name; `BigtableEmulatorReadDeviationITCase` pins the first answer and a read through a view.
+The connector's view targets are proven against a recording gRPC service on the emulator-endpoint path instead, and the service's answers by `BigtableAuthorizedViewRealGcpITCase`, which runs as a principal granted only the view ([Authorized views](#authorized-views)).
 
 ## Scope
 

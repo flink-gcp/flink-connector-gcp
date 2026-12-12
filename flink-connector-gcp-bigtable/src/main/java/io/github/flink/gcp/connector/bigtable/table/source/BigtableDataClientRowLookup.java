@@ -27,7 +27,6 @@ import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
-import com.google.cloud.bigtable.data.v2.models.TableId;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
@@ -36,6 +35,7 @@ import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableConnectorOptions;
@@ -61,6 +61,7 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
     private static final String READ_ROW = "ReadRow";
 
     private final TableDestination destination;
+    @Nullable private final String authorizedViewId;
     private final Filters.Filter filter;
     private final List<ByteStringRange> ranges;
     @Nullable private final String appProfileId;
@@ -74,6 +75,7 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
 
     BigtableDataClientRowLookup(
             TableDestination destination,
+            @Nullable String authorizedViewId,
             Filters.Filter filter,
             List<ByteStringRange> ranges,
             @Nullable String appProfileId,
@@ -82,6 +84,7 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring) {
         this.destination = destination;
+        this.authorizedViewId = authorizedViewId;
         this.filter = filter;
         this.ranges = ranges;
         this.appProfileId = appProfileId;
@@ -133,7 +136,7 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
         if (!isInRange(rowKey)) {
             return null;
         }
-        return client().readRow(TableId.of(destination.getTable()), rowKey, filter);
+        return client().readRow(BigtableTargets.of(destination, authorizedViewId), rowKey, filter);
     }
 
     @Override
@@ -141,7 +144,8 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
         if (!isInRange(rowKey)) {
             return ApiFutures.immediateFuture(null);
         }
-        return client().readRowAsync(TableId.of(destination.getTable()), rowKey, filter);
+        return client().readRowAsync(
+                        BigtableTargets.of(destination, authorizedViewId), rowKey, filter);
     }
 
     @Override

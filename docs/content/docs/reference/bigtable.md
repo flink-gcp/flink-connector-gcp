@@ -49,6 +49,7 @@ resumes a broken `ReadRows` stream from the last key it saw.
 | `deliveryGuarantee` | `AT_LEAST_ONCE` | Selects eager writes or experimental checkpoint-owned `EXACTLY_ONCE`; the latter makes a row readable one checkpoint interval later at best plus the commit drain, so the Stage 2 assessment declined the performance gate on 2026-09-21 under [#1327]({{< param BookRepo >}}/issues/1327) and claims no supported workload; at the default commit concurrency its visibility p95 was 3.5 to 7.6 seconds at a one-second interval on distinct rows on a four-processor host ([#1464]({{< param BookRepo >}}/issues/1464)) |
 | `stagedOptions` | *unset* | Required for `EXACTLY_ONCE`; explicit marker family, interval caps and committer request settings; rejected for at-least-once |
 | `appProfileId` | *unset ⇒ the instance's default profile* | The application profile the client routes through, which is what selects the routing policy and the request priority. **A Data Boost profile is read-only** — its eligible methods are `ReadRows`, `SampleRowKeys` and `PingAndWarm`, and it takes single-cluster routing with no request priority — so naming one here fails the job: under `AT_LEAST_ONCE` the service answers the first batch with `UNIMPLEMENTED`, and under `EXACTLY_ONCE` a profile without transactional writes is refused before anything is written. The connector cannot tell locally what kind a profile is, which is why this is documented rather than rejected at `build()` |
+| `authorizedViewId` | *unset ⇒ the tables are written directly* | An [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of each destination table that every mutation goes through, as a bare id. A view of that name must exist on every table the resolver names. Rejected beside `createDisposition(CREATE_IF_NEEDED)` and `EXACTLY_ONCE` |
 | `serviceAccountKeyFile` | *unset ⇒ application-default credentials* | Reads a service-account JSON key when a writer or staged committer creates its service clients. Every eligible TaskManager must see the same path. Rejected beside `emulatorEndpoint`; see the [deployment note]({{< relref "docs/connectors/datastream/bigtable" >}}#credential-file-deployment) |
 | `writerOptions` | [defaults](#bigtablewriteroptions) | The batch thresholds and the in-flight bounds |
 | `failedMutationHandler` | `FailureHandler.failJob()` | What happens to a mutation that terminally fails. Only the two data-shaped failures reach it — see [Error handling]({{< relref "docs/connectors/datastream/bigtable" >}}#error-handling). The queue behind `sendToDeadLetterQueue(...)` has [options of its own]({{< relref "docs/reference/pubsub" >}}#pubsubdeadletterqueuebuilder) |
@@ -156,6 +157,7 @@ The Table API's `insert-if-absent` and [DDL-defined conditional commands]({{< re
 | `table` / `destinationResolver` | required | Fixed table or per-record resolver; the last setter wins and resolution precedes serialization |
 | `serializer` | required | `ConditionalSerializationSchema`; null means skip |
 | `appProfileId` | *unset ⇒ instance default profile* | Application profile requiring single-cluster routing with single-row transactions enabled |
+| `authorizedViewId` | *unset ⇒ the tables are addressed directly* | An [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of each destination table that every request goes through, as a bare id. A view of that name must exist on every table the resolver names |
 | `requestOptions` | `BigtableRequestOptions.builder().build()` | RPC deadline, request capacity and client lifecycle |
 | `emptyBranchPolicy` | `IGNORE` | Whether a successful response selecting an empty list is accepted or fails the job |
 | `serviceAccountKeyFile` | *unset ⇒ application-default credentials* | Key-file path readable by each TaskManager |
@@ -173,6 +175,7 @@ A key file and an emulator endpoint cannot be combined; `build()` rejects that c
 | `table` / `destinationResolver` | required | Fixed table or per-record resolver; the last setter wins and resolution precedes serialization |
 | `serializer` | required | `ConditionalSerializationSchema`; null means skip |
 | `appProfileId` | *unset ⇒ instance default profile* | Application profile requiring single-cluster routing with single-row transactions enabled |
+| `authorizedViewId` | *unset ⇒ the tables are addressed directly* | An [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of each destination table that every request goes through, as a bare id. A view of that name must exist on every table the resolver names |
 | `requestOptions` | `BigtableRequestOptions.builder().build()` | RPC deadline, request capacity and client lifecycle |
 | `emptyBranchPolicy` | `IGNORE` | Whether a successful response selecting an empty list is accepted or fails the job |
 | `serviceAccountKeyFile` | *unset ⇒ application-default credentials* | Key-file path readable by each TaskManager |
@@ -193,6 +196,7 @@ A key file and an emulator endpoint cannot be combined; `build()` rejects that c
 | `table` / `destinationResolver` | required | Fixed table or per-record resolver; the last setter wins and resolution precedes serialization |
 | `serializer` | required | `ReadModifyWriteSerializationSchema`; null means skip |
 | `appProfileId` | *unset ⇒ instance default profile* | Application profile requiring single-cluster routing with single-row transactions enabled |
+| `authorizedViewId` | *unset ⇒ the tables are addressed directly* | An [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of each destination table that every request goes through, as a bare id. A view of that name must exist on every table the resolver names |
 | `requestOptions` | `BigtableRequestOptions.builder().build()` | RPC deadline, request capacity and client lifecycle |
 | `serviceAccountKeyFile` | *unset ⇒ application-default credentials* | Key-file path readable by each TaskManager |
 | `emulatorEndpoint` | unset | Emulator endpoint; uses plaintext and no credentials |
@@ -209,6 +213,7 @@ A key file and an emulator endpoint cannot be combined; `build()` rejects that c
 | `table` / `destinationResolver` | required | Fixed table or per-record resolver; the last setter wins and resolution precedes serialization |
 | `serializer` | required | `ReadModifyWriteSerializationSchema`; null means skip |
 | `appProfileId` | *unset ⇒ instance default profile* | Application profile requiring single-cluster routing with single-row transactions enabled |
+| `authorizedViewId` | *unset ⇒ the tables are addressed directly* | An [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of each destination table that every request goes through, as a bare id. A view of that name must exist on every table the resolver names |
 | `requestOptions` | `BigtableRequestOptions.builder().build()` | RPC deadline, request capacity and client lifecycle |
 | `serviceAccountKeyFile` | *unset ⇒ application-default credentials* | Key-file path readable by each TaskManager |
 | `emulatorEndpoint` | unset | Emulator endpoint; uses plaintext and no credentials |
@@ -280,6 +285,7 @@ Bigtable, whose rejection names what it refused.
 | `prefix` | *unset ⇒ the whole table* | Adds every row whose key starts with a prefix — sugar for the range that prefix describes. Repeatable, and combinable with `rowRange` |
 | `filter` | — | One server-side `Filters.Filter`, applied to every split. What it excludes never leaves the server. Last writer wins; a filter too large for the service is rejected at `build()` |
 | `appProfileId` | *unset ⇒ the instance's default profile* | The application profile the client routes through. A [Data Boost]({{< relref "docs/connectors/datastream/bigtable" >}}#serverless-reads-with-data-boost) profile is named here like any other |
+| `authorizedViewId` | *unset ⇒ the table is read directly* | An [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of the table that every read goes through, the row-key sample included, as a bare id |
 | `maxRowsPerFetch` | `1000` | Maximum input rows one fetch hands to Flink's element queue. The fetch returns when this count or `maxBytesPerFetch` is reached |
 | `maxBytesPerFetch` | `8 MiB` | Target maximum decoded input bytes one fetch hands to Flink's element queue. One row larger than the target is handed over alone |
 | `serviceAccountKeyFile` | *unset ⇒ application-default credentials* | Reads a service-account JSON key when the JobManager's enumerator or a TaskManager's reader starts. Every eligible process must see the same path. Rejected beside `emulatorEndpoint`; see the [deployment note]({{< relref "docs/connectors/datastream/bigtable" >}}#credential-file-deployment) |

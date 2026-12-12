@@ -36,6 +36,7 @@ import com.google.cloud.bigtable.data.v2.internal.RequestContext;
 import com.google.cloud.bigtable.data.v2.models.ConditionalRowMutation;
 import com.google.cloud.bigtable.data.v2.models.ReadModifyWriteRow;
 import com.google.cloud.bigtable.data.v2.models.Row;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.SingleRowClient;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.SingleRowClientFactory;
@@ -113,7 +114,10 @@ final class ConditionalCommandTestSupport {
     static CheckAndMutateRowRequest wire(Map<String, String> options, RowData input)
             throws Exception {
         FakeClients clients = new FakeClients();
-        config(options).getSerializer().serialize(input, TestContexts.NO_OP).start(clients, TABLE);
+        SingleRowRequestConfig<RowData> config = config(options);
+        config.getSerializer()
+                .serialize(input, TestContexts.NO_OP)
+                .start(clients, BigtableTargets.of(TABLE, config.getAuthorizedViewId()));
         return clients.sent.get(0);
     }
 

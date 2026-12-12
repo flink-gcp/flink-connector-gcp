@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigtable.sink.readmodifywrite;
 
 import com.google.cloud.bigtable.data.v2.internal.RequestContext;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 
 import java.util.List;
@@ -38,7 +39,8 @@ public final class ReadModifyWriteWireRules {
     public static List<com.google.bigtable.v2.ReadModifyWriteRule> sentRules(
             ReadModifyWriteRequest request) {
         FakeReadModifyWriteClients client = new FakeReadModifyWriteClients();
-        request.toRequest().start(client, TableDestination.of("p", "i", "t"));
+        request.toRequest()
+                .start(client, BigtableTargets.of(TableDestination.of("p", "i", "t"), null));
         return client.sent.get(0).toProto(RequestContext.create("p", "i", "")).getRulesList();
     }
 }

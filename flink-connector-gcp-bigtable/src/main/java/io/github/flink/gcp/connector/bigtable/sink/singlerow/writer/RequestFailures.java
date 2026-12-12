@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.util.ExceptionUtils;
 
 import com.google.api.gax.rpc.StatusCode;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.BigtableErrorClassifier;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
@@ -139,12 +140,21 @@ public final class RequestFailures {
      * @param kind the class, {@link Kind#AMBIGUOUS} or {@link Kind#FATAL}
      * @param operation the RPC
      * @param destination the table
+     * @param authorizedViewId the authorized view the request went through, or {@code null}
      * @param throwable the failure
      * @return the exception to fail the job with
      */
     public static IOException jobFailure(
-            Kind kind, RowOperation operation, TableDestination destination, Throwable throwable) {
-        String head = "A " + operation.getRpcName() + " request to Bigtable table " + destination;
+            Kind kind,
+            RowOperation operation,
+            TableDestination destination,
+            @Nullable String authorizedViewId,
+            Throwable throwable) {
+        String head =
+                "A "
+                        + operation.getRpcName()
+                        + " request to Bigtable table "
+                        + BigtableTargets.describe(destination, authorizedViewId);
         if (kind == Kind.AMBIGUOUS) {
             return new IOException(
                     head
@@ -163,7 +173,11 @@ public final class RequestFailures {
         if (serviceKind == BigtableErrorClassifier.Kind.APP_PROFILE_NOT_FOUND) {
             reason = " because " + BigtableErrorClassifier.missingAppProfileReason(throwable);
         } else if (serviceKind == BigtableErrorClassifier.Kind.TABLE_NOT_FOUND) {
-            reason = " because the table or one of its column families does not exist";
+            reason =
+                    authorizedViewId == null
+                            ? " because the table or one of its column families does not exist"
+                            : " because the table, the authorized view or one of its column"
+                                    + " families does not exist";
         } else {
             reason = "";
         }

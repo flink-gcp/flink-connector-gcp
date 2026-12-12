@@ -151,6 +151,7 @@ class ReadModifyWriteRuntimeTest {
                             return request(input);
                         },
                         null,
+                        null,
                         BigtableRequestOptions.builder().build(),
                         null,
                         null,
@@ -264,7 +265,8 @@ class ReadModifyWriteRuntimeTest {
                 new SingleRowRequestConfig<>(
                         config.destinationResolver,
                         config.sinkSerializer(),
-                        null,
+                        config.appProfileId,
+                        config.authorizedViewId,
                         config.requestOptions,
                         FailureHandler.logAndDrop(),
                         null,
@@ -304,6 +306,7 @@ class ReadModifyWriteRuntimeTest {
         return new ReadModifyWriteConfig<>(
                 (input, context) -> TABLE,
                 (input, context) -> request(input),
+                null,
                 null,
                 BigtableRequestOptions.builder().build(),
                 null,

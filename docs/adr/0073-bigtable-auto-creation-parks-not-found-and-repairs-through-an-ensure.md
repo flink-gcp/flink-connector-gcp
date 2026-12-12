@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0073: Bigtable auto-creation parks `NOT_FOUND` and repairs through an idempotent add-only ensure
 
 - Status: Accepted
-- Date: 2026-08-09 (emulator behaviour measured 2026-08-08; reconciliation bound refined by [#414]; unrepairable-family detection refined by [#432] on 2026-08-11, and its description match corrected against the service by [#948] on 2026-08-17; admin requests built as protobufs since [#1622] on 2026-10-04)
+- Date: 2026-08-09 (emulator behaviour measured 2026-08-08; reconciliation bound refined by [#414]; unrepairable-family detection refined by [#432] on 2026-08-11, and its description match corrected against the service by [#948] on 2026-08-17; admin requests built as protobufs since [#1622] on 2026-10-04); authorized views added by ADR-0217 (2026-12-12)
 - Issues: [#233], [#414], [#432], [#948], [#1622]
 - Modules: bigtable (`sink`, `sink.tables`, `sink.mutaterows.writer`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md` § Table auto-creation
@@ -183,6 +183,8 @@ counters nor the handler — is true of both). A parked `NOT_FOUND` **is** count
 `errorClass.NOT_FOUND.errors` per entry, unlike a parked row-level report (ADR-0043's exclusion):
 a missing table leaves no identity to confirm, and Pub/Sub counts its parked `NOT_FOUND`s the
 same way.
+
+**Authorized views ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)).** A sink writing through an authorized view refuses `CREATE_IF_NEEDED`, and the writer re-checks it for a configuration that skipped the builder: no repair can create a view, so a view's `NOT_FOUND` never enters the park-and-ensure path.
 
 ## Consequences
 

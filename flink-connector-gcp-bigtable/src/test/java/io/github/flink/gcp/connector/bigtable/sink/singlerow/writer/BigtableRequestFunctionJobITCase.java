@@ -230,6 +230,7 @@ class BigtableRequestFunctionJobITCase extends AbstractBigtableEmulatorITCase {
         IncrementFunction(TableDestination table, String emulatorEndpoint) {
             super(
                     null,
+                    null,
                     BigtableRequestOptions.builder().build(),
                     null,
                     EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint"),
@@ -278,7 +279,7 @@ class BigtableRequestFunctionJobITCase extends AbstractBigtableEmulatorITCase {
                 TableDestination table,
                 SingleRowClientFactory clientFactory,
                 BigtableRequestOptions options) {
-            super(clientFactory, options);
+            super(clientFactory, null, options);
             this.table = table;
         }
 

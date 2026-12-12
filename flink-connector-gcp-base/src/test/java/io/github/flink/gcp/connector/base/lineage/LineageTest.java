@@ -40,13 +40,36 @@ import static org.assertj.core.api.Assertions.entry;
 
 class LineageTest {
     @Test
+    void aBigtableReadThroughAnAuthorizedViewKeepsTheTableDatasetAndRecordsTheView() {
+        ResourceIdentifier table = LineageIdentifiers.bigtableTable("p", "i", "T", null);
+        ResourceIdentifier view = LineageIdentifiers.bigtableTable("p", "i", "T", "V");
+
+        assertThat(view.kind()).isEqualTo(table.kind());
+        assertThat(view.namespace()).isEqualTo(table.namespace());
+        assertThat(view.name()).isEqualTo(table.name());
+        assertThat(view.identity())
+                .isEqualTo(
+                        Map.of(
+                                "project",
+                                "p",
+                                "instance",
+                                "i",
+                                "table",
+                                "T",
+                                "authorizedView",
+                                "V"));
+        assertThat(view).isNotEqualTo(table);
+        assertThat(LineageIdentifiers.bigtableTable("p", "i", "T", "W")).isNotEqualTo(view);
+    }
+
+    @Test
     void namesEachKindWithoutDiscoveringResources() {
         List<ResourceIdentifier> resources =
                 List.of(
                         LineageIdentifiers.bigQueryTable("p", "d", "View"),
                         LineageIdentifiers.pubSubTopic("p", "t"),
                         LineageIdentifiers.pubSubSubscription("p", "s"),
-                        LineageIdentifiers.bigtableTable("p", "i", "T"),
+                        LineageIdentifiers.bigtableTable("p", "i", "T", null),
                         LineageIdentifiers.spannerTable("p", "i", "d", null, "T", null, "T"),
                         LineageIdentifiers.spannerChangeStream("p", "i", "d", "Changes"),
                         LineageIdentifiers.cloudTasksQueue("p", "loc", "q"),

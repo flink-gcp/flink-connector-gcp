@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigtable.sink.singlerow.writer;
 
 import com.google.api.gax.rpc.StatusCode;
+import com.google.cloud.bigtable.data.v2.models.TableId;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -114,7 +115,7 @@ class SingleRowRequestWriterRowOrderTest {
         writer.write("r1:b", TestContexts.NO_OP);
 
         assertThat(request("r1:b").starts).isEqualTo(1);
-        assertThat(request("r1:b").startedFor).isEqualTo(OTHER_TABLE);
+        assertThat(request("r1:b").startedFor).isEqualTo(TableId.of(OTHER_TABLE.getTable()));
     }
 
     @Test
@@ -225,6 +226,7 @@ class SingleRowRequestWriterRowOrderTest {
                 new SingleRowRequestConfig<>(
                         (element, context) -> destinations.getOrDefault(element, TABLE),
                         (element, context) -> request(element),
+                        null,
                         null,
                         options,
                         handler,

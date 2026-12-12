@@ -47,6 +47,7 @@ public final class BigtableRowDataLookupFunction extends LookupFunction {
 
     BigtableRowDataLookupFunction(
             TableDestination destination,
+            @Nullable String authorizedViewId,
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
             String nullStringLiteral,
@@ -62,6 +63,7 @@ public final class BigtableRowDataLookupFunction extends LookupFunction {
         this.lookup =
                 new BigtableRowDataLookup(
                         destination,
+                        authorizedViewId,
                         schema,
                         projectedFields,
                         nullStringLiteral,

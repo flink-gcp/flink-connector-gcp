@@ -86,6 +86,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
     @Nullable private final String lineageTableName;
     private final String nullStringLiteral;
     @Nullable private final String appProfileId;
+    @Nullable private final String authorizedViewId;
     @Nullable private final String serviceAccountKeyFile;
     private final BigtableWriterOptions writerOptions;
     private final WriteMode writeMode;
@@ -123,6 +124,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 Preconditions.checkNotNull(
                         builder.nullStringLiteral, "nullStringLiteral must not be null");
         this.appProfileId = builder.appProfileId;
+        this.authorizedViewId = builder.authorizedViewId;
         this.serviceAccountKeyFile = builder.serviceAccountKeyFile;
         this.writerOptions =
                 Preconditions.checkNotNull(builder.writerOptions, "writerOptions must not be null");
@@ -237,6 +239,10 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
             if (appProfileId != null) {
                 requests.appProfileId(appProfileId);
             }
+            OptionSetters.accept(
+                    BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key(),
+                    authorizedViewId,
+                    requests::authorizedViewId);
             if (serviceAccountKeyFile != null) {
                 requests.serviceAccountKeyFile(serviceAccountKeyFile);
             }
@@ -266,6 +272,10 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
             if (appProfileId != null) {
                 conditional.appProfileId(appProfileId);
             }
+            OptionSetters.accept(
+                    BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key(),
+                    authorizedViewId,
+                    conditional::authorizedViewId);
             if (serviceAccountKeyFile != null) {
                 conditional.serviceAccountKeyFile(serviceAccountKeyFile);
             }
@@ -310,6 +320,10 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         if (appProfileId != null) {
             builder.appProfileId(appProfileId);
         }
+        OptionSetters.accept(
+                BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key(),
+                authorizedViewId,
+                builder::authorizedViewId);
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
@@ -370,6 +384,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 .lineageTableName(lineageTableName)
                 .nullStringLiteral(nullStringLiteral)
                 .appProfileId(appProfileId)
+                .authorizedViewId(authorizedViewId)
                 .serviceAccountKeyFile(serviceAccountKeyFile)
                 .writerOptions(writerOptions)
                 .writeMode(writeMode)
@@ -411,6 +426,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 && Objects.equals(lineageTableName, that.lineageTableName)
                 && nullStringLiteral.equals(that.nullStringLiteral)
                 && Objects.equals(appProfileId, that.appProfileId)
+                && Objects.equals(authorizedViewId, that.authorizedViewId)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && writerOptions.equals(that.writerOptions)
                 && writeMode == that.writeMode
@@ -442,6 +458,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 lineageTableName,
                 nullStringLiteral,
                 appProfileId,
+                authorizedViewId,
                 serviceAccountKeyFile,
                 writerOptions,
                 writeMode,
@@ -470,6 +487,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         private TableDestination destination;
         private String nullStringLiteral;
         @Nullable private String appProfileId;
+        @Nullable private String authorizedViewId;
         @Nullable private String serviceAccountKeyFile;
         private BigtableWriterOptions writerOptions;
         private WriteMode writeMode = WriteMode.UPSERT;
@@ -582,6 +600,16 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
          */
         public Builder appProfileId(@Nullable String appProfileId) {
             this.appProfileId = appProfileId;
+            return this;
+        }
+
+        /**
+         * @param authorizedViewId the authorized view of the destination every write goes through,
+         *     or {@code null} to write the table itself
+         * @return this builder
+         */
+        public Builder authorizedViewId(@Nullable String authorizedViewId) {
+            this.authorizedViewId = authorizedViewId;
             return this;
         }
 

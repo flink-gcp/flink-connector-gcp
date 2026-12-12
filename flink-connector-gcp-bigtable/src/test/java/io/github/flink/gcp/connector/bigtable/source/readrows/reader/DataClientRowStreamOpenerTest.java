@@ -52,6 +52,7 @@ class DataClientRowStreamOpenerTest {
         BigtableDataSettings settings =
                 new DataClientRowStreamOpener(
                                 "boost-profile",
+                                null,
                                 EmulatorEndpoint.parse("bigtable.example:9035", "emulatorEndpoint"),
                                 true)
                         .settings(TABLE);
@@ -64,7 +65,7 @@ class DataClientRowStreamOpenerTest {
 
     @Test
     void carriesTheClientMetricsChoicesToTheClient() throws Exception {
-        DataClientRowStreamOpener opener = new DataClientRowStreamOpener(null, null, false);
+        DataClientRowStreamOpener opener = new DataClientRowStreamOpener(null, null, null, false);
         ClientMetrics metrics = ClientMetrics.create("method");
 
         ClientMetricsSettings.assertExportsNothing(opener.settings(TABLE));
@@ -77,6 +78,7 @@ class DataClientRowStreamOpenerTest {
         DataClientRowStreamOpener opener =
                 new DataClientRowStreamOpener(
                         "boost-profile",
+                        null,
                         EmulatorEndpoint.parse("bigtable.example:9035", "emulatorEndpoint"),
                         true);
 
@@ -89,7 +91,7 @@ class DataClientRowStreamOpenerTest {
 
     @Test
     void recordsIntoTheClientMetricsBesideTheCloudMonitoringExport() throws Exception {
-        var seam = new DataClientRowStreamOpener(null, null, true);
+        var seam = new DataClientRowStreamOpener(null, null, null, true);
         ClientMetrics metrics = ClientMetrics.create("method");
 
         ClientMetricsSettings.assertAsShipped(seam.settings(TABLE));
@@ -128,7 +130,7 @@ class DataClientRowStreamOpenerTest {
 
     @Test
     void injectsTheRuntimeCredentialProvider() throws Exception {
-        DataClientRowStreamOpener opener = new DataClientRowStreamOpener(null, null, true);
+        DataClientRowStreamOpener opener = new DataClientRowStreamOpener(null, null, null, true);
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         opener.useCredentials(provider);
 
@@ -138,7 +140,7 @@ class DataClientRowStreamOpenerTest {
 
     @Test
     void closingWithoutHavingOpenedReleasesNothingAndFailsNothing() {
-        assertThatCode(() -> new DataClientRowStreamOpener(null, null, true).close())
+        assertThatCode(() -> new DataClientRowStreamOpener(null, null, null, true).close())
                 .doesNotThrowAnyException();
     }
 
@@ -146,7 +148,10 @@ class DataClientRowStreamOpenerTest {
     void refusesToBuildAClientAfterItHasBeenClosed() throws IOException {
         DataClientRowStreamOpener opener =
                 new DataClientRowStreamOpener(
-                        null, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"), true);
+                        null,
+                        null,
+                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"),
+                        true);
         opener.close();
 
         assertThatThrownBy(() -> opener.open(TABLE, ByteStringRange.unbounded(), null))

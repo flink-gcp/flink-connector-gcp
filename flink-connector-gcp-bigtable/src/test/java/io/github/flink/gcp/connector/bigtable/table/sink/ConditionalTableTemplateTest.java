@@ -25,6 +25,7 @@ import com.google.bigtable.v2.CheckAndMutateRowRequest;
 import com.google.bigtable.v2.Mutation;
 import com.google.bigtable.v2.Value;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.sink.conditional.ConditionalRequests;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.SingleRowRequestConfig;
 import io.github.flink.gcp.connector.testutils.TestContexts;
@@ -144,7 +145,9 @@ class ConditionalTableTemplateTest {
         options.clear();
         ConditionalCommandTestSupport.FakeClients client =
                 new ConditionalCommandTestSupport.FakeClients();
-        config.getSerializer().serialize(row(), TestContexts.NO_OP).start(client, TABLE);
+        config.getSerializer()
+                .serialize(row(), TestContexts.NO_OP)
+                .start(client, BigtableTargets.of(TABLE, null));
         assertThat(client.sent.get(0).getTrueMutationsList())
                 .extracting(m -> m.getSetCell().getColumnQualifier().toStringUtf8())
                 .containsExactlyElementsOf(
@@ -170,7 +173,9 @@ class ConditionalTableTemplateTest {
         var config = InstantiationUtil.clone(config(options), getClass().getClassLoader());
         ConditionalCommandTestSupport.FakeClients client =
                 new ConditionalCommandTestSupport.FakeClients();
-        config.getSerializer().serialize(row(), TestContexts.NO_OP).start(client, TABLE);
+        config.getSerializer()
+                .serialize(row(), TestContexts.NO_OP)
+                .start(client, BigtableTargets.of(TABLE, null));
         assertThat(client.sent.get(0).getTrueMutations(0).getSetCell().getTimestampMicros() % 1000)
                 .isZero();
     }
@@ -189,7 +194,8 @@ class ConditionalTableTemplateTest {
                         ConditionalTableTemplate.compile(ROW_TYPE, options), clock);
         ConditionalCommandTestSupport.FakeClients client =
                 new ConditionalCommandTestSupport.FakeClients();
-        ConditionalRequests.adapt(schema.serialize(row(), null)).start(client, TABLE);
+        ConditionalRequests.adapt(schema.serialize(row(), null))
+                .start(client, BigtableTargets.of(TABLE, null));
         assertThat(clock.reads).isEqualTo(2);
         assertThat(client.sent.get(0).getTrueMutationsList())
                 .extracting(mutation -> mutation.getSetCell().getTimestampMicros())
@@ -256,6 +262,20 @@ class ConditionalTableTemplateTest {
         input.setField(4, -1L);
         assertThatThrownBy(() -> aggregate.serialize(input, null))
                 .hasMessageContaining("must be at least 0");
+    }
+
+    @Test
+    void aConditionalCommandTableWritesThroughTheConfiguredAuthorizedView() throws Exception {
+        Map<String, String> options = options();
+        cell(options, "then", 0, "set-cell");
+        options.put("sink.conditional.then.0.value-utf8", "x");
+        assertThat(wire(options, row()).getAuthorizedViewName()).isEmpty();
+
+        options.put("authorized-view-id", "orders-view");
+        CheckAndMutateRowRequest request = wire(options, row());
+
+        assertThat(request.getTableName()).isEmpty();
+        assertThat(request.getAuthorizedViewName()).endsWith("/authorizedViews/orders-view");
     }
 
     @Test

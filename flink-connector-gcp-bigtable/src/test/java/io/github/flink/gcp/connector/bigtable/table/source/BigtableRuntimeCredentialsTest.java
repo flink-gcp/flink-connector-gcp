@@ -60,6 +60,7 @@ class BigtableRuntimeCredentialsTest {
         BigtableRowDataLookupFunction function =
                 new BigtableRowDataLookupFunction(
                         TABLE,
+                        null,
                         SCHEMA,
                         null,
                         "null",
@@ -81,6 +82,7 @@ class BigtableRuntimeCredentialsTest {
         BigtableRowDataAsyncLookupFunction function =
                 new BigtableRowDataAsyncLookupFunction(
                         TABLE,
+                        null,
                         SCHEMA,
                         null,
                         "null",
@@ -102,6 +104,7 @@ class BigtableRuntimeCredentialsTest {
         BigtableFullCacheInputFormat input =
                 new BigtableFullCacheInputFormat(
                         TABLE,
+                        null,
                         SCHEMA,
                         null,
                         "null",
@@ -126,6 +129,7 @@ class BigtableRuntimeCredentialsTest {
         BigtableRowDataLookupFunction function =
                 new BigtableRowDataLookupFunction(
                         TABLE,
+                        null,
                         SCHEMA,
                         null,
                         "null",
@@ -149,6 +153,7 @@ class BigtableRuntimeCredentialsTest {
         BigtableFullCacheInputFormat input =
                 new BigtableFullCacheInputFormat(
                         TABLE,
+                        null,
                         SCHEMA,
                         null,
                         "null",

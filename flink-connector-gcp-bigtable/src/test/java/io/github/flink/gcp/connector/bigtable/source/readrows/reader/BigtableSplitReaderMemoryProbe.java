@@ -48,6 +48,7 @@ final class BigtableSplitReaderMemoryProbe {
         BigtableSplitReader reader =
                 new BigtableSplitReader(
                         TestSources.TABLE,
+                        null,
                         new GeneratingOpener(),
                         null,
                         BigtableSourceBuilder.DEFAULT_MAX_ROWS_PER_FETCH,

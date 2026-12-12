@@ -37,6 +37,7 @@ import io.github.flink.gcp.connector.base.metrics.DestinationMetrics;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.base.sink.PerKeyWriteSequencer;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableSinkConfig;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableWriterOptions;
@@ -511,6 +512,12 @@ public class BigtableWriter<T> implements SinkWriter<T> {
                 config.getCreateDisposition() != CreateDisposition.CREATE_IF_NEEDED
                         || config.getTableCreateOptions() != null,
                 "createDisposition is CREATE_IF_NEEDED but tableCreateOptions is null");
+        // Re-stated for the same reason. A view's NOT_FOUND would otherwise enter the repair, whose
+        // table creation can never bring a view into being, and park the job's writes behind it.
+        Preconditions.checkArgument(
+                config.getAuthorizedViewId() == null
+                        || config.getCreateDisposition() != CreateDisposition.CREATE_IF_NEEDED,
+                "createDisposition is CREATE_IF_NEEDED but writes go through an authorized view");
         this.maxInFlightEntries = options.getMaxInFlightEntries();
         this.maxInFlightBytes = options.getMaxInFlightBytes();
         this.maxConsecutiveRejections = options.getMaxConsecutiveRejections();
@@ -1659,13 +1666,21 @@ public class BigtableWriter<T> implements SinkWriter<T> {
                             + ", and no createDisposition creates one";
         } else if (kind == BigtableErrorClassifier.Kind.TABLE_NOT_FOUND) {
             reason =
-                    " because the table or one of its column families does not exist and"
-                            + " createDisposition is CREATE_NEVER";
+                    config.getAuthorizedViewId() == null
+                            ? " because the table or one of its column families does not exist"
+                                    + " and createDisposition is CREATE_NEVER"
+                            : " because the table, the authorized view or one of its column"
+                                    + " families does not exist, and a sink writing through a"
+                                    + " view creates none of them";
         } else {
             reason = "";
         }
         return new IOException(
-                "A mutation of Bigtable table " + destination + " failed" + reason + ".",
+                "A mutation of Bigtable table "
+                        + BigtableTargets.describe(destination, config.getAuthorizedViewId())
+                        + " failed"
+                        + reason
+                        + ".",
                 throwable);
     }
 

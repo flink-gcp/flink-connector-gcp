@@ -23,6 +23,7 @@ import org.apache.flink.util.Preconditions;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.serializer.BigtableSerializationSchema;
 
@@ -50,6 +51,7 @@ public class BigtableSinkBuilder<T> {
     private DestinationResolver<? super T> destinationResolver;
     private BigtableSerializationSchema<? super T> serializer;
     @Nullable private String appProfileId;
+    @Nullable private String authorizedViewId;
     private BigtableWriterOptions writerOptions = BigtableWriterOptions.builder().build();
     private boolean writerOptionsExplicit;
     private FailureHandler<? super FailedMutation> failedMutationHandler = FailureHandler.failJob();
@@ -144,6 +146,33 @@ public class BigtableSinkBuilder<T> {
         Preconditions.checkNotNull(appProfileId, "appProfileId must not be null");
         Preconditions.checkArgument(!appProfileId.isBlank(), "appProfileId must not be blank");
         this.appProfileId = appProfileId;
+        return this;
+    }
+
+    /**
+     * Writes through an authorized view of each destination table instead of the table itself.
+     * Optional; the tables are written directly when this is not set.
+     *
+     * <p>An authorized view exposes a subset of a table's rows, column families and qualifiers to
+     * principals who need not be able to write the table. Every mutation then addresses the view of
+     * the table its record is routed to, so the credentials need {@code
+     * bigtable.authorizedViews.mutateRows} on the view and nothing on the table, and a view of that
+     * name must exist on every table the destination resolver names. Bigtable refuses a mutation
+     * that reaches outside the view with {@code PERMISSION_DENIED}, which fails the job, and it
+     * refuses every whole-row delete.
+     *
+     * <p>A view is written through, never provisioned, so this cannot be combined with {@link
+     * CreateDisposition#CREATE_IF_NEEDED}: no table or view the sink finds missing can be created
+     * through it. It cannot be combined with {@link BigtableDeliveryGuarantee#EXACTLY_ONCE} either,
+     * whose checks read table metadata a view does not expose.
+     *
+     * @param authorizedViewId the authorized view id, a bare id rather than a resource path
+     * @return this builder
+     * @throws IllegalArgumentException if the id is null or blank, has leading or trailing
+     *     whitespace, contains {@code '/'}, or is exactly {@code .} or {@code ..}
+     */
+    public BigtableSinkBuilder<T> authorizedViewId(String authorizedViewId) {
+        this.authorizedViewId = BigtableTargets.checkAuthorizedViewId(authorizedViewId);
         return this;
     }
 
@@ -306,8 +335,9 @@ public class BigtableSinkBuilder<T> {
      *
      * @return the sink
      * @throws IllegalStateException if the destination, serializer or required staged options were
-     *     not set, if the create disposition and the table-creation options disagree, or if a
-     *     service-account key file was combined with an emulator endpoint
+     *     not set, if the create disposition and the table-creation options disagree, if an
+     *     authorized view was combined with {@code CREATE_IF_NEEDED} or {@code EXACTLY_ONCE}, or if
+     *     a service-account key file was combined with an emulator endpoint
      * @throws IllegalArgumentException if the staged configuration is invalid, including a missing
      *     application profile or incompatible creation/failure-handler settings
      */
@@ -316,6 +346,20 @@ public class BigtableSinkBuilder<T> {
                 destinationResolver != null,
                 "A destination is required: set table(...) or destinationResolver(...).");
         Preconditions.checkState(serializer != null, "A serializer is required.");
+        // Before the creation checks, which would otherwise ask for creation options a sink
+        // writing through a view can never use.
+        Preconditions.checkState(
+                authorizedViewId == null || createDisposition != CreateDisposition.CREATE_IF_NEEDED,
+                "authorizedViewId(...) cannot be combined with createDisposition(CREATE_IF_NEEDED):"
+                        + " the sink writes through a view but cannot create a table or a view, so"
+                        + " a missing one cannot be repaired. Remove one of the two settings.");
+        Preconditions.checkState(
+                authorizedViewId == null
+                        || deliveryGuarantee != BigtableDeliveryGuarantee.EXACTLY_ONCE,
+                "authorizedViewId(...) cannot be combined with EXACTLY_ONCE delivery: the staged"
+                        + " sink checks the app profile and the table's marker family in metadata"
+                        + " that an authorized view does not expose. Remove one of the two"
+                        + " settings.");
         Preconditions.checkState(
                 tableCreateOptions == null || createDisposition != CreateDisposition.CREATE_NEVER,
                 "tableCreateOptions(...) configures a table the sink creates, but"
@@ -338,6 +382,7 @@ public class BigtableSinkBuilder<T> {
                         destinationResolver,
                         serializer,
                         appProfileId,
+                        authorizedViewId,
                         writerOptions,
                         failedMutationHandler,
                         serviceAccountKeyFile,

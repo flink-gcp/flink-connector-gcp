@@ -37,6 +37,7 @@ final class ConditionalConfig<T> implements Serializable {
     final DestinationResolver<? super T> destinationResolver;
     final ConditionalSerializationSchema<? super T> serializer;
     final String appProfileId;
+    final String authorizedViewId;
     final BigtableRequestOptions requestOptions;
     final EmptyBranchPolicy emptyBranchPolicy;
     final String serviceAccountKeyFile;
@@ -48,6 +49,7 @@ final class ConditionalConfig<T> implements Serializable {
             DestinationResolver<? super T> resolver,
             ConditionalSerializationSchema<? super T> serializer,
             String appProfileId,
+            String authorizedViewId,
             BigtableRequestOptions requestOptions,
             EmptyBranchPolicy emptyBranchPolicy,
             String serviceAccountKeyFile,
@@ -65,6 +67,7 @@ final class ConditionalConfig<T> implements Serializable {
                         "A destination is required: set table(...) or destinationResolver(...).");
         this.serializer = Preconditions.checkNotNull(serializer, "serializer must not be null");
         this.appProfileId = appProfileId;
+        this.authorizedViewId = authorizedViewId;
         this.requestOptions = requestOptions;
         this.emptyBranchPolicy = emptyBranchPolicy;
         this.serviceAccountKeyFile = serviceAccountKeyFile;

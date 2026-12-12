@@ -69,7 +69,7 @@ class BigtableStagedSinkTest {
             assertThat(dataset.name()).isEqualTo("catalog.db.output");
             assertThat(dataset.namespace()).isEqualTo("bigtable://p/i");
             assertThat(((PhysicalResourceFacet) dataset.facets().get("gcp")).resources())
-                    .containsExactly(LineageIdentifiers.bigtableTable("p", "i", "t"));
+                    .containsExactly(LineageIdentifiers.bigtableTable("p", "i", "t", null));
         }
         assertThat(original.getLineageVertex().datasets().get(0).name()).isEqualTo("t");
 

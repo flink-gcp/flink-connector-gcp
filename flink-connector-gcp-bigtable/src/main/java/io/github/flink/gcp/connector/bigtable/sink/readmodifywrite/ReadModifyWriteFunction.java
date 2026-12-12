@@ -40,6 +40,7 @@ final class ReadModifyWriteFunction<T>
     ReadModifyWriteFunction(ReadModifyWriteConfig<T> config) {
         super(
                 config.appProfileId,
+                config.authorizedViewId,
                 config.requestOptions,
                 config.serviceAccountKeyFile,
                 config.emulatorEndpoint,
@@ -50,7 +51,7 @@ final class ReadModifyWriteFunction<T>
     }
 
     ReadModifyWriteFunction(ReadModifyWriteConfig<T> config, SingleRowClientFactory factory) {
-        super(factory, config.requestOptions);
+        super(factory, config.authorizedViewId, config.requestOptions);
         this.config = config;
     }
 

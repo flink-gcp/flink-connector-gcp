@@ -22,6 +22,7 @@ import com.google.cloud.bigtable.data.v2.internal.RequestContext;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRow;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
@@ -59,7 +60,7 @@ class ReadModifyWriteRowRequestTest {
                 new ReadModifyWriteRowRequest(
                         KEY, copyOf ? List.copyOf(new ArrayList<>(rules)) : rules);
 
-        request.start(client, TABLE);
+        request.start(client, BigtableTargets.of(TABLE, null));
 
         com.google.bigtable.v2.ReadModifyWriteRowRequest proto = sent(client, 0);
         assertThat(proto.getTableName()).isEqualTo("projects/p/instances/i/tables/orders");
@@ -86,7 +87,7 @@ class ReadModifyWriteRowRequestTest {
                         KEY, copyOf ? List.copyOf(new ArrayList<>(rules)) : rules);
         FakeSingleRowClient client = new FakeSingleRowClient("p/i");
 
-        request.start(client, TABLE);
+        request.start(client, BigtableTargets.of(TABLE, null));
 
         assertThat(sent(client, 0).getRulesList()).hasSize(1);
         assertThat(sent(client, 0).getRules(0).getIncrementAmount()).isEqualTo(1L);
@@ -146,7 +147,7 @@ class ReadModifyWriteRowRequestTest {
         ReadModifyWriteRowRequest request =
                 new ReadModifyWriteRowRequest(
                         KEY, Collections.singletonList(Rule.increment("cf", QUALIFIER, 1L)));
-        ApiFuture<BigtableRow> future = request.start(client, TABLE);
+        ApiFuture<BigtableRow> future = request.start(client, BigtableTargets.of(TABLE, null));
         AtomicReference<Thread> completingThread = new AtomicReference<>();
         AtomicReference<BigtableRow> answered = new AtomicReference<>();
         future.addListener(
@@ -220,7 +221,7 @@ class ReadModifyWriteRowRequestTest {
         ApiFuture<BigtableRow> future =
                 new ReadModifyWriteRowRequest(
                                 KEY, Collections.singletonList(Rule.increment("cf", QUALIFIER, 1L)))
-                        .start(client, TABLE);
+                        .start(client, BigtableTargets.of(TABLE, null));
 
         assertThat(future.cancel(true)).isTrue();
 
@@ -237,7 +238,7 @@ class ReadModifyWriteRowRequestTest {
         ApiFuture<BigtableRow> future =
                 new ReadModifyWriteRowRequest(
                                 KEY, Collections.singletonList(Rule.increment("cf", QUALIFIER, 1L)))
-                        .start(client, TABLE);
+                        .start(client, BigtableTargets.of(TABLE, null));
 
         client.readModifyWriteFutures.get(0).cancel(false);
 
@@ -252,7 +253,7 @@ class ReadModifyWriteRowRequestTest {
         FakeSingleRowClient client = new FakeSingleRowClient("p/i");
 
         rules.clear();
-        request.start(client, TABLE);
+        request.start(client, BigtableTargets.of(TABLE, null));
 
         assertThat(sent(client, 0).getRulesList()).hasSize(1);
         assertThatThrownBy(() -> new ReadModifyWriteRowRequest(KEY, Collections.emptyList()))

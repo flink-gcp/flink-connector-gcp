@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0092: The Bigtable table source serves projection as a family filter
 
 - Status: Accepted
-- Date: 2026-08-11; refined by ADR-0172 ([#1215](https://github.com/flink-gcp/flink-connector-gcp/issues/1215), 2026-09-27)
+- Date: 2026-08-11; refined by ADR-0172 ([#1215](https://github.com/flink-gcp/flink-connector-gcp/issues/1215), 2026-09-27); authorized views added by ADR-0217 (2026-12-12)
   and by [#1841](https://github.com/flink-gcp/flink-connector-gcp/issues/1841) (2026-11-05)
 - Issues: [#459](https://github.com/flink-gcp/flink-connector-gcp/issues/459),
   [#518](https://github.com/flink-gcp/flink-connector-gcp/issues/518) (under
@@ -206,6 +206,8 @@ qualifier, and the GoogleSQL `with_history` shape is rejected.
 The `with_history` follow-up ADR-0172 names would have to exempt its families from this limit.
 An aggregate family read through the catalog maps the latest aggregate cell, which is the cell the
 limit keeps.
+
+**Authorized views ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)).** Through an authorized view, the projection filter naming a family the view excludes is refused with `PERMISSION_DENIED` ("Family name … is not present in this Authorized View") where the table answers `NOT_FOUND` for a family it lacks; the source still does not pre-validate.
 
 ## Evidence
 

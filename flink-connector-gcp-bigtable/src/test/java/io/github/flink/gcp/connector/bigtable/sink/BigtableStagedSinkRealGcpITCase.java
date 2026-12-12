@@ -332,6 +332,7 @@ class BigtableStagedSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
                                                 RequestFailures.Kind.FATAL,
                                                 RowOperation.CHECK_AND_MUTATE_ROW,
                                                 absent,
+                                                null,
                                                 cause)
                                         .getMessage())
                         .contains("because the table or one of its column families does not exist");

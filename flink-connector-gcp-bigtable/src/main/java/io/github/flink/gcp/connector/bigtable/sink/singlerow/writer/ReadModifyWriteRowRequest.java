@@ -21,9 +21,8 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.api.core.ApiFuture;
 import com.google.cloud.bigtable.data.v2.models.ReadModifyWriteRow;
-import com.google.cloud.bigtable.data.v2.models.TableId;
+import com.google.cloud.bigtable.data.v2.models.TargetId;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRow;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
 
@@ -72,9 +71,8 @@ public final class ReadModifyWriteRowRequest implements RowRequest<BigtableRow> 
     }
 
     @Override
-    public ApiFuture<BigtableRow> start(SingleRowClient client, TableDestination destination) {
-        ReadModifyWriteRow mutation =
-                ReadModifyWriteRow.create(TableId.of(destination.getTable()), rowKey);
+    public ApiFuture<BigtableRow> start(SingleRowClient client, TargetId target) {
+        ReadModifyWriteRow mutation = ReadModifyWriteRow.create(target, rowKey);
         for (Rule rule : rules) {
             rule.applyTo(mutation);
         }

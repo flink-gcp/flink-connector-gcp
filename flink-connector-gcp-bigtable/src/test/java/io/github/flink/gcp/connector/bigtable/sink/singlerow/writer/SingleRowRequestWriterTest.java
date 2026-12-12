@@ -17,6 +17,8 @@
 package io.github.flink.gcp.connector.bigtable.sink.singlerow.writer;
 
 import com.google.api.gax.rpc.StatusCode;
+import com.google.cloud.bigtable.data.v2.models.AuthorizedViewId;
+import com.google.cloud.bigtable.data.v2.models.TableId;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -86,6 +88,9 @@ class SingleRowRequestWriterTest {
     /** Where the resolver sends each record; {@link #TABLE} unless a test says otherwise. */
     private final Map<String, TableDestination> destinations = new LinkedHashMap<>();
 
+    /** The authorized view the writer is configured with; none unless a test says otherwise. */
+    private String authorizedViewId;
+
     @Test
     void anAnsweredRequestReleasesItsCapacityAndCounts() throws Exception {
         SingleRowRequestWriter<String> writer = writer(options().build());
@@ -94,7 +99,7 @@ class SingleRowRequestWriterTest {
         writer.write("row-2", TestContexts.NO_OP);
 
         assertThat(writer.getInFlight()).isEqualTo(2);
-        assertThat(request("row-1").startedFor).isEqualTo(TABLE);
+        assertThat(request("row-1").startedFor).isEqualTo(TableId.of(TABLE.getTable()));
         assertThat(request("row-1").startedOn).isSameAs(factory.clientFor(TABLE));
         assertThat(metricGroup.counterValue("requestsAccepted")).isEqualTo(2);
         // Flink's standard counter moves at the hand-off, as in every sink here (ADR-0037), not
@@ -171,6 +176,40 @@ class SingleRowRequestWriterTest {
         writer.write("row-2", TestContexts.NO_OP);
         request("row-2").succeed();
         assertThatCode(() -> writer.flush(false)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void aWriterWithAViewStartsEveryRequestOnTheViewOfItsTable() throws Exception {
+        authorizedViewId = "v";
+        destinations.put("row-2", OTHER_TABLE);
+        SingleRowRequestWriter<String> writer = writer(options().build());
+
+        writer.write("row-1", TestContexts.NO_OP);
+        writer.write("row-2", TestContexts.NO_OP);
+
+        assertThat(request("row-1").startedFor)
+                .isEqualTo(AuthorizedViewId.of(TABLE.getTable(), "v"));
+        assertThat(request("row-2").startedFor)
+                .isEqualTo(AuthorizedViewId.of(OTHER_TABLE.getTable(), "v"));
+    }
+
+    @Test
+    void aMissingViewFailsTheJobNamingTheView() throws Exception {
+        authorizedViewId = "v";
+        SingleRowRequestWriter<String> writer = writer(options().build());
+        writer.write("row-1", TestContexts.NO_OP);
+
+        request("row-1").fail(StatusCode.Code.NOT_FOUND);
+        mailbox.drain();
+
+        assertThatThrownBy(() -> writer.write("row-2", TestContexts.NO_OP))
+                .isInstanceOf(IOException.class)
+                .hasMessage(
+                        "A CheckAndMutateRow request to Bigtable table "
+                                + TABLE
+                                + " through authorized view v failed because the table, the"
+                                + " authorized view or one of its column families does not exist."
+                                + RequestFailures.routingHint(RowOperation.CHECK_AND_MUTATE_ROW));
     }
 
     @Test
@@ -753,7 +792,16 @@ class SingleRowRequestWriterTest {
             DestinationResolver<String> resolver) {
         return new SingleRowRequestWriter<>(
                 new SingleRowRequestConfig<>(
-                        resolver, serializer, null, options, handler, null, null, false, true),
+                        resolver,
+                        serializer,
+                        null,
+                        authorizedViewId,
+                        options,
+                        handler,
+                        null,
+                        null,
+                        false,
+                        true),
                 factory,
                 mailbox,
                 metricGroup,

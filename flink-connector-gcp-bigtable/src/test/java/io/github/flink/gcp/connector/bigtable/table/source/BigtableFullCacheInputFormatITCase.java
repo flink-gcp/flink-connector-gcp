@@ -68,6 +68,7 @@ class BigtableFullCacheInputFormatITCase extends AbstractBigtableEmulatorITCase 
         BigtableFullCacheInputFormat format =
                 new BigtableFullCacheInputFormat(
                         destination,
+                        null,
                         SCHEMA,
                         null,
                         "null",

@@ -168,6 +168,7 @@ class ConditionalCommandRuntimeTest {
                             config.getDestinationResolver(),
                             config.getSerializer(),
                             config.getAppProfileId(),
+                            config.getAuthorizedViewId(),
                             config.getRequestOptions(),
                             FailureHandler.logAndDrop(),
                             config.getServiceAccountKeyFile(),

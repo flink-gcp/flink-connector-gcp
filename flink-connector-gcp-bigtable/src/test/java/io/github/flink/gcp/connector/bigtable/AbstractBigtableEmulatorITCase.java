@@ -16,6 +16,8 @@
 
 package io.github.flink.gcp.connector.bigtable;
 
+import com.google.bigtable.admin.v2.AuthorizedView;
+import com.google.bigtable.admin.v2.CreateAuthorizedViewRequest;
 import com.google.bigtable.admin.v2.CreateTableRequest;
 import com.google.bigtable.admin.v2.GetTableRequest;
 import com.google.bigtable.admin.v2.InstanceName;
@@ -23,6 +25,7 @@ import com.google.bigtable.admin.v2.Table;
 import com.google.bigtable.admin.v2.TableName;
 import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClientV2;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
+import com.google.cloud.bigtable.data.v2.models.AuthorizedViewId;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.KeyOffset;
 import com.google.cloud.bigtable.data.v2.models.Query;
@@ -119,6 +122,39 @@ public abstract class AbstractBigtableEmulatorITCase {
                         .setTable(table)
                         .build());
         return TableDestination.of(PROJECT, INSTANCE, tableId);
+    }
+
+    /**
+     * Asks the emulator to create an authorized view of the table, for the deviation suite: the
+     * emulator implements no authorized-view RPC, so this is expected to fail.
+     */
+    protected static void createAuthorizedView(TableDestination table, String viewId)
+            throws Exception {
+        adminClient
+                .createAuthorizedViewAsync(
+                        CreateAuthorizedViewRequest.newBuilder()
+                                .setParent(
+                                        TableName.of(PROJECT, INSTANCE, table.getTable())
+                                                .toString())
+                                .setAuthorizedViewId(viewId)
+                                .setAuthorizedView(
+                                        AuthorizedView.newBuilder()
+                                                .setSubsetView(
+                                                        AuthorizedView.SubsetView.newBuilder()
+                                                                .addRowPrefixes(
+                                                                        ByteString.copyFromUtf8(
+                                                                                "a"))))
+                                .build())
+                .get();
+    }
+
+    /** Reads every row through an authorized view of the table, for the deviation suite. */
+    protected static List<Row> readRowsThroughView(TableDestination table, String viewId) {
+        List<Row> rows = new ArrayList<>();
+        dataClient
+                .readRows(Query.create(AuthorizedViewId.of(table.getTable(), viewId)))
+                .forEach(rows::add);
+        return rows;
     }
 
     /** Returns the live table description, for asserting what auto-creation actually made. */

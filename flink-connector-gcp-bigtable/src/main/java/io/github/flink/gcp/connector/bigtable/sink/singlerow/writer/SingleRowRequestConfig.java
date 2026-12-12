@@ -43,6 +43,7 @@ public final class SingleRowRequestConfig<T> implements Serializable {
     private final DestinationResolver<? super T> destinationResolver;
     private final RowRequestSerializer<? super T> serializer;
     @Nullable private final String appProfileId;
+    @Nullable private final String authorizedViewId;
     private final BigtableRequestOptions requestOptions;
     private final FailureHandler<? super FailedRequest> failedRequestHandler;
     @Nullable private final String serviceAccountKeyFile;
@@ -56,6 +57,8 @@ public final class SingleRowRequestConfig<T> implements Serializable {
      * @param destinationResolver names the table each record is sent to
      * @param serializer builds each record's request
      * @param appProfileId the app profile, or {@code null} for the instance's default
+     * @param authorizedViewId the authorized view of each destination table every request goes
+     *     through, or {@code null} to address the tables directly
      * @param requestOptions the runtime options
      * @param failedRequestHandler receives the requests that fail at the row level
      * @param serviceAccountKeyFile the service-account key file, or {@code null} for
@@ -70,6 +73,7 @@ public final class SingleRowRequestConfig<T> implements Serializable {
             DestinationResolver<? super T> destinationResolver,
             RowRequestSerializer<? super T> serializer,
             @Nullable String appProfileId,
+            @Nullable String authorizedViewId,
             BigtableRequestOptions requestOptions,
             FailureHandler<? super FailedRequest> failedRequestHandler,
             @Nullable String serviceAccountKeyFile,
@@ -81,6 +85,7 @@ public final class SingleRowRequestConfig<T> implements Serializable {
                         destinationResolver, "destinationResolver must not be null");
         this.serializer = Preconditions.checkNotNull(serializer, "serializer must not be null");
         this.appProfileId = appProfileId;
+        this.authorizedViewId = authorizedViewId;
         this.requestOptions =
                 Preconditions.checkNotNull(requestOptions, "requestOptions must not be null");
         this.failedRequestHandler =
@@ -106,6 +111,15 @@ public final class SingleRowRequestConfig<T> implements Serializable {
     @Nullable
     public String getAppProfileId() {
         return appProfileId;
+    }
+
+    /**
+     * Returns the authorized view of each destination table every request goes through, or {@code
+     * null} when the tables are addressed directly.
+     */
+    @Nullable
+    public String getAuthorizedViewId() {
+        return authorizedViewId;
     }
 
     /** Returns the runtime options. */

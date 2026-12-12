@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0160: Lineage reports configured resources through a shared listener contract
 
 - Status: Accepted
-- Date: 2026-09-06; revised by [#1271](https://github.com/flink-gcp/flink-connector-gcp/issues/1271) (2026-09-06); Spanner adoption (2026-09-06); BigQuery, Cloud Tasks and Bigtable adoptions (2026-09-07); Firestore adoption (2026-09-27; source 2026-09-30; Datastore-mode source 2026-10-03; Table sink and scan 2026-10-04; Datastore-mode Table sink and scan 2026-10-10); Table adapters moved to base by [#1635](https://github.com/flink-gcp/flink-connector-gcp/issues/1635) (2026-10-04); runtime metadata shared by [#1660](https://github.com/flink-gcp/flink-connector-gcp/issues/1660) (2026-10-04); Pub/Sub watermark push-down exception by [#1837](https://github.com/flink-gcp/flink-connector-gcp/issues/1837) (2026-11-20)
+- Date: 2026-09-06; revised by [#1271](https://github.com/flink-gcp/flink-connector-gcp/issues/1271) (2026-09-06); Spanner adoption (2026-09-06); BigQuery, Cloud Tasks and Bigtable adoptions (2026-09-07); Firestore adoption (2026-09-27; source 2026-09-30; Datastore-mode source 2026-10-03; Table sink and scan 2026-10-04; Datastore-mode Table sink and scan 2026-10-10); Table adapters moved to base by [#1635](https://github.com/flink-gcp/flink-connector-gcp/issues/1635) (2026-10-04); runtime metadata shared by [#1660](https://github.com/flink-gcp/flink-connector-gcp/issues/1660) (2026-10-04); Pub/Sub watermark push-down exception by [#1837](https://github.com/flink-gcp/flink-connector-gcp/issues/1837) (2026-11-20); authorized views added by ADR-0217 (2026-12-12)
 - Issues: [#1269](https://github.com/flink-gcp/flink-connector-gcp/issues/1269), [#1274](https://github.com/flink-gcp/flink-connector-gcp/issues/1274), [#354](https://github.com/flink-gcp/flink-connector-gcp/issues/354), [#1270](https://github.com/flink-gcp/flink-connector-gcp/issues/1270), [#1271](https://github.com/flink-gcp/flink-connector-gcp/issues/1271), [#1272](https://github.com/flink-gcp/flink-connector-gcp/issues/1272), [#1273](https://github.com/flink-gcp/flink-connector-gcp/issues/1273), [#1540](https://github.com/flink-gcp/flink-connector-gcp/issues/1540), [#1541](https://github.com/flink-gcp/flink-connector-gcp/issues/1541), [#1543](https://github.com/flink-gcp/flink-connector-gcp/issues/1543), [#1635](https://github.com/flink-gcp/flink-connector-gcp/issues/1635), [#1660](https://github.com/flink-gcp/flink-connector-gcp/issues/1660)
 - Modules: base, test-utils, bigquery, pubsub, cloudtasks, bigtable, spanner, firestore, all SQL connector artifacts
 - Partially supersedes: ADR-0015's relocation rule for two listener-facing classes; ADR-0050's absence of compatibility source roots in test-utils
@@ -70,7 +70,7 @@ Credentials, SQL, task URLs, payload schemas and record contents are excluded.
 | `bigquery-table` | `bigquery` | `{project}.{dataset}.{table}` | project, dataset, table |
 | `pubsub-topic` | `pubsub` | `topic:{project}:{topic}` | project, topic |
 | `pubsub-subscription` | `pubsub` | `subscription:{project}:{subscription}` | project, subscription |
-| `bigtable-table` | `bigtable://{project}/{instance}` | `{table}` | project, instance, table |
+| `bigtable-table` | `bigtable://{project}/{instance}` | `{table}` | project, instance, table, and `authorizedView` when the table is read or written through one ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)) |
 | `spanner-table` | `spanner://{project}:{instance}` | `{database}.{schema}.{table}` | project, instance, database, optional schema, table |
 | `spanner-change-stream` | `spanner://{project}:{instance}` | `{database}/changeStreams/{stream}` | project, instance, database, stream |
 | `cloudtasks-queue` | `cloudtasks://{project}/{location}` | `{queue}` | project, location, queue |
@@ -206,6 +206,8 @@ No builder option or manual dataset declaration API is added.
 Cloud Tasks tests cover the actual builder result, both destination setter orders, target and task-naming independence, serialization without connector-minted lambdas, and extraction without user-code or client-factory calls.
 Flink 2.x graph and planner tests check the logical/physical distinction, and an emulator-backed job verifies the production sink's metadata reaches the configured listener while its task is dispatched.
 These tests do not claim real-service dispatch acceptance or add lineage for handler execution.
+
+**Authorized views ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)).** A Bigtable scan or fixed-destination sink that goes through an authorized view keeps the table's dataset (kind `bigtable-table`, name `{table}`) and adds `authorizedView` to the resource identity, so it joins the table's writers and two views stay distinct.
 
 ## BigQuery adoption
 

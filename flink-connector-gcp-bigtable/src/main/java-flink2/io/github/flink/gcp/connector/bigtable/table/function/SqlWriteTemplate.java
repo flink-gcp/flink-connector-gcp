@@ -60,6 +60,7 @@ final class SqlWriteTemplate implements Serializable {
     final String name;
     final TableDestination destination;
     final String appProfileId;
+    final String authorizedViewId;
     final String keyFile;
     final EmulatorEndpoint emulator;
     final BigtableRequestOptions options;
@@ -76,6 +77,7 @@ final class SqlWriteTemplate implements Serializable {
             String name,
             TableDestination destination,
             String appProfileId,
+            String authorizedViewId,
             String keyFile,
             EmulatorEndpoint emulator,
             BigtableRequestOptions options,
@@ -89,6 +91,7 @@ final class SqlWriteTemplate implements Serializable {
         this.name = name;
         this.destination = destination;
         this.appProfileId = appProfileId;
+        this.authorizedViewId = authorizedViewId;
         this.keyFile = keyFile;
         this.emulator = emulator;
         this.options = options;
@@ -136,6 +139,7 @@ final class SqlWriteTemplate implements Serializable {
         if (appProfile != null && appProfile.isBlank()) {
             throw settings.error("app-profile-id", "must not be blank");
         }
+        String authorizedView = optionalComponent(settings, "authorized-view-id");
         String keyFile = settings.optional("service-account-key-file");
         String endpoint = settings.optional("emulator-endpoint");
         if (keyFile != null && keyFile.isBlank()) {
@@ -218,6 +222,7 @@ final class SqlWriteTemplate implements Serializable {
                 name,
                 TableDestination.of(project, instance, table),
                 appProfile,
+                authorizedView,
                 keyFile,
                 emulator,
                 options,
@@ -235,6 +240,17 @@ final class SqlWriteTemplate implements Serializable {
                 settings.key(property),
                 settings.required(property),
                 value -> ResourceNames.checkComponent(value, property));
+    }
+
+    /** {@link #component} for a setting that may be absent, which then yields {@code null}. */
+    private static String optionalComponent(SqlSettingMap settings, String property) {
+        String value = settings.optional(property);
+        return value == null
+                ? null
+                : OptionSetters.convert(
+                        settings.key(property),
+                        value,
+                        raw -> ResourceNames.checkComponent(raw, property));
     }
 
     /** Reads a Boolean setting as Flink reads a Boolean option, naming the full key on failure. */
