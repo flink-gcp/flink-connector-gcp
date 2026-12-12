@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigtable.sink.tables;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
 import com.google.api.gax.core.CredentialsProvider;
 import com.google.bigtable.admin.v2.AppProfile;
@@ -29,7 +30,7 @@ import com.google.cloud.bigtable.admin.v2.BaseBigtableInstanceAdminSettings;
 import com.google.cloud.bigtable.admin.v2.BaseBigtableTableAdminSettings;
 import com.google.cloud.bigtable.admin.v2.BigtableInstanceAdminClientV2;
 import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClientV2;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -44,13 +45,19 @@ import java.util.Map;
 /** Short-lived metadata clients sharing the runtime's credentials; never changes remote policy. */
 @Internal
 public final class BigtableStagedTableAdmin implements StagedTableAdmin {
-    @Nullable private final EmulatorEndpoint endpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final CredentialsProvider credentials;
 
-    /** Uses the same endpoint and runtime-loaded credential provider as the conditional client. */
+    /**
+     * Uses the Admin API endpoint and the runtime-loaded credential provider the sink was given.
+     *
+     * @param endpoint the Admin API endpoint
+     * @param credentials the runtime-loaded service-account provider, or {@code null} to preserve
+     *     application-default credentials
+     */
     public BigtableStagedTableAdmin(
-            @Nullable EmulatorEndpoint endpoint, @Nullable CredentialsProvider credentials) {
-        this.endpoint = endpoint;
+            ClientEndpoint endpoint, @Nullable CredentialsProvider credentials) {
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.credentials = credentials;
     }
 
@@ -98,13 +105,15 @@ public final class BigtableStagedTableAdmin implements StagedTableAdmin {
         }
     }
 
+    /** Builds the instance admin settings, for the module's tests. */
     @VisibleForTesting
-    BaseBigtableInstanceAdminSettings instanceSettings() throws IOException {
+    public BaseBigtableInstanceAdminSettings instanceSettings() throws IOException {
         return BigtableClients.instanceAdminSettings(endpoint, credentials).build();
     }
 
+    /** Builds the table admin settings, for the module's tests. */
     @VisibleForTesting
-    BaseBigtableTableAdminSettings tableSettings() throws IOException {
+    public BaseBigtableTableAdminSettings tableSettings() throws IOException {
         return BigtableClients.tableAdminSettings(endpoint, credentials).build();
     }
 

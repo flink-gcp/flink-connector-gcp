@@ -25,6 +25,7 @@ import com.google.cloud.bigtable.data.v2.models.Mutation;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableWriterOptions;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.DefaultMutationBatcherFactory;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.MutationBatcher;
@@ -91,7 +92,7 @@ class AuthorizedViewWireTest {
                     new DefaultSingleRowClientFactory(
                             null,
                             BigtableRequestOptions.builder().build(),
-                            service.endpoint(),
+                            ClientEndpoint.emulator(service.endpoint()),
                             null,
                             false,
                             null);
@@ -182,7 +183,8 @@ class AuthorizedViewWireTest {
     private static List<String> sampled(@Nullable String view) throws Exception {
         try (RecordingBigtableService service = new RecordingBigtableService()) {
             DataClientRowKeySampler sampler =
-                    new DataClientRowKeySampler(null, view, service.endpoint());
+                    new DataClientRowKeySampler(
+                            null, view, ClientEndpoint.emulator(service.endpoint()));
             try {
                 sampler.sample(TABLE);
             } finally {
@@ -197,7 +199,8 @@ class AuthorizedViewWireTest {
     private static List<String> streamed(@Nullable String view) throws Exception {
         try (RecordingBigtableService service = new RecordingBigtableService()) {
             DataClientRowStreamOpener opener =
-                    new DataClientRowStreamOpener(null, view, service.endpoint(), false);
+                    new DataClientRowStreamOpener(
+                            null, view, ClientEndpoint.emulator(service.endpoint()), false);
             try {
                 opener.useCredentials(null);
                 RowStream stream = opener.open(TABLE, ByteStringRange.unbounded(), null);
@@ -222,7 +225,7 @@ class AuthorizedViewWireTest {
                             null,
                             view,
                             BigtableWriterOptions.defaults(),
-                            service.endpoint(),
+                            ClientEndpoint.emulator(service.endpoint()),
                             null,
                             false,
                             null);

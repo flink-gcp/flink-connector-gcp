@@ -154,10 +154,20 @@ public class BigtableMutateRowsSink<T> implements CrossVersionSink<T>, LineageVe
                 config.getAppProfileId(),
                 config.getAuthorizedViewId(),
                 config.getWriterOptions(),
-                config.getEmulatorEndpoint(),
+                config.getDataEndpoint(),
                 credentials,
                 config.isExportClientMetricsToCloudMonitoring(),
                 clientMetrics);
+    }
+
+    /**
+     * Builds the admin that creates a missing table and checks its families, at the sink's Admin
+     * API endpoint. Separate so that a test can see that endpoint reach it.
+     */
+    @VisibleForTesting
+    static BigtableTableAdmin tableAdmin(
+            BigtableSinkConfig<?> config, @Nullable CredentialsProvider credentials) {
+        return new BigtableTableAdmin(config.getAdminEndpoint(), credentials);
     }
 
     /**
@@ -189,7 +199,7 @@ public class BigtableMutateRowsSink<T> implements CrossVersionSink<T>, LineageVe
             // Constructed unconditionally, and opening no connection: the admin's client is
             // per-call, built for schema validation or a creation repair, as the factory builds a
             // client per instance on the first record routed there.
-            tableAdmin = new BigtableTableAdmin(config.getEmulatorEndpoint(), credentials);
+            tableAdmin = tableAdmin(config, credentials);
         } catch (Throwable e) {
             Closers.closeAllSuppressing(e, factory);
             throw e;

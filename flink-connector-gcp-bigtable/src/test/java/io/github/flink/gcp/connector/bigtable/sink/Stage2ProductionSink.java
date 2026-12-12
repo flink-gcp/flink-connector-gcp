@@ -32,6 +32,7 @@ import com.google.cloud.bigtable.data.v2.models.ConditionalRowMutation;
 import com.google.cloud.bigtable.data.v2.models.ReadModifyWriteRow;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableCommittable;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
@@ -157,7 +158,9 @@ final class Stage2ProductionSink
         Stage2Harness run = run();
         return createCommitter(
                 context,
-                run.lease == null ? run.localTableAdmin : new BigtableStagedTableAdmin(null, null));
+                run.lease == null
+                        ? run.localTableAdmin
+                        : new BigtableStagedTableAdmin(ClientEndpoint.serviceDefault(), null));
     }
 
     Committer<BigtableCommittable> createCommitter(
@@ -269,10 +272,13 @@ final class Stage2ProductionSink
                                             .maxInFlightRequests(run.inFlight)
                                             .build(),
                                     run.lease == null
-                                            ? io.github.flink.gcp.connector.base.rpc
-                                                    .EmulatorEndpoint.parse(
-                                                    run.endpoint, "endpoint")
-                                            : null,
+                                            ? io.github.flink.gcp.connector.base.rpc.ClientEndpoint
+                                                    .emulator(
+                                                            io.github.flink.gcp.connector.base.rpc
+                                                                    .EmulatorEndpoint.parse(
+                                                                    run.endpoint, "endpoint"))
+                                            : io.github.flink.gcp.connector.base.rpc.ClientEndpoint
+                                                    .serviceDefault(),
                                     null,
                                     true,
                                     null)

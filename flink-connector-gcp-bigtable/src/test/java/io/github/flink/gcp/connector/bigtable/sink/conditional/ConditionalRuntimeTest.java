@@ -23,6 +23,7 @@ import org.apache.flink.streaming.api.functions.async.ResultFuture;
 
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.SingleRowRequestConfig;
@@ -134,7 +135,7 @@ class ConditionalRuntimeTest {
                         BigtableRequestOptions.builder().build(),
                         EmptyBranchPolicy.IGNORE,
                         null,
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         false,
                         true);
         ConditionalFunction<String> function = open(config);
@@ -202,7 +203,7 @@ class ConditionalRuntimeTest {
                         config.requestOptions,
                         FailureHandler.logAndDrop(),
                         null,
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         false,
                         true),
                 client,
@@ -242,7 +243,7 @@ class ConditionalRuntimeTest {
                 BigtableRequestOptions.builder().build(),
                 policy,
                 null,
-                null,
+                ClientEndpoint.serviceDefault(),
                 false,
                 true);
     }

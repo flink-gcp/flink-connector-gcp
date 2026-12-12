@@ -86,6 +86,7 @@ class AuthorizedViewLookupWireTest {
                             Collections.singletonList(ByteStringRange.unbounded()),
                             null,
                             null,
+                            null,
                             service.endpointText(),
                             false,
                             false);
@@ -114,6 +115,7 @@ class AuthorizedViewLookupWireTest {
                             TrailingBytes.IGNORE,
                             Filters.FILTERS.pass(),
                             Collections.singletonList(ByteStringRange.unbounded()),
+                            null,
                             null,
                             null,
                             service.endpointText(),

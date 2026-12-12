@@ -36,7 +36,7 @@ final class SqlWriteRuntime extends BigtableRequestFunction<GenericRowData, Obje
                 template.authorizedViewId,
                 template.options,
                 template.keyFile,
-                template.emulator,
+                template.endpoint,
                 template.exportClientMetricsToFlink,
                 template.exportClientMetricsToCloudMonitoring,
                 template.operation());

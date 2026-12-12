@@ -107,6 +107,8 @@ public final class BigtableConditionalDynamicSink implements DynamicTableSink {
                 config,
                 BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING,
                 builder::exportClientMetricsToCloudMonitoring);
+        // The admin endpoint is not passed: a conditional write opens no Admin API client.
+        OptionSetters.apply(config, BigtableConnectorOptions.ENDPOINT, builder::endpoint);
         config.getOptional(BigtableConnectorOptions.EMULATOR_ENDPOINT)
                 .ifPresent(
                         endpoint ->

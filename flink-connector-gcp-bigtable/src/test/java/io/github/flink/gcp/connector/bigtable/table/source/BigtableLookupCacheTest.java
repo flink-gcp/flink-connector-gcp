@@ -200,6 +200,7 @@ class BigtableLookupCacheTest {
                         null,
                         null,
                         null,
+                        null,
                         range -> {
                             openedInsideInterruptibleReleases =
                                     GrpcEventLoops.inInterruptibleReleases();
@@ -234,6 +235,7 @@ class BigtableLookupCacheTest {
                         TrailingBytes.IGNORE,
                         Filters.FILTERS.family().exactMatch("cf1"),
                         Collections.singletonList(ByteStringRange.unbounded()),
+                        null,
                         null,
                         null,
                         null,

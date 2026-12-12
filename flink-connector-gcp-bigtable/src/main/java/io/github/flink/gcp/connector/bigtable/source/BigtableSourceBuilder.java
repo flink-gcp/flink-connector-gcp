@@ -25,8 +25,11 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -70,6 +73,7 @@ public class BigtableSourceBuilder<T> {
     private @Nullable Filters.Filter filter;
     private @Nullable String appProfileId;
     private @Nullable String serviceAccountKeyFile;
+    private @Nullable ServiceEndpoint endpoint;
     private @Nullable EmulatorEndpoint emulatorEndpoint;
     private @Nullable RowKeySamplerFactory samplerFactory;
     private @Nullable RowStreamOpener opener;
@@ -282,8 +286,30 @@ public class BigtableSourceBuilder<T> {
     }
 
     /**
+     * Sends the source's reads to the given Bigtable Data API endpoint instead of the default
+     * {@code bigtable.googleapis.com}, over TLS with the source's credentials: a regional endpoint
+     * such as {@code bigtable.us-central1.rep.googleapis.com}, or a Private Service Connect
+     * endpoint. Optional. The row-key sampler and every reader follow it; the source opens no Admin
+     * API client, so it takes no admin endpoint. A regional endpoint serves only an application
+     * profile that routes to a cluster in its region.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public BigtableSourceBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
      * Points the source at an emulator, over a plaintext channel with no credentials. Never
-     * production.
+     * production. This setting cannot be combined with {@link #endpoint(String)}.
      *
      * @param emulatorEndpoint the emulator endpoint as {@code host:port}
      * @return this builder
@@ -414,6 +440,7 @@ public class BigtableSourceBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        ClientEndpoint dataEndpoint = BigtableEndpoints.dataOnly(endpoint, emulatorEndpoint);
         checkFilterFits();
         return new BigtableScanSource<>(
                 new BigtableSourceConfig<>(
@@ -427,13 +454,13 @@ public class BigtableSourceBuilder<T> {
                         samplerFactory != null
                                 ? samplerFactory
                                 : new DefaultRowKeySamplerFactory(
-                                        appProfileId, authorizedViewId, emulatorEndpoint),
+                                        appProfileId, authorizedViewId, dataEndpoint),
                         opener != null
                                 ? opener
                                 : new DataClientRowStreamOpener(
                                         appProfileId,
                                         authorizedViewId,
-                                        emulatorEndpoint,
+                                        dataEndpoint,
                                         exportClientMetricsToCloudMonitoring),
                         maxRowsPerFetch,
                         maxBytesPerFetch,

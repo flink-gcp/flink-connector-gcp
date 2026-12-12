@@ -23,6 +23,7 @@ import com.google.bigtable.admin.v2.ModifyColumnFamiliesRequest;
 import com.google.bigtable.admin.v2.Table;
 import com.google.bigtable.admin.v2.Type;
 import com.google.protobuf.Message;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.ColumnFamilyType;
@@ -121,8 +122,9 @@ class BigtableTableAdminRpcTest {
                         .start();
         try (BigtableTableAdmin admin =
                 new BigtableTableAdmin(
-                        EmulatorEndpoint.parse(
-                                "127.0.0.1:" + server.getPort(), "emulator-endpoint"))) {
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(
+                                        "127.0.0.1:" + server.getPort(), "emulator-endpoint")))) {
             TableAdmin.EnsureResult result =
                     admin.ensureTable(
                             TableDestination.of("p", "i", "t"),

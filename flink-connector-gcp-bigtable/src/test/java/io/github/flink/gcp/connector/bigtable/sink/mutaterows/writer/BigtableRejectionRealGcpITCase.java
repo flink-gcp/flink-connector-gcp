@@ -23,6 +23,7 @@ import com.google.api.gax.rpc.StatusCode;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.StatusCodes;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableRealGcpITCase;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -225,7 +226,8 @@ class BigtableRejectionRealGcpITCase extends AbstractBigtableRealGcpITCase {
                         .writerOptions(options)
                         .failedMutationHandler(handler)
                         .build();
-        MutationBatcherFactory factory = new DefaultMutationBatcherFactory(null, options, null);
+        MutationBatcherFactory factory =
+                new DefaultMutationBatcherFactory(null, options, ClientEndpoint.serviceDefault());
         return ((BigtableMutateRowsSink<String>) sink)
                 .createWriter(
                         factory,

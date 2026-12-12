@@ -97,6 +97,8 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
     @Nullable private final EmptyBranchPolicy emptyBranchPolicy;
     @Nullable private final CreateDisposition createDisposition;
     @Nullable private final TableCreateOptions tableCreateOptions;
+    @Nullable private final String endpoint;
+    @Nullable private final String adminEndpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final Integer parallelism;
     private final boolean keyOnlyDeletesAreSafe;
@@ -137,6 +139,8 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         this.emptyBranchPolicy = builder.emptyBranchPolicy;
         this.createDisposition = builder.createDisposition;
         this.tableCreateOptions = builder.tableCreateOptions;
+        this.endpoint = builder.endpoint;
+        this.adminEndpoint = builder.adminEndpoint;
         this.emulatorEndpoint = builder.emulatorEndpoint;
         this.parallelism = builder.parallelism;
         this.keyOnlyDeletesAreSafe = builder.keyOnlyDeletesAreSafe;
@@ -246,6 +250,10 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
             if (serviceAccountKeyFile != null) {
                 requests.serviceAccountKeyFile(serviceAccountKeyFile);
             }
+            // The admin endpoint is not passed: this write opens no Admin API client.
+            if (endpoint != null) {
+                requests.endpoint(endpoint);
+            }
             if (emulatorEndpoint != null) {
                 requests.emulatorEndpoint(
                         EmulatorEndpoint.parse(emulatorEndpoint, "emulator-endpoint"));
@@ -278,6 +286,10 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                     conditional::authorizedViewId);
             if (serviceAccountKeyFile != null) {
                 conditional.serviceAccountKeyFile(serviceAccountKeyFile);
+            }
+            // The admin endpoint is not passed: this write opens no Admin API client.
+            if (endpoint != null) {
+                conditional.endpoint(endpoint);
             }
             if (emulatorEndpoint != null) {
                 conditional.emulatorEndpoint(
@@ -332,6 +344,12 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         }
         if (tableCreateOptions != null) {
             builder.tableCreateOptions(tableCreateOptions);
+        }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
+        if (adminEndpoint != null) {
+            builder.adminEndpoint(adminEndpoint);
         }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
@@ -395,6 +413,8 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 .emptyBranchPolicy(emptyBranchPolicy)
                 .createDisposition(createDisposition)
                 .tableCreateOptions(tableCreateOptions)
+                .endpoint(endpoint)
+                .adminEndpoint(adminEndpoint)
                 .emulatorEndpoint(emulatorEndpoint)
                 .parallelism(parallelism)
                 .keyOnlyDeletesAreSafe(keyOnlyDeletesAreSafe)
@@ -437,6 +457,8 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 && emptyBranchPolicy == that.emptyBranchPolicy
                 && createDisposition == that.createDisposition
                 && Objects.equals(tableCreateOptions, that.tableCreateOptions)
+                && Objects.equals(endpoint, that.endpoint)
+                && Objects.equals(adminEndpoint, that.adminEndpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(parallelism, that.parallelism)
                 && keyOnlyDeletesAreSafe == that.keyOnlyDeletesAreSafe
@@ -469,6 +491,8 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 emptyBranchPolicy,
                 createDisposition,
                 tableCreateOptions,
+                endpoint,
+                adminEndpoint,
                 emulatorEndpoint,
                 parallelism,
                 keyOnlyDeletesAreSafe,
@@ -499,6 +523,8 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         @Nullable private EmptyBranchPolicy emptyBranchPolicy;
         @Nullable private CreateDisposition createDisposition;
         @Nullable private TableCreateOptions tableCreateOptions;
+        @Nullable private String endpoint;
+        @Nullable private String adminEndpoint;
         @Nullable private String emulatorEndpoint;
         @Nullable private Integer parallelism;
         private boolean keyOnlyDeletesAreSafe;
@@ -667,6 +693,25 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         public Builder exportClientMetricsToCloudMonitoring(
                 @Nullable Boolean exportClientMetricsToCloudMonitoring) {
             this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+            return this;
+        }
+
+        /**
+         * @param endpoint the 'endpoint' option's value, or {@code null} for the default endpoint
+         * @return this builder
+         */
+        public Builder endpoint(@Nullable String endpoint) {
+            this.endpoint = endpoint;
+            return this;
+        }
+
+        /**
+         * @param adminEndpoint the 'admin-endpoint' option's value, or {@code null} for the default
+         *     endpoint
+         * @return this builder
+         */
+        public Builder adminEndpoint(@Nullable String adminEndpoint) {
+            this.adminEndpoint = adminEndpoint;
             return this;
         }
 

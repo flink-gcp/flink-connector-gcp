@@ -26,6 +26,7 @@ import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRow;
@@ -154,7 +155,7 @@ class ReadModifyWriteRuntimeTest {
                         null,
                         BigtableRequestOptions.builder().build(),
                         null,
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         false,
                         true);
         ReadModifyWriteFunction<String> function = open(config);
@@ -270,7 +271,7 @@ class ReadModifyWriteRuntimeTest {
                         config.requestOptions,
                         FailureHandler.logAndDrop(),
                         null,
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         false,
                         true),
                 client,
@@ -310,7 +311,7 @@ class ReadModifyWriteRuntimeTest {
                 null,
                 BigtableRequestOptions.builder().build(),
                 null,
-                null,
+                ClientEndpoint.serviceDefault(),
                 false,
                 true);
     }

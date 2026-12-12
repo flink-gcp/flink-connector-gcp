@@ -24,6 +24,7 @@ import com.google.bigtable.admin.v2.ColumnFamily;
 import com.google.bigtable.admin.v2.CreateTableRequest;
 import com.google.bigtable.admin.v2.ModifyColumnFamiliesRequest;
 import com.google.bigtable.admin.v2.Table;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.ColumnFamilyType;
@@ -60,7 +61,10 @@ class BigtableTableAdminTest {
     void injectsTheRuntimeCredentialProvider() throws Exception {
         NoCredentialsProvider provider = NoCredentialsProvider.create();
 
-        assertThat(new BigtableTableAdmin(null, provider).settings().getCredentialsProvider())
+        assertThat(
+                        new BigtableTableAdmin(ClientEndpoint.serviceDefault(), provider)
+                                .settings()
+                                .getCredentialsProvider())
                 .isSameAs(provider);
     }
 
@@ -69,8 +73,9 @@ class BigtableTableAdminTest {
         assertThatThrownBy(
                         () ->
                                 new BigtableTableAdmin(
-                                        EmulatorEndpoint.parse(
-                                                "localhost:8086", "emulatorEndpoint"),
+                                        ClientEndpoint.emulator(
+                                                EmulatorEndpoint.parse(
+                                                        "localhost:8086", "emulatorEndpoint")),
                                         NoCredentialsProvider.create()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("cannot be combined with an emulator endpoint");

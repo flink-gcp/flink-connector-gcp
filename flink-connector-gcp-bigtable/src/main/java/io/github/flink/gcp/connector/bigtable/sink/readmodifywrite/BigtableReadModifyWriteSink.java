@@ -70,7 +70,7 @@ public final class BigtableReadModifyWriteSink<T>
                         config.requestOptions,
                         handler,
                         config.serviceAccountKeyFile,
-                        config.emulatorEndpoint,
+                        config.endpoint,
                         config.exportClientMetricsToFlink,
                         config.exportClientMetricsToCloudMonitoring),
                 null);

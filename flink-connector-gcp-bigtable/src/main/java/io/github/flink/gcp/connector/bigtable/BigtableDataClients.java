@@ -23,21 +23,24 @@ import com.google.api.gax.core.CredentialsProvider;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.stub.metrics.CustomOpenTelemetryMetricsProvider;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 
 import javax.annotation.Nullable;
 
 /**
- * How this connector points a {@code BigtableDataClient} at an instance: production over
- * application-default credentials, production over a runtime-loaded service-account provider, or an
- * emulator over a plaintext channel with no credentials.
+ * How this connector points a {@code BigtableDataClient} at an instance: the default or a
+ * configured production endpoint (ADR-0213), each over application-default credentials or a
+ * runtime-loaded service-account provider, or an emulator over a plaintext channel with no
+ * credentials.
  *
  * <p>At the module root rather than beside either direction, because every data-client boundary of
  * this connector takes it — the sink, both sources and the table layer all build the same settings
- * from the same inputs. The admin clients' one emulator branch is in {@link BigtableClients}, since
- * their settings hold nothing but credentials and a transport. A second copy of either branch is
- * exactly the thing that reads green on a machine with credentials and red in CI — the failure
- * ADR-0064 exists to describe.
+ * from the same inputs. The admin clients' one endpoint branch is in {@link BigtableClients}, since
+ * their settings hold nothing but credentials, an endpoint and a transport. A second copy of either
+ * branch is exactly the thing that reads green on a machine with credentials and red in CI — the
+ * failure ADR-0064 exists to describe.
  *
  * <p>Only what every path shares lives here. Per-caller tuning — the sink's batch thresholds, and
  * whatever a source may one day need — is applied by the caller on top of the builder this hands
@@ -80,32 +83,40 @@ public final class BigtableDataClients {
      *     itself is named per call, not in the settings
      * @param appProfileId the application profile to route through, or {@code null} for the
      *     instance's default
-     * @param emulatorEndpoint the emulator to connect to (plaintext, no credentials), or {@code
-     *     null} for production Bigtable
+     * @param endpoint the Data API endpoint: the default, a production endpoint reached over TLS
+     *     with the credentials, or an emulator (plaintext, no credentials)
      * @param credentialsOverride the runtime-loaded service-account provider, or {@code null} to
      *     preserve application-default credentials
      * @return the settings builder, for the caller to tune and build
      * @throws IllegalArgumentException if both an emulator endpoint and credentials are given
      * @throws IllegalStateException if {@code BIGTABLE_EMULATOR_HOST} is set to a non-empty value
-     *     and no emulator endpoint is given, since the client library would then point the client
+     *     and the endpoint is not an emulator, since the client library would then point the client
      *     at that host, or fail on a value it cannot parse
      */
     public static BigtableDataSettings.Builder settings(
             TableDestination destination,
             @Nullable String appProfileId,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride) {
         Preconditions.checkNotNull(destination, "destination must not be null");
-        EmulatorHostVariableChecks.checkUnsetFor(emulatorEndpoint);
+        Preconditions.checkNotNull(endpoint, "endpoint must not be null");
+        EmulatorHostVariableChecks.checkUnsetFor(endpoint);
+        EmulatorEndpoint emulator = endpoint.getEmulatorEndpoint();
         BigtableDataSettings.Builder settings =
-                emulatorEndpoint == null
+                emulator == null
                         ? BigtableDataSettings.newBuilder()
                         : BigtableDataSettings.newBuilderForEmulator(
-                                emulatorEndpoint.getHost(), emulatorEndpoint.getPort());
+                                emulator.getHost(), emulator.getPort());
+        ServiceEndpoint service = endpoint.getServiceEndpoint();
+        if (service != null) {
+            // On the stub settings, not the channel provider: an endpoint set there turns off the
+            // library's switch to the mTLS host, and the provider keeps its defaults and the lease.
+            settings.stubSettings().setEndpoint(service.getTarget());
+        }
         settings.setProjectId(destination.getProject()).setInstanceId(destination.getInstance());
         if (credentialsOverride != null) {
             Preconditions.checkArgument(
-                    emulatorEndpoint == null,
+                    emulator == null,
                     "credentialsOverride cannot be combined with an emulator endpoint");
             settings.setCredentialsProvider(credentialsOverride);
         }

@@ -32,9 +32,11 @@ import com.google.cloud.bigtable.admin.v2.BigtableInstanceAdminClientV2;
 import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClientV2;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 
 import javax.annotation.Nullable;
 
@@ -84,9 +86,18 @@ import java.io.IOException;
  * <p>{@link #openData} takes the settings builder rather than built settings, so the lease is
  * applied before anything is built: a round trip through {@code toBuilder()} is not guaranteed to
  * carry every field a settings builder holds. The admin clients' settings hold nothing but their
- * credentials and transport: {@link #tableAdminSettings} and {@link #instanceAdminSettings} build
- * them, the module's one emulator branch for the admin family, and the matching {@code open} method
- * chooses the transport, which on an emulator is a channel opened with the client.
+ * credentials, endpoint and transport: {@link #tableAdminSettings} and {@link
+ * #instanceAdminSettings} build them, the module's one endpoint branch for the admin family, and
+ * the matching {@code open} method chooses the transport, which on an emulator is a channel opened
+ * with the client.
+ *
+ * <p>A configured production endpoint (ADR-0213) is set on the settings of either family, never on
+ * the channel provider, so the provider keeps the library's defaults and takes the lease as it does
+ * at the default endpoint. The data client's channels follow the settings' endpoint, its session
+ * channels included. The library may still reach a host whose name contains {@code googleapis.com}
+ * over DirectPath, which does not dial the endpoint as written, when its own eligibility checks
+ * pass, as it may at the default endpoint, and the built-in Cloud Monitoring exporter keeps its own
+ * endpoint.
  */
 @Internal
 public final class BigtableClients {
@@ -111,43 +122,41 @@ public final class BigtableClients {
     }
 
     /**
-     * Builds a table admin client's settings: the credentials, which are none for an emulator. The
-     * transport is chosen when the client is opened with {@link #openTableAdmin}.
+     * Builds a table admin client's settings: the credentials, which are none for an emulator, and
+     * a configured production endpoint. The transport is chosen when the client is opened with
+     * {@link #openTableAdmin}.
      *
-     * @param emulatorEndpoint the emulator to connect to (plaintext, no credentials), or {@code
-     *     null} for production Bigtable
+     * @param endpoint the Admin API endpoint: the default, a production endpoint reached over TLS
+     *     with the credentials, or an emulator (plaintext, no credentials)
      * @param credentials the runtime-loaded service-account provider, or {@code null} to preserve
      *     application-default credentials
      * @return the settings builder
      * @throws IllegalStateException if {@code BIGTABLE_EMULATOR_HOST} is set to a non-empty value
-     *     and no emulator endpoint is given
+     *     and the endpoint is not an emulator
      * @throws IllegalArgumentException if both an emulator endpoint and credentials are given
      */
     public static BaseBigtableTableAdminSettings.Builder tableAdminSettings(
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            @Nullable CredentialsProvider credentials) {
-        return adminSettings(
-                BaseBigtableTableAdminSettings.newBuilder(), emulatorEndpoint, credentials);
+            ClientEndpoint endpoint, @Nullable CredentialsProvider credentials) {
+        return adminSettings(BaseBigtableTableAdminSettings.newBuilder(), endpoint, credentials);
     }
 
     /**
-     * Builds an instance admin client's settings: the credentials, which are none for an emulator.
-     * The transport is chosen when the client is opened with {@link #openInstanceAdmin}.
+     * Builds an instance admin client's settings: the credentials, which are none for an emulator,
+     * and a configured production endpoint. The transport is chosen when the client is opened with
+     * {@link #openInstanceAdmin}.
      *
-     * @param emulatorEndpoint the emulator to connect to (plaintext, no credentials), or {@code
-     *     null} for production Bigtable
+     * @param endpoint the Admin API endpoint: the default, a production endpoint reached over TLS
+     *     with the credentials, or an emulator (plaintext, no credentials)
      * @param credentials the runtime-loaded service-account provider, or {@code null} to preserve
      *     application-default credentials
      * @return the settings builder
      * @throws IllegalStateException if {@code BIGTABLE_EMULATOR_HOST} is set to a non-empty value
-     *     and no emulator endpoint is given
+     *     and the endpoint is not an emulator
      * @throws IllegalArgumentException if both an emulator endpoint and credentials are given
      */
     public static BaseBigtableInstanceAdminSettings.Builder instanceAdminSettings(
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            @Nullable CredentialsProvider credentials) {
-        return adminSettings(
-                BaseBigtableInstanceAdminSettings.newBuilder(), emulatorEndpoint, credentials);
+            ClientEndpoint endpoint, @Nullable CredentialsProvider credentials) {
+        return adminSettings(BaseBigtableInstanceAdminSettings.newBuilder(), endpoint, credentials);
     }
 
     /**
@@ -155,18 +164,16 @@ public final class BigtableClients {
      * the lease reaches; on an emulator on a plaintext channel opened for it, with no credentials.
      *
      * @param settings the settings builder from {@link #tableAdminSettings}
-     * @param emulatorEndpoint the emulator those settings were built for, or {@code null} for
-     *     production Bigtable
+     * @param endpoint the endpoint those settings were built for
      * @return the client paired with its lease
      * @throws IOException if the client cannot be created
      */
     public static GrpcEventLoops.LeasedClient<BigtableTableAdminClientV2> openTableAdmin(
-            BaseBigtableTableAdminSettings.Builder settings,
-            @Nullable EmulatorEndpoint emulatorEndpoint)
+            BaseBigtableTableAdminSettings.Builder settings, ClientEndpoint endpoint)
             throws IOException {
         return openAdmin(
                 settings,
-                emulatorEndpoint,
+                endpoint,
                 BaseBigtableTableAdminSettings.defaultGrpcTransportProviderBuilder(),
                 BigtableTableAdminClientV2::create);
     }
@@ -177,18 +184,16 @@ public final class BigtableClients {
      * credentials.
      *
      * @param settings the settings builder from {@link #instanceAdminSettings}
-     * @param emulatorEndpoint the emulator those settings were built for, or {@code null} for
-     *     production Bigtable
+     * @param endpoint the endpoint those settings were built for
      * @return the client paired with its lease
      * @throws IOException if the client cannot be created
      */
     public static GrpcEventLoops.LeasedClient<BigtableInstanceAdminClientV2> openInstanceAdmin(
-            BaseBigtableInstanceAdminSettings.Builder settings,
-            @Nullable EmulatorEndpoint emulatorEndpoint)
+            BaseBigtableInstanceAdminSettings.Builder settings, ClientEndpoint endpoint)
             throws IOException {
         return openAdmin(
                 settings,
-                emulatorEndpoint,
+                endpoint,
                 BaseBigtableInstanceAdminSettings.defaultGrpcTransportProviderBuilder(),
                 BigtableInstanceAdminClientV2::create);
     }
@@ -196,16 +201,22 @@ public final class BigtableClients {
     private static <S extends ClientSettings<S>, B extends ClientSettings.Builder<S, B>>
             B adminSettings(
                     B settings,
-                    @Nullable EmulatorEndpoint emulatorEndpoint,
+                    ClientEndpoint endpoint,
                     @Nullable CredentialsProvider credentials) {
-        EmulatorHostVariableChecks.checkUnsetFor(emulatorEndpoint);
+        Preconditions.checkNotNull(endpoint, "endpoint must not be null");
+        EmulatorHostVariableChecks.checkUnsetFor(endpoint);
         Preconditions.checkArgument(
-                emulatorEndpoint == null || credentials == null,
+                !endpoint.isEmulator() || credentials == null,
                 "credentials cannot be combined with an emulator endpoint");
-        if (emulatorEndpoint != null) {
+        if (endpoint.isEmulator()) {
             settings.setCredentialsProvider(NoCredentialsProvider.create());
         } else if (credentials != null) {
             settings.setCredentialsProvider(credentials);
+        }
+        ServiceEndpoint service = endpoint.getServiceEndpoint();
+        if (service != null) {
+            // On the settings, as for the data client: it turns off the switch to the mTLS host.
+            settings.setEndpoint(service.getTarget());
         }
         return settings;
     }
@@ -216,17 +227,18 @@ public final class BigtableClients {
                     C extends BackgroundResource>
             GrpcEventLoops.LeasedClient<C> openAdmin(
                     B settings,
-                    @Nullable EmulatorEndpoint emulatorEndpoint,
+                    ClientEndpoint endpoint,
                     InstantiatingGrpcChannelProvider.Builder transportDefaults,
                     AdminClientFactory<S, C> factory)
                     throws IOException {
         Preconditions.checkNotNull(settings, "settings must not be null");
-        if (emulatorEndpoint == null) {
+        EmulatorEndpoint emulator = endpoint.getEmulatorEndpoint();
+        if (emulator == null) {
             return GrpcEventLoops.open(lease -> factory.create(lease.applyTo(settings).build()));
         }
         return EmulatorChannels.openLeasedClient(
                 transportDefaults,
-                emulatorEndpoint,
+                emulator,
                 channel ->
                         factory.create(
                                 settings.setCredentialsProvider(NoCredentialsProvider.create())

@@ -77,6 +77,7 @@ class BigtableFullCacheInputFormatITCase extends AbstractBigtableEmulatorITCase 
                         Collections.singletonList(ByteStringRange.unbounded()),
                         null,
                         null,
+                        null,
                         emulatorEndpoint(),
                         null,
                         false);

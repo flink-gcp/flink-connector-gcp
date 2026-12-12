@@ -17,7 +17,9 @@
 package io.github.flink.gcp.connector.bigtable.source.changestream.enumerator;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.util.Preconditions;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 
@@ -43,6 +45,8 @@ public final class DefaultChangeStreamCoordinatorClientFactory
 
     private final TableDestination table;
     private final String appProfileId;
+    private final ClientEndpoint dataEndpoint;
+    private final ClientEndpoint adminEndpoint;
     @Nullable private final String serviceAccountKeyFile;
 
     /**
@@ -50,18 +54,32 @@ public final class DefaultChangeStreamCoordinatorClientFactory
      *
      * @param table the table whose change stream is coordinated
      * @param appProfileId the single-cluster application profile to route through
+     * @param dataEndpoint the Data API endpoint
+     * @param adminEndpoint the Admin API endpoint
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
      */
     public DefaultChangeStreamCoordinatorClientFactory(
-            TableDestination table, String appProfileId, @Nullable String serviceAccountKeyFile) {
+            TableDestination table,
+            String appProfileId,
+            ClientEndpoint dataEndpoint,
+            ClientEndpoint adminEndpoint,
+            @Nullable String serviceAccountKeyFile) {
         this.table = table;
         this.appProfileId = appProfileId;
+        this.dataEndpoint =
+                Preconditions.checkNotNull(dataEndpoint, "dataEndpoint must not be null");
+        this.adminEndpoint =
+                Preconditions.checkNotNull(adminEndpoint, "adminEndpoint must not be null");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
     }
 
     @Override
     public ChangeStreamCoordinatorClient create() throws IOException {
         return new DefaultChangeStreamCoordinatorClient(
-                table, appProfileId, BigtableCredentials.loadAll(serviceAccountKeyFile));
+                table,
+                appProfileId,
+                dataEndpoint,
+                adminEndpoint,
+                BigtableCredentials.loadAll(serviceAccountKeyFile));
     }
 }

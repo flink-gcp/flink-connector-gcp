@@ -31,7 +31,7 @@ import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import com.google.cloud.bigtable.data.v2.stub.BigtableBatchingCallSettings;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClientReaper;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
@@ -105,7 +105,7 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
     @Nullable private final String appProfileId;
     @Nullable private final String authorizedViewId;
     private final BigtableWriterOptions writerOptions;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
     private final boolean exportClientMetricsToCloudMonitoring;
 
@@ -135,22 +135,21 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
      *     instance's default
      * @param writerOptions the writer tuning options, whose batch thresholds are applied to the
      *     client
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Bigtable
+     * @param endpoint the Data API endpoint
      */
     public DefaultMutationBatcherFactory(
             @Nullable String appProfileId,
             BigtableWriterOptions writerOptions,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(appProfileId, writerOptions, emulatorEndpoint, null);
+            ClientEndpoint endpoint) {
+        this(appProfileId, writerOptions, endpoint, null);
     }
 
     public DefaultMutationBatcherFactory(
             @Nullable String appProfileId,
             BigtableWriterOptions writerOptions,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride) {
-        this(appProfileId, null, writerOptions, emulatorEndpoint, credentialsOverride, true, null);
+        this(appProfileId, null, writerOptions, endpoint, credentialsOverride, true, null);
     }
 
     /**
@@ -162,8 +161,7 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
      *     through, or {@code null} to write the tables directly
      * @param writerOptions the writer tuning options, whose batch thresholds are applied to the
      *     client
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Bigtable
+     * @param endpoint the Data API endpoint
      * @param credentialsOverride the runtime-loaded service-account provider, or {@code null} to
      *     use application-default credentials
      * @param exportClientMetricsToCloudMonitoring whether each client keeps its built-in Cloud
@@ -175,14 +173,14 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
             @Nullable String appProfileId,
             @Nullable String authorizedViewId,
             BigtableWriterOptions writerOptions,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride,
             boolean exportClientMetricsToCloudMonitoring,
             @Nullable ClientMetrics clientMetrics) {
         this.appProfileId = appProfileId;
         this.authorizedViewId = authorizedViewId;
         this.writerOptions = writerOptions;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.credentialsOverride = credentialsOverride;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.clientMetrics = clientMetrics;
@@ -396,7 +394,7 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
     private BigtableDataSettings.Builder settingsBuilder(TableDestination destination) {
         BigtableDataSettings.Builder settings =
                 BigtableDataClients.settings(
-                        destination, appProfileId, emulatorEndpoint, credentialsOverride);
+                        destination, appProfileId, endpoint, credentialsOverride);
         applyBatchThresholds(settings);
         BigtableDataClients.applyClientMetrics(
                 settings, clientMetrics, exportClientMetricsToCloudMonitoring);

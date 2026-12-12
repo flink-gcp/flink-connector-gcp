@@ -21,8 +21,11 @@ import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.serializer.BigtableSerializationSchema;
@@ -56,6 +59,8 @@ public class BigtableSinkBuilder<T> {
     private boolean writerOptionsExplicit;
     private FailureHandler<? super FailedMutation> failedMutationHandler = FailureHandler.failJob();
     @Nullable private String serviceAccountKeyFile;
+    @Nullable private ServiceEndpoint endpoint;
+    @Nullable private ServiceEndpoint adminEndpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
     private CreateDisposition createDisposition = CreateDisposition.CREATE_NEVER;
     @Nullable private TableCreateOptions tableCreateOptions;
@@ -232,10 +237,57 @@ public class BigtableSinkBuilder<T> {
     }
 
     /**
+     * Sends the sink's Data API calls, its writes, to the given endpoint instead of the default
+     * {@code bigtable.googleapis.com}, over TLS with the sink's credentials: a regional endpoint
+     * such as {@code bigtable.us-central1.rep.googleapis.com}, or a Private Service Connect
+     * endpoint. Optional; when unset the writes go to the default endpoint.
+     *
+     * <p>The sink may also call the Admin API: to create a missing table under {@link
+     * CreateDisposition#CREATE_IF_NEEDED}, and under {@link BigtableDeliveryGuarantee#EXACTLY_ONCE}
+     * to read the application profile and the table. This setting therefore requires {@link
+     * #adminEndpoint(String)}, whatever the sink's other settings, and is refused without it in
+     * {@link #build()}. Google offers regional endpoints for the Data API only, so beside a
+     * regional endpoint the admin endpoint is the global {@code bigtableadmin.googleapis.com},
+     * written out.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}.
+     *
+     * @param endpoint the Data API endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public BigtableSinkBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
+     * Sends the sink's Admin API calls, which create a missing table, check its column families
+     * and, under {@link BigtableDeliveryGuarantee#EXACTLY_ONCE}, read its application profile, to
+     * the given endpoint instead of the default {@code bigtableadmin.googleapis.com}, over TLS with
+     * the sink's credentials: a Private Service Connect endpoint, or the global host written out
+     * beside a regional {@link #endpoint(String)}. Required with {@link #endpoint(String)}, and
+     * refused without it, in {@link #build()}; written in the forms that method takes.
+     *
+     * @param adminEndpoint the Admin API endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of the accepted forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public BigtableSinkBuilder<T> adminEndpoint(String adminEndpoint) {
+        this.adminEndpoint = ServiceEndpoint.parse(adminEndpoint, "adminEndpoint");
+        return this;
+    }
+
+    /**
      * Points the sink at a Bigtable emulator instead of the production service. The connection to
      * the given {@code host:port} uses a plaintext channel with no credentials, so this must only
      * ever be used against an emulator. Optional; when unset the sink connects to Bigtable with
-     * application-default credentials.
+     * application-default credentials. This setting cannot be combined with {@link
+     * #endpoint(String)} or {@link #adminEndpoint(String)}.
      *
      * <p>The value is parsed here, so a malformed {@code host:port} is rejected on the client
      * instead of surfacing as a connection failure once the job has been deployed.
@@ -377,6 +429,13 @@ public class BigtableSinkBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        BigtableEndpoints.checkPaired(
+                "The sink",
+                "its table creation and column-family checks and, under EXACTLY_ONCE, its"
+                        + " application profile check",
+                endpoint,
+                adminEndpoint,
+                emulatorEndpoint);
         BigtableSinkConfig<T> config =
                 new BigtableSinkConfig<>(
                         destinationResolver,
@@ -386,7 +445,8 @@ public class BigtableSinkBuilder<T> {
                         writerOptions,
                         failedMutationHandler,
                         serviceAccountKeyFile,
-                        emulatorEndpoint,
+                        ClientEndpoint.of(endpoint, emulatorEndpoint),
+                        ClientEndpoint.of(adminEndpoint, emulatorEndpoint),
                         createDisposition,
                         tableCreateOptions,
                         exportClientMetricsToFlink,

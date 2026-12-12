@@ -18,7 +18,7 @@ package io.github.flink.gcp.connector.bigtable.source.readrows.enumerator;
 
 import org.apache.flink.annotation.Internal;
 
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 
 import javax.annotation.Nullable;
 
@@ -38,7 +38,7 @@ public final class DefaultRowKeySamplerFactory implements RowKeySamplerFactory {
 
     @Nullable private final String authorizedViewId;
     @Nullable private final String appProfileId;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     /**
      * Creates the factory.
@@ -47,20 +47,19 @@ public final class DefaultRowKeySamplerFactory implements RowKeySamplerFactory {
      *     instance's default
      * @param authorizedViewId the authorized view to sample through, or {@code null} to sample the
      *     table itself
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Bigtable
+     * @param endpoint the Data API endpoint
      */
     public DefaultRowKeySamplerFactory(
             @Nullable String appProfileId,
             @Nullable String authorizedViewId,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
+            ClientEndpoint endpoint) {
         this.authorizedViewId = authorizedViewId;
         this.appProfileId = appProfileId;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
     }
 
     @Override
     public RowKeySampler create() {
-        return new DataClientRowKeySampler(appProfileId, authorizedViewId, emulatorEndpoint);
+        return new DataClientRowKeySampler(appProfileId, authorizedViewId, endpoint);
     }
 }

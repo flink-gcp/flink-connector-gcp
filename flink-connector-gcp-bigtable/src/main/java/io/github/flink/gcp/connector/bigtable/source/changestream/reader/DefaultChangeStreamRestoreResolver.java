@@ -17,8 +17,11 @@
 package io.github.flink.gcp.connector.bigtable.source.changestream.reader;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
 import com.google.api.gax.core.CredentialsProvider;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.base.source.StartPositionResolver;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
@@ -46,20 +49,37 @@ public final class DefaultChangeStreamRestoreResolver implements ChangeStreamRes
 
     private final TableDestination table;
     private final String appProfileId;
+    private final ClientEndpoint dataEndpoint;
+    private final ClientEndpoint adminEndpoint;
     @Nullable private transient StartPositionResolver resolver;
     @Nullable private transient CredentialsProvider credentials;
 
-    public DefaultChangeStreamRestoreResolver(TableDestination table, String appProfileId) {
+    /**
+     * Creates the resolver.
+     *
+     * @param table the table whose change stream is read
+     * @param appProfileId the single-cluster application profile to route through
+     * @param dataEndpoint the Data API endpoint of the coordinator client it opens
+     * @param adminEndpoint the Admin API endpoint, which the retention read reaches
+     */
+    public DefaultChangeStreamRestoreResolver(
+            TableDestination table,
+            String appProfileId,
+            ClientEndpoint dataEndpoint,
+            ClientEndpoint adminEndpoint) {
         this.table = table;
         this.appProfileId = appProfileId;
+        this.dataEndpoint =
+                Preconditions.checkNotNull(dataEndpoint, "dataEndpoint must not be null");
+        this.adminEndpoint =
+                Preconditions.checkNotNull(adminEndpoint, "adminEndpoint must not be null");
     }
 
     @Override
     public ChangeStreamPartitionSplit resolve(
             ChangeStreamPartitionSplit split, @Nullable StartPosition fallback) throws Exception {
         if (resolver == null) {
-            try (DefaultChangeStreamCoordinatorClient client =
-                    new DefaultChangeStreamCoordinatorClient(table, appProfileId, credentials)) {
+            try (DefaultChangeStreamCoordinatorClient client = newClient()) {
                 Duration retention = client.retention();
                 resolver = StartPositionResolver.create(getClass(), () -> retention);
             }
@@ -68,6 +88,13 @@ public final class DefaultChangeStreamRestoreResolver implements ChangeStreamRes
                 resolver.resolveRestored(
                         RowRanges.format(split.getPartition()), split.getLowWatermark(), fallback);
         return restart.map(split::restartAt).orElse(split);
+    }
+
+    /** Mints the client the retention read goes through; visible so a test can read it. */
+    @VisibleForTesting
+    public DefaultChangeStreamCoordinatorClient newClient() {
+        return new DefaultChangeStreamCoordinatorClient(
+                table, appProfileId, dataEndpoint, adminEndpoint, credentials);
     }
 
     @Override

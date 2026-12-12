@@ -166,6 +166,41 @@ Retained markers grow with the number of envelopes, and nothing reclaims them wh
 > Mounting several job-specific keys into one shared session cluster weakens isolation because co-located jobs share the cluster environment.
 > Prefer an application or per-job cluster with Workload Identity when jobs require separate identities.
 
+## Regional and private endpoints
+
+When no endpoint is set, the connector leaves its endpoints to the client library: the Data API's global endpoint `bigtable.googleapis.com` and the Admin API's `bigtableadmin.googleapis.com`.
+Google also offers regional endpoints for the Data API, written `bigtable.REGION.rep.googleapis.com`, which serve a request only from the instance's clusters in that region ([Regional and global endpoints](https://cloud.google.com/bigtable/docs/regional-endpoints)).
+They confine where requests are served, not where the data is replicated: an instance with a cluster in another region still replicates to it, so keeping data in one region also takes creating clusters only there.
+There is no regional endpoint for the Admin API, and a regional endpoint serves no Data Boost profile.
+It serves only a cluster in its own region, so the application profile has to route to a cluster there: a request through a profile that routes elsewhere fails with `FAILED_PRECONDITION`, and a multi-cluster profile is confined to the endpoint's region.
+
+The builders take a production endpoint for each API, which the clients reach over TLS with the job's credentials.
+`endpoint(...)` moves the Data API clients: the scan source's readers and row-key sampler, the Change Streams readers and partition listing, every sink's writes, and the Table API lookups and full cache.
+`adminEndpoint(...)` moves the Admin API clients: the MutateRows sink's table creation and column-family checks, the exactly-once sink's application profile and table checks, and the Change Streams source's application profile check and retention read.
+A value is written as `host`, `host:port`, `https://host` or `https://host:port`, with an IPv6 address in brackets, and a value without a port takes 443.
+The setter refuses `http://`, any other scheme, a path, user information, a port outside 1..65535, and a value that does not parse as a host; whether the endpoint serves the instance is the service's answer.
+
+{{< java-snippet file="BigtableConnectorEndpoint.java" tag="bigtable-connector-endpoint-source" >}}
+
+A component that can open clients of both APIs takes the two settings together and refuses one without the other in `build()`, since the unset one would send that API's traffic to its default endpoint while every test of the job passed.
+These are the `BigtableSink` builder, under either delivery guarantee and whatever its create disposition, and the Change Streams source.
+The connector does not derive the admin host from the data host, because a Private Service Connect endpoint's name is the operator's own, so beside a regional data endpoint the global admin host is written out.
+The scan source, the conditional and read-modify-write sinks and their Async I/O builders open Data API clients only, and take `endpoint(...)` alone.
+
+{{< java-snippet file="BigtableConnectorEndpoint.java" tag="bigtable-connector-endpoint-sink" >}}
+
+The endpoint moves the API calls only.
+The requests the credentials make to obtain an access token do not follow it, and neither does the client's built-in export of its metrics to Cloud Monitoring, which `exportClientMetricsToCloudMonitoring(false)` turns off; a network that admits only the Bigtable endpoints must let the token requests through.
+The client library can also reach an API by a route of its own, which the connector does not control and which does not dial the endpoint as written.
+It attempts DirectPath for an endpoint whose name contains `googleapis.com`, a Private Service Connect name under `p.googleapis.com` included, when its own eligibility checks pass, as it does for the default endpoint.
+`GOOGLE_CLOUD_DISABLE_DIRECT_PATH=true` in the process environment turns DirectPath off for every Google Cloud gRPC client in the process, which a deployment whose endpoint's port must be kept, such as a proxy's, sets.
+Under the experimental `EXPERIMENTAL_GOOGLE_API_USE_S2A_JAVA=true`, the admin clients may reach the Admin API's mTLS host when `adminEndpoint(...)` is the default target, `bigtableadmin.googleapis.com` on port 443, as they may at the default endpoint.
+Whoever sets an endpoint chooses where the job's access token is sent: the clients present the configured or application-default credentials to that host, and any host with a valid certificate for its name receives them, even when the request then fails.
+The connector checks the value's form, not who may set it, so an endpoint is a setting for the job's authors, and a SQL deployment that lets untrusted users write `OPTIONS` hints on tables it defines for them lets them redirect those tables' credentials.
+Flink's `table.dynamic-table-options.enabled = false` refuses hints only on the tables a statement reads, so such a deployment has to keep those users' hints from setting an endpoint on the tables they write to by other means.
+`endpoint(...)` and `adminEndpoint(...)` are refused beside `emulatorEndpoint(...)`, and `serviceAccountKeyFile(...)` combines with them as it does with the default endpoints.
+A non-empty `BIGTABLE_EMULATOR_HOST` is refused beside a configured endpoint as beside the default one, because the client library would otherwise build the data client for an emulator, over a plaintext channel ([ADR-0213]({{< param BookRepo >}}/blob/main/docs/adr/0213-connectors-reach-a-configured-production-endpoint-over-tls.md)).
+
 ## Lineage
 
 The scan and Change Streams sources report their configured Bigtable table through Flink's `LineageVertexProvider`.
@@ -728,7 +763,7 @@ reach Bigtable, and one it cannot parse fails in the library's own parser.
 So in a process where the variable is set to a non-empty value, the connector refuses to open a
 Bigtable client unless an emulator endpoint is configured, and the failure names the variable.
 The refusal comes when a component opens a client.
-A configured endpoint takes precedence over the variable; to reach Bigtable itself, unset it.
+A configured emulator endpoint takes precedence over the variable, and a configured production endpoint does not lift the refusal ([Regional and private endpoints](#regional-and-private-endpoints)); to reach Bigtable itself, unset it.
 
 ### Per-record destinations
 

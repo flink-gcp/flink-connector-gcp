@@ -57,6 +57,7 @@ public final class BigtableRowDataAsyncLookupFunction extends AsyncLookupFunctio
             List<ByteStringRange> ranges,
             @Nullable String appProfileId,
             @Nullable String serviceAccountKeyFile,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring,
@@ -73,6 +74,7 @@ public final class BigtableRowDataAsyncLookupFunction extends AsyncLookupFunctio
                         ranges,
                         appProfileId,
                         serviceAccountKeyFile,
+                        endpoint,
                         emulatorEndpoint,
                         exportClientMetricsToFlink,
                         exportClientMetricsToCloudMonitoring);

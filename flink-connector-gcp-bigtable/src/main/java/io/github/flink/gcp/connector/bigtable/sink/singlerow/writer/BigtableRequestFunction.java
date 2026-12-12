@@ -30,7 +30,7 @@ import com.google.api.core.ApiFutureCallback;
 import com.google.api.core.ApiFutures;
 import com.google.api.gax.core.CredentialsProvider;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -122,7 +122,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
     @Nullable private final String authorizedViewId;
     private final BigtableRequestOptions options;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToFlink;
     private final boolean exportClientMetricsToCloudMonitoring;
 
@@ -172,7 +172,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
      * @param options the runtime options
      * @param serviceAccountKeyFile the service-account key file, or {@code null} for
      *     application-default credentials
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Bigtable
+     * @param endpoint the Data API endpoint
      * @param exportClientMetricsToFlink whether the function exports its client's own metrics
      *     through Flink's metric system
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
@@ -184,7 +184,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
             @Nullable String authorizedViewId,
             BigtableRequestOptions options,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring,
             RowOperation operation) {
@@ -193,7 +193,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
                 authorizedViewId,
                 options,
                 serviceAccountKeyFile,
-                emulatorEndpoint,
+                endpoint,
                 exportClientMetricsToFlink,
                 exportClientMetricsToCloudMonitoring,
                 Preconditions.checkNotNull(operation, "operation must not be null"),
@@ -250,7 +250,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
             @Nullable String authorizedViewId,
             BigtableRequestOptions options,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring,
             @Nullable RowOperation operation,
@@ -259,7 +259,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
         this.authorizedViewId = authorizedViewId;
         this.options = Preconditions.checkNotNull(options, "options must not be null");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.operation = operation;
@@ -349,7 +349,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
         return new DefaultSingleRowClientFactory(
                 appProfileId,
                 options,
-                emulatorEndpoint,
+                endpoint,
                 credentials,
                 exportClientMetricsToCloudMonitoring,
                 clientMetrics);

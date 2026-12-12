@@ -23,6 +23,7 @@ import com.google.bigtable.admin.v2.InstanceName;
 import com.google.bigtable.admin.v2.Table;
 import com.google.bigtable.admin.v2.TableName;
 import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClientV2;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableAdminProtos;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -82,9 +83,10 @@ class BigtableTableAdminEmulatorITCase {
         verification = BigtableTestClients.adminClient(EMULATOR);
         admin =
                 new BigtableTableAdmin(
-                        EmulatorEndpoint.parse(
-                                EMULATOR.getHost() + ":" + EMULATOR.getEmulatorPort(),
-                                "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(
+                                        EMULATOR.getHost() + ":" + EMULATOR.getEmulatorPort(),
+                                        "emulatorEndpoint")));
     }
 
     @AfterAll

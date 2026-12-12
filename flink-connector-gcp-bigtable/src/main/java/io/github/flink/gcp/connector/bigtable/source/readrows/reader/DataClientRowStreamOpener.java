@@ -27,7 +27,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.LazyBigtableDataClient;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -80,22 +80,21 @@ public final class DataClientRowStreamOpener implements RowStreamOpener {
      *     instance's default
      * @param authorizedViewId the authorized view of the opened table every stream reads through,
      *     or {@code null} to read the table itself
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Bigtable
+     * @param endpoint the Data API endpoint
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
      */
     public DataClientRowStreamOpener(
             @Nullable String appProfileId,
             @Nullable String authorizedViewId,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToCloudMonitoring) {
         this.authorizedViewId = authorizedViewId;
         this.client =
                 new LazyBigtableDataClient(
                         "row stream opener",
                         appProfileId,
-                        emulatorEndpoint,
+                        endpoint,
                         exportClientMetricsToCloudMonitoring);
     }
 

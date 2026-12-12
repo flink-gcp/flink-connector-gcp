@@ -22,6 +22,7 @@ import org.apache.flink.api.connector.sink2.SinkWriter;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableRealGcpITCase;
 import io.github.flink.gcp.connector.bigtable.BigtableAdminProtos;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -206,7 +207,8 @@ class BigtableAutoCreationRealGcpITCase extends AbstractBigtableRealGcpITCase {
             builder.tableCreateOptions(createOptions);
         }
         Sink<String> sink = builder.build();
-        MutationBatcherFactory factory = new DefaultMutationBatcherFactory(null, options, null);
+        MutationBatcherFactory factory =
+                new DefaultMutationBatcherFactory(null, options, ClientEndpoint.serviceDefault());
         return ((BigtableMutateRowsSink<String>) sink)
                 .createWriter(
                         factory,

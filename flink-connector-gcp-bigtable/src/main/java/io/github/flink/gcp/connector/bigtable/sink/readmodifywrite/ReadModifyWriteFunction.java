@@ -43,7 +43,7 @@ final class ReadModifyWriteFunction<T>
                 config.authorizedViewId,
                 config.requestOptions,
                 config.serviceAccountKeyFile,
-                config.emulatorEndpoint,
+                config.endpoint,
                 config.exportClientMetricsToFlink,
                 config.exportClientMetricsToCloudMonitoring,
                 RowOperation.READ_MODIFY_WRITE_ROW);

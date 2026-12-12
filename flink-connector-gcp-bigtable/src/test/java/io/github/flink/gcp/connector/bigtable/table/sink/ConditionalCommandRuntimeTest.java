@@ -172,7 +172,7 @@ class ConditionalCommandRuntimeTest {
                             config.getRequestOptions(),
                             FailureHandler.logAndDrop(),
                             config.getServiceAccountKeyFile(),
-                            config.getEmulatorEndpoint(),
+                            config.getEndpoint(),
                             false,
                             true);
         }

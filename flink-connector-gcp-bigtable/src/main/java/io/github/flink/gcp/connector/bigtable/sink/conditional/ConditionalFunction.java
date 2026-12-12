@@ -42,7 +42,7 @@ final class ConditionalFunction<T>
                 config.authorizedViewId,
                 config.requestOptions,
                 config.serviceAccountKeyFile,
-                config.emulatorEndpoint,
+                config.endpoint,
                 config.exportClientMetricsToFlink,
                 config.exportClientMetricsToCloudMonitoring,
                 RowOperation.CHECK_AND_MUTATE_ROW);

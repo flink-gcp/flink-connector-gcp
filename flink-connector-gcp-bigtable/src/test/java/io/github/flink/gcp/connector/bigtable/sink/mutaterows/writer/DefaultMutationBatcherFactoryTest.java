@@ -33,6 +33,7 @@ import com.google.cloud.bigtable.data.v2.models.TableId;
 import com.google.cloud.bigtable.data.v2.stub.metrics.CustomOpenTelemetryMetricsProvider;
 import com.google.cloud.bigtable.data.v2.stub.metrics.DefaultMetricsProvider;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -163,7 +164,10 @@ class DefaultMutationBatcherFactoryTest {
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         DefaultMutationBatcherFactory factory =
                 new DefaultMutationBatcherFactory(
-                        null, BigtableWriterOptions.defaults(), null, provider);
+                        null,
+                        BigtableWriterOptions.defaults(),
+                        ClientEndpoint.serviceDefault(),
+                        provider);
 
         assertThat(factory.settings(TABLE).getStubSettings().getCredentialsProvider())
                 .isSameAs(provider);
@@ -172,7 +176,10 @@ class DefaultMutationBatcherFactoryTest {
     @Test
     void leavesTheClientsMetricsAsItShipsThemByDefault() {
         BigtableDataSettings settings =
-                new DefaultMutationBatcherFactory(null, BigtableWriterOptions.defaults(), null)
+                new DefaultMutationBatcherFactory(
+                                null,
+                                BigtableWriterOptions.defaults(),
+                                ClientEndpoint.serviceDefault())
                         .settings(TABLE);
 
         assertThat(settings.getMetricsProvider()).isSameAs(DefaultMetricsProvider.INSTANCE);
@@ -244,7 +251,7 @@ class DefaultMutationBatcherFactoryTest {
                 null,
                 null,
                 BigtableWriterOptions.defaults(),
-                emulatorEndpoint,
+                ClientEndpoint.of(null, emulatorEndpoint),
                 null,
                 exportToCloudMonitoring,
                 metrics);
@@ -606,6 +613,7 @@ class DefaultMutationBatcherFactoryTest {
         return new DefaultMutationBatcherFactory(
                 appProfileId,
                 options,
-                EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint"));
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint")));
     }
 }

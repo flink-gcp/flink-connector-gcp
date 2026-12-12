@@ -25,6 +25,7 @@ import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.TableId;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClientReaper;
@@ -153,7 +154,7 @@ class DefaultSingleRowClientFactoryTest {
                 new DefaultSingleRowClientFactory(
                                 null,
                                 BigtableRequestOptions.builder().build(),
-                                null,
+                                ClientEndpoint.serviceDefault(),
                                 null,
                                 true,
                                 null)
@@ -166,7 +167,12 @@ class DefaultSingleRowClientFactoryTest {
         Counter retries = metrics.counterSum("retry_count", "Bigtable.CheckAndMutateRow");
         DefaultSingleRowClientFactory factory =
                 new DefaultSingleRowClientFactory(
-                        null, BigtableRequestOptions.builder().build(), null, null, true, metrics);
+                        null,
+                        BigtableRequestOptions.builder().build(),
+                        ClientEndpoint.serviceDefault(),
+                        null,
+                        true,
+                        metrics);
 
         ClientMetricsSettings.assertRecordsInto(factory.settings(TABLE), metrics);
         // Not its to close: the staged committer shares one set between its factories.
@@ -189,7 +195,7 @@ class DefaultSingleRowClientFactoryTest {
                 new DefaultSingleRowClientFactory(
                                 null,
                                 BigtableRequestOptions.builder().build(),
-                                null,
+                                ClientEndpoint.serviceDefault(),
                                 null,
                                 false,
                                 null)
@@ -212,7 +218,12 @@ class DefaultSingleRowClientFactoryTest {
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         DefaultSingleRowClientFactory factory =
                 new DefaultSingleRowClientFactory(
-                        null, BigtableRequestOptions.builder().build(), null, provider, true, null);
+                        null,
+                        BigtableRequestOptions.builder().build(),
+                        ClientEndpoint.serviceDefault(),
+                        provider,
+                        true,
+                        null);
 
         assertThat(factory.settings(TABLE).getStubSettings().getCredentialsProvider())
                 .isSameAs(provider);
@@ -346,7 +357,7 @@ class DefaultSingleRowClientFactoryTest {
                 new DefaultSingleRowClientFactory(
                         null,
                         BigtableRequestOptions.builder().maxActiveInstances(1).build(),
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         () -> {
                             throw new IOException(
                                     "credentials attempt " + attempts.incrementAndGet());
@@ -434,7 +445,8 @@ class DefaultSingleRowClientFactoryTest {
         return new DefaultSingleRowClientFactory(
                 appProfileId,
                 options,
-                EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint"),
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint")),
                 null,
                 true,
                 null);

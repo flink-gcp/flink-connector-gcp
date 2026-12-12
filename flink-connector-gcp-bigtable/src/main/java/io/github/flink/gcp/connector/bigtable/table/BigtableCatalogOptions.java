@@ -92,6 +92,44 @@ public final class BigtableCatalogOptions {
                                     + " catalog resolves carry it.");
 
     /**
+     * A production endpoint for the Bigtable Data API, reached over TLS with the catalog's
+     * credentials by the rows of the tables it resolves, which carry it. Written as host,
+     * host:port, https://host or https://host:port, with 443 when no port is given. Requires
+     * 'admin-endpoint'; rejected beside 'emulator-endpoint'.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A production endpoint for the Bigtable Data API, reached over"
+                                    + " TLS with the catalog's credentials by the rows of the tables"
+                                    + " it resolves, which carry it. Written as host, host:port,"
+                                    + " https://host or https://host:port, with 443 when no port is"
+                                    + " given. Requires 'admin-endpoint'; rejected beside"
+                                    + " 'emulator-endpoint'.");
+
+    /**
+     * A production endpoint for the Bigtable Admin API, for the catalog's metadata requests and the
+     * tables it resolves, which carry it: a Private Service Connect endpoint, or
+     * 'bigtableadmin.googleapis.com' beside a regional 'endpoint', since the Admin API has no
+     * regional endpoint. Written in the forms 'endpoint' takes. Requires 'endpoint'; rejected
+     * beside 'emulator-endpoint'.
+     */
+    public static final ConfigOption<String> ADMIN_ENDPOINT =
+            ConfigOptions.key("admin-endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A production endpoint for the Bigtable Admin API, for the"
+                                    + " catalog's metadata requests and the tables it resolves, which"
+                                    + " carry it: a Private Service Connect endpoint, or"
+                                    + " 'bigtableadmin.googleapis.com' beside a regional 'endpoint',"
+                                    + " since the Admin API has no regional endpoint. Written in the"
+                                    + " forms 'endpoint' takes. Requires 'endpoint'; rejected beside"
+                                    + " 'emulator-endpoint'.");
+
+    /**
      * A Bigtable emulator's endpoint as 'host:port', for the catalog's metadata requests and the
      * rows of the tables it resolves, which carry it. Connects over plaintext without credentials,
      * so it is for testing only.

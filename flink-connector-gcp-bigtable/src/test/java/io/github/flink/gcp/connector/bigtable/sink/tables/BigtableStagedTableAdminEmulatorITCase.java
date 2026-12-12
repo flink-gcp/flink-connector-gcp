@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigtable.sink.tables;
 
 import com.google.api.gax.rpc.ApiException;
 import com.google.api.gax.rpc.StatusCode;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.testutils.bigtable.BigtableEmulatorContainers;
@@ -55,7 +56,8 @@ class BigtableStagedTableAdminEmulatorITCase {
         Throwable failure =
                 catchThrowable(
                         () ->
-                                new BigtableStagedTableAdmin(endpoint, null)
+                                new BigtableStagedTableAdmin(
+                                                ClientEndpoint.emulator(endpoint), null)
                                         .validate(
                                                 TableDestination.of(
                                                         "it-project", "it-instance", "orders"),

@@ -29,7 +29,6 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
@@ -37,8 +36,8 @@ import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
-import io.github.flink.gcp.connector.bigtable.table.BigtableConnectorOptions;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
+import io.github.flink.gcp.connector.bigtable.table.TableEndpoints;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
 
 import javax.annotation.Nullable;
@@ -74,6 +73,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
     private final List<ByteStringRange> ranges;
     @Nullable private final String appProfileId;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     private final RowToRowDataConverter converter;
     @Nullable private final RowStreamOpener rowStreamOpener;
@@ -106,6 +106,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
             List<ByteStringRange> ranges,
             @Nullable String appProfileId,
             @Nullable String serviceAccountKeyFile,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable RowStreamOpener rowStreamOpener,
             boolean exportClientMetricsToCloudMonitoring) {
@@ -115,6 +116,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
         this.ranges = ranges;
         this.appProfileId = appProfileId;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.converter =
                 new RowToRowDataConverter(
@@ -169,16 +171,11 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
     }
 
     private BigtableDataSettings.Builder settingsBuilder() throws IOException {
-        EmulatorEndpoint endpoint =
-                emulatorEndpoint == null
-                        ? null
-                        : EmulatorEndpoint.parse(
-                                emulatorEndpoint, BigtableConnectorOptions.EMULATOR_ENDPOINT.key());
         BigtableDataSettings.Builder settings =
                 BigtableDataClients.settings(
                         destination,
                         appProfileId,
-                        endpoint,
+                        TableEndpoints.data(endpoint, emulatorEndpoint),
                         BigtableCredentials.loadData(serviceAccountKeyFile));
         BigtableDataClients.applyClientMetrics(
                 settings, null, exportClientMetricsToCloudMonitoring);

@@ -22,6 +22,7 @@ import org.apache.flink.util.Collector;
 import org.apache.flink.util.InstantiationUtil;
 
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamEnumeratorState;
@@ -151,6 +152,8 @@ class BigtableChangeStreamSourceCoordinatorClientLifecycleTest {
                 new DefaultChangeStreamCoordinatorClientFactory(
                         TableDestination.of("project", "instance", "table"),
                         "single-cluster",
+                        ClientEndpoint.serviceDefault(),
+                        ClientEndpoint.serviceDefault(),
                         null);
 
         DefaultChangeStreamCoordinatorClientFactory back =

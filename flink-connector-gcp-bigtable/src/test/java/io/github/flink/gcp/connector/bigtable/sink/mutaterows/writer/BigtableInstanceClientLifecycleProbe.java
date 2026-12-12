@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableWriterOptions;
@@ -36,7 +37,8 @@ public final class BigtableInstanceClientLifecycleProbe {
                 new DefaultMutationBatcherFactory(
                         null,
                         BigtableWriterOptions.defaults(),
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
         try {
             exercise(factory, 0, 32);
             quiesce();

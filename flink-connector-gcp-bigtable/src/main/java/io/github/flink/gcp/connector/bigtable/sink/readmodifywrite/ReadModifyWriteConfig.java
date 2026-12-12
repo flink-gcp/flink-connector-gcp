@@ -21,7 +21,7 @@ import org.apache.flink.api.common.serialization.SerializationSchema;
 import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.util.Preconditions;
 
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.sink.DestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRow;
@@ -41,7 +41,7 @@ final class ReadModifyWriteConfig<T> implements Serializable {
     final String authorizedViewId;
     final BigtableRequestOptions requestOptions;
     final String serviceAccountKeyFile;
-    final EmulatorEndpoint emulatorEndpoint;
+    final ClientEndpoint endpoint;
     final boolean exportClientMetricsToFlink;
     final boolean exportClientMetricsToCloudMonitoring;
 
@@ -52,11 +52,11 @@ final class ReadModifyWriteConfig<T> implements Serializable {
             String authorizedViewId,
             BigtableRequestOptions requestOptions,
             String serviceAccountKeyFile,
-            EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring) {
         Preconditions.checkState(
-                serviceAccountKeyFile == null || emulatorEndpoint == null,
+                serviceAccountKeyFile == null || !endpoint.isEmulator(),
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
@@ -69,7 +69,7 @@ final class ReadModifyWriteConfig<T> implements Serializable {
         this.authorizedViewId = authorizedViewId;
         this.requestOptions = requestOptions;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
     }

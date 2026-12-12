@@ -112,6 +112,7 @@ class BigtableLookupClientMetricsTest {
                         Collections.emptyList(),
                         null,
                         null,
+                        null,
                         ENDPOINT,
                         null,
                         true);
@@ -125,6 +126,48 @@ class BigtableLookupClientMetricsTest {
         assertThat(GrpcEventLoops.isRunning()).as("close released the lease").isFalse();
     }
 
+    /**
+     * The lookup and the full cache carry the 'endpoint' option string to the TaskManager and make
+     * the choice there, under the option's key (ADR-0213).
+     */
+    @Test
+    void theLookupAndTheFullCacheReachAConfiguredEndpoint() throws Exception {
+        String endpoint = "bigtable.us-central1.rep.googleapis.com";
+        BigtableDataClientRowLookup lookup =
+                new BigtableDataClientRowLookup(
+                        TABLE,
+                        null,
+                        FILTER,
+                        Collections.singletonList(ByteStringRange.unbounded()),
+                        null,
+                        null,
+                        endpoint,
+                        null,
+                        false,
+                        false);
+        BigtableFullCacheInputFormat fullCache =
+                new BigtableFullCacheInputFormat(
+                        TABLE,
+                        null,
+                        SCHEMA,
+                        null,
+                        "null",
+                        TrailingBytes.IGNORE,
+                        FILTER,
+                        Collections.singletonList(ByteStringRange.unbounded()),
+                        null,
+                        null,
+                        endpoint,
+                        null,
+                        null,
+                        false);
+
+        assertThat(lookup.settings(null).getStubSettings().getEndpoint())
+                .isEqualTo(endpoint + ":443");
+        assertThat(fullCache.settings().getStubSettings().getEndpoint())
+                .isEqualTo(endpoint + ":443");
+    }
+
     private static BigtableDataClientRowLookup lookup(
             @Nullable String endpoint, boolean exportToFlink, boolean exportToCloudMonitoring) {
         return new BigtableDataClientRowLookup(
@@ -132,6 +175,7 @@ class BigtableLookupClientMetricsTest {
                 null,
                 FILTER,
                 Collections.singletonList(ByteStringRange.unbounded()),
+                null,
                 null,
                 null,
                 endpoint,
@@ -149,6 +193,7 @@ class BigtableLookupClientMetricsTest {
                 TrailingBytes.IGNORE,
                 FILTER,
                 Collections.singletonList(ByteStringRange.unbounded()),
+                null,
                 null,
                 null,
                 null,

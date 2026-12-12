@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigtable.table.catalog;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.table.catalog.Catalog;
@@ -24,12 +25,13 @@ import org.apache.flink.table.factories.CatalogFactory;
 import org.apache.flink.table.factories.FactoryUtil;
 
 import io.github.flink.gcp.connector.base.options.ResourceNames;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.table.BigtableCatalogOptions;
 import io.github.flink.gcp.connector.bigtable.table.BigtableDynamicTableFactory;
 import io.github.flink.gcp.connector.bigtable.table.CatalogKeyType;
+import io.github.flink.gcp.connector.bigtable.table.TableEndpoints;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -63,6 +65,8 @@ public class BigtableCatalogFactory implements CatalogFactory {
                 Arrays.asList(
                         BigtableCatalogOptions.KEY_TYPE,
                         BigtableCatalogOptions.SERVICE_ACCOUNT_KEY_FILE,
+                        BigtableCatalogOptions.ENDPOINT,
+                        BigtableCatalogOptions.ADMIN_ENDPOINT,
                         BigtableCatalogOptions.EMULATOR_ENDPOINT));
     }
 
@@ -78,6 +82,9 @@ public class BigtableCatalogFactory implements CatalogFactory {
         CatalogKeyType keyType = config.get(BigtableCatalogOptions.KEY_TYPE);
         String keyFile =
                 config.getOptional(BigtableCatalogOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null);
+        String endpoint = config.getOptional(BigtableCatalogOptions.ENDPOINT).orElse(null);
+        String adminEndpoint =
+                config.getOptional(BigtableCatalogOptions.ADMIN_ENDPOINT).orElse(null);
         String emulatorEndpoint =
                 config.getOptional(BigtableCatalogOptions.EMULATOR_ENDPOINT).orElse(null);
 
@@ -86,26 +93,43 @@ public class BigtableCatalogFactory implements CatalogFactory {
         // Path components the catalog and its tables compose into resource names (ADR-0127).
         checkComponent(BigtableCatalogOptions.PROJECT, project, "project");
         checkComponent(BigtableCatalogOptions.INSTANCE, instance, "instance");
-        // Parsed last, after every check that refuses an option outright, as the table factory
-        // does: a statement told to remove an option is not helped by an answer about its shape.
-        EmulatorEndpoint endpoint =
-                emulatorEndpoint == null
-                        ? null
-                        : EmulatorEndpoint.parse(
-                                emulatorEndpoint, BigtableCatalogOptions.EMULATOR_ENDPOINT.key());
+        // Checked and parsed last, after every check that refuses an option outright, as the
+        // table factory does: a statement told to remove an option is not helped by an answer
+        // about its shape. The catalog reads its tables through the Admin API, and its tables
+        // carry both endpoints, so the two go together.
+        BigtableDynamicTableFactory.validateEndpoints(
+                config,
+                true,
+                "a catalog, which reads its tables through the Admin API and hands both to every"
+                        + " table it resolves");
+        ClientEndpoint catalogEndpoint = catalogClientEndpoint(config);
 
         return new BigtableCatalog(
                 context.getName(),
                 project,
                 instance,
                 keyType,
-                BigtableCatalog.carriedOptions(keyFile, emulatorEndpoint),
+                BigtableCatalog.carriedOptions(keyFile, endpoint, adminEndpoint, emulatorEndpoint),
                 () ->
                         BigtableServiceCatalogClient.open(
                                 project,
                                 instance,
-                                endpoint,
+                                catalogEndpoint,
                                 BigtableCredentials.loadTableAdmin(keyFile)));
+    }
+
+    /**
+     * Returns the endpoint of the catalog's own metadata client: the Admin API endpoint, or the
+     * emulator. The catalog's keys are the connector's, so the table layer's parse names them.
+     *
+     * @param config the catalog's options, already validated
+     * @return the endpoint
+     */
+    @VisibleForTesting
+    static ClientEndpoint catalogClientEndpoint(ReadableConfig config) {
+        return TableEndpoints.admin(
+                config.getOptional(BigtableCatalogOptions.ADMIN_ENDPOINT).orElse(null),
+                config.getOptional(BigtableCatalogOptions.EMULATOR_ENDPOINT).orElse(null));
     }
 
     private static void checkComponent(ConfigOption<String> option, String value, String noun) {

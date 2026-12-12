@@ -38,6 +38,7 @@ import com.google.cloud.bigtable.data.v2.models.ConditionalRowMutation;
 import com.google.cloud.bigtable.data.v2.models.ReadModifyWriteRow;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableEmulatorITCase;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -233,7 +234,8 @@ class BigtableRequestFunctionJobITCase extends AbstractBigtableEmulatorITCase {
                     null,
                     BigtableRequestOptions.builder().build(),
                     null,
-                    EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint"),
+                    ClientEndpoint.emulator(
+                            EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint")),
                     false,
                     true,
                     RowOperation.READ_MODIFY_WRITE_ROW);

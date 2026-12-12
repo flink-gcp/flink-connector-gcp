@@ -54,6 +54,7 @@ class BigtableLookupClientMetricsITCase extends AbstractBigtableEmulatorITCase {
                         Collections.singletonList(ByteStringRange.unbounded()),
                         null,
                         null,
+                        null,
                         emulatorEndpoint(),
                         true,
                         true);

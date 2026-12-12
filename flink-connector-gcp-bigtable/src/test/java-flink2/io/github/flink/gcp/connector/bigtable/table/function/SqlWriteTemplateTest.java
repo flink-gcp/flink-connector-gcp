@@ -30,6 +30,8 @@ import com.google.cloud.bigtable.data.v2.internal.RequestContext;
 import com.google.cloud.bigtable.data.v2.models.ConditionalRowMutation;
 import com.google.cloud.bigtable.data.v2.models.ReadModifyWriteRow;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRow;
@@ -341,6 +343,39 @@ class SqlWriteTemplateTest {
         SqlWriteTemplate chosen = compile(config, false, DataTypes.BIGINT());
         assertThat(chosen.exportClientMetricsToFlink).isTrue();
         assertThat(chosen.exportClientMetricsToCloudMonitoring).isFalse();
+    }
+
+    @Test
+    void readsTheEndpointAndRefusesItBesideAnEmulatorOrUnderAnotherShape() {
+        assertThat(compile(increment(), false, DataTypes.BIGINT()).endpoint)
+                .isEqualTo(ClientEndpoint.serviceDefault());
+
+        Configuration config = increment();
+        setting(config, "endpoint", "bigtable.us-central1.rep.googleapis.com");
+        assertThat(compile(config, false, DataTypes.BIGINT()).endpoint)
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "bigtable.us-central1.rep.googleapis.com", "endpoint")));
+
+        // A function opens Data API clients only, so it has no admin endpoint to take.
+        Configuration admin = increment();
+        setting(admin, "endpoint", "bigtable.us-central1.rep.googleapis.com");
+        setting(admin, "admin-endpoint", "bigtableadmin.googleapis.com");
+        assertThatThrownBy(() -> compile(admin, false, DataTypes.BIGINT()))
+                .hasMessageContaining("bigtable.functions.test.admin-endpoint")
+                .hasMessageContaining("is unknown or inapplicable");
+
+        setting(config, "emulator-endpoint", "no-port");
+        assertThatThrownBy(() -> compile(config, false, DataTypes.BIGINT()))
+                .hasMessageContaining("bigtable.functions.test.endpoint")
+                .hasMessageContaining("cannot be combined with emulator-endpoint");
+
+        Configuration malformed = increment();
+        setting(malformed, "endpoint", "http://bigtable.us-central1.rep.googleapis.com");
+        assertThatThrownBy(() -> compile(malformed, false, DataTypes.BIGINT()))
+                .hasStackTraceContaining(
+                        "bigtable.functions.test.endpoint must not be an http:// endpoint");
     }
 
     @ParameterizedTest

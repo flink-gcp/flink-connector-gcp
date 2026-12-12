@@ -33,6 +33,7 @@ import com.google.cloud.bigtable.admin.v2.BaseBigtableTableAdminSettings;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
@@ -87,6 +88,8 @@ public final class DefaultChangeStreamCoordinatorClient implements ChangeStreamC
 
     private final TableDestination table;
     private final String appProfileId;
+    private final ClientEndpoint dataEndpoint;
+    private final ClientEndpoint adminEndpoint;
     private final PerCallClientRunner runner;
 
     @Nullable private volatile CredentialsProvider credentials;
@@ -95,7 +98,12 @@ public final class DefaultChangeStreamCoordinatorClient implements ChangeStreamC
     @Nullable private volatile ClientMetrics clientMetrics;
 
     public DefaultChangeStreamCoordinatorClient(TableDestination table, String appProfileId) {
-        this(table, appProfileId, null);
+        this(
+                table,
+                appProfileId,
+                ClientEndpoint.serviceDefault(),
+                ClientEndpoint.serviceDefault(),
+                null);
     }
 
     /**
@@ -103,17 +111,26 @@ public final class DefaultChangeStreamCoordinatorClient implements ChangeStreamC
      *
      * @param table the table whose change stream is coordinated
      * @param appProfileId the single-cluster application profile to route through
+     * @param dataEndpoint the Data API endpoint, which the partition listing reaches
+     * @param adminEndpoint the Admin API endpoint, which the profile check and the retention read
+     *     reach
      * @param credentials the provider to build all three client families with, or {@code null} to
      *     leave application default credentials in place
      */
     public DefaultChangeStreamCoordinatorClient(
             TableDestination table,
             String appProfileId,
+            ClientEndpoint dataEndpoint,
+            ClientEndpoint adminEndpoint,
             @Nullable CredentialsProvider credentials) {
         this.table = Preconditions.checkNotNull(table, "table must not be null");
         this.appProfileId =
                 Preconditions.checkNotNull(appProfileId, "appProfileId must not be null");
         Preconditions.checkArgument(!appProfileId.isBlank(), "appProfileId must not be blank");
+        this.dataEndpoint =
+                Preconditions.checkNotNull(dataEndpoint, "dataEndpoint must not be null");
+        this.adminEndpoint =
+                Preconditions.checkNotNull(adminEndpoint, "adminEndpoint must not be null");
         this.credentials = credentials;
         this.runner = new PerCallClientRunner("Bigtable Change Streams coordinator for " + table);
     }
@@ -124,7 +141,8 @@ public final class DefaultChangeStreamCoordinatorClient implements ChangeStreamC
                 () ->
                         runner.call(
                                 this::instanceAdminSettingsBuilder,
-                                settings -> BigtableClients.openInstanceAdmin(settings, null),
+                                settings ->
+                                        BigtableClients.openInstanceAdmin(settings, adminEndpoint),
                                 client ->
                                         client.getAppProfileCallable()
                                                 .futureCall(appProfileRequest())));
@@ -184,7 +202,7 @@ public final class DefaultChangeStreamCoordinatorClient implements ChangeStreamC
         Table description =
                 runner.call(
                         this::tableAdminSettingsBuilder,
-                        settings -> BigtableClients.openTableAdmin(settings, null),
+                        settings -> BigtableClients.openTableAdmin(settings, adminEndpoint),
                         client -> client.getTableCallable().futureCall(tableRequest()));
         return retentionOf(description, table);
     }
@@ -255,7 +273,7 @@ public final class DefaultChangeStreamCoordinatorClient implements ChangeStreamC
 
     private BigtableDataSettings.Builder dataSettingsBuilder() {
         BigtableDataSettings.Builder settings =
-                BigtableDataClients.settings(table, appProfileId, null, credentials);
+                BigtableDataClients.settings(table, appProfileId, dataEndpoint, credentials);
         BigtableDataClients.applyClientMetrics(settings, clientMetrics, false);
         return settings;
     }
@@ -265,22 +283,24 @@ public final class DefaultChangeStreamCoordinatorClient implements ChangeStreamC
         this.clientMetrics = clientMetrics;
     }
 
+    /** Builds an admin client's settings; public so the source's tests can read them. */
     @VisibleForTesting
-    BaseBigtableTableAdminSettings tableAdminSettings() throws IOException {
+    public BaseBigtableTableAdminSettings tableAdminSettings() throws IOException {
         return tableAdminSettingsBuilder().build();
     }
 
     private BaseBigtableTableAdminSettings.Builder tableAdminSettingsBuilder() {
-        return BigtableClients.tableAdminSettings(null, credentials);
+        return BigtableClients.tableAdminSettings(adminEndpoint, credentials);
     }
 
+    /** Builds an admin client's settings; public so the source's tests can read them. */
     @VisibleForTesting
-    BaseBigtableInstanceAdminSettings instanceAdminSettings() throws IOException {
+    public BaseBigtableInstanceAdminSettings instanceAdminSettings() throws IOException {
         return instanceAdminSettingsBuilder().build();
     }
 
     private BaseBigtableInstanceAdminSettings.Builder instanceAdminSettingsBuilder() {
-        return BigtableClients.instanceAdminSettings(null, credentials);
+        return BigtableClients.instanceAdminSettings(adminEndpoint, credentials);
     }
 
     /** Refuses later calls, cancels the one in flight and closes its client. */

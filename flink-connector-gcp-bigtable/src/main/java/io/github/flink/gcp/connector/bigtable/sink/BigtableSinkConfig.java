@@ -17,9 +17,10 @@
 package io.github.flink.gcp.connector.bigtable.sink;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.sink.serializer.BigtableSerializationSchema;
 
 import javax.annotation.Nullable;
@@ -43,7 +44,8 @@ public final class BigtableSinkConfig<T> implements Serializable {
     private final BigtableWriterOptions writerOptions;
     private final FailureHandler<? super FailedMutation> failedMutationHandler;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint dataEndpoint;
+    private final ClientEndpoint adminEndpoint;
     private final CreateDisposition createDisposition;
     @Nullable private final TableCreateOptions tableCreateOptions;
     private final boolean exportClientMetricsToFlink;
@@ -57,7 +59,8 @@ public final class BigtableSinkConfig<T> implements Serializable {
             BigtableWriterOptions writerOptions,
             FailureHandler<? super FailedMutation> failedMutationHandler,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint dataEndpoint,
+            ClientEndpoint adminEndpoint,
             CreateDisposition createDisposition,
             @Nullable TableCreateOptions tableCreateOptions,
             boolean exportClientMetricsToFlink,
@@ -69,7 +72,10 @@ public final class BigtableSinkConfig<T> implements Serializable {
         this.writerOptions = writerOptions;
         this.failedMutationHandler = failedMutationHandler;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.dataEndpoint =
+                Preconditions.checkNotNull(dataEndpoint, "dataEndpoint must not be null");
+        this.adminEndpoint =
+                Preconditions.checkNotNull(adminEndpoint, "adminEndpoint must not be null");
         this.createDisposition = createDisposition;
         this.tableCreateOptions = tableCreateOptions;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
@@ -120,10 +126,14 @@ public final class BigtableSinkConfig<T> implements Serializable {
         return serviceAccountKeyFile;
     }
 
-    /** Returns the emulator endpoint, or {@code null} for production Bigtable. */
-    @Nullable
-    public EmulatorEndpoint getEmulatorEndpoint() {
-        return emulatorEndpoint;
+    /** Returns the Data API endpoint, which the writers' clients reach. */
+    public ClientEndpoint getDataEndpoint() {
+        return dataEndpoint;
+    }
+
+    /** Returns the Admin API endpoint, which table creation and family validation reach. */
+    public ClientEndpoint getAdminEndpoint() {
+        return adminEndpoint;
     }
 
     /** Returns whether the sink may create a missing table. */

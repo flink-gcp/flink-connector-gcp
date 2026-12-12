@@ -27,7 +27,7 @@ import com.google.cloud.bigtable.data.v2.models.ConditionalRowMutation;
 import com.google.cloud.bigtable.data.v2.models.ReadModifyWriteRow;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClientReaper;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
@@ -81,7 +81,7 @@ public class DefaultSingleRowClientFactory implements SingleRowClientFactory {
 
     @Nullable private final String appProfileId;
     private final BigtableRequestOptions options;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
     private final boolean exportClientMetricsToCloudMonitoring;
 
@@ -109,8 +109,7 @@ public class DefaultSingleRowClientFactory implements SingleRowClientFactory {
      *     instance's default
      * @param options the runtime options, whose {@code requestTimeout} and {@code
      *     maxActiveInstances} this factory applies
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Bigtable
+     * @param endpoint the Data API endpoint
      * @param credentialsOverride the runtime-loaded service-account provider, or {@code null} to
      *     preserve application-default credentials
      * @param exportClientMetricsToCloudMonitoring whether each client keeps its built-in Cloud
@@ -121,13 +120,13 @@ public class DefaultSingleRowClientFactory implements SingleRowClientFactory {
     public DefaultSingleRowClientFactory(
             @Nullable String appProfileId,
             BigtableRequestOptions options,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride,
             boolean exportClientMetricsToCloudMonitoring,
             @Nullable ClientMetrics clientMetrics) {
         this.appProfileId = appProfileId;
         this.options = options;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.credentialsOverride = credentialsOverride;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.clientMetrics = clientMetrics;
@@ -254,7 +253,7 @@ public class DefaultSingleRowClientFactory implements SingleRowClientFactory {
     private BigtableDataSettings.Builder settingsBuilder(TableDestination destination) {
         BigtableDataSettings.Builder settings =
                 BigtableDataClients.settings(
-                        destination, appProfileId, emulatorEndpoint, credentialsOverride);
+                        destination, appProfileId, endpoint, credentialsOverride);
         Duration requestTimeout = options.getRequestTimeout();
         // One attempt, whose total is the configured deadline: sets the total, initial and maximum
         // RPC timeouts to the same value and maxAttempts to 1, and clears the retryable codes —

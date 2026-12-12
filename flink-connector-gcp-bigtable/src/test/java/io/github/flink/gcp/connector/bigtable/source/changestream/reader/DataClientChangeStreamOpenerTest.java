@@ -28,6 +28,7 @@ import com.google.cloud.bigtable.data.v2.models.ChangeStreamRecord;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.TestSources;
@@ -59,7 +60,8 @@ class DataClientChangeStreamOpenerTest {
 
     @Test
     void injectsTheRuntimeCredentialProvider() throws Exception {
-        DataClientChangeStreamOpener opener = new DataClientChangeStreamOpener("profile", true);
+        DataClientChangeStreamOpener opener =
+                new DataClientChangeStreamOpener("profile", ClientEndpoint.serviceDefault(), true);
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         opener.useCredentials(provider);
 
@@ -70,7 +72,8 @@ class DataClientChangeStreamOpenerTest {
     @Test
     void carriesTheApplicationProfileToTheClient() throws Exception {
         DataClientChangeStreamOpener opener =
-                new DataClientChangeStreamOpener("single-cluster", true);
+                new DataClientChangeStreamOpener(
+                        "single-cluster", ClientEndpoint.serviceDefault(), true);
 
         assertThat(opener.settings(TABLE).getProjectId()).isEqualTo("project");
         assertThat(opener.settings(TABLE).getInstanceId()).isEqualTo("instance");
@@ -79,7 +82,8 @@ class DataClientChangeStreamOpenerTest {
 
     @Test
     void carriesTheClientMetricsChoicesToTheClient() throws Exception {
-        DataClientChangeStreamOpener opener = new DataClientChangeStreamOpener("profile", false);
+        DataClientChangeStreamOpener opener =
+                new DataClientChangeStreamOpener("profile", ClientEndpoint.serviceDefault(), false);
         ClientMetrics metrics = ClientMetrics.create("method");
 
         ClientMetricsSettings.assertExportsNothing(opener.settings(TABLE));
@@ -90,7 +94,8 @@ class DataClientChangeStreamOpenerTest {
     @Test
     void travelsInTheJobGraph() throws Exception {
         DataClientChangeStreamOpener opener =
-                new DataClientChangeStreamOpener("single-cluster", true);
+                new DataClientChangeStreamOpener(
+                        "single-cluster", ClientEndpoint.serviceDefault(), true);
 
         DataClientChangeStreamOpener back =
                 InstantiationUtil.deserializeObject(
@@ -101,7 +106,8 @@ class DataClientChangeStreamOpenerTest {
 
     @Test
     void recordsIntoTheClientMetricsBesideTheCloudMonitoringExport() throws Exception {
-        var seam = new DataClientChangeStreamOpener("profile", true);
+        var seam =
+                new DataClientChangeStreamOpener("profile", ClientEndpoint.serviceDefault(), true);
         ClientMetrics metrics = ClientMetrics.create("method");
 
         ClientMetricsSettings.assertAsShipped(seam.settings(TABLE));
@@ -139,13 +145,18 @@ class DataClientChangeStreamOpenerTest {
 
     @Test
     void closingWithoutHavingOpenedReleasesNothingAndFailsNothing() {
-        assertThatCode(() -> new DataClientChangeStreamOpener("profile", true).close())
+        assertThatCode(
+                        () ->
+                                new DataClientChangeStreamOpener(
+                                                "profile", ClientEndpoint.serviceDefault(), true)
+                                        .close())
                 .doesNotThrowAnyException();
     }
 
     @Test
     void refusesToBuildAClientAfterItHasBeenClosed() throws IOException {
-        DataClientChangeStreamOpener opener = new DataClientChangeStreamOpener("profile", true);
+        DataClientChangeStreamOpener opener =
+                new DataClientChangeStreamOpener("profile", ClientEndpoint.serviceDefault(), true);
         opener.close();
 
         assertThatThrownBy(() -> opener.open(TABLE, wholeKeyspace(), null, new DroppingObserver()))

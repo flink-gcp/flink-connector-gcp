@@ -31,22 +31,36 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `toBuilder()` round trip is not guaranteed to carry every field, which is why the stub `applyTo`
   stays package-private. The data client's emulator arm keeps the SDK's
   `newBuilderForEmulator(host, port)`, whose own plaintext configurator the lease composes after.
-- **The admin clients are gax clients** (#2322): `GrpcEventLoops.open` holds them, so their close
-  is bounded and waits for termination. Their settings come only from
-  `BigtableClients.tableAdminSettings` / `instanceAdminSettings` (the admin family's one emulator
-  branch: credentials, or none on an emulator), and `openTableAdmin` / `openInstanceAdmin` take
-  that builder and the same emulator endpoint. The emulator arm opens a caller-owned plaintext
-  channel through `EmulatorChannels.openLeasedClient`, from the API's transport defaults.
-- **`BIGTABLE_EMULATOR_HOST` without a configured emulator endpoint opens no client**
-  (`EmulatorHostVariableChecks`, #2322): `BigtableDataClients.settings` and both admin settings
-  methods refuse it, because the data client's SDK settings would follow it and the admin ones
-  would not.
-  `BigtableCredentials` reads default scopes from settings that never read the variable
-  (`EnhancedBigtableStubSettings.newBuilder()`, `Base*AdminSettings.getDefaultServiceScopes()`),
-  never from `BigtableDataSettings.newBuilder()`, which the variable switches to no credentials,
-  and not from the default-credentials builders, whose class gax marks `@BetaApi`. Real-GCP
-  harnesses refuse the variable through the test helper `NoEmulatorVariable`.
-  `EmulatorHostVariableChecksTest` holds the wiring in a child JVM that sets the variable.
+- **The admin clients are gax clients** (#2322): `GrpcEventLoops.open` holds them, so their close is
+  bounded and waits for termination. Their settings come only from
+  `BigtableClients.tableAdminSettings` / `instanceAdminSettings` (the admin family's one endpoint
+  branch: credentials, or none on an emulator, and a configured endpoint on the settings), and
+  `openTableAdmin` / `openInstanceAdmin` take that builder and the same `ClientEndpoint`. The
+  emulator arm opens a caller-owned plaintext channel through `EmulatorChannels.openLeasedClient`,
+  from the API's transport defaults.
+- **`BIGTABLE_EMULATOR_HOST` without a configured emulator endpoint opens no client**, a configured
+  production endpoint included (`EmulatorHostVariableChecks.checkUnsetFor` keys on
+  `!ClientEndpoint.isEmulator()`, ADR-0213; #2322): `BigtableDataClients.settings` and both admin
+  settings methods refuse it, because the data client's SDK settings would follow it and the admin
+  ones would not. `BigtableCredentials` reads default scopes from settings that never read the
+  variable (`EnhancedBigtableStubSettings.newBuilder()`,
+  `Base*AdminSettings.getDefaultServiceScopes()`), never from `BigtableDataSettings.newBuilder()`,
+  which the variable switches to no credentials, and not from the default-credentials builders,
+  whose class gax marks `@BetaApi`. Real-GCP harnesses refuse the variable through the test helper
+  `NoEmulatorVariable`. `EmulatorHostVariableChecksTest` holds the wiring in a child JVM that sets
+  the variable.
+- **Production endpoints are two `ClientEndpoint`s, one per API** (`docs/adr/0213` § Bigtable,
+  #2491): `endpoint` moves the Data API clients, `admin-endpoint` both Admin API clients;
+  `emulator-endpoint` moves both. Every class below the builders takes a non-null `ClientEndpoint`
+  (data, admin, or both), never a nullable `EmulatorEndpoint`; the table layer carries the option
+  strings and parses them under their keys (`TableEndpoints`, `validateEndpoints`). Components that
+  open admin clients take the pair together (MutateRows and staged sinks, Change Streams source incl.
+  the reader-side `DefaultChangeStreamRestoreResolver`, catalog: `BigtableEndpoints.checkPaired` /
+  the factory); data-only components (scan, conditional/RMW sinks and Async I/O, SQL functions,
+  lookups, full cache) take `endpoint` alone and their builders have no admin setter. The endpoint
+  goes on the settings (`stubSettings().setEndpoint`, `Base*AdminSettings.setEndpoint`), never the
+  provider. A new client must take the matching `ClientEndpoint`; a new admin-using component must
+  join the paired rule.
 - **A JobManager-side client is opened per call through base's `PerCallClientRunner`**: the row-key sampler
   and the Change Streams coordinator (profile check, retention, partition listing incl. the 10 s
   reconciliation scan). Every new JobManager call goes through `runner.call(<settings builder

@@ -21,8 +21,11 @@ import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.options.OptionChecks;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutationFilter;
 import io.github.flink.gcp.connector.bigtable.source.changestream.enumerator.ChangeStreamCoordinatorClientFactory;
@@ -64,6 +67,8 @@ public final class BigtableChangeStreamSourceBuilder<T> {
     @Nullable private BigtableChangeStreamDeserializationSchema<T> deserializer;
     @Nullable private String appProfileId;
     @Nullable private String serviceAccountKeyFile;
+    @Nullable private ServiceEndpoint endpoint;
+    @Nullable private ServiceEndpoint adminEndpoint;
     private StartPosition startPosition = StartPosition.latest();
     @Nullable private StartPosition resumeFallback;
     @Nullable private Instant boundedTimestamp;
@@ -143,6 +148,51 @@ public final class BigtableChangeStreamSourceBuilder<T> {
                         serviceAccountKeyFile, "serviceAccountKeyFile must not be null");
         Preconditions.checkArgument(!checked.isBlank(), "serviceAccountKeyFile must not be blank");
         this.serviceAccountKeyFile = checked;
+        return this;
+    }
+
+    /**
+     * Sends the source's Data API calls, the readers' change streams and the coordinator's
+     * partition listing, to the given endpoint instead of the default {@code
+     * bigtable.googleapis.com}, over TLS with the source's credentials: a regional endpoint such as
+     * {@code bigtable.us-central1.rep.googleapis.com}, or a Private Service Connect endpoint.
+     * Optional; when unset they go to the default endpoint. A regional endpoint serves only an
+     * application profile that routes to a cluster in its region.
+     *
+     * <p>The source also calls the Admin API, to check the application profile and to read the
+     * table's change stream retention, so this setting requires {@link #adminEndpoint(String)} and
+     * is refused without it in {@link #build()}. Google offers regional endpoints for the Data API
+     * only, so beside a regional endpoint the admin endpoint is the global {@code
+     * bigtableadmin.googleapis.com}, written out.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443.
+     *
+     * @param endpoint the Data API endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public BigtableChangeStreamSourceBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
+     * Sends the source's Admin API calls, the application profile check and the change stream
+     * retention read, to the given endpoint instead of the default {@code
+     * bigtableadmin.googleapis.com}, over TLS with the source's credentials: a Private Service
+     * Connect endpoint, or the global host written out beside a regional {@link #endpoint(String)}.
+     * Required with {@link #endpoint(String)}, and refused without it, in {@link #build()}; written
+     * in the forms that method takes.
+     *
+     * @param adminEndpoint the Admin API endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of the accepted forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public BigtableChangeStreamSourceBuilder<T> adminEndpoint(String adminEndpoint) {
+        this.adminEndpoint = ServiceEndpoint.parse(adminEndpoint, "adminEndpoint");
         return this;
     }
 
@@ -432,6 +482,14 @@ public final class BigtableChangeStreamSourceBuilder<T> {
         Preconditions.checkState(
                 qualifierIncludeList.isEmpty() || qualifierExcludeList.isEmpty(),
                 "qualifierIncludeList(...) and qualifierExcludeList(...) must not both be set.");
+        BigtableEndpoints.checkPaired(
+                "The Change Streams source",
+                "its application profile check and retention read",
+                endpoint,
+                adminEndpoint,
+                null);
+        ClientEndpoint dataEndpoint = ClientEndpoint.of(endpoint, null);
+        ClientEndpoint adminClientEndpoint = ClientEndpoint.of(adminEndpoint, null);
         return new BigtableChangeStreamSource<>(
                 new BigtableChangeStreamSourceConfig<>(
                         table,
@@ -451,14 +509,21 @@ public final class BigtableChangeStreamSourceBuilder<T> {
                         opener != null
                                 ? opener
                                 : new DataClientChangeStreamOpener(
-                                        appProfileId, exportClientMetricsToCloudMonitoring),
+                                        appProfileId,
+                                        dataEndpoint,
+                                        exportClientMetricsToCloudMonitoring),
                         restoreResolver != null
                                 ? restoreResolver
-                                : new DefaultChangeStreamRestoreResolver(table, appProfileId),
+                                : new DefaultChangeStreamRestoreResolver(
+                                        table, appProfileId, dataEndpoint, adminClientEndpoint),
                         coordinatorClientFactory != null
                                 ? coordinatorClientFactory
                                 : new DefaultChangeStreamCoordinatorClientFactory(
-                                        table, appProfileId, serviceAccountKeyFile),
+                                        table,
+                                        appProfileId,
+                                        dataEndpoint,
+                                        adminClientEndpoint,
+                                        serviceAccountKeyFile),
                         exportClientMetricsToFlink,
                         firstCheckpointTimeout,
                         partitionHandoff));
