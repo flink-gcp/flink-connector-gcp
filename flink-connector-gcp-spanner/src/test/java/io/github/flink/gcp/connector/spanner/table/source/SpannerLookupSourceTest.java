@@ -46,6 +46,7 @@ import org.apache.flink.table.functions.FunctionContext;
 import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContext;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
+import org.apache.flink.util.InstantiationUtil;
 
 import com.google.api.core.ApiFuture;
 import com.google.api.core.ApiFutures;
@@ -66,6 +67,8 @@ import com.google.cloud.spanner.Struct;
 import com.google.cloud.spanner.TimestampBound;
 import com.google.cloud.spanner.Value;
 import com.google.spanner.v1.DirectedReadOptions;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.ClosedEmulator;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.TestDirectedReads;
@@ -248,6 +251,7 @@ class SpannerLookupSourceTest {
                         "people",
                         Collections.singletonList("id"),
                         null,
+                        null,
                         path,
                         SpannerClientMetricsConfig.unset(),
                         null,
@@ -271,6 +275,7 @@ class SpannerLookupSourceTest {
                         DatabaseDestination.of("p", "i", "d"),
                         "people",
                         Collections.singletonList("id"),
+                        null,
                         "localhost",
                         null,
                         SpannerClientMetricsConfig.unset(),
@@ -389,6 +394,69 @@ class SpannerLookupSourceTest {
     }
 
     @Test
+    void theEndpointReachesEveryLookupsClientSettingsAndTheFullCache() throws Exception {
+        String endpoint = "spanner.us-central1.rep.googleapis.com";
+        // A key file keeps the settings off application-default credentials.
+        String keyFile = ServiceAccountKeyFiles.create(tempDir).toString();
+        SpannerDatabaseRowLookup sync =
+                (SpannerDatabaseRowLookup)
+                        ((SpannerRowDataLookupFunction)
+                                        ((LookupFunctionProvider)
+                                                        provider(
+                                                                config(
+                                                                        "endpoint",
+                                                                        endpoint,
+                                                                        "service-account-key-file",
+                                                                        keyFile),
+                                                                new int[][] {{0}, {1}}))
+                                                .createLookupFunction())
+                                .rowLookup();
+        SpannerDatabaseRowLookup async =
+                (SpannerDatabaseRowLookup)
+                        ((SpannerRowDataAsyncLookupFunction)
+                                        ((AsyncLookupFunctionProvider)
+                                                        provider(
+                                                                config(
+                                                                        "endpoint",
+                                                                        endpoint,
+                                                                        "lookup.async",
+                                                                        "true",
+                                                                        "service-account-key-file",
+                                                                        keyFile),
+                                                                new int[][] {{0}, {1}}))
+                                                .createAsyncLookupFunction())
+                                .rowLookup();
+        FullCachingLookupProvider fullCache =
+                (FullCachingLookupProvider)
+                        provider(
+                                config(
+                                        "lookup.cache",
+                                        "full",
+                                        "lookup.full-cache.periodic-reload.interval",
+                                        "1 h",
+                                        "endpoint",
+                                        endpoint),
+                                new int[][] {{0}});
+
+        // settings() is read before open(), so no client is built or dialled.
+        assertThat(InstantiationUtil.clone(sync).settings().getHost())
+                .isEqualTo("https://" + endpoint + ":443");
+        assertThat(InstantiationUtil.clone(async).settings().getHost())
+                .isEqualTo("https://" + endpoint + ":443");
+        SpannerSourceConfig<RowData> scan =
+                ((SpannerFullCacheInputFormat)
+                                ((InputFormatProvider) fullCache.getScanRuntimeProvider())
+                                        .createInputFormat())
+                        .getConfig();
+        assertThat(scan.getOpener())
+                .extracting("endpoint")
+                .isEqualTo(ClientEndpoint.service(ServiceEndpoint.parse(endpoint, "endpoint")));
+        assertThat(scan.getPlannerFactory())
+                .extracting("endpoint")
+                .isEqualTo(ClientEndpoint.service(ServiceEndpoint.parse(endpoint, "endpoint")));
+    }
+
+    @Test
     void theFullCacheLoadsThroughReadersRoutedByTheDirectedReadOptions() {
         FullCachingLookupProvider provider =
                 (FullCachingLookupProvider)
@@ -413,7 +481,7 @@ class SpannerLookupSourceTest {
                 .isEqualTo(
                         new BatchClientStructStreamOpener(
                                 DatabaseDestination.of("p", "i", "d"),
-                                null,
+                                ClientEndpoint.serviceDefault(),
                                 true,
                                 TestDirectedReads.US_EAST1_READ_ONLY));
     }
@@ -444,6 +512,7 @@ class SpannerLookupSourceTest {
                         DatabaseDestination.of("p", "i", "d"),
                         "people",
                         Collections.singletonList("id"),
+                        null,
                         ClosedEmulator.target(),
                         null,
                         SpannerClientMetricsConfig.unset(),
@@ -470,6 +539,7 @@ class SpannerLookupSourceTest {
                         DatabaseDestination.of("p", "i", "d"),
                         "people",
                         Collections.singletonList("id"),
+                        null,
                         null,
                         ServiceAccountKeyFiles.create(tempDir).toString(),
                         SpannerClientMetricsConfig.unset(),

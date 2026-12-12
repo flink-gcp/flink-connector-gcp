@@ -22,6 +22,7 @@ import com.google.cloud.spanner.Dialect;
 import com.google.cloud.spanner.Key;
 import com.google.cloud.spanner.Mutation;
 import com.google.cloud.spanner.MutationGroup;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.spanner.AbstractSpannerRealGcpITCase;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.sink.ConstraintViolationPolicy;
@@ -402,10 +403,10 @@ class SpannerRejectionRealGcpITCase extends AbstractSpannerRealGcpITCase {
 
     /** Opens the production database access over application-default credentials. */
     private static SpannerDatabaseAccess access(DatabaseDestination database) throws IOException {
-        // null rather than an EmulatorEndpoint: that argument is the whole difference between the
-        // emulator path and the one a deployed job takes.
+        // The default endpoint rather than an emulator: that argument is the whole difference
+        // between the emulator path and the one a deployed job takes.
         return new DefaultSpannerDatabaseAccessFactory(
-                        database, SpannerWriterOptions.defaults(), null)
+                        database, SpannerWriterOptions.defaults(), ClientEndpoint.serviceDefault())
                 .create();
     }
 

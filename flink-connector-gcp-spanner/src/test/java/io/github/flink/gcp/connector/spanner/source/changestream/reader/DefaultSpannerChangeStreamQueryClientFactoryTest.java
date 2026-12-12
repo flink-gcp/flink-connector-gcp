@@ -20,17 +20,22 @@ import com.google.cloud.spanner.AsyncResultSet;
 import com.google.cloud.spanner.CustomOpenTelemetryMetricsProvider;
 import com.google.cloud.spanner.SpannerOptions;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.ClosedEmulator;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.TestDirectedReads;
+import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.annotation.Nullable;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -81,7 +86,7 @@ class DefaultSpannerChangeStreamQueryClientFactoryTest {
                                 "orders",
                                 SpannerRpcPriority.HIGH,
                                 1,
-                                ClosedEmulator.endpoint(),
+                                ClientEndpoint.emulator(ClosedEmulator.endpoint()),
                                 null,
                                 true,
                                 TestDirectedReads.US_EAST1_READ_ONLY)
@@ -127,9 +132,33 @@ class DefaultSpannerChangeStreamQueryClientFactoryTest {
                 "orders",
                 SpannerRpcPriority.HIGH,
                 1,
-                emulatorEndpoint,
+                ClientEndpoint.of(null, emulatorEndpoint),
                 null,
                 exportToCloudMonitoring,
                 null);
+    }
+
+    @Test
+    void carriesTheEndpointIntoTheClientSettings(@TempDir Path tempDir) throws Exception {
+        // A key file keeps the settings off application-default credentials.
+        String keyFile = ServiceAccountKeyFiles.create(tempDir).toString();
+        SpannerOptions settings =
+                new DefaultSpannerChangeStreamQueryClientFactory(
+                                DatabaseDestination.of("project", "instance", "database"),
+                                "orders",
+                                SpannerRpcPriority.HIGH,
+                                1,
+                                ClientEndpoint.service(
+                                        ServiceEndpoint.parse(
+                                                "spanner.us-central1.rep.googleapis.com",
+                                                "endpoint")),
+                                keyFile,
+                                true,
+                                null)
+                        .settings(null);
+
+        assertThat(settings.getHost())
+                .isEqualTo("https://spanner.us-central1.rep.googleapis.com:443");
+        assertThat(settings.isEmulatorEnabled()).isFalse();
     }
 }

@@ -32,8 +32,10 @@ import com.google.cloud.spanner.SpannerOptions;
 import com.google.cloud.spanner.Struct;
 import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClientMetrics;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
@@ -56,6 +58,7 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
     private final DatabaseDestination database;
     private final String table;
     private final List<String> columns;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     private final SpannerClientMetricsConfig clientMetricsConfig;
@@ -82,6 +85,7 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
             DatabaseDestination database,
             String table,
             List<String> columns,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
             SpannerClientMetricsConfig clientMetricsConfig,
@@ -91,6 +95,7 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
         this.database = database;
         this.table = table;
         this.columns = columns;
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.clientMetricsConfig = clientMetricsConfig;
@@ -109,6 +114,7 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
             SpannerTableName table,
             List<String> columns,
             SpannerTableSchemaConverter schema,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
             SpannerClientMetricsConfig clientMetrics,
@@ -118,6 +124,7 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
                 database,
                 table.apiName(),
                 columns,
+                endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
                 clientMetrics,
@@ -181,14 +188,22 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
      */
     @VisibleForTesting
     SpannerOptions settings() throws Exception {
-        EmulatorEndpoint endpoint =
-                emulatorEndpoint == null
-                        ? null
-                        : EmulatorEndpoint.parse(
-                                emulatorEndpoint, SpannerConnectorOptions.EMULATOR_ENDPOINT.key());
+        // The table factory refused the pair before parsing either value under its key. A lookup
+        // built here another way parses both first, and ClientEndpoint.of then refuses the pair.
+        ClientEndpoint clientEndpoint =
+                ClientEndpoint.of(
+                        endpoint == null
+                                ? null
+                                : ServiceEndpoint.parse(
+                                        endpoint, SpannerConnectorOptions.ENDPOINT.key()),
+                        emulatorEndpoint == null
+                                ? null
+                                : EmulatorEndpoint.parse(
+                                        emulatorEndpoint,
+                                        SpannerConnectorOptions.EMULATOR_ENDPOINT.key()));
         return SpannerClients.settings(
                 database,
-                endpoint,
+                clientEndpoint,
                 SpannerCredentials.load(serviceAccountKeyFile),
                 clientMetrics,
                 clientMetricsConfig.exportToCloudMonitoring(),

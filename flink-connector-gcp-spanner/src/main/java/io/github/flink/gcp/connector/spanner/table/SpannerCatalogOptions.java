@@ -83,6 +83,23 @@ public final class SpannerCatalogOptions {
                                     + " catalog resolves carry it.");
 
     /**
+     * The production Spanner endpoint the catalog's metadata requests and the tables it resolves,
+     * which carry it, reach over TLS with their credentials, in place of the default one: a
+     * regional or Private Service Connect endpoint, written as host, host:port, https://host or
+     * https://host:port.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The production Spanner endpoint the catalog's metadata requests and"
+                                    + " the tables it resolves, which carry it, reach over TLS with"
+                                    + " their credentials, in place of the default one: a regional"
+                                    + " or Private Service Connect endpoint, written as host,"
+                                    + " host:port, https://host or https://host:port.");
+
+    /**
      * A Spanner emulator's gRPC endpoint as 'host:port', for the catalog's metadata requests and
      * the rows of the tables it resolves, which carry it. Connects over plaintext without
      * credentials, so it is for testing only.

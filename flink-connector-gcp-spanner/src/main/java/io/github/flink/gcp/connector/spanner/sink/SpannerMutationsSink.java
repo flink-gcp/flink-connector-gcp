@@ -110,7 +110,7 @@ public class SpannerMutationsSink<T> implements CrossVersionSink<T>, LineageVert
         return new DefaultSpannerDatabaseAccessFactory(
                 config.getDatabase(),
                 config.getWriterOptions(),
-                config.getEmulatorEndpoint(),
+                config.getEndpoint(),
                 credentials,
                 config.isExportClientMetricsToCloudMonitoring(),
                 clientMetrics);

@@ -83,6 +83,7 @@ public final class SpannerChangeStreamDynamicSource
     private final int maxConcurrentQueriesPerSubtask;
     @Nullable private final PartitionHandoff partitionHandoff;
     @Nullable private final Duration firstCheckpointTimeout;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     private final SpannerClientMetricsConfig clientMetrics;
@@ -137,6 +138,7 @@ public final class SpannerChangeStreamDynamicSource
                         .orElse(null),
                 config.getOptional(SpannerConnectorOptions.SCAN_FIRST_CHECKPOINT_TIMEOUT)
                         .orElse(null),
+                config.getOptional(SpannerConnectorOptions.ENDPOINT).orElse(null),
                 config.getOptional(SpannerConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 config.getOptional(SpannerConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
                 config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null),
@@ -163,6 +165,7 @@ public final class SpannerChangeStreamDynamicSource
             int maxConcurrentQueriesPerSubtask,
             @Nullable PartitionHandoff partitionHandoff,
             @Nullable Duration firstCheckpointTimeout,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
             @Nullable Integer parallelism,
@@ -190,6 +193,7 @@ public final class SpannerChangeStreamDynamicSource
         this.maxConcurrentQueriesPerSubtask = maxConcurrentQueriesPerSubtask;
         this.partitionHandoff = partitionHandoff;
         this.firstCheckpointTimeout = firstCheckpointTimeout;
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.parallelism = parallelism;
@@ -285,6 +289,9 @@ public final class SpannerChangeStreamDynamicSource
         if (directedReadOptions != null) {
             builder.directedReadOptions(directedReadOptions);
         }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -319,6 +326,7 @@ public final class SpannerChangeStreamDynamicSource
                 maxConcurrentQueriesPerSubtask,
                 partitionHandoff,
                 firstCheckpointTimeout,
+                endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
                 parallelism,
@@ -359,6 +367,7 @@ public final class SpannerChangeStreamDynamicSource
                 && Objects.equals(directedReadOptions, that.directedReadOptions)
                 && partitionHandoff == that.partitionHandoff
                 && Objects.equals(firstCheckpointTimeout, that.firstCheckpointTimeout)
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(parallelism, that.parallelism)
@@ -386,6 +395,7 @@ public final class SpannerChangeStreamDynamicSource
                 maxConcurrentQueriesPerSubtask,
                 partitionHandoff,
                 firstCheckpointTimeout,
+                endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
                 parallelism,

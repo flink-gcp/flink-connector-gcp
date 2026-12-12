@@ -19,7 +19,7 @@ package io.github.flink.gcp.connector.spanner.sink;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.sink.serializer.SpannerMutationSerializationSchema;
 
@@ -44,7 +44,7 @@ public final class SpannerSinkConfig<T> implements Serializable {
     private final FailureHandler<? super FailedMutation> failedMutationHandler;
     private final ConstraintViolationPolicy constraintViolationPolicy;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToFlink;
     private final boolean exportClientMetricsToCloudMonitoring;
 
@@ -59,7 +59,7 @@ public final class SpannerSinkConfig<T> implements Serializable {
             FailureHandler<? super FailedMutation> failedMutationHandler,
             ConstraintViolationPolicy constraintViolationPolicy,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring) {
         this.database = database;
@@ -68,7 +68,7 @@ public final class SpannerSinkConfig<T> implements Serializable {
         this.failedMutationHandler = failedMutationHandler;
         this.constraintViolationPolicy = constraintViolationPolicy;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
     }
@@ -106,10 +106,12 @@ public final class SpannerSinkConfig<T> implements Serializable {
         return serviceAccountKeyFile;
     }
 
-    /** Returns the emulator endpoint, or {@code null} when writing to the real service. */
-    @Nullable
-    public EmulatorEndpoint getEmulatorEndpoint() {
-        return emulatorEndpoint;
+    /**
+     * Returns the endpoint the writers' clients reach: the default, a configured one, or an
+     * emulator.
+     */
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     /** Returns whether the client's own metrics are exported through Flink's metric system. */

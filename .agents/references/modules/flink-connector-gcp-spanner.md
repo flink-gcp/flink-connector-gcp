@@ -231,6 +231,16 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   library's stubs open (#2306). The planner therefore builds
   its client in `Context.ROOT`, outside the call's cancellable context, and its `close()` waits
   for the build.
+- **A production endpoint is a `ClientEndpoint`, never a second nullable beside the emulator's**
+  (`docs/adr/0213`, #2490). Every component below the builders takes the one value, and
+  `SpannerClients` turns a service endpoint into the settings' host (`setHost(getHttpsUrl())`),
+  never a channel provider, which would drop the event-loop configurator. `setHost` is also what
+  overrides `SPANNER_EMULATOR_HOST`, so nothing in the environment is refused for it; the endpoint
+  branch turns DirectPath off and refuses `GOOGLE_SPANNER_EXPERIMENTAL_LOCATION_API` when the
+  settings build. `SpannerClientsTest`'s child-JVM tests hold all three against a client bump. The
+  built-in Cloud Monitoring export beside an endpoint is the library's decision; do not turn it off
+  for every endpoint, which would override `SPANNER_MONITORING_HOST`. The table layer refuses the
+  `endpoint`/`emulator-endpoint` pair in `validateCredentialsMode`, which the catalog shares.
 - **`SpannerClients.open` also lets the client library's two static executors drop their idle
   threads** (`SpannerStaticExecutors`, `docs/adr/0210`, #2296): grpc-gcp's
   `SHARED_BACKGROUND_SERVICE` and the client's `MultiplexedSessionDatabaseClient.MAINTAINER_SERVICE`

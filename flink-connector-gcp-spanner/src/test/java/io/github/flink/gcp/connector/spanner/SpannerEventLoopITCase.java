@@ -26,6 +26,7 @@ import com.google.cloud.spanner.Partition;
 import com.google.cloud.spanner.PartitionOptions;
 import com.google.cloud.spanner.Statement;
 import com.google.cloud.spanner.TimestampBound;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.sink.SpannerWriterOptions;
@@ -116,7 +117,9 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
         EventLoopObserver.LoopStarts starts = loopStartsFromNow();
         SpannerDatabaseAccess access =
                 new DefaultSpannerDatabaseAccessFactory(
-                                database, SpannerWriterOptions.defaults(), endpoint)
+                                database,
+                                SpannerWriterOptions.defaults(),
+                                ClientEndpoint.emulator(endpoint))
                         .create();
         try {
             access.readPrimaryKeys("singers");
@@ -150,7 +153,8 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
         AtomicReference<PartitionPlan> planned = new AtomicReference<>();
         AtomicBoolean heldAtReturn = new AtomicBoolean();
         try (BatchClientPartitionPlanner planner =
-                new BatchClientPartitionPlanner(database, endpoint, true, null)) {
+                new BatchClientPartitionPlanner(
+                        database, ClientEndpoint.emulator(endpoint), true, null)) {
             assertThat(
                             EventLoopObserver.sawGroupDuring(
                                     GrpcEventLoops::isRunning,
@@ -185,7 +189,8 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
         // The planner's group is released, so a loop that starts from here on is the reader's.
         EventLoopObserver.LoopStarts starts = loopStartsFromNow();
         BatchClientStructStreamOpener opener =
-                new BatchClientStructStreamOpener(database, endpoint, true, null);
+                new BatchClientStructStreamOpener(
+                        database, ClientEndpoint.emulator(endpoint), true, null);
         int rows = 0;
         try {
             // The readers rejoin the snapshot by its id, after the planner's client is gone.
@@ -217,7 +222,13 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
         EventLoopObserver.LoopStarts coordinatorStarts = loopStartsFromNow();
         try (SpannerChangeStreamCoordinatorClient coordinator =
                 new DefaultSpannerChangeStreamCoordinatorClientFactory(
-                                database, "changes", Duration.ofDays(7), endpoint, null, true, null)
+                                database,
+                                "changes",
+                                Duration.ofDays(7),
+                                ClientEndpoint.emulator(endpoint),
+                                null,
+                                true,
+                                null)
                         .create((io.github.flink.gcp.connector.base.metrics.ClientMetrics) null)) {
             assertThat(coordinator.initialize()).isPositive();
             assertThat(coordinatorStarts.anyStarted())
@@ -240,7 +251,7 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
                                 "changes",
                                 SpannerRpcPriority.HIGH,
                                 1,
-                                endpoint,
+                                ClientEndpoint.emulator(endpoint),
                                 null,
                                 true,
                                 null)

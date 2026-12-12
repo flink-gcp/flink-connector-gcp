@@ -22,6 +22,7 @@ import com.google.cloud.spanner.Options;
 import com.google.cloud.spanner.PartitionOptions;
 import com.google.cloud.spanner.Statement;
 import com.google.cloud.spanner.TimestampBound;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
@@ -66,7 +67,8 @@ class BatchClientPartitionPlannerTest {
     void aCloseDuringAPlanningCallCancelsTheCallAndReleasesTheLease() throws Exception {
         try (StallingSpannerServer server = StallingSpannerServer.start()) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
+                    new BatchClientPartitionPlanner(
+                            DATABASE, ClientEndpoint.emulator(server.endpoint()), true, null);
             CompletableFuture<PartitionPlan> planning =
                     CompletableFuture.supplyAsync(
                             () -> {
@@ -115,7 +117,8 @@ class BatchClientPartitionPlannerTest {
         // already built (#2306). The held check stays inside the client's own 10 s timeout for it.
         try (StallingSpannerServer server = StallingSpannerServer.startHoldingTheEmulatorCheck()) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
+                    new BatchClientPartitionPlanner(
+                            DATABASE, ClientEndpoint.emulator(server.endpoint()), true, null);
             AtomicReference<Throwable> planFailure = new AtomicReference<>();
             Thread planning = planningThread(planner, planFailure);
             AtomicBoolean checkAnswered = new AtomicBoolean();
@@ -170,7 +173,8 @@ class BatchClientPartitionPlannerTest {
         // Flink interrupts a closing coordinator that overruns its close timeout.
         try (StallingSpannerServer server = StallingSpannerServer.startHoldingTheEmulatorCheck()) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
+                    new BatchClientPartitionPlanner(
+                            DATABASE, ClientEndpoint.emulator(server.endpoint()), true, null);
             AtomicReference<Throwable> planFailure = new AtomicReference<>();
             Thread planning = planningThread(planner, planFailure);
             AtomicBoolean checkAnswered = new AtomicBoolean();
@@ -222,7 +226,8 @@ class BatchClientPartitionPlannerTest {
         try (StallingSpannerServer server = StallingSpannerServer.startHoldingTheEmulatorCheck();
                 LogCapture capture = LogCapture.of(BatchClientPartitionPlanner.class)) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
+                    new BatchClientPartitionPlanner(
+                            DATABASE, ClientEndpoint.emulator(server.endpoint()), true, null);
             AtomicReference<Throwable> planFailure = new AtomicReference<>();
             Thread planning = planningThread(planner, planFailure);
             Thread closing = new Thread(planner::close, "close");
@@ -304,7 +309,8 @@ class BatchClientPartitionPlannerTest {
         // partition carries the service's reason, is the one reported.
         try (StallingSpannerServer server = StallingSpannerServer.start()) {
             BatchClientPartitionPlanner planner =
-                    new BatchClientPartitionPlanner(DATABASE, server.endpoint(), true, null);
+                    new BatchClientPartitionPlanner(
+                            DATABASE, ClientEndpoint.emulator(server.endpoint()), true, null);
             AtomicReference<Throwable> failure = new AtomicReference<>();
             Thread planning =
                     new Thread(
@@ -456,7 +462,10 @@ class BatchClientPartitionPlannerTest {
 
     private static BatchClientPartitionPlanner planner() {
         return new BatchClientPartitionPlanner(
-                DATABASE, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"), true, null);
+                DATABASE,
+                ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")),
+                true,
+                null);
     }
 
     /**
@@ -472,7 +481,8 @@ class BatchClientPartitionPlannerTest {
         DefaultPartitionPlannerFactory factory =
                 new DefaultPartitionPlannerFactory(
                         DATABASE,
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"),
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")),
                         true,
                         null);
 

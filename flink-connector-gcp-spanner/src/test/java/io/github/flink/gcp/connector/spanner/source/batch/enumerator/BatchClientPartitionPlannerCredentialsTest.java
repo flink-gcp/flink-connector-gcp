@@ -21,6 +21,8 @@ import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.spanner.CustomOpenTelemetryMetricsProvider;
 import com.google.cloud.spanner.SpannerOptions;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
@@ -43,7 +45,10 @@ class BatchClientPartitionPlannerCredentialsTest {
                 SpannerCredentials.load(ServiceAccountKeyFiles.create(tempDir).toString());
         BatchClientPartitionPlanner planner =
                 new BatchClientPartitionPlanner(
-                        DatabaseDestination.of("p", "i", "d"), null, true, null);
+                        DatabaseDestination.of("p", "i", "d"),
+                        ClientEndpoint.serviceDefault(),
+                        true,
+                        null);
 
         planner.useCredentials(loaded);
 
@@ -57,7 +62,10 @@ class BatchClientPartitionPlannerCredentialsTest {
         BatchClientPartitionPlanner planner =
                 (BatchClientPartitionPlanner)
                         new DefaultPartitionPlannerFactory(
-                                        DatabaseDestination.of("p", "i", "d"), null, false, null)
+                                        DatabaseDestination.of("p", "i", "d"),
+                                        ClientEndpoint.serviceDefault(),
+                                        false,
+                                        null)
                                 .create();
         planner.useCredentials(
                 GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE))));
@@ -79,7 +87,10 @@ class BatchClientPartitionPlannerCredentialsTest {
         ClientMetrics metrics = ClientMetricsProbe.create();
         BatchClientPartitionPlanner planner =
                 new BatchClientPartitionPlanner(
-                        DatabaseDestination.of("p", "i", "d"), null, true, null);
+                        DatabaseDestination.of("p", "i", "d"),
+                        ClientEndpoint.serviceDefault(),
+                        true,
+                        null);
         planner.useClientMetrics(metrics);
 
         planner.close();
@@ -95,7 +106,7 @@ class BatchClientPartitionPlannerCredentialsTest {
                 (BatchClientPartitionPlanner)
                         new DefaultPartitionPlannerFactory(
                                         DatabaseDestination.of("p", "i", "d"),
-                                        null,
+                                        ClientEndpoint.serviceDefault(),
                                         true,
                                         TestDirectedReads.US_EAST1_READ_ONLY)
                                 .create();
@@ -106,9 +117,35 @@ class BatchClientPartitionPlannerCredentialsTest {
                 .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
         BatchClientPartitionPlanner undirected =
                 new BatchClientPartitionPlanner(
-                        DatabaseDestination.of("p", "i", "d"), null, true, null);
+                        DatabaseDestination.of("p", "i", "d"),
+                        ClientEndpoint.serviceDefault(),
+                        true,
+                        null);
         undirected.useCredentials(
                 GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE))));
         assertThat(undirected.settings().getDirectedReadOptions()).isNull();
+    }
+
+    @Test
+    void carriesTheEndpointIntoTheClientSettingsBesideTheCredentials() throws Exception {
+        GoogleCredentials loaded =
+                SpannerCredentials.load(ServiceAccountKeyFiles.create(tempDir).toString());
+        BatchClientPartitionPlanner planner =
+                (BatchClientPartitionPlanner)
+                        new DefaultPartitionPlannerFactory(
+                                        DatabaseDestination.of("p", "i", "d"),
+                                        ClientEndpoint.service(
+                                                ServiceEndpoint.parse(
+                                                        "spanner.us-central1.rep.googleapis.com",
+                                                        "endpoint")),
+                                        true,
+                                        null)
+                                .create();
+        planner.useCredentials(loaded);
+
+        SpannerOptions settings = planner.settings();
+        assertThat(settings.getHost())
+                .isEqualTo("https://spanner.us-central1.rep.googleapis.com:443");
+        assertThat(settings.getCredentials()).isSameAs(loaded);
     }
 }

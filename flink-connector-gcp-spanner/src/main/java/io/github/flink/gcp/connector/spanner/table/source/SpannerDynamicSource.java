@@ -100,6 +100,7 @@ public final class SpannerDynamicSource
     @Nullable private final SpannerRpcPriority rpcPriority;
     @Nullable private final DirectedReadOptions directedReadOptions;
     private final TimestampBound timestampBound;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final Integer parallelism;
@@ -146,6 +147,7 @@ public final class SpannerDynamicSource
                 config.getOptional(SpannerConnectorOptions.SCAN_RPC_PRIORITY).orElse(null),
                 DirectedReadOptionMapper.map(config),
                 timestampBound(config),
+                config.getOptional(SpannerConnectorOptions.ENDPOINT).orElse(null),
                 config.getOptional(SpannerConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 config.getOptional(SpannerConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
                 config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null),
@@ -182,6 +184,7 @@ public final class SpannerDynamicSource
             @Nullable SpannerRpcPriority rpcPriority,
             @Nullable DirectedReadOptions directedReadOptions,
             TimestampBound timestampBound,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
             @Nullable Integer parallelism,
@@ -202,6 +205,7 @@ public final class SpannerDynamicSource
         this.rpcPriority = rpcPriority;
         this.directedReadOptions = directedReadOptions;
         this.timestampBound = timestampBound;
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.parallelism = parallelism;
@@ -310,6 +314,9 @@ public final class SpannerDynamicSource
         if (directedReadOptions != null) {
             builder.directedReadOptions(directedReadOptions);
         }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -414,6 +421,7 @@ public final class SpannerDynamicSource
                                     schema,
                                     projectedFields,
                                     keyPositions,
+                                    endpoint,
                                     emulatorEndpoint,
                                     serviceAccountKeyFile,
                                     clientMetrics,
@@ -434,6 +442,7 @@ public final class SpannerDynamicSource
                                 schema,
                                 projectedFields,
                                 keyPositions,
+                                endpoint,
                                 emulatorEndpoint,
                                 serviceAccountKeyFile,
                                 clientMetrics,
@@ -519,6 +528,7 @@ public final class SpannerDynamicSource
                         rpcPriority,
                         directedReadOptions,
                         timestampBound,
+                        endpoint,
                         emulatorEndpoint,
                         serviceAccountKeyFile,
                         parallelism,
@@ -559,6 +569,7 @@ public final class SpannerDynamicSource
                 && rpcPriority == that.rpcPriority
                 && Objects.equals(directedReadOptions, that.directedReadOptions)
                 && timestampBound.equals(that.timestampBound)
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(parallelism, that.parallelism)
@@ -585,6 +596,7 @@ public final class SpannerDynamicSource
                 rpcPriority,
                 directedReadOptions,
                 timestampBound,
+                endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
                 parallelism,

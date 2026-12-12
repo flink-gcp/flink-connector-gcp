@@ -44,6 +44,7 @@ import com.google.cloud.spanner.SpannerException;
 import com.google.cloud.spanner.Statement;
 import com.google.cloud.spanner.Struct;
 import com.google.cloud.spanner.TimestampBound;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.spanner.AbstractSpannerRealGcpITCase;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
@@ -428,7 +429,7 @@ class SpannerSourceRealGcpITCase extends AbstractSpannerRealGcpITCase {
                                         changeStreamDatabase,
                                         ALL_CHANGES,
                                         Duration.ofDays(7),
-                                        null,
+                                        ClientEndpoint.serviceDefault(),
                                         null,
                                         true,
                                         null)
@@ -438,7 +439,7 @@ class SpannerSourceRealGcpITCase extends AbstractSpannerRealGcpITCase {
                                         changeStreamDatabase,
                                         EXPLICIT_CHANGES,
                                         Duration.ofDays(7),
-                                        null,
+                                        ClientEndpoint.serviceDefault(),
                                         null,
                                         true,
                                         null)

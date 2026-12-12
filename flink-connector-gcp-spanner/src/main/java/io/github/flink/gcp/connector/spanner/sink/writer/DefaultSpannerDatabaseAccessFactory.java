@@ -29,7 +29,7 @@ import com.google.cloud.spanner.SpannerOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.options.OptionChecks;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
@@ -56,7 +56,7 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
 
     private final DatabaseDestination database;
     private final SpannerWriterOptions writerOptions;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final Credentials credentialsOverride;
     private final boolean exportClientMetricsToCloudMonitoring;
 
@@ -71,25 +71,26 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
      *
      * @param database the database to write to
      * @param writerOptions the writer tuning options
-     * @param emulatorEndpoint the emulator to write to, or {@code null} for the real service
+     * @param endpoint the endpoint the client reaches: the default, a configured one, or an
+     *     emulator
      */
     public DefaultSpannerDatabaseAccessFactory(
             DatabaseDestination database,
             SpannerWriterOptions writerOptions,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(database, writerOptions, emulatorEndpoint, null);
+            ClientEndpoint endpoint) {
+        this(database, writerOptions, endpoint, null);
     }
 
     /** Creates the factory with credentials loaded by the writer runtime. */
     public DefaultSpannerDatabaseAccessFactory(
             DatabaseDestination database,
             SpannerWriterOptions writerOptions,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride) {
         this(
                 database,
                 writerOptions,
-                emulatorEndpoint,
+                endpoint,
                 credentialsOverride,
                 SpannerClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_CLOUD_MONITORING,
                 null);
@@ -100,7 +101,8 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
      *
      * @param database the database to write to
      * @param writerOptions the writer tuning options
-     * @param emulatorEndpoint the emulator to write to, or {@code null} for the real service
+     * @param endpoint the endpoint the client reaches: the default, a configured one, or an
+     *     emulator
      * @param credentialsOverride credentials loaded by the writer runtime, or {@code null} for ADC
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
@@ -110,13 +112,13 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
     public DefaultSpannerDatabaseAccessFactory(
             DatabaseDestination database,
             SpannerWriterOptions writerOptions,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride,
             boolean exportClientMetricsToCloudMonitoring,
             @Nullable ClientMetrics clientMetrics) {
         this.database = database;
         this.writerOptions = writerOptions;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.credentialsOverride = credentialsOverride;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.clientMetrics = clientMetrics;
@@ -133,7 +135,7 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
         SpannerOptions.Builder settings =
                 SpannerClients.settingsBuilder(
                         database,
-                        emulatorEndpoint,
+                        endpoint,
                         credentialsOverride,
                         clientMetrics,
                         exportClientMetricsToCloudMonitoring);

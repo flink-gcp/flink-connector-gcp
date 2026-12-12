@@ -27,6 +27,8 @@ import com.google.cloud.spanner.TimestampBound;
 import com.google.spanner.v1.DirectedReadOptions;
 import com.google.spanner.v1.DirectedReadOptions.IncludeReplicas;
 import com.google.spanner.v1.DirectedReadOptions.ReplicaSelection;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.source.batch.BatchReadSplit;
@@ -292,10 +294,14 @@ class SpannerSourceBuilderTest {
         assertThat(config.isExportClientMetricsToFlink()).isFalse();
         assertThat(config.getPlannerFactory())
                 .usingRecursiveComparison()
-                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, true, null));
+                .isEqualTo(
+                        new DefaultPartitionPlannerFactory(
+                                DATABASE, ClientEndpoint.serviceDefault(), true, null));
         assertThat(config.getOpener())
                 .usingRecursiveComparison()
-                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, true, null));
+                .isEqualTo(
+                        new BatchClientStructStreamOpener(
+                                DATABASE, ClientEndpoint.serviceDefault(), true, null));
     }
 
     @Test
@@ -309,10 +315,14 @@ class SpannerSourceBuilderTest {
         assertThat(config.isExportClientMetricsToFlink()).isTrue();
         assertThat(config.getPlannerFactory())
                 .usingRecursiveComparison()
-                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, false, null));
+                .isEqualTo(
+                        new DefaultPartitionPlannerFactory(
+                                DATABASE, ClientEndpoint.serviceDefault(), false, null));
         assertThat(config.getOpener())
                 .usingRecursiveComparison()
-                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, false, null));
+                .isEqualTo(
+                        new BatchClientStructStreamOpener(
+                                DATABASE, ClientEndpoint.serviceDefault(), false, null));
     }
 
     private static final DirectedReadOptions DIRECTED =
@@ -324,15 +334,72 @@ class SpannerSourceBuilderTest {
                     .build();
 
     @Test
+    void anEndpointReachesThePlannerAndTheReadersThroughTheJobGraph() throws Exception {
+        ClientEndpoint endpoint =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse(
+                                "spanner.us-central1.rep.googleapis.com", "endpoint"));
+        Source<Long, BatchReadSplit, SpannerBatchReadEnumeratorState> restored =
+                InstantiationUtil.deserializeObject(
+                        InstantiationUtil.serializeObject(
+                                builder()
+                                        .endpoint("spanner.us-central1.rep.googleapis.com")
+                                        .serviceAccountKeyFile("/key.json")
+                                        .build()),
+                        getClass().getClassLoader());
+
+        SpannerSourceConfig<Long> config = ((SpannerBatchReadSource<Long>) restored).getConfig();
+        assertThat(config.getPlannerFactory())
+                .usingRecursiveComparison()
+                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, endpoint, true, null));
+        assertThat(config.getOpener())
+                .usingRecursiveComparison()
+                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, endpoint, true, null));
+    }
+
+    @Test
+    void anEndpointCannotBeCombinedWithAnEmulatorInEitherOrder() {
+        assertThatThrownBy(
+                        () ->
+                                builder()
+                                        .endpoint("spanner.us-central1.rep.googleapis.com")
+                                        .emulatorEndpoint("localhost:9010")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+        assertThatThrownBy(
+                        () ->
+                                builder()
+                                        .emulatorEndpoint("localhost:9010")
+                                        .endpoint("spanner.us-central1.rep.googleapis.com")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+    }
+
+    @Test
+    void aMalformedEndpointIsRejectedWhereItIsTyped() {
+        assertThatThrownBy(() -> builder().endpoint("http://localhost:9010"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("endpoint ");
+    }
+
+    @Test
     void carriesTheDirectedReadOptionsToTheEnumeratorAndTheReaders() {
         SpannerSourceConfig<Long> config = configOf(builder().directedReadOptions(DIRECTED));
 
         assertThat(config.getPlannerFactory())
                 .usingRecursiveComparison()
-                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, true, DIRECTED));
+                .isEqualTo(
+                        new DefaultPartitionPlannerFactory(
+                                DATABASE, ClientEndpoint.serviceDefault(), true, DIRECTED));
         assertThat(config.getOpener())
                 .usingRecursiveComparison()
-                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, true, DIRECTED));
+                .isEqualTo(
+                        new BatchClientStructStreamOpener(
+                                DATABASE, ClientEndpoint.serviceDefault(), true, DIRECTED));
     }
 
     @Test
@@ -347,11 +414,15 @@ class SpannerSourceBuilderTest {
         assertThat(config.getOpener())
                 .usingRecursiveComparison()
                 .withEqualsForType(Object::equals, DirectedReadOptions.class)
-                .isEqualTo(new BatchClientStructStreamOpener(DATABASE, null, true, DIRECTED));
+                .isEqualTo(
+                        new BatchClientStructStreamOpener(
+                                DATABASE, ClientEndpoint.serviceDefault(), true, DIRECTED));
         assertThat(config.getPlannerFactory())
                 .usingRecursiveComparison()
                 .withEqualsForType(Object::equals, DirectedReadOptions.class)
-                .isEqualTo(new DefaultPartitionPlannerFactory(DATABASE, null, true, DIRECTED));
+                .isEqualTo(
+                        new DefaultPartitionPlannerFactory(
+                                DATABASE, ClientEndpoint.serviceDefault(), true, DIRECTED));
     }
 
     @Test

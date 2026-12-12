@@ -25,6 +25,7 @@ import com.google.cloud.spanner.Mutation;
 import com.google.cloud.spanner.Struct;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.spanner.AbstractSpannerEmulatorITCase;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
@@ -177,7 +178,9 @@ class SpannerWriteITCase extends AbstractSpannerEmulatorITCase {
                 new DefaultSpannerDatabaseAccessFactory(
                                 database,
                                 SpannerWriterOptions.defaults(),
-                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"))
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                emulatorEndpoint(), "emulatorEndpoint")))
                         .create()) {
             weights = access.readCellWeights(null);
         }
@@ -224,7 +227,9 @@ class SpannerWriteITCase extends AbstractSpannerEmulatorITCase {
                 new DefaultSpannerDatabaseAccessFactory(
                                 database,
                                 SpannerWriterOptions.defaults(),
-                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"))
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                emulatorEndpoint(), "emulatorEndpoint")))
                         .create()) {
             keys = access.readPrimaryKeys(null);
         }
@@ -333,7 +338,9 @@ class SpannerWriteITCase extends AbstractSpannerEmulatorITCase {
                 new DefaultSpannerDatabaseAccessFactory(
                                 database,
                                 SpannerWriterOptions.defaults(),
-                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"))
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                emulatorEndpoint(), "emulatorEndpoint")))
                         .create()) {
             // Spelled in another case: the scope matches the table without case in both dialects.
             keys = access.readPrimaryKeys("ORDERS");
