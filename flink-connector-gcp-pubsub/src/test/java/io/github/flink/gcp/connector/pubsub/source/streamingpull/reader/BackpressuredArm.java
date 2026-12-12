@@ -23,6 +23,7 @@ import com.google.api.core.ApiService;
 import com.google.cloud.pubsub.v1.Subscriber;
 import com.google.pubsub.v1.PubsubMessage;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.pubsub.source.OrderingMode;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSubscriberOptions;
@@ -218,7 +219,8 @@ final class BackpressuredArm {
                         subscriberBufferMaxBytes,
                         event -> limitExceeded.compareAndSet(null, event));
         DefaultSubscriberFactory delegateFactory =
-                new DefaultSubscriberFactory(options, orderingMode, emulatorEndpoint);
+                new DefaultSubscriberFactory(
+                        options, orderingMode, ClientEndpoint.of(null, emulatorEndpoint));
         SubscriberFactory factory =
                 (assignedSubscription, consumer) -> {
                     SubscriberClient created =

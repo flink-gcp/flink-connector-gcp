@@ -176,8 +176,8 @@ public final class PubSubTestClients implements AutoCloseable {
      *
      * @param orderingKey the ordering key, or null for unordered publishing
      * @param publishEndpoint overrides the publisher's endpoint, or null for the transport's
-     *     default — the real-service ordering tests pass their regional endpoint here, because
-     *     ordered publishing is only guaranteed through one
+     *     default — the real-service ordering tests pass a locational endpoint here, because Google
+     *     recommends a regional or locational endpoint for ordered publishing
      */
     public void publishOrdered(
             TopicName topic, String orderingKey, String publishEndpoint, String... payloads)

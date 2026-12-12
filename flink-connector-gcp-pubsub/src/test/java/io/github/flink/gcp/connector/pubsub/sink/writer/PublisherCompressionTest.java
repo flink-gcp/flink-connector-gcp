@@ -22,6 +22,7 @@ import com.google.protobuf.ByteString;
 import com.google.pubsub.v1.PublishRequest;
 import com.google.pubsub.v1.PublishResponse;
 import com.google.pubsub.v1.PubsubMessage;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.pubsub.sink.PubSubPublisherOptions;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
@@ -219,8 +220,9 @@ class PublisherCompressionTest {
         DefaultPublisherFactory factory =
                 new DefaultPublisherFactory(
                         options,
-                        EmulatorEndpoint.parse(
-                                "127.0.0.1:" + server.getPort(), "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(
+                                        "127.0.0.1:" + server.getPort(), "emulatorEndpoint")));
         try (TopicPublisher publisher = factory.create(TOPIC)) {
             List<ApiFuture<String>> ids = new ArrayList<>();
             for (PubsubMessage message : messages) {

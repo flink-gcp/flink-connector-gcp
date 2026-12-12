@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.pubsub.sink.writer;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
 import com.google.api.core.ApiFuture;
 import com.google.api.gax.batching.BatchingSettings;
@@ -29,7 +30,7 @@ import com.google.cloud.pubsub.v1.Publisher;
 import com.google.pubsub.v1.PubsubMessage;
 import io.github.flink.gcp.connector.base.lifecycle.BoundedShutdown;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.pubsub.PubSubShutdownResidue;
 import io.github.flink.gcp.connector.pubsub.PubSubTransports;
 import io.github.flink.gcp.connector.pubsub.sink.PubSubPublisherOptions;
@@ -49,7 +50,8 @@ import java.time.Duration;
  *
  * <p>Every publisher runs on a {@link PubSubTransports} transport, with its channels on the
  * connector's gRPC event-loop group (ADR-0208); its teardown releases the transport once the
- * publisher has shut down or been given up on. With an emulator endpoint the publisher connects
+ * publisher has shut down or been given up on. With a configured production endpoint the publisher
+ * reaches it over TLS with its usual credentials (ADR-0213); with an emulator endpoint it connects
  * over a plaintext channel with no credentials. Given an {@link OpenTelemetry} instance, every
  * publisher records the client library's spans into it (ADR-0214).
  */
@@ -77,44 +79,34 @@ public final class DefaultPublisherFactory implements PublisherFactory {
                     .build();
 
     private final PubSubPublisherOptions options;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
 
     @Nullable private final OpenTelemetry openTelemetry;
 
     /**
-     * Creates a factory connecting to production Pub/Sub with application-default credentials.
-     *
-     * @param options the publisher tuning options
-     */
-    public DefaultPublisherFactory(PubSubPublisherOptions options) {
-        this(options, null, null);
-    }
-
-    /**
      * Creates the factory.
      *
      * @param options the publisher tuning options
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Pub/Sub
+     * @param endpoint where the publishers send their calls; an emulator is reached over plaintext
+     *     with no credentials
      */
-    public DefaultPublisherFactory(
-            PubSubPublisherOptions options, @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(options, emulatorEndpoint, null);
+    public DefaultPublisherFactory(PubSubPublisherOptions options, ClientEndpoint endpoint) {
+        this(options, endpoint, null);
     }
 
     /**
      * Creates the factory with an optional production credentials override.
      *
      * @param options the publisher tuning options
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Pub/Sub
+     * @param endpoint where the publishers send their calls
      * @param credentialsOverride credentials to use in production, or {@code null} for ADC
      */
     public DefaultPublisherFactory(
             PubSubPublisherOptions options,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride) {
-        this(options, emulatorEndpoint, credentialsOverride, null);
+        this(options, endpoint, credentialsOverride, null);
     }
 
     /**
@@ -122,25 +114,25 @@ public final class DefaultPublisherFactory implements PublisherFactory {
      * tracing.
      *
      * @param options the publisher tuning options
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Pub/Sub
+     * @param endpoint where the publishers send their calls
      * @param credentialsOverride credentials to use in production, or {@code null} for ADC
      * @param openTelemetry the instance every publisher records the client library's spans into, or
      *     {@code null} to leave the client's tracing off
      */
     public DefaultPublisherFactory(
             PubSubPublisherOptions options,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride,
             @Nullable OpenTelemetry openTelemetry) {
         this.options = options;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.credentialsOverride = credentialsOverride;
         this.openTelemetry = openTelemetry;
     }
 
     @Override
     public TopicPublisher create(TopicDestination destination) throws IOException {
-        PubSubTransports.Transport transport = PubSubTransports.openForPublisher(emulatorEndpoint);
+        PubSubTransports.Transport transport = PubSubTransports.openForPublisher(endpoint);
         try {
             Publisher.Builder builder = newBuilder(destination, transport.channelProvider());
             configure(builder, options);
@@ -163,7 +155,7 @@ public final class DefaultPublisherFactory implements PublisherFactory {
             TopicDestination destination, TransportChannelProvider channelProvider) {
         Publisher.Builder builder =
                 Publisher.newBuilder(destination.toTopicPath()).setChannelProvider(channelProvider);
-        if (emulatorEndpoint != null) {
+        if (endpoint.isEmulator()) {
             builder.setCredentialsProvider(NoCredentialsProvider.create());
         } else if (credentialsOverride != null) {
             builder.setCredentialsProvider(credentialsOverride);

@@ -27,11 +27,11 @@ import com.google.api.gax.rpc.TransportChannelProvider;
 import com.google.cloud.pubsub.v1.SubscriptionAdminSettings;
 import com.google.cloud.pubsub.v1.TopicAdminSettings;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
-
-import javax.annotation.Nullable;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -44,9 +44,10 @@ import java.time.Duration;
  * builder would use by default, with the group applied. Both builders keep that default in a
  * private field with no getter, and a provider has to be set whole to carry the group, so the
  * defaults are restated here and everything else about the channels stays the SDK's; a drift-guard
- * test pins each mirror to the SDK's own field. With an emulator endpoint the client is handed one
- * plaintext channel opened here instead, carrying the same channel settings: the SDK's own provider
- * cannot dial a {@code dns:///} target (ADR-0208).
+ * test pins each mirror to the SDK's own field. A configured production endpoint is set on that
+ * provider, which then dials it over TLS with the client's credentials (ADR-0213). With an emulator
+ * endpoint the client is handed one plaintext channel opened here instead, carrying the same
+ * channel settings: the SDK's own provider cannot dial a {@code dns:///} target (ADR-0208).
  *
  * <p>Neither {@code Publisher} nor {@code Subscriber} is a gax {@code BackgroundResource}, so the
  * hold cannot travel with the client as a {@link GrpcEventLoops.LeasedClient}; the client's owner
@@ -60,33 +61,36 @@ public final class PubSubTransports {
     /**
      * Opens the transport for one publisher.
      *
-     * @param emulatorEndpoint the emulator, or {@code null} for Pub/Sub itself
+     * @param endpoint where the publisher sends its calls
      * @return the transport; the caller closes it after the publisher
      * @throws IOException if the emulator channel cannot be opened
      */
-    public static Transport openForPublisher(@Nullable EmulatorEndpoint emulatorEndpoint)
-            throws IOException {
-        return open(publisherDefaults(), emulatorEndpoint);
+    public static Transport openForPublisher(ClientEndpoint endpoint) throws IOException {
+        return open(publisherDefaults(), endpoint);
     }
 
     /**
      * Opens the transport for one subscriber. In production the subscriber sizes the channel pool
      * from its parallel pull count itself; an emulator's one channel carries every pull stream.
      *
-     * @param emulatorEndpoint the emulator, or {@code null} for Pub/Sub itself
+     * @param endpoint where the subscriber sends its calls
      * @return the transport; the caller closes it after the subscriber
      * @throws IOException if the emulator channel cannot be opened
      */
-    public static Transport openForSubscriber(@Nullable EmulatorEndpoint emulatorEndpoint)
-            throws IOException {
-        return open(subscriberDefaults(), emulatorEndpoint);
+    public static Transport openForSubscriber(ClientEndpoint endpoint) throws IOException {
+        return open(subscriberDefaults(), endpoint);
     }
 
     private static Transport open(
-            InstantiatingGrpcChannelProvider.Builder defaults,
-            @Nullable EmulatorEndpoint emulatorEndpoint)
+            InstantiatingGrpcChannelProvider.Builder defaults, ClientEndpoint endpoint)
             throws IOException {
+        Preconditions.checkNotNull(endpoint, "endpoint must not be null");
+        EmulatorEndpoint emulatorEndpoint = endpoint.getEmulatorEndpoint();
         if (emulatorEndpoint == null) {
+            ServiceEndpoint service = endpoint.getServiceEndpoint();
+            if (service != null) {
+                defaults.setEndpoint(service.getTarget());
+            }
             GrpcEventLoops.Lease lease = GrpcEventLoops.acquire();
             try {
                 return new Transport(lease.applyTo(defaults).build(), lease::close);

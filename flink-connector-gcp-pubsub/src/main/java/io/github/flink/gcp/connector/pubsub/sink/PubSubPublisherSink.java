@@ -31,7 +31,7 @@ import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.lineage.ResourceIdentifier;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageIdentifiers;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageMetadata;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.pubsub.PubSubCredentials;
 import io.github.flink.gcp.connector.pubsub.PubSubTracing;
 import io.github.flink.gcp.connector.pubsub.sink.topics.PubSubTopicAdmin;
@@ -111,7 +111,7 @@ public class PubSubPublisherSink<T> implements CrossVersionSink<T>, LineageVerte
             throw new IOException("Failed to open the Pub/Sub serialization schema.", e);
         }
         config.getFailedMessageHandler().open(DefaultFailureHandlerContext.of(context));
-        EmulatorEndpoint emulatorEndpoint = config.getEmulatorEndpoint();
+        ClientEndpoint endpoint = config.getEndpoint();
         TopicAdmin topicAdmin = null;
         try {
             CredentialsProvider credentials =
@@ -121,13 +121,10 @@ public class PubSubPublisherSink<T> implements CrossVersionSink<T>, LineageVerte
             // instance.
             OpenTelemetry openTelemetry =
                     PubSubTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
-            topicAdmin = new PubSubTopicAdmin(emulatorEndpoint, credentials, openTelemetry);
+            topicAdmin = new PubSubTopicAdmin(endpoint, credentials, openTelemetry);
             return createWriter(
                     new DefaultPublisherFactory(
-                            config.getPublisherOptions(),
-                            emulatorEndpoint,
-                            credentials,
-                            openTelemetry),
+                            config.getPublisherOptions(), endpoint, credentials, openTelemetry),
                     topicAdmin,
                     context.getMailboxExecutor(),
                     context.metricGroup());

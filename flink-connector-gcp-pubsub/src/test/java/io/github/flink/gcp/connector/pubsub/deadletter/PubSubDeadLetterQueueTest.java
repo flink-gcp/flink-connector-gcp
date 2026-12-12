@@ -21,7 +21,12 @@ import org.apache.flink.util.InstantiationUtil;
 
 import com.google.api.core.ApiFuture;
 import com.google.api.core.SettableApiFuture;
+import com.google.api.gax.core.BackgroundResourceAggregation;
+import com.google.api.gax.core.CredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
+import com.google.api.gax.grpc.GrpcTransportChannel;
+import com.google.api.gax.grpc.InstantiatingGrpcChannelProvider;
+import com.google.api.gax.rpc.TransportChannelProvider;
 import com.google.cloud.pubsub.v1.Publisher;
 import com.google.protobuf.ByteString;
 import com.google.pubsub.v1.PubsubMessage;
@@ -29,9 +34,12 @@ import io.github.flink.gcp.connector.base.failure.DefaultFailureHandlerContext;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandlerContext;
 import io.github.flink.gcp.connector.base.lifecycle.BoundedShutdown;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.PubSubShutdownResidue;
+import io.github.flink.gcp.connector.pubsub.PubSubTransports;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import io.github.flink.gcp.connector.testutils.StubWriterInitContext;
@@ -322,6 +330,90 @@ class PubSubDeadLetterQueueTest {
                         "serviceAccountKeyFile(...) cannot be combined with"
                                 + " emulatorEndpoint(...)")
                 .hasMessageContaining("plaintext channel with no credentials");
+    }
+
+    @Test
+    void rejectsAProductionEndpointBesideTheEmulator() {
+        assertThatThrownBy(
+                        () ->
+                                PubSubDeadLetterQueue.builder()
+                                        .topic(TOPIC)
+                                        .endpoint("pubsub.us-central1.rep.googleapis.com")
+                                        .emulatorEndpoint("localhost:8085")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+    }
+
+    @Test
+    void rejectsAMalformedEndpointAtTheSetter() {
+        // The full parse table is ServiceEndpointTest's.
+        assertThatThrownBy(() -> PubSubDeadLetterQueue.builder().endpoint("http://localhost:1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("endpoint");
+    }
+
+    /**
+     * The queue carries its own endpoint, never the host connector's, through the job graph to the
+     * transport it opens; {@code DefaultPublisherFactoryTest} shows that transport dialling a
+     * configured endpoint over TLS.
+     */
+    @Test
+    void theConfiguredEndpointSurvivesJobGraphSerialization() throws Exception {
+        PubSubDeadLetterQueue queue =
+                PubSubDeadLetterQueue.builder()
+                        .topic(TOPIC)
+                        .serviceAccountKeyFile("/mounted/pubsub-key.json")
+                        .endpoint("pubsub.us-central1.rep.googleapis.com")
+                        .build();
+
+        PubSubDeadLetterQueue restored =
+                InstantiationUtil.deserializeObject(
+                        InstantiationUtil.serializeObject(queue), getClass().getClassLoader());
+
+        assertThat(field(restored, "endpoint"))
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "pubsub.us-central1.rep.googleapis.com", "endpoint")));
+        assertThat(field(PubSubDeadLetterQueue.builder().topic(TOPIC).build(), "endpoint"))
+                .isEqualTo(ClientEndpoint.serviceDefault());
+    }
+
+    /**
+     * The queue opens its publisher's transport at its own endpoint, whose production provider
+     * {@code PubSubTransportsTest} and {@code DefaultPublisherFactoryTest} show dialling it over
+     * TLS, and holds the event-loop lease as the other two arms do ({@code
+     * theQueueHoldsAnEventLoopLeaseFromOpenToClose}).
+     */
+    @Test
+    void anOpenQueuePublishesThroughATransportAtItsEndpoint() throws Exception {
+        PubSubDeadLetterQueue queue =
+                PubSubDeadLetterQueue.builder()
+                        .topic(TOPIC)
+                        .serviceAccountKeyFile(ServiceAccountKeyFiles.create(tempDir).toString())
+                        .endpoint("pubsub.us-central1.rep.googleapis.com")
+                        .build();
+        queue.open(DefaultFailureHandlerContext.of(new StubWriterInitContext(0)));
+        try {
+            assertThat(GrpcEventLoops.isRunning()).as("the open queue holds a lease").isTrue();
+            TransportChannelProvider provider =
+                    ((PubSubTransports.Transport) queue.transportRelease).channelProvider();
+            assertThat(((InstantiatingGrpcChannelProvider) provider).getEndpoint())
+                    .isEqualTo("pubsub.us-central1.rep.googleapis.com:443");
+            // The publisher open() builds takes that provider and the queue's credentials.
+            CredentialsProvider credentials = NoCredentialsProvider.create();
+            Publisher.Builder builder = queue.newPublisherBuilder(provider, credentials, null);
+            assertThat(field(builder, "channelProvider")).isSameAs(provider);
+            assertThat(field(builder, "credentialsProvider")).isSameAs(credentials);
+            // And the publisher open() built dials it: its channel's authority is the endpoint.
+            assertThat(liveChannelAuthorities(field(queue, "publisher")))
+                    .containsExactly("pubsub.us-central1.rep.googleapis.com:443");
+        } finally {
+            queue.close();
+        }
+        assertThat(GrpcEventLoops.isRunning()).as("closing released the lease").isFalse();
     }
 
     @Test
@@ -1353,6 +1445,29 @@ class PubSubDeadLetterQueueTest {
         assertThat(PubSubDeadLetterQueue.builder().topic(TOPIC).build().flushTimeout())
                 .isEqualTo(PubSubDeadLetterQueue.DEFAULT_FLUSH_TIMEOUT)
                 .isEqualTo(Duration.ofSeconds(60));
+    }
+
+    /**
+     * The authorities of the gRPC channels an SDK publisher was built on, read from the client
+     * context's background resources its stub holds. The publisher exposes no getter for them; an
+     * SDK upgrade that moves these fields fails the reflection loudly.
+     */
+    private static List<String> liveChannelAuthorities(Object publisher) throws Exception {
+        List<String> authorities = new ArrayList<>();
+        collectAuthorities(
+                field(field(publisher, "publisherStub"), "backgroundResources"), authorities);
+        return authorities;
+    }
+
+    private static void collectAuthorities(Object resource, List<String> authorities)
+            throws Exception {
+        if (resource instanceof GrpcTransportChannel) {
+            authorities.add(((GrpcTransportChannel) resource).getChannel().authority());
+        } else if (resource instanceof BackgroundResourceAggregation) {
+            for (Object child : (List<?>) field(resource, "resources")) {
+                collectAuthorities(child, authorities);
+            }
+        }
     }
 
     private static Object field(Object target, String name) throws Exception {

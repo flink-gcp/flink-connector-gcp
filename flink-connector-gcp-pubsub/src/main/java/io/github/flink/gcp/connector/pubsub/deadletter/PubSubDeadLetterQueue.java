@@ -23,6 +23,7 @@ import org.apache.flink.util.Preconditions;
 import com.google.api.core.ApiFuture;
 import com.google.api.gax.core.CredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
+import com.google.api.gax.rpc.TransportChannelProvider;
 import com.google.cloud.pubsub.v1.Publisher;
 import com.google.protobuf.ByteString;
 import com.google.pubsub.v1.PubsubMessage;
@@ -33,7 +34,9 @@ import io.github.flink.gcp.connector.base.failure.FailureHandlerContext;
 import io.github.flink.gcp.connector.base.lifecycle.BoundedShutdown;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.options.OptionChecks;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.PubSubCredentials;
 import io.github.flink.gcp.connector.pubsub.PubSubShutdownResidue;
@@ -195,7 +198,7 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
 
     private final TopicDestination topic;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final int maxInFlightMessages;
     private final Duration shutdownTimeout;
     private final Duration flushTimeout;
@@ -234,14 +237,14 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
     private PubSubDeadLetterQueue(
             TopicDestination topic,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             int maxInFlightMessages,
             Duration shutdownTimeout,
             Duration flushTimeout,
             @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.topic = Preconditions.checkNotNull(topic, "topic must not be null");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.maxInFlightMessages = maxInFlightMessages;
         this.shutdownTimeout = shutdownTimeout;
         this.flushTimeout = flushTimeout;
@@ -249,8 +252,9 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
     }
 
     /**
-     * Returns a builder. The dead-letter topic is required; every other knob is optional, though a
-     * service-account key file cannot be combined with an emulator endpoint.
+     * Returns a builder. The dead-letter topic is required; every other knob is optional, though an
+     * emulator endpoint cannot be combined with a service-account key file or a production
+     * endpoint.
      *
      * @return the builder
      */
@@ -267,20 +271,10 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
         OpenTelemetry openTelemetry = PubSubTracing.TRACING.resolve(openTelemetrySupplier);
         PubSubTransports.Transport transport = null;
         try {
-            transport = PubSubTransports.openForPublisher(emulatorEndpoint);
-            Publisher.Builder builder =
-                    Publisher.newBuilder(topic.toTopicPath())
-                            .setChannelProvider(transport.channelProvider());
-            if (emulatorEndpoint != null) {
-                builder.setCredentialsProvider(NoCredentialsProvider.create());
-            } else {
-                configureCredentials(builder, credentials);
-            }
-            if (openTelemetry != null) {
-                // The client traces only when both are set.
-                builder.setOpenTelemetry(openTelemetry).setEnableOpenTelemetryTracing(true);
-            }
-            publisher = builder.build();
+            transport = PubSubTransports.openForPublisher(endpoint);
+            publisher =
+                    newPublisherBuilder(transport.channelProvider(), credentials, openTelemetry)
+                            .build();
             // The transport is released by transportRelease, the next entry in close()'s list,
             // rather than by the teardown itself: Closers.closeAll already runs it whatever the
             // first entry did, and a release that fails is reported there.
@@ -327,6 +321,29 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
             }
             throw e;
         }
+    }
+
+    /**
+     * Starts the SDK builder for the queue's publisher on the given transport's provider, with the
+     * credentials mode and tracing; for tests too.
+     */
+    @VisibleForTesting
+    Publisher.Builder newPublisherBuilder(
+            TransportChannelProvider channelProvider,
+            @Nullable CredentialsProvider credentials,
+            @Nullable OpenTelemetry openTelemetry) {
+        Publisher.Builder builder =
+                Publisher.newBuilder(topic.toTopicPath()).setChannelProvider(channelProvider);
+        if (endpoint.isEmulator()) {
+            builder.setCredentialsProvider(NoCredentialsProvider.create());
+        } else {
+            configureCredentials(builder, credentials);
+        }
+        if (openTelemetry != null) {
+            // The client traces only when both are set.
+            builder.setOpenTelemetry(openTelemetry).setEnableOpenTelemetryTracing(true);
+        }
+        return builder;
     }
 
     /** Applies an explicit provider without replacing the SDK's ADC provider when it is absent. */
@@ -580,6 +597,7 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
 
         private TopicDestination topic;
         @Nullable private String serviceAccountKeyFile;
+        @Nullable private ServiceEndpoint endpoint;
         @Nullable private EmulatorEndpoint emulatorEndpoint;
         private int maxInFlightMessages = DEFAULT_MAX_IN_FLIGHT_MESSAGES;
         private Duration shutdownTimeout = DEFAULT_SHUTDOWN_TIMEOUT;
@@ -630,10 +648,35 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
         }
 
         /**
+         * Publishes to the given Pub/Sub endpoint instead of the default {@code
+         * pubsub.googleapis.com}, over TLS with the queue's credentials: a regional endpoint such
+         * as {@code pubsub.us-central1.rep.googleapis.com}, a locational one such as {@code
+         * us-central1-pubsub.googleapis.com}, or a Private Service Connect endpoint. Optional.
+         *
+         * <p>The queue does not follow the host connector's endpoint, as it does not follow its
+         * credentials: the shared failure-handler contract does not carry either, and the
+         * dead-letter topic may be served from elsewhere.
+         *
+         * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or
+         * {@code https://host:port}, with an IPv6 address in brackets; a value without a port takes
+         * 443. This setting cannot be combined with {@link #emulatorEndpoint(String)}.
+         *
+         * @param endpoint the endpoint
+         * @return this builder
+         * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+         *     scheme, or its port is not in 1..65535
+         */
+        public Builder endpoint(String endpoint) {
+            this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+            return this;
+        }
+
+        /**
          * Points the queue at a Pub/Sub emulator instead of the production service. The connection
          * to the given {@code host:port} uses a plaintext channel with no credentials, so this must
          * only ever be used against an emulator. Optional; when unset the queue publishes with
-         * application-default credentials.
+         * application-default credentials. This setting cannot be combined with {@link
+         * #endpoint(String)}.
          *
          * <p>The value is parsed here, so a malformed {@code host:port} is rejected on the client
          * instead of surfacing as a connection failure once the job has been deployed.
@@ -770,12 +813,18 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
          * Builds the queue.
          *
          * @return the queue
-         * @throws IllegalStateException if the topic is missing, a service-account key file is
-         *     combined with an emulator endpoint, or OpenTelemetry tracing is enabled in the SQL
-         *     connector jar, whose relocated OpenTelemetry API nothing outside the jar can supply
+         * @throws IllegalStateException if the topic is missing, an emulator endpoint is combined
+         *     with a service-account key file or a production endpoint, or OpenTelemetry tracing is
+         *     enabled in the SQL connector jar, whose relocated OpenTelemetry API nothing outside
+         *     the jar can supply
          */
         public PubSubDeadLetterQueue build() {
             Preconditions.checkState(topic != null, "A dead-letter topic is required.");
+            Preconditions.checkState(
+                    endpoint == null || emulatorEndpoint == null,
+                    "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches"
+                            + " the service over TLS with credentials, the second an emulator over"
+                            + " plaintext without them. Remove one of the two settings.");
             Preconditions.checkState(
                     serviceAccountKeyFile == null || emulatorEndpoint == null,
                     "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
@@ -785,7 +834,7 @@ public final class PubSubDeadLetterQueue implements DeadLetterQueue {
             return new PubSubDeadLetterQueue(
                     topic,
                     serviceAccountKeyFile,
-                    emulatorEndpoint,
+                    ClientEndpoint.of(endpoint, emulatorEndpoint),
                     maxInFlightMessages,
                     shutdownTimeout,
                     flushTimeout,

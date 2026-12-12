@@ -22,6 +22,7 @@ import com.google.api.gax.rpc.NotFoundException;
 import com.google.api.gax.rpc.PermissionDeniedException;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.auth.oauth2.ImpersonatedCredentials;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.pubsub.source.subscriptions.PubSubSubscriptionAdmin;
 import io.github.flink.gcp.connector.pubsub.source.subscriptions.SubscriptionAdmin;
@@ -124,7 +125,8 @@ class PubSubSubscriptionAdminIamRealGcpITCase extends AbstractPubSubRealGcpITCas
                         .setTargetPrincipal("e2e-no-pubsub@" + PROJECT + ".iam.gserviceaccount.com")
                         .setScopes(List.of("https://www.googleapis.com/auth/cloud-platform"))
                         .build();
-        return new PubSubSubscriptionAdmin(null, FixedCredentialsProvider.create(denied));
+        return new PubSubSubscriptionAdmin(
+                ClientEndpoint.serviceDefault(), FixedCredentialsProvider.create(denied));
     }
 
     private static boolean describeSubscriptionExists(SubscriptionDestination subscription) {

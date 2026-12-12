@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.pubsub.sink.topics;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
 import com.google.api.gax.core.CredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
@@ -28,9 +29,11 @@ import com.google.cloud.pubsub.v1.TopicAdminSettings;
 import com.google.pubsub.v1.MessageStoragePolicy;
 import com.google.pubsub.v1.Topic;
 import com.google.pubsub.v1.TopicName;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.pubsub.sink.TopicCreateOptions;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.opentelemetry.api.OpenTelemetry;
@@ -50,10 +53,12 @@ import java.time.Duration;
  * call and closed with it — together with its channel — so its resources are not held for the
  * writer's remaining lifetime for what is typically a one-shot event ({@link #close()} therefore
  * has nothing to release). The client's channels run on the connector's gRPC event-loop group
- * ({@link GrpcEventLoops}, ADR-0208), and closing it waits for them before it releases its lease.
- * With an emulator endpoint the client is handed a plaintext channel opened for it, with no
- * credentials, and closed after it. Creation conflicts ({@code ALREADY_EXISTS}, the topic was
- * created concurrently — for example by a parallel subtask) are treated as success.
+ * ({@link GrpcEventLoops}, ADR-0208), and closing it waits for them before it releases its lease. A
+ * configured production endpoint is set on the client's settings, and the client reaches it over
+ * TLS with its usual credentials (ADR-0213). With an emulator endpoint the client is handed a
+ * plaintext channel opened for it, with no credentials, and closed after it. Creation conflicts
+ * ({@code ALREADY_EXISTS}, the topic was created concurrently — for example by a parallel subtask)
+ * are treated as success.
  *
  * <p>Given an {@link OpenTelemetry} instance, the client records gax's spans for its calls into it,
  * on the emulator arm as on the production one (ADR-0214). The admin client has no {@code
@@ -67,38 +72,33 @@ public class PubSubTopicAdmin implements TopicAdmin {
 
     private static final Logger LOG = LoggerFactory.getLogger(PubSubTopicAdmin.class);
 
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
     @Nullable private final OpenTelemetry openTelemetry;
-
-    /** Creates an admin using application-default credentials. */
-    public PubSubTopicAdmin() {
-        this(null, null, null);
-    }
 
     /**
      * Creates the admin.
      *
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Pub/Sub with application-default credentials
+     * @param endpoint where the client sends its calls; an emulator is reached over plaintext with
+     *     no credentials, and anything else with application-default credentials
      */
-    public PubSubTopicAdmin(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(emulatorEndpoint, null, null);
+    public PubSubTopicAdmin(ClientEndpoint endpoint) {
+        this(endpoint, null, null);
     }
 
     /**
      * Creates an admin with an optional production credentials override and OpenTelemetry tracing.
      *
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Pub/Sub
+     * @param endpoint where the client sends its calls
      * @param credentialsOverride credentials to use in production, or {@code null} for ADC
      * @param openTelemetry the instance the client records its spans into, or {@code null} to
      *     record none
      */
     public PubSubTopicAdmin(
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride,
             @Nullable OpenTelemetry openTelemetry) {
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.credentialsOverride = credentialsOverride;
         this.openTelemetry = openTelemetry;
     }
@@ -163,6 +163,7 @@ public class PubSubTopicAdmin implements TopicAdmin {
     @VisibleForTesting
     GrpcEventLoops.LeasedClient<TopicAdminClient> newClient() throws IOException {
         try {
+            EmulatorEndpoint emulatorEndpoint = endpoint.getEmulatorEndpoint();
             if (emulatorEndpoint == null) {
                 TopicAdminSettings.Builder settings = productionSettings();
                 return GrpcEventLoops.open(
@@ -188,6 +189,10 @@ public class PubSubTopicAdmin implements TopicAdmin {
     @VisibleForTesting
     TopicAdminSettings.Builder productionSettings() {
         TopicAdminSettings.Builder settings = TopicAdminSettings.newBuilder();
+        ServiceEndpoint service = endpoint.getServiceEndpoint();
+        if (service != null) {
+            settings.setEndpoint(service.getTarget());
+        }
         if (credentialsOverride != null) {
             settings.setCredentialsProvider(credentialsOverride);
         }

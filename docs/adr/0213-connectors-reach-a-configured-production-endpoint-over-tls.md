@@ -18,9 +18,10 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-12-10
-- Issues: [#1993], [#2430]
-- Modules: base (`base.rpc`), firestore (`connector.firestore`, `connector.datastore`)
-- Current behavior: `docs/content/docs/connectors/datastream/firestore.md` § Regional and private endpoints
+- Issues: [#1993], [#2430], [#2447]
+- Modules: base (`base.rpc`), firestore (`connector.firestore`, `connector.datastore`), pubsub
+- Current behavior: `docs/content/docs/connectors/datastream/firestore.md` and
+  `docs/content/docs/connectors/datastream/pubsub.md` § Regional and private endpoints
 
 ## Context
 
@@ -104,6 +105,43 @@ endpoint (google-cloud-firestore 3.53.0):
   The generated client never reads `DATASTORE_EMULATOR_HOST`, so Datastore mode has no variable to
   refuse.
 
+### Pub/Sub
+
+Google's Pub/Sub page lists three kinds of endpoint (checked 2026-12-12, page updated
+2026-12-03): the global `pubsub.googleapis.com`, regional `pubsub.REGION.rep.googleapis.com`,
+through which a publish succeeds only for a topic whose message storage policy enforces its
+regions in transit and allows that region, and locational `REGION-pubsub.googleapis.com`, which
+routes a request to its region in almost every case without strong residency. The page marks
+neither as a preview or deprecated, and recommends either for ordered publishing and exactly-once
+subscribing. The repository's real-service ordering tests already publish through a locational
+endpoint for that reason, which a user's sink could not do until this change.
+
+- **One `endpoint` per builder moves every client that builder assembles**: the sink's publishers
+  and its topic admin, the source's subscribers and its subscription admin. Pub/Sub has one API
+  host, so no qualified setting is needed.
+- **The publishers and subscribers take the endpoint on the production channel provider** that
+  `PubSubTransports` builds from the SDK default mirrors with the connector's event-loop group
+  (ADR-0208), so the mirrors and the group stay as they were. gax resolves a provider's endpoint
+  ahead of the client settings' through the same resolver (gax 2.92.0 `EndpointContext`), so this
+  is equivalent to `Publisher.Builder.setEndpoint`, and keeps the choice in the class that already
+  chooses between production and the emulator. The admin clients, which do not run on
+  `PubSubTransports`, take it through `TopicAdminSettings.Builder.setEndpoint` and
+  `SubscriptionAdminSettings.Builder.setEndpoint`.
+- **The dead-letter queue takes an `endpoint` of its own** and never follows the host sink's, as
+  it already takes its own credentials, emulator endpoint and tracing switch (ADR-0214): the queue
+  serves every connector's sink, and the failure-handler contract carries none of the host's client
+  settings. A sink with an endpoint beside a queue without one is therefore not refused as a
+  half-moved configuration (the rule below): the queue is a component configured on its own, with
+  its own topic and identity, and the sink cannot see the queue's settings through that contract.
+  The documentation says the queue reaches the default endpoint unless it names another.
+- **Nothing in the environment is refused.** The Java client library contains no reference to
+  `PUBSUB_EMULATOR_HOST` (google-cloud-pubsub 1.162.0), and the connector has never honoured it,
+  so no emulator variable can replace a configured endpoint as `FIRESTORE_EMULATOR_HOST` can in
+  Native mode. gax's own transport settings still apply as they do to the default endpoint: an
+  endpoint whose target is the default `pubsub.googleapis.com:443` stays eligible for S2A under
+  the experimental `EXPERIMENTAL_GOOGLE_API_USE_S2A_JAVA`, which can dial the API's mTLS host
+  instead (gax 2.92.0 `EndpointContext.shouldUseS2A`).
+
 ### Rule for the connectors that follow
 
 `endpoint` moves exactly the clients `emulator-endpoint` moves.
@@ -143,8 +181,10 @@ Each connector's names are settled in its own change under this rule.
   to a regional endpoint for a database it does not serve fails as the service answers it.
 - Tests show the endpoint reaching each client's settings and, for the Native-mode client, the
   Datastore-mode gRPC client and the query splitter, a TLS handshake reaching a loopback server, the
-  Native-mode client dialling it as `localhost`. No emulator can exercise a regional endpoint or TLS; the real-service check runs
+  Native-mode client dialling it as `localhost`, and for Pub/Sub's publisher, subscriber and both
+  admin clients. No emulator can exercise a regional endpoint or TLS; the real-service check runs
   once, after every connector's part of #1993 is in.
 
 [#1993]: https://github.com/flink-gcp/flink-connector-gcp/issues/1993
 [#2430]: https://github.com/flink-gcp/flink-connector-gcp/issues/2430
+[#2447]: https://github.com/flink-gcp/flink-connector-gcp/issues/2447

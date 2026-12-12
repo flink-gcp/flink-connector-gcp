@@ -81,9 +81,9 @@ public abstract class AbstractPubSubRealGcpITCase {
     protected static final String PROJECT = System.getenv("PUBSUB_IT_PROJECT");
 
     /**
-     * Regional endpoint for publishers that set an ordering key: ordered publishing is only
-     * guaranteed through a regional endpoint, and every publisher of the run using the same one is
-     * what makes the guarantee hold across them.
+     * Locational endpoint for publishers that set an ordering key, the kind of endpoint Google
+     * recommends, beside a regional one, for ordered publishing; every ordered publisher of the run
+     * uses this same one.
      */
     protected static final String ORDERING_PUBLISH_ENDPOINT =
             "asia-northeast1-pubsub.googleapis.com:443";

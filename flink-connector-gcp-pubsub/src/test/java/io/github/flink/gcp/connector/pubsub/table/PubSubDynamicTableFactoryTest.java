@@ -29,6 +29,8 @@ import org.apache.flink.table.factories.utils.FactoryMocks;
 import org.apache.flink.table.runtime.connector.sink.SinkRuntimeProviderContext;
 import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContext;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.PubSubPublisherSink;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSourceConfig;
@@ -41,6 +43,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -571,6 +574,135 @@ class PubSubDynamicTableFactoryTest {
                 .rootCause()
                 .hasMessageContaining("is required to write to a 'pubsub' table")
                 .hasMessageNotContaining("must be host:port");
+    }
+
+    /**
+     * The option reaches both builders, and the watermark-pushdown source copies it with the rest
+     * of the table source; without it both keep the default endpoint.
+     */
+    @Test
+    void mapsTheEndpointIntoBothBuilders() {
+        ClientEndpoint expected =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse("pubsub.us-central1.rep.googleapis.com", "endpoint"));
+        Map<String, String> sinkOptions = minimalSinkOptions();
+        Map<String, String> sourceOptions = minimalSourceOptions();
+        Map<String, String> pushDownOptions = minimalSourceOptions();
+        pushDownOptions.put("scan.watermark-push-down.enabled", "true");
+        for (Map<String, String> options :
+                Arrays.asList(sinkOptions, sourceOptions, pushDownOptions)) {
+            options.put("endpoint", "https://pubsub.us-central1.rep.googleapis.com");
+        }
+
+        SinkV2Provider sinkProvider =
+                (SinkV2Provider)
+                        FactoryMocks.createTableSink(SCHEMA, sinkOptions)
+                                .getSinkRuntimeProvider(new SinkRuntimeProviderContext(false));
+        assertThat(((PubSubPublisherSink<?>) sinkProvider.createSink()).getConfig().getEndpoint())
+                .isEqualTo(expected);
+        assertThat(builtSourceConfig(sourceOptions).getEndpoint()).isEqualTo(expected);
+        assertThat(builtSourceConfig(pushDownOptions).getEndpoint()).isEqualTo(expected);
+        assertThat(builtSourceConfig(minimalSourceOptions()).getEndpoint())
+                .isEqualTo(ClientEndpoint.serviceDefault());
+    }
+
+    /**
+     * The pair is refused before either value is parsed, so malformed values on both keys still
+     * hear which option to remove.
+     */
+    @Test
+    void rejectsAnEndpointAlongsideAnEmulatorForBothDirections() {
+        String message =
+                "Options 'endpoint' and 'emulator-endpoint' cannot be combined: the first reaches"
+                        + " the service over TLS with credentials, the second an emulator over"
+                        + " plaintext without them. Remove one of the two options.";
+        for (String[] values :
+                new String[][] {
+                    {"pubsub.us-central1.rep.googleapis.com", "localhost:8085"},
+                    {"http://localhost:1", "localhost"}
+                }) {
+            Map<String, String> sinkOptions = minimalSinkOptions();
+            sinkOptions.put("endpoint", values[0]);
+            sinkOptions.put("emulator-endpoint", values[1]);
+            assertThatThrownBy(() -> FactoryMocks.createTableSink(SCHEMA, sinkOptions))
+                    .as("sink, %s", Arrays.toString(values))
+                    .rootCause()
+                    .hasMessage(message);
+
+            Map<String, String> sourceOptions = minimalSourceOptions();
+            sourceOptions.put("endpoint", values[0]);
+            sourceOptions.put("emulator-endpoint", values[1]);
+            assertThatThrownBy(() -> FactoryMocks.createTableSource(SCHEMA, sourceOptions))
+                    .as("source, %s", Arrays.toString(values))
+                    .rootCause()
+                    .hasMessage(message);
+        }
+    }
+
+    /**
+     * The rejection names {@code endpoint}, the key the DDL carried, and is asserted on the root
+     * cause for the reason {@link #rejectsAMalformedEmulatorEndpointInBothDirections()} gives. The
+     * rejection set itself belongs to {@code ServiceEndpointTest}.
+     */
+    @Test
+    void rejectsAMalformedEndpointInBothDirections() {
+        for (String malformed : new String[] {"pubsub.googleapis.com/v1", ""}) {
+            String message =
+                    "endpoint must be host, host:port, https://host or https://host:port, with an"
+                            + " IPv6 address in brackets and a port in 1..65535, was '"
+                            + malformed
+                            + "'";
+
+            Map<String, String> sinkOptions = minimalSinkOptions();
+            sinkOptions.put("endpoint", malformed);
+            assertThatThrownBy(() -> FactoryMocks.createTableSink(SCHEMA, sinkOptions))
+                    .as("sink, '%s'", malformed)
+                    .rootCause()
+                    .hasMessage(message);
+
+            Map<String, String> sourceOptions = minimalSourceOptions();
+            sourceOptions.put("endpoint", malformed);
+            assertThatThrownBy(() -> FactoryMocks.createTableSource(SCHEMA, sourceOptions))
+                    .as("source, '%s'", malformed)
+                    .rootCause()
+                    .hasMessage(message);
+        }
+    }
+
+    /**
+     * {@link #refusesAnOptionOutrightBeforeReportingTheEndpointShape()} for {@code endpoint}: its
+     * parse runs where the emulator endpoint's does, behind every check that refuses an option
+     * outright.
+     */
+    @Test
+    void refusesAnOptionOutrightBeforeReportingTheProductionEndpointShape() {
+        Map<String, String> bothSyntaxes = minimalSourceOptions();
+        bothSyntaxes.put("scan.auto-create.topics", "my-sub:my-topic");
+        bothSyntaxes.put("scan.auto-create.topics.my-sub", "my-topic");
+        bothSyntaxes.put("endpoint", "localhost/v1");
+        assertThatThrownBy(() -> FactoryMocks.createTableSource(SCHEMA, bothSyntaxes))
+                .as("both map syntaxes on a source")
+                .rootCause()
+                .hasMessageContaining("must use either the packed map syntax")
+                .hasMessageNotContaining("must be host, host:port");
+
+        Map<String, String> noTopic = minimalSinkOptions();
+        noTopic.remove("topic");
+        noTopic.put("endpoint", "localhost/v1");
+        assertThatThrownBy(() -> FactoryMocks.createTableSink(SCHEMA, noTopic))
+                .as("a sink that has not said where it points")
+                .rootCause()
+                .hasMessageContaining("is required to write to a 'pubsub' table")
+                .hasMessageNotContaining("must be host, host:port");
+
+        Map<String, String> noSubscription = minimalSourceOptions();
+        noSubscription.remove("subscription");
+        noSubscription.put("endpoint", "localhost/v1");
+        assertThatThrownBy(() -> FactoryMocks.createTableSource(SCHEMA, noSubscription))
+                .as("a source that has not said where it reads")
+                .rootCause()
+                .hasMessageContaining("is required to read from a 'pubsub' table")
+                .hasMessageNotContaining("must be host, host:port");
     }
 
     @Test

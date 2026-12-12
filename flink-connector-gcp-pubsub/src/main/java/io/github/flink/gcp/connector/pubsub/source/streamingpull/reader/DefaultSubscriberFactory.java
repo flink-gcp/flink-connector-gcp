@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.pubsub.source.streamingpull.reader;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
 import com.google.api.core.ApiService;
 import com.google.api.gax.batching.FlowControlSettings;
@@ -28,7 +29,7 @@ import com.google.cloud.pubsub.v1.MessageReceiverWithAckResponse;
 import com.google.cloud.pubsub.v1.Subscriber;
 import com.google.cloud.pubsub.v1.SubscriberShutdownSettings;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.pubsub.PubSubTransports;
 import io.github.flink.gcp.connector.pubsub.source.OrderingMode;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSubscriberOptions;
@@ -65,7 +66,8 @@ import java.util.function.Consumer;
  *
  * <p>Every subscriber runs on a {@link PubSubTransports} transport, with its channels on the
  * connector's gRPC event-loop group (ADR-0208), which the returned {@link SubscriberClient} holds
- * until its owner closes it. With an emulator endpoint the subscriber connects over a plaintext
+ * until its owner closes it. With a configured production endpoint the subscriber reaches it over
+ * TLS with its usual credentials (ADR-0213); with an emulator endpoint it connects over a plaintext
  * channel with no credentials. Given an {@link OpenTelemetry} instance, every subscriber records
  * the client library's spans into it (ADR-0214).
  */
@@ -94,7 +96,7 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
 
     private final PubSubSubscriberOptions options;
     private final OrderingMode orderingMode;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
     @Nullable private final OpenTelemetry openTelemetry;
 
@@ -103,14 +105,12 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
      *
      * @param options the subscriber tuning options
      * @param orderingMode the ordering mode, which decides the streaming-pull connection count
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Pub/Sub
+     * @param endpoint where the subscribers send their calls; an emulator is reached over plaintext
+     *     with no credentials
      */
     public DefaultSubscriberFactory(
-            PubSubSubscriberOptions options,
-            OrderingMode orderingMode,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(options, orderingMode, emulatorEndpoint, null);
+            PubSubSubscriberOptions options, OrderingMode orderingMode, ClientEndpoint endpoint) {
+        this(options, orderingMode, endpoint, null);
     }
 
     /**
@@ -118,15 +118,15 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
      *
      * @param options the subscriber tuning options
      * @param orderingMode the ordering mode, which decides the streaming-pull connection count
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Pub/Sub
+     * @param endpoint where the subscribers send their calls
      * @param credentialsOverride credentials to use in production, or {@code null} for ADC
      */
     public DefaultSubscriberFactory(
             PubSubSubscriberOptions options,
             OrderingMode orderingMode,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride) {
-        this(options, orderingMode, emulatorEndpoint, credentialsOverride, null);
+        this(options, orderingMode, endpoint, credentialsOverride, null);
     }
 
     /**
@@ -135,7 +135,7 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
      *
      * @param options the subscriber tuning options
      * @param orderingMode the ordering mode, which decides the streaming-pull connection count
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Pub/Sub
+     * @param endpoint where the subscribers send their calls
      * @param credentialsOverride credentials to use in production, or {@code null} for ADC
      * @param openTelemetry the instance every subscriber records the client library's spans into,
      *     or {@code null} to leave the client's tracing off
@@ -143,12 +143,12 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
     public DefaultSubscriberFactory(
             PubSubSubscriberOptions options,
             OrderingMode orderingMode,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride,
             @Nullable OpenTelemetry openTelemetry) {
         this.options = options;
         this.orderingMode = orderingMode;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.credentialsOverride = credentialsOverride;
         this.openTelemetry = openTelemetry;
     }
@@ -158,7 +158,7 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
             throws IOException {
         PubSubTransports.Transport transport = null;
         try {
-            transport = PubSubTransports.openForSubscriber(emulatorEndpoint);
+            transport = PubSubTransports.openForSubscriber(endpoint);
             Subscriber.Builder builder =
                     newBuilder(subscription, consumer)
                             .setChannelProvider(transport.channelProvider());
@@ -200,7 +200,7 @@ public final class DefaultSubscriberFactory implements SubscriberFactory {
                                     (message, reply) ->
                                             consumer.receive(message, AckHandle.of(reply)));
         }
-        if (emulatorEndpoint != null) {
+        if (endpoint.isEmulator()) {
             builder.setCredentialsProvider(NoCredentialsProvider.create());
         } else if (credentialsOverride != null) {
             builder.setCredentialsProvider(credentialsOverride);

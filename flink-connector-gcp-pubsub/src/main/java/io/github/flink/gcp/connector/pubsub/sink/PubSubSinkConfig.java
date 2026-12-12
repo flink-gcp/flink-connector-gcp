@@ -19,7 +19,7 @@ package io.github.flink.gcp.connector.pubsub.sink;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.pubsub.sink.serializer.PubSubSerializationSchema;
 
@@ -44,7 +44,7 @@ public final class PubSubSinkConfig<T> implements Serializable {
     private final PubSubPublisherOptions publisherOptions;
     private final FailureHandler<? super FailedMessage> failedMessageHandler;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     PubSubSinkConfig(
@@ -55,7 +55,7 @@ public final class PubSubSinkConfig<T> implements Serializable {
             PubSubPublisherOptions publisherOptions,
             FailureHandler<? super FailedMessage> failedMessageHandler,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.destinationResolver = destinationResolver;
         this.serializer = serializer;
@@ -64,7 +64,7 @@ public final class PubSubSinkConfig<T> implements Serializable {
         this.publisherOptions = publisherOptions;
         this.failedMessageHandler = failedMessageHandler;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
@@ -108,10 +108,9 @@ public final class PubSubSinkConfig<T> implements Serializable {
         return serviceAccountKeyFile;
     }
 
-    /** Returns the emulator endpoint, or {@code null} for production Pub/Sub. */
-    @Nullable
-    public EmulatorEndpoint getEmulatorEndpoint() {
-        return emulatorEndpoint;
+    /** Returns where the sink's clients send their calls. */
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     /**

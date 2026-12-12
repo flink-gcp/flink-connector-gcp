@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.pubsub.source.subscriptions;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
 import com.google.api.core.ApiFuture;
 import com.google.api.gax.core.CredentialsProvider;
@@ -33,10 +34,12 @@ import com.google.pubsub.v1.ExpirationPolicy;
 import com.google.pubsub.v1.GetSubscriptionRequest;
 import com.google.pubsub.v1.SeekRequest;
 import com.google.pubsub.v1.Subscription;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionCreateOptions;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
 import org.slf4j.Logger;
@@ -66,8 +69,9 @@ import java.util.function.Function;
  * waiting for the enumerator to close (Flink 2.2.1, #2237); a client still open by then stops the
  * group on a closed loader. So {@link #close()} cancels the call in flight, retries included,
  * through its future, and closes its client: the waiting call then returns at once rather than when
- * the service answers. With an emulator endpoint the client is handed a plaintext channel opened
- * for it, with no credentials, and closed after it.
+ * the service answers. A configured production endpoint is set on the client's settings, and the
+ * client reaches it over TLS with its usual credentials (ADR-0213). With an emulator endpoint the
+ * client is handed a plaintext channel opened for it, with no credentials, and closed after it.
  *
  * <p>A client that fails to close with an exception after its call succeeded is logged rather than
  * reported as a failed call. That matters most for {@link #seek}: the restarted job re-seeks a
@@ -89,7 +93,7 @@ public class PubSubSubscriptionAdmin implements SubscriptionAdmin {
 
     private static final Logger LOG = LoggerFactory.getLogger(PubSubSubscriptionAdmin.class);
 
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
 
     /** Runs each admin call on a client of its own. */
@@ -98,17 +102,17 @@ public class PubSubSubscriptionAdmin implements SubscriptionAdmin {
 
     /** Creates an admin using application-default credentials. */
     public PubSubSubscriptionAdmin() {
-        this(null);
+        this(ClientEndpoint.serviceDefault());
     }
 
     /**
      * Creates the admin.
      *
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Pub/Sub with application-default credentials
+     * @param endpoint where the client sends its calls; an emulator is reached over plaintext with
+     *     no credentials, and anything else with application-default credentials
      */
-    public PubSubSubscriptionAdmin(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(emulatorEndpoint, null);
+    public PubSubSubscriptionAdmin(ClientEndpoint endpoint) {
+        this(endpoint, null);
     }
 
     /**
@@ -116,14 +120,13 @@ public class PubSubSubscriptionAdmin implements SubscriptionAdmin {
      * application-default ones. The source's configured service-account key and the real-GCP
      * permission-denied tests share this injection point.
      *
-     * @param emulatorEndpoint see {@link #PubSubSubscriptionAdmin(EmulatorEndpoint)}; the override
-     *     is ignored against an emulator, whose channel carries no credentials at all
+     * @param endpoint see {@link #PubSubSubscriptionAdmin(ClientEndpoint)}; the override is ignored
+     *     against an emulator, whose channel carries no credentials at all
      * @param credentialsOverride the credentials to use, or {@code null} for application-default
      */
     public PubSubSubscriptionAdmin(
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            @Nullable CredentialsProvider credentialsOverride) {
-        this.emulatorEndpoint = emulatorEndpoint;
+            ClientEndpoint endpoint, @Nullable CredentialsProvider credentialsOverride) {
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.credentialsOverride = credentialsOverride;
     }
 
@@ -373,6 +376,7 @@ public class PubSubSubscriptionAdmin implements SubscriptionAdmin {
     @VisibleForTesting
     GrpcEventLoops.LeasedClient<SubscriptionAdminClient> newClient() throws IOException {
         try {
+            EmulatorEndpoint emulatorEndpoint = endpoint.getEmulatorEndpoint();
             if (emulatorEndpoint == null) {
                 SubscriptionAdminSettings.Builder settings = productionSettings();
                 return GrpcEventLoops.open(
@@ -396,6 +400,10 @@ public class PubSubSubscriptionAdmin implements SubscriptionAdmin {
     @VisibleForTesting
     SubscriptionAdminSettings.Builder productionSettings() {
         SubscriptionAdminSettings.Builder settings = SubscriptionAdminSettings.newBuilder();
+        ServiceEndpoint service = endpoint.getServiceEndpoint();
+        if (service != null) {
+            settings.setEndpoint(service.getTarget());
+        }
         if (credentialsOverride != null) {
             settings.setCredentialsProvider(credentialsOverride);
         }

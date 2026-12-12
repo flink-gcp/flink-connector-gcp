@@ -69,6 +69,23 @@ Dynamic resource discovery and manual lineage declarations are not supported.
 > Mounting several job-specific keys into one shared session cluster weakens isolation because co-located jobs share the cluster environment.
 > Prefer an application/per-job cluster with Workload Identity when jobs require separate identities.
 
+## Regional and private endpoints
+
+When neither `endpoint(...)` nor `emulatorEndpoint(...)` is set, the source, the sink and the dead-letter queue leave the endpoint to the client library, whose default is Pub/Sub's global endpoint `pubsub.googleapis.com` in Google's default universe.
+Google routes a request sent to the global endpoint to a region it picks, the sender's own from inside Google Cloud and a nearby one from outside, and recommends a regional or locational endpoint when publishing with ordering, when subscribing with exactly-once delivery, and when a topic's message storage policy enforces its regions in transit ([Pub/Sub endpoints](https://cloud.google.com/pubsub/docs/reference/service_apis_overview#pubsub_endpoints)).
+The endpoint the builder takes is a production endpoint, which the clients reach over TLS with the job's credentials: a regional endpoint such as `pubsub.us-central1.rep.googleapis.com`, a locational one such as `us-central1-pubsub.googleapis.com`, or a Private Service Connect endpoint.
+A regional endpoint keeps every request in its region, so a publish through it succeeds only for a topic whose message storage policy enforces its regions in transit and allows that region; a locational endpoint almost always routes a request to its region, but does not guarantee that the request stays there.
+The value is written as `host`, `host:port`, `https://host` or `https://host:port`, with an IPv6 address in brackets, and a value without a port takes 443.
+The setter refuses `http://`, any other scheme, a path, user information, a port outside 1..65535, and a value that does not parse as a host; whether the endpoint serves the project's topics and subscriptions is the service's answer.
+
+{{< java-snippet file="PubSubConnectorEndpoint.java" tag="pubsub-connector-endpoint" >}}
+
+Every client the source or sink builds follows its endpoint: the sink's publishers and its topic auto-creation admin, and the source's subscribers and its subscription admin on the JobManager.
+The dead-letter queue takes an `endpoint(...)` of its own and does not follow the host sink's, as it does not follow the host's credentials, because the queue serves every connector's sink and the failure-handler contract carries neither.
+The endpoint moves the API calls only, not the requests the credentials make to obtain an access token, so a network that admits only the API endpoint must still let those through.
+`endpoint(...)` and `emulatorEndpoint(...)` are mutually exclusive, and `serviceAccountKeyFile(...)` combines with an endpoint as it does with the global one.
+The Java client library reads no `PUBSUB_EMULATOR_HOST` variable, so, unlike `FIRESTORE_EMULATOR_HOST` for the Firestore connector, no emulator variable can replace a configured endpoint ([ADR-0213]({{< param BookRepo >}}/blob/main/docs/adr/0213-connectors-reach-a-configured-production-endpoint-over-tls.md)).
+
 ## OpenTelemetry tracing
 
 The Pub/Sub client library can record OpenTelemetry spans for the messages it publishes and receives.
@@ -165,6 +182,10 @@ API notes:
   credential-provider classes.
   A read or parse failure reports neither the path nor credential material.
   It is rejected beside `emulatorEndpoint(...)`, whose channel carries no credentials.
+- `endpoint(...)` sends the subscribers and the subscription admin to a regional, locational or
+  Private Service Connect endpoint over TLS with the source's credentials; see
+  [Regional and private endpoints](#regional-and-private-endpoints).
+  It is rejected beside `emulatorEndpoint(...)`.
 - `emulatorEndpoint(host:port)` points the source at a Pub/Sub emulator over a plaintext channel
   with no credentials, so it must only ever be used against an emulator — never against production
   Pub/Sub. Unlike the vendored upstream, the source deliberately does **not** honor the
@@ -1006,7 +1027,9 @@ API notes:
   set; the writer rejects a message carrying an ordering key while ordering is disabled with an
   error naming the option (instead of the SDK's less actionable failure). Ordering is per key
   within one topic, and holds per writer subtask — route same-key records to the same subtask
-  (e.g. `keyBy` on the ordering key) for end-to-end order.
+  (e.g. `keyBy` on the ordering key) for end-to-end order. Google recommends publishing ordered
+  messages through a regional or locational endpoint; see
+  [Regional and private endpoints](#regional-and-private-endpoints).
 - `DestinationResolver.resolve(element, context)` receives the writer context (event timestamp,
   watermark) so time-based routing is expressible. Resolvers run per record: cache and reuse
   `TopicDestination` instances.
@@ -1026,6 +1049,10 @@ API notes:
   credential-provider classes.
   A read or parse failure reports neither the path nor credential material.
   It is rejected beside `emulatorEndpoint(...)`, whose channel carries no credentials.
+- `endpoint(...)` sends the per-topic publishers and the topic auto-creation admin to a regional,
+  locational or Private Service Connect endpoint over TLS with the sink's credentials; see
+  [Regional and private endpoints](#regional-and-private-endpoints).
+  It is rejected beside `emulatorEndpoint(...)`.
 - `emulatorEndpoint(host:port)` points the sink at a Pub/Sub emulator: the per-topic publishers
   and the topic auto-creation admin connect over a plaintext channel with no credentials, so it
   must only ever be used against an emulator (for example a testcontainers
@@ -1655,6 +1682,11 @@ If the DLQ setting is absent, the queue uses application-default credentials eve
 sink uses an explicit key file.
 The [credential file deployment](#credential-file-deployment) note covers Kubernetes Secret
 mounts, session clusters and rotation.
+
+`PubSubDeadLetterQueue.builder().endpoint(...)` sends the dead-letter publisher to a regional,
+locational or Private Service Connect endpoint, independently of the host sink's `endpoint(...)`;
+without it the queue publishes to the default endpoint even when the host sink names another one
+([Regional and private endpoints](#regional-and-private-endpoints)).
 
 `PubSubDeadLetterQueue.builder().enableOpenTelemetryTracing()` records the dead-letter publisher's
 [OpenTelemetry spans](#opentelemetry-tracing) into the TaskManager's global instance, or, given an

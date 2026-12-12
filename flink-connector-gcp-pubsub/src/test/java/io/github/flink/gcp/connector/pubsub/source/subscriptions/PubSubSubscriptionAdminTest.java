@@ -16,21 +16,30 @@
 
 package io.github.flink.gcp.connector.pubsub.source.subscriptions;
 
+import com.google.api.core.ApiFuture;
+import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.grpc.GrpcStatusCode;
 import com.google.api.gax.rpc.AlreadyExistsException;
 import com.google.api.gax.rpc.NotFoundException;
 import com.google.api.gax.rpc.PermissionDeniedException;
 import com.google.api.gax.rpc.TransportChannelProvider;
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.pubsub.v1.SubscriptionAdminClient;
+import com.google.cloud.pubsub.v1.SubscriptionAdminSettings;
+import com.google.pubsub.v1.GetSubscriptionRequest;
 import com.google.pubsub.v1.Subscription;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.pubsub.EventLoopChannelChecks;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionCreateOptions;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
 import io.github.flink.gcp.connector.testutils.EventLoopObserver;
+import io.github.flink.gcp.connector.testutils.FirstByteServer;
 import io.grpc.Status;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -65,10 +74,63 @@ class PubSubSubscriptionAdminTest {
         NoCredentialsProvider credentials = NoCredentialsProvider.create();
 
         assertThat(
-                        new PubSubSubscriptionAdmin(null, credentials)
+                        new PubSubSubscriptionAdmin(ClientEndpoint.serviceDefault(), credentials)
                                 .productionSettings()
                                 .getCredentialsProvider())
                 .isSameAs(credentials);
+    }
+
+    @Test
+    void aServiceEndpointReachesTheAdminSettingsBesideTheCredentials() throws Exception {
+        NoCredentialsProvider credentials = NoCredentialsProvider.create();
+        SubscriptionAdminSettings.Builder settings =
+                new PubSubSubscriptionAdmin(
+                                ClientEndpoint.service(
+                                        ServiceEndpoint.parse(
+                                                "pubsub.us-central1.rep.googleapis.com",
+                                                "endpoint")),
+                                credentials)
+                        .productionSettings();
+
+        assertThat(settings.getEndpoint()).isEqualTo("pubsub.us-central1.rep.googleapis.com:443");
+        assertThat(settings.getCredentialsProvider()).isSameAs(credentials);
+        assertThat(
+                        new PubSubSubscriptionAdmin(ClientEndpoint.serviceDefault(), credentials)
+                                .productionSettings()
+                                .getEndpoint())
+                .as("left for gax to resolve")
+                .isNull();
+    }
+
+    /**
+     * A configured production endpoint is dialled over TLS: the first byte the server sees opens a
+     * TLS handshake record, where a plaintext channel would open with HTTP/2's {@code PRI} preface.
+     */
+    @Test
+    void aServiceEndpointIsDialledOverTls() throws Exception {
+        try (FirstByteServer server = new FirstByteServer();
+                GrpcEventLoops.LeasedClient<SubscriptionAdminClient> client =
+                        new PubSubSubscriptionAdmin(
+                                        ClientEndpoint.service(
+                                                ServiceEndpoint.parse(
+                                                        "127.0.0.1:" + server.port(), "endpoint")),
+                                        FixedCredentialsProvider.create(
+                                                GoogleCredentials.create(
+                                                        new AccessToken("t", null))))
+                                .newClient()) {
+            ApiFuture<?> call =
+                    client.client()
+                            .getSubscriptionCallable()
+                            .futureCall(
+                                    GetSubscriptionRequest.newBuilder()
+                                            .setSubscription("x")
+                                            .build());
+            try {
+                assertThat(server.firstByte(call)).isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+            } finally {
+                call.cancel(true);
+            }
+        }
     }
 
     /**
@@ -88,8 +150,10 @@ class PubSubSubscriptionAdminTest {
             EventLoopObserver.LoopStarts starts = EventLoopChannelChecks.loopStartsFromNow();
             PubSubSubscriptionAdmin admin =
                     new PubSubSubscriptionAdmin(
-                            EmulatorEndpoint.parse(
-                                    "127.0.0.1:" + silent.getLocalPort(), "emulatorEndpoint"));
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(
+                                            "127.0.0.1:" + silent.getLocalPort(),
+                                            "emulatorEndpoint")));
             CompletableFuture<SubscriptionInfo> describe = new CompletableFuture<>();
             Thread worker =
                     new Thread(
@@ -148,23 +212,28 @@ class PubSubSubscriptionAdminTest {
 
     @Test
     void aClientForEachCallRunsOnTheEventLoopGroup() throws Exception {
-        // Both arms. No credentials for production: its channels connect lazily, so nothing here
+        // Every arm. No credentials for production: its channels connect lazily, so nothing here
         // talks to the service; the emulator arm's endpoint is never dialled either.
-        for (EmulatorEndpoint endpoint :
-                new EmulatorEndpoint[] {
-                    null, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")
+        for (ClientEndpoint endpoint :
+                new ClientEndpoint[] {
+                    ClientEndpoint.serviceDefault(),
+                    ClientEndpoint.service(ServiceEndpoint.parse("localhost:1", "endpoint")),
+                    ClientEndpoint.emulator(
+                            EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"))
                 }) {
-            // Read before the client opens its lease, on both arms; only the production arm's
+            // Read before the client opens its lease, on every arm; only the production arms'
             // channel check uses it.
             EventLoopObserver.LoopStarts starts = EventLoopChannelChecks.loopStartsFromNow();
             GrpcEventLoops.LeasedClient<SubscriptionAdminClient> client =
                     new PubSubSubscriptionAdmin(endpoint, NoCredentialsProvider.create())
                             .newClient();
             try {
-                assertThat(GrpcEventLoops.isRunning()).as("the client holds a lease").isTrue();
+                assertThat(GrpcEventLoops.isRunning())
+                        .as("the client holds a lease, %s", endpoint)
+                        .isTrue();
                 TransportChannelProvider provider =
                         client.client().getSettings().getTransportChannelProvider();
-                if (endpoint == null) {
+                if (!endpoint.isEmulator()) {
                     EventLoopChannelChecks.assertBuildsChannelsOnTheGroup(provider, starts);
                 } else {
                     assertThat(provider.shouldAutoClose())
@@ -174,7 +243,9 @@ class PubSubSubscriptionAdminTest {
             } finally {
                 client.close();
             }
-            assertThat(GrpcEventLoops.isRunning()).as("closing released the lease").isFalse();
+            assertThat(GrpcEventLoops.isRunning())
+                    .as("closing released the lease, %s", endpoint)
+                    .isFalse();
         }
     }
 

@@ -438,6 +438,7 @@ Byte-valued options are written the Flink way — `'sink.in-flight.max-bytes' = 
 | `project` | String, required | the project component of `TopicDestination.of(...)` / `SubscriptionDestination.of(...)` |
 | `format` | String, required | format factory discovery, encoding or decoding as the direction needs |
 | `service-account-key-file` | String | `serviceAccountKeyFile(...)`, a service-account JSON key-file path read when each writer, reader or enumerator starts |
+| `endpoint` | String | `endpoint(...)` on the builder of each direction the table is used in: a regional, locational or Private Service Connect endpoint the clients reach over TLS with their credentials, written as `host`, `host:port`, `https://host` or `https://host:port`. The rejection of a malformed value names `endpoint`. See [Regional and private endpoints]({{< relref "docs/connectors/datastream/pubsub" >}}#regional-and-private-endpoints) |
 | `emulator-endpoint` | String | `emulatorEndpoint(...)` as `host:port`. Parsed when the statement is planned, as everything on this page is, so a malformed value fails on the client in either direction. The rejection names `emulator-endpoint`, the key written in the DDL |
 | `opentelemetry-tracing.enabled` | Boolean | `enableOpenTelemetryTracing()` on the builder of each direction the table is used in: the client records OpenTelemetry spans into the TaskManager's global instance. Refused in `flink-sql-connector-gcp-pubsub` |
 
@@ -452,6 +453,7 @@ The DataStream page's [credential file deployment]({{< relref "docs/connectors/d
 Service-account keys are long-lived secrets, so prefer an attached service account or Workload Identity where the deployment supports one.
 Raw JSON, Base64-encoded JSON, access tokens, and custom credential-provider classes are not accepted by this option.
 `service-account-key-file` and `emulator-endpoint` are mutually exclusive because the emulator channel deliberately uses no credentials.
+`endpoint` and `emulator-endpoint` are mutually exclusive too, and the statement is refused before either value is parsed.
 
 `opentelemetry-tracing.enabled` makes the Pub/Sub client record OpenTelemetry spans into the global OpenTelemetry instance of each TaskManager, which an OpenTelemetry Java agent attached to the TaskManagers provides.
 A writer or reader whose global instance cannot record spans, because no agent is attached and nothing registered one, fails to start rather than running without them.

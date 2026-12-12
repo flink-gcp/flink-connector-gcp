@@ -26,6 +26,7 @@ import com.google.pubsub.v1.Subscription;
 import com.google.pubsub.v1.SubscriptionName;
 import com.google.pubsub.v1.TopicName;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.pubsub.sink.PubSubSinkConfig;
 import io.github.flink.gcp.connector.pubsub.sink.TopicDestination;
@@ -100,7 +101,9 @@ abstract class AbstractPubSubEmulatorITCase {
      * emulator-endpoint mode, so the integration tests exercise its client construction.
      */
     static TopicAdmin newTopicAdmin() {
-        return new PubSubTopicAdmin(EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"));
+        return new PubSubTopicAdmin(
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")));
     }
 
     /**
@@ -113,7 +116,8 @@ abstract class AbstractPubSubEmulatorITCase {
                 config,
                 new DefaultPublisherFactory(
                         config.getPublisherOptions(),
-                        EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")),
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"))),
                 newTopicAdmin(),
                 mailbox,
                 TestSinkWriterMetricGroup.create(),
