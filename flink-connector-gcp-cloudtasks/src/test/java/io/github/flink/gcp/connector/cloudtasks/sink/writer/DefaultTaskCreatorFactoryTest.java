@@ -234,6 +234,33 @@ class DefaultTaskCreatorFactoryTest {
         }
     }
 
+    /**
+     * A readback that fails names the configured endpoint through the factory's own call, not only
+     * through the message helper, and still keeps no cause. The client's opening fails here as a
+     * call would, so the test spends none of the client's retry budget.
+     */
+    @Test
+    void aFailedReadbackNamesTheConfiguredEndpointItWasSentTo() {
+        ClientEndpoint endpoint =
+                ClientEndpoint.service(ServiceEndpoint.parse("cloudtasks.example.com", "endpoint"));
+        DefaultTaskCreatorFactory factory =
+                new DefaultTaskCreatorFactory(null, endpoint, null) {
+                    @Override
+                    GrpcEventLoops.LeasedClient<com.google.cloud.tasks.v2beta3.CloudTasksClient>
+                            openRetentionClient() {
+                        throw io.grpc.Status.UNAVAILABLE
+                                .withDescription("private vendor payload")
+                                .asRuntimeException();
+                    }
+                };
+
+        assertThatThrownBy(() -> factory.readQueueRetention("projects/p/locations/l/queues/q"))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("status=UNAVAILABLE, endpoint=cloudtasks.example.com:443;")
+                .hasMessageNotContaining("private")
+                .hasNoCause();
+    }
+
     /** As above, for the v2beta3 client the factory opens for the retention readback. */
     @Test
     void aConfiguredEndpointIsDialledOverTlsByTheRetentionReadback() throws Exception {
@@ -598,7 +625,8 @@ class DefaultTaskCreatorFactoryTest {
                             new IllegalStateException(
                                     "private wrapper",
                                     status.withDescription("private vendor payload")
-                                            .asRuntimeException()));
+                                            .asRuntimeException()),
+                            ClientEndpoint.serviceDefault());
             assertThat(failure)
                     .hasMessageContaining("status=" + status.getCode())
                     .hasMessageNotContaining("private")
@@ -606,9 +634,27 @@ class DefaultTaskCreatorFactoryTest {
         }
         assertThat(
                         DefaultTaskCreatorFactory.retentionReadFailure(
-                                new IllegalStateException("private")))
-                .hasMessageContaining("status=UNCLASSIFIED")
-                .hasMessageNotContaining("private")
+                                new IllegalStateException("private"),
+                                ClientEndpoint.serviceDefault()))
+                .hasMessage(
+                        "Cloud Tasks queue retention readback failed: status=UNCLASSIFIED; verify"
+                                + " cloudtasks.queues.get, queue configuration and service"
+                                + " availability.")
+                .hasNoCause();
+        assertThat(
+                        DefaultTaskCreatorFactory.retentionReadFailure(
+                                io.grpc.Status.UNAVAILABLE
+                                        .withDescription("private vendor payload")
+                                        .asRuntimeException(),
+                                ClientEndpoint.service(
+                                        ServiceEndpoint.parse(
+                                                "cloudtasks.us-central1.rep.googleapis.com",
+                                                "endpoint"))))
+                .hasMessage(
+                        "Cloud Tasks queue retention readback failed: status=UNAVAILABLE,"
+                                + " endpoint=cloudtasks.us-central1.rep.googleapis.com:443; verify"
+                                + " cloudtasks.queues.get, queue configuration, the endpoint and"
+                                + " service availability.")
                 .hasNoCause();
     }
 

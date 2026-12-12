@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.cloudtasks.sink.committer;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.connector.sink2.Committer;
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.groups.SinkCommitterMetricGroup;
@@ -31,6 +32,7 @@ import com.google.cloud.tasks.v2.Task;
 import io.github.flink.gcp.connector.base.metrics.DestinationMetrics;
 import io.github.flink.gcp.connector.base.metrics.ErrorClassCounters;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.CloudTasksMetricNames;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksCommittable;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksReplaySnapshot;
@@ -59,6 +61,7 @@ import java.util.concurrent.TimeUnit;
 @Internal
 public final class CloudTasksStagedCommitter implements Committer<CloudTasksCommittable> {
     private final String queuePath;
+    private final ClientEndpoint endpoint;
     private final CloudTasksStagedOptions options;
     private final CloudTasksStagingConfig staging;
     private final int concurrency;
@@ -81,12 +84,14 @@ public final class CloudTasksStagedCommitter implements Committer<CloudTasksComm
     /** Creates a committer after its factory has checked the queue prerequisites. */
     public CloudTasksStagedCommitter(
             String queuePath,
+            ClientEndpoint endpoint,
             CloudTasksStagedOptions options,
             CloudTasksWriterOptions writerOptions,
             TaskCreator creator,
             TimeSource clock,
             SinkCommitterMetricGroup metricGroup) {
         this.queuePath = Preconditions.checkNotNull(queuePath, "queuePath");
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint");
         this.options = Preconditions.checkNotNull(options, "stagedOptions");
         this.staging = options.toStagingConfig();
         this.concurrency = writerOptions.getMaxInFlightTasks();
@@ -112,6 +117,12 @@ public final class CloudTasksStagedCommitter implements Committer<CloudTasksComm
                 DestinationMetrics.of(metricGroup, writerOptions.isPerDestinationMetrics())
                         .forDestination(queuePath);
         this.errorClasses = new ErrorClassCounters(metricGroup);
+    }
+
+    /** Returns the endpoint the committer's failures name, for the module's tests. */
+    @VisibleForTesting
+    public ClientEndpoint endpoint() {
+        return endpoint;
     }
 
     @Override
@@ -334,11 +345,13 @@ public final class CloudTasksStagedCommitter implements Committer<CloudTasksComm
             backoff = notFoundRecovery.backoffMs(entry.notFoundFailures);
         } else {
             destination.sendFailed();
-            // Vendor exceptions can echo request contents. The status and queue locate the
-            // failure without retaining a body, authentication header, or user exception cause.
+            // Vendor exceptions can echo request contents. The status, queue and configured
+            // endpoint locate the failure without retaining a body, authentication header, or
+            // user exception cause.
             throw new IOException(
                     "Cloud Tasks checkpoint commit failed for queue="
                             + queuePath
+                            + CloudTasksErrorClassifier.endpointClause(endpoint)
                             + ", status="
                             + code
                             + ", transientFailures="

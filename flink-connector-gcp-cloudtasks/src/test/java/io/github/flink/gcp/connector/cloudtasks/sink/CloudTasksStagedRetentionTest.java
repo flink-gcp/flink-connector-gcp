@@ -24,6 +24,7 @@ import org.apache.flink.metrics.groups.SinkCommitterMetricGroup;
 import com.google.cloud.tasks.v2.Task;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.cloudtasks.sink.committer.CloudTasksStagedCommitter;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.DefaultTaskCreatorFactory;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.TaskCreator;
 import io.github.flink.gcp.connector.testutils.TestSinkCommitterMetricGroup;
@@ -103,6 +104,9 @@ class CloudTasksStagedRetentionTest {
                         .createCommitter(context())) {
             assertThat(factory.reads).isEqualTo(1);
             assertThat(factory.creators).isEqualTo(1);
+            // The committer names the endpoint in its failures, so it has to be the configured one.
+            assertThat(((CloudTasksStagedCommitter) ignored).endpoint().toString())
+                    .isEqualTo("cloudtasks-psc.p.googleapis.com:443");
         }
     }
 

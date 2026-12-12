@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.util.ExceptionUtils;
 
 import com.google.api.gax.rpc.StatusCode;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.StatusCodes;
 
 import javax.annotation.Nullable;
@@ -96,5 +97,28 @@ public final class CloudTasksErrorClassifier {
                         })
                 .map(StatusCodes::codeOf)
                 .orElse(null);
+    }
+
+    /**
+     * Names a configured endpoint in a failure message that keeps no cause.
+     *
+     * <p>The committer's failures drop the vendor exception, which can echo request contents, so
+     * the host a client could not reach would otherwise appear only in grpc-java's own log lines.
+     * The endpoint is the job's own configuration, not request content, so naming it keeps that
+     * rule. A production endpoint is named with its host and port, which its parser has checked
+     * carry no user information. An emulator is named only as one: its target is a gRPC target that
+     * may carry user information, encoded or not, and query text, so no part of it can be repeated
+     * safely or shown to be the host the channel dials. The default endpoint is not named, since it
+     * is not a setting the operator could have got wrong.
+     *
+     * @param endpoint the endpoint the client reaches
+     * @return {@code ", endpoint=<host:port>"} for a production endpoint, {@code ",
+     *     endpoint=emulator"} for an emulator, otherwise empty
+     */
+    public static String endpointClause(ClientEndpoint endpoint) {
+        if (endpoint.isEmulator()) {
+            return ", endpoint=emulator";
+        }
+        return endpoint.getServiceEndpoint() == null ? "" : ", endpoint=" + endpoint;
     }
 }

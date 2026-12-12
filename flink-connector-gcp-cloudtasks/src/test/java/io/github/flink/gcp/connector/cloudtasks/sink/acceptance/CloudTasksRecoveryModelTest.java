@@ -22,6 +22,7 @@ import com.google.api.core.ApiFuture;
 import com.google.api.core.ApiFutures;
 import com.google.cloud.tasks.v2.CreateTaskRequest;
 import com.google.cloud.tasks.v2.Task;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksCommittable;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksStagedOptions;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksWriterOptions;
@@ -74,6 +75,7 @@ class CloudTasksRecoveryModelTest {
         try (var committer =
                 new CloudTasksStagedCommitter(
                         queue,
+                        ClientEndpoint.serviceDefault(),
                         options,
                         writer,
                         creator,
