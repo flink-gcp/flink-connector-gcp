@@ -79,6 +79,12 @@ record — context, evidence, declined alternatives — is the named ADR under `
   the property is the only spelling; the environment-variable form was removed (ADR-0132). It publishes on the address the Docker host *resolved*
   to rather than a hard-coded `127.0.0.1` — loopback is all of `127.0.0.0/8`, so
   read the address out of `docker ps` rather than assuming it.
+- `ContainerExitCheck` is registered as a static `@RegisterExtension` field after the
+  `@Container` field it checks, by the four BigQuery emulator harnesses (#2470); its class javadoc
+  holds the mechanism. A harness for another emulator adds it when that emulator is known to exit
+  under a test, not by default. Its exit branch is held by the BigQuery module's
+  `ContainerExitCheckITCase`, beside an image that module already pulls, and its other branches by
+  the offline `ContainerExitCheckTest` here.
 - `StubWriterInitContext` answers what a sink reads and throws for everything else — the throws
   are the point. `TestSinkWriterMetricGroup` / `TestSinkCommitterMetricGroup` are the only
   metric-group harnesses; everything asserts **by registered name**, and the committer names are

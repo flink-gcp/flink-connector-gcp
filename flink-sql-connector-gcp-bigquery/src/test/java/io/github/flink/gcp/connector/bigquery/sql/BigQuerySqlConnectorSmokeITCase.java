@@ -25,12 +25,14 @@ import com.google.cloud.bigquery.BigQuery;
 import com.google.cloud.bigquery.FieldValueList;
 import com.google.cloud.bigquery.QueryJobConfiguration;
 import com.google.cloud.bigquery.TableId;
+import io.github.flink.gcp.connector.testutils.ContainerExitCheck;
 import io.github.flink.gcp.connector.testutils.bigquery.BigQueryEmulatorContainers;
 import io.github.flink.gcp.connector.testutils.sql.AbstractSqlConnectorSmokeITCase;
 import io.github.flink.gcp.connector.testutils.sql.ShadedJar;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -79,6 +81,9 @@ class BigQuerySqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
     @Container
     private static final GenericContainer<?> EMULATOR =
             BigQueryEmulatorContainers.newContainer(PROJECT, DATASET);
+
+    @RegisterExtension
+    static final ContainerExitCheck EMULATOR_EXIT = ContainerExitCheck.of(EMULATOR);
 
     private static BigQuery restClient;
 

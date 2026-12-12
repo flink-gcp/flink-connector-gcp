@@ -28,7 +28,10 @@ import com.google.cloud.bigquery.QueryJobConfiguration;
 import com.google.cloud.bigquery.StandardSQLTypeName;
 import io.github.flink.gcp.connector.bigquery.source.AbstractBigQuerySourceEmulatorITCase;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -46,6 +49,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** The {@code bigquery} table's full lookup cache, planned and executed against the emulator. */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class BigQueryTableFullCacheITCase extends AbstractBigQuerySourceEmulatorITCase {
 
     private static final String DIM = "full_cache_dim";
@@ -354,7 +358,21 @@ class BigQueryTableFullCacheITCase extends AbstractBigQuerySourceEmulatorITCase 
                 + key;
     }
 
+    /**
+     * Runs last in the class. Closing the collect iterator cancels the job, and a cancellation that
+     * reaches a reload while it is creating a read session ends goccy 0.8.1 (#2470, {@code
+     * BigQueryEmulatorContainers}). The cancellation reaches the emulator asynchronously: in five
+     * of five exits caused by interrupting a session creation directly, the emulator was still
+     * running once the interrupted thread had exited and gone 200 ms later (measured 2026-12-12).
+     * Waiting for the job to end, which waits for the cache loader's thread, cannot place the exit
+     * inside this test, and a test after it would run against a dead emulator. Last, an exit
+     * reaches no other test, since the next class gets a container of its own. It can still reach
+     * this test's own after-check, when the emulator exits before that inspection, and then fails
+     * this test with the emulator's report; the ordering bounds the cost to that one named failure.
+     * It goes with the emulator release that carries the fix (#419).
+     */
     @Test
+    @Order(Integer.MAX_VALUE)
     void aPeriodicReloadObservesAChangedRow() throws Exception {
         TableEnvironment table = streaming();
         String options =
@@ -371,6 +389,9 @@ class BigQueryTableFullCacheITCase extends AbstractBigQuerySourceEmulatorITCase 
                         + " 'fields.k.min' = '1', 'fields.k.max' = '2')");
         List<Row> seen = Collections.synchronizedList(new ArrayList<>());
 
+        // The row is not restored afterwards: no test follows this one, and a restore in a finally
+        // block would replace the body's own failure with the restore's, as in #2470, where it
+        // reported only the refused connection of an emulator that had exited as the job closed.
         try (CloseableIterator<Row> rows =
                 table.executeSql(
                                 "SELECT k.k, d.name FROM ticks AS k JOIN dim"
@@ -386,15 +407,6 @@ class BigQueryTableFullCacheITCase extends AbstractBigQuerySourceEmulatorITCase 
                                     + "` SET name = 'Grace'"
                                     + " WHERE id = 1"));
             awaitRow(rows, row -> "Grace".equals(row.getField(1)), seen);
-        } finally {
-            restClient.query(
-                    QueryJobConfiguration.of(
-                            "UPDATE `"
-                                    + DATASET
-                                    + "."
-                                    + RELOADED
-                                    + "` SET name = 'Ada'"
-                                    + " WHERE id = 1"));
         }
     }
 

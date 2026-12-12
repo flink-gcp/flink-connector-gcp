@@ -25,10 +25,12 @@ import com.google.cloud.bigquery.StandardSQLTypeName;
 import com.google.cloud.bigquery.StandardTableDefinition;
 import com.google.cloud.bigquery.TableId;
 import com.google.cloud.bigquery.TableInfo;
+import io.github.flink.gcp.connector.testutils.ContainerExitCheck;
 import io.github.flink.gcp.connector.testutils.LogCapture;
 import io.github.flink.gcp.connector.testutils.StubWriterInitContext;
 import io.github.flink.gcp.connector.testutils.bigquery.BigQueryEmulatorContainers;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -51,6 +53,9 @@ class RecoveryJobITCase {
     static final GenericContainer<?> EMULATOR =
             BigQueryEmulatorContainers.newContainer(
                     RecoveryOptions.PROJECT, RecoveryOptions.DATASET);
+
+    @RegisterExtension
+    static final ContainerExitCheck EMULATOR_EXIT = ContainerExitCheck.of(EMULATOR);
 
     @ParameterizedTest
     @CsvSource({"ALO,10", "ALO,50"})

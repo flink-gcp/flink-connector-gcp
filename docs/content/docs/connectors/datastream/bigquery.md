@@ -600,6 +600,15 @@ without a hyphen: a hyphen is not legal in an Avro namespace, so the schema fail
 row is decoded. Each deviation is pinned by `BigQueryEmulatorReadDeviationITCase`, so the image bump
 that fixes one fails the build rather than leaving a workaround behind.
 
+The emulator can also exit under a job. When a client cancels a read session's creation while the
+emulator is still looking up the table's project, goccy/bigquery-emulator 0.8.1 panics and the whole
+process ends, so every later call to it is refused. A job closed or cancelled while its source, or a
+full-cache lookup table, is creating a session sends exactly that cancellation. A test suite sharing
+one emulator across tests then sees every later test fail with `Connection refused`, which names no
+cause; the panic is in the emulator's own log. Whether a cancellation lands inside that lookup is a
+matter of timing, so no deviation test pins it. The fix is merged upstream; adopting the emulator
+release that carries it is tracked in [#419]({{< param BookRepo >}}/issues/419).
+
 ### Read failures and retries
 
 **A broken `ReadRows` is resumed by the client library, not by this connector.** The Storage Read
