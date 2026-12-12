@@ -40,6 +40,22 @@ import java.time.Duration;
  *
  * <p>Testcontainers has no module for this image, so the container type is a plain {@link
  * GenericContainer} rather than a purpose-built one as on the Pub/Sub side.
+ *
+ * <p>The pinned 0.8.1 image exits when a client cancels a {@code CreateReadSession} call while the
+ * emulator is still looking up the table's project, which a Flink job does when it is closed during
+ * a read session's creation (#2470). The emulator's project lookup loses the cancellation and
+ * answers "no project" without an error, the session handler dereferences that missing project, and
+ * the Go runtime panic in a gRPC handler ends the whole process with exit code 2, taking both ports
+ * with it. {@code CreateWriteStream} passes through the same lookup and is exposed the same way by
+ * the upstream source, though only the read call was measured. Measured 2026-12-12: two threads
+ * each interrupting a session creation 0–40 ms after starting it ended the emulator within 60 s,
+ * with the panic stack running through {@code getTableMetadata} in its log, while a 60 s control of
+ * concurrent reads and {@code UPDATE}s with no cancellation left it running. Upstream added the
+ * missing nil check in goccy/bigquery-emulator#491 (merged 2026-06-14), which no release carries
+ * yet; adopting that release is #419, and this paragraph goes with it. The harnesses register
+ * {@link io.github.flink.gcp.connector.testutils.ContainerExitCheck}, which is not specific to this
+ * panic and stays after the bump, so an exit seen at a test boundary is reported as itself, with
+ * the panic in the log tail, instead of as a refused connection.
  */
 @Internal
 public final class BigQueryEmulatorContainers {

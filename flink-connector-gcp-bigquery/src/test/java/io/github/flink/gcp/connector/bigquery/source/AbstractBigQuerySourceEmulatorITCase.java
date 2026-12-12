@@ -24,9 +24,11 @@ import com.google.cloud.bigquery.StandardTableDefinition;
 import com.google.cloud.bigquery.TableId;
 import com.google.cloud.bigquery.TableInfo;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
+import io.github.flink.gcp.connector.testutils.ContainerExitCheck;
 import io.github.flink.gcp.connector.testutils.bigquery.BigQueryEmulatorContainers;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -53,6 +55,9 @@ public abstract class AbstractBigQuerySourceEmulatorITCase {
     @Container
     private static final GenericContainer<?> EMULATOR =
             BigQueryEmulatorContainers.newContainer(PROJECT, DATASET);
+
+    @RegisterExtension
+    static final ContainerExitCheck EMULATOR_EXIT = ContainerExitCheck.of(EMULATOR);
 
     public static BigQuery restClient;
 

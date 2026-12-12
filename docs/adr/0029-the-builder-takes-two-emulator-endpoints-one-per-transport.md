@@ -69,7 +69,16 @@ exist never touches the REST client at all.
   closing — is the event that moves this**: bump the pinned image
   (`BigQueryEmulatorContainers`), let the canary and the emulator suite report which deviations
   remain, and update this paragraph's upstream status in the same change — the bump work is
-  tracked by [#419].
+  tracked by [#419]. The same unreleased
+  [goccy/bigquery-emulator#491](https://github.com/goccy/bigquery-emulator/pull/491) also adds the
+  nil check whose absence lets 0.8.1 exit when a client cancels a `CreateReadSession` during its
+  project lookup ([#2470]; 0.8.1 was still the latest release on 2026-12-12). No branch works
+  around that exit; the emulator harnesses report it through `ContainerExitCheck`, which stays.
+  The bump retires only what exists for the exit: a paragraph of `BigQueryEmulatorContainers`'
+  javadoc, one in the DataStream page's emulator section, and the `@Order` that runs
+  `BigQueryTableFullCacheITCase`'s periodic-reload test last. No deviation test pins the exit,
+  because whether a cancellation lands inside the lookup is timing, so the bump re-runs the
+  cancellation stress that javadoc records instead.
 - The production path opens no client of its own: it draws connections from the SDK's JVM-static
   pool. Up to google-cloud-bigquerystorage 3.39.0 the pool was keyed by location and credentials
   alone, so an endpoint could not be applied to it without two jobs in one JVM sharing
@@ -92,3 +101,4 @@ exist never touches the REST client at all.
 [#326]: https://github.com/flink-gcp/flink-connector-gcp/issues/326
 [#419]: https://github.com/flink-gcp/flink-connector-gcp/issues/419
 [#2448]: https://github.com/flink-gcp/flink-connector-gcp/issues/2448
+[#2470]: https://github.com/flink-gcp/flink-connector-gcp/issues/2470
