@@ -37,6 +37,7 @@ queues) are created and deleted by the tests themselves.
 | `flink-gcp/tier3-lifecycle.tf` | Lifecycle identities, immutable run evidence and mutable coordination records |
 | `flink-gcp/pubsub-lifecycle.tf` | Project-wide Pub/Sub lifecycle control and an unbound resource consumer role |
 | `flink-gcp/pubsub-e2e-iam.tf` | Service-agent and E2E-account IAM the Pub/Sub source real-GCP suite needs beyond `roles/pubsub.editor` |
+| `flink-gcp/bigtable-e2e-iam.tf` | The role-less `e2e-bigtable-view-only` account, provisioned for the Bigtable real-GCP suite to impersonate when it reads and writes through an authorized view |
 | `flink-gcp/tfaction.yaml` | Marks the directory as a tfaction root module |
 | `flink-gcp/.terraform.lock.hcl` | Committed provider release pin |
 | `/tfaction-root.yaml` | Global tfaction configuration (repository root) |

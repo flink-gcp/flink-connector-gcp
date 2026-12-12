@@ -26,8 +26,9 @@ limitations under the License.
   ADR-0121); the plan lookup repointed at `ci.yaml` 2026-08-09 ([#444]);
   extended for Tier-3 deployment infrastructure 2026-09-11 ([#38], [#1246]);
   persistent App Engine deployment source retained 2026-10-04 ([#1604]); revised by [#1639]
-  (2026-10-11), keeping the E2E workflow without a GitHub Environment
-- Issues: [#5], [#38], [#177], [#444], [#1246], [#1604], [#1639]
+  (2026-10-11), keeping the E2E workflow without a GitHub Environment; the
+  impersonated-identity exception added 2026-12-12 ([#2473])
+- Issues: [#5], [#38], [#177], [#444], [#1246], [#1604], [#1639], [#2473]
 - Modules: opentofu, kubernetes, CI
 - Current behavior: `opentofu/README.md` (bootstrap, service-agent one-offs, credentials), `kubernetes/README.md` (manifest hierarchy, validation and rendering)
 
@@ -36,10 +37,13 @@ limitations under the License.
 - **`opentofu/flink-gcp` is the single root module for the project's persistent GCP
   resources** ([#5]): enabled APIs, the state bucket, the WIF pool/provider, the service
   accounts (the plan/apply/E2E CI identities, later joined by the deliberately unprivileged
-  `e2e-no-pubsub` probe), the shared IT bucket/dataset and the App Engine E2E source bucket. Fine-grained test resources (tables,
+  `e2e-no-pubsub` probe and the role-less `e2e-bigtable-view-only` principal), the shared IT
+  bucket/dataset and the App Engine E2E source bucket. Fine-grained test resources (tables,
   topics,
   subscriptions, queues) are created by the tests themselves and never belong here. A new
   connector's API and E2E grants are added in the PR that first needs them, not in advance.
+  An identity a gated test impersonates is the one exception to that order: only the merge
+  applies it, so it lands in its own PR just before the change whose gated tests use it ([#2473]).
 - **CI is tfaction v2** (`tfaction-root.yaml` at the root): pull requests touching
   `opentofu/**` get a plan comment from `tofu-plan.yaml`, which since ADR-0059 runs as
   `ci.yaml`'s `tofu_plan` job; the merge applies that reviewed plan file from GitHub
@@ -259,3 +263,4 @@ The E2E account's binding now admits `push`, `schedule`, `workflow_dispatch` and
 [#1604]: https://github.com/flink-gcp/flink-connector-gcp/issues/1604
 [#964]: https://github.com/flink-gcp/flink-connector-gcp/issues/964
 [#1639]: https://github.com/flink-gcp/flink-connector-gcp/issues/1639
+[#2473]: https://github.com/flink-gcp/flink-connector-gcp/issues/2473

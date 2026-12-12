@@ -675,7 +675,9 @@ facts); the rules a session needs:
 
 - `opentofu/flink-gcp` is the single root module for the project's **persistent** GCP resources
   (#5). Fine-grained test resources are created by the tests themselves and never belong here;
-  a new connector's API and E2E grants are added in the PR that first needs them, not in advance
+  a new connector's API and E2E grants are added in the PR that first needs them, not in advance.
+  An identity a gated test impersonates is the exception: it lands in its own PR first, because
+  only the merge applies it, and the dependent gated test runs only after that apply succeeded
 - CI is **tfaction v2**: pull requests touching a tfaction-marked root get a plan comment, the merge
   applies that reviewed plan file from GitHub Artifacts. The standing exception to the
   just-recipe rule; direct local commands are documented in `opentofu/README.md`.
