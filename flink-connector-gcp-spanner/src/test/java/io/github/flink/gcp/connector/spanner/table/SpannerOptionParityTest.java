@@ -104,6 +104,7 @@ class SpannerOptionParityTest {
                         "failedMutationHandler",
                         "constraintViolationPolicy",
                         "serviceAccountKeyFile",
+                        "endpoint",
                         "emulatorEndpoint",
                         "exportClientMetricsToFlink",
                         "exportClientMetricsToCloudMonitoring");
@@ -117,6 +118,7 @@ class SpannerOptionParityTest {
                         "instance",
                         "database",
                         "service-account-key-file",
+                        "endpoint",
                         "emulator-endpoint",
                         "client-metrics.export-to-flink",
                         "client-metrics.export-to-cloud-monitoring");
@@ -138,6 +140,7 @@ class SpannerOptionParityTest {
                         "rpcPriority",
                         "directedReadOptions",
                         "serviceAccountKeyFile",
+                        "endpoint",
                         "emulatorEndpoint",
                         "exportClientMetricsToFlink",
                         "exportClientMetricsToCloudMonitoring");
@@ -157,6 +160,7 @@ class SpannerOptionParityTest {
                         "scan.rpc-priority",
                         "directed-read",
                         "service-account-key-file",
+                        "endpoint",
                         "emulator-endpoint",
                         "client-metrics.export-to-flink",
                         "client-metrics.export-to-cloud-monitoring");
@@ -185,6 +189,7 @@ class SpannerOptionParityTest {
                         "columnExcludeList",
                         "skipMessagesWithoutChange",
                         "serviceAccountKeyFile",
+                        "endpoint",
                         "emulatorEndpoint",
                         "exportClientMetricsToFlink",
                         "exportClientMetricsToCloudMonitoring");
@@ -207,6 +212,7 @@ class SpannerOptionParityTest {
                         "scan.change-stream.partition-handoff",
                         "scan.first-checkpoint-timeout",
                         "service-account-key-file",
+                        "endpoint",
                         "emulator-endpoint",
                         "client-metrics.export-to-flink",
                         "client-metrics.export-to-cloud-monitoring");
@@ -222,6 +228,7 @@ class SpannerOptionParityTest {
                         "table",
                         "named-schema",
                         "dialect",
+                        "endpoint",
                         "emulator-endpoint",
                         "service-account-key-file",
                         "client-metrics.export-to-flink",

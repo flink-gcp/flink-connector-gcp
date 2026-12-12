@@ -23,6 +23,8 @@ import com.google.cloud.spanner.Mutation;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.sink.serializer.SpannerMutationSerializationSchema;
@@ -48,7 +50,7 @@ class SpannerSinkBuilderTest {
         SpannerSinkConfig<String> config = ((SpannerMutationsSink<String>) sink).getConfig();
         assertThat(config.getDatabase()).isEqualTo(DATABASE);
         assertThat(config.getWriterOptions()).isEqualTo(SpannerWriterOptions.defaults());
-        assertThat(config.getEmulatorEndpoint()).isNull();
+        assertThat(config.getEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
         assertThat(config.getFailedMutationHandler()).hasToString("FailureHandler.failJob()");
     }
 
@@ -69,8 +71,67 @@ class SpannerSinkBuilderTest {
         SpannerSinkConfig<String> config = ((SpannerMutationsSink<String>) sink).getConfig();
         assertThat(config.getWriterOptions()).isSameAs(options);
         assertThat(config.getFailedMutationHandler()).isSameAs(handler);
-        assertThat(config.getEmulatorEndpoint()).isNotNull();
-        assertThat(config.getEmulatorEndpoint().getTarget()).isEqualTo("localhost:9010");
+        assertThat(config.getEndpoint().getEmulatorEndpoint()).isNotNull();
+        assertThat(config.getEndpoint().getEmulatorEndpoint().getTarget())
+                .isEqualTo("localhost:9010");
+    }
+
+    @Test
+    void anEndpointReachesTheWritersDatabaseAccessThroughTheJobGraph() throws Exception {
+        Sink<String> sink =
+                InstantiationUtil.clone(
+                        SpannerSink.<String>builder()
+                                .database(DATABASE)
+                                .serializer(serializer())
+                                .endpoint("spanner.us-central1.rep.googleapis.com")
+                                .serviceAccountKeyFile("/key.json")
+                                .build());
+        SpannerSinkConfig<String> config = ((SpannerMutationsSink<String>) sink).getConfig();
+        ClientEndpoint endpoint =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse(
+                                "spanner.us-central1.rep.googleapis.com", "endpoint"));
+
+        assertThat(config.getEndpoint()).isEqualTo(endpoint);
+        assertThat(SpannerMutationsSink.databaseAccessFactory(config, null, null))
+                .usingRecursiveComparison()
+                .isEqualTo(
+                        new DefaultSpannerDatabaseAccessFactory(
+                                DATABASE,
+                                SpannerWriterOptions.defaults(),
+                                endpoint,
+                                null,
+                                true,
+                                null));
+    }
+
+    @Test
+    void anEndpointCannotBeCombinedWithAnEmulatorInEitherOrder() {
+        assertThatThrownBy(
+                        () ->
+                                SpannerSink.<String>builder()
+                                        .database(DATABASE)
+                                        .serializer(serializer())
+                                        .endpoint("spanner.us-central1.rep.googleapis.com")
+                                        .emulatorEndpoint("localhost:9010")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+        assertThatThrownBy(
+                        () ->
+                                SpannerSink.<String>builder()
+                                        .database(DATABASE)
+                                        .serializer(serializer())
+                                        .emulatorEndpoint("localhost:9010")
+                                        .endpoint("spanner.us-central1.rep.googleapis.com")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+        assertThatThrownBy(() -> SpannerSink.<String>builder().endpoint("grpc://localhost:1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("endpoint ");
     }
 
     @Test
@@ -226,7 +287,7 @@ class SpannerSinkBuilderTest {
                         new DefaultSpannerDatabaseAccessFactory(
                                 DATABASE,
                                 SpannerWriterOptions.defaults(),
-                                config.getEmulatorEndpoint(),
+                                config.getEndpoint(),
                                 null,
                                 false,
                                 metrics));

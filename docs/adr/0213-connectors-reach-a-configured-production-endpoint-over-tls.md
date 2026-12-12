@@ -17,14 +17,15 @@ limitations under the License.
 # ADR-0213: Connectors reach a configured production endpoint over TLS
 
 - Status: Accepted
-- Date: 2026-12-10; extended to BigQuery for [#2448] (2026-12-12) and to Cloud Tasks for [#2489]
-  (2026-12-12)
-- Issues: [#1993], [#2430], [#2447], [#2448], [#2489]
+- Date: 2026-12-10; extended to BigQuery for [#2448] (2026-12-12), to Cloud Tasks for [#2489]
+  (2026-12-12) and to Spanner for [#2490] (2026-12-12)
+- Issues: [#1993], [#2430], [#2447], [#2448], [#2489], [#2490]
 - Modules: base (`base.rpc`), firestore (`connector.firestore`, `connector.datastore`), pubsub,
-  bigquery, cloudtasks
+  bigquery, cloudtasks, spanner
 - Current behavior: `docs/content/docs/connectors/datastream/firestore.md`,
-  `docs/content/docs/connectors/datastream/pubsub.md` and
-  `docs/content/docs/connectors/datastream/bigquery.md` § Regional and private endpoints;
+  `docs/content/docs/connectors/datastream/pubsub.md`,
+  `docs/content/docs/connectors/datastream/bigquery.md` and
+  `docs/content/docs/connectors/datastream/spanner.md` § Regional and private endpoints;
   `docs/content/docs/connectors/datastream/cloudtasks.md` § Private endpoints
 
 ## Context
@@ -247,6 +248,56 @@ v2beta3. The setting serves a Private Service Connect endpoint for Google APIs u
 - **A Pub/Sub dead-letter queue used as the failed-task handler keeps its own `endpoint`**, as the
   Pub/Sub section above records for every host sink.
 
+### Spanner
+
+Google's Spanner page (checked 2026-12-12, page updated 2026-12-03) lists the global endpoint and
+regional endpoints `spanner.REGION.rep.googleapis.com`, which serve only an instance in the matching
+regional instance configuration: a request for an instance in another regional configuration is
+rejected with `InvalidRegionalRequest`, an instance in a dual-region or multi-region configuration
+must be reached through the global endpoint, and moving an instance affects the requests sent
+through its regional endpoint. The page documents no locational form and marks
+neither form as a preview or deprecated.
+
+- **One `endpoint` moves every client**: the bounded source's planner and readers, the Change
+  Streams coordinator and query readers, the sink's writers, the Table API lookups and the full
+  lookup cache, and the catalog. Spanner's data and admin stubs take one host: `GapicSpannerRpc`
+  builds the admin stubs on the data provider or on a sibling built from the same options
+  (google-cloud-spanner 6.129.0), so the catalog's `DatabaseAdminClient` follows the same setting
+  and no qualified one is needed.
+- **The endpoint becomes the settings' host**, `https://host:port` through `getHttpsUrl()`, which
+  `SpannerOptions.getEndpoint()` turns into the `host:port` the base channel provider dials. It is
+  not set on a channel provider, which the client would use in place of the channel configurator
+  that puts the channels on the connector's event-loop group (ADR-0208), and which
+  `SpannerClients.open` therefore refuses. `GapicSpannerRpc` has no plaintext switch for a host
+  containing `localhost`, unlike Firestore's `GrpcFirestoreRpc`; a loopback TLS test holds it.
+- **`SPANNER_EMULATOR_HOST` is not refused.** The settings builder reads it when it is created, and
+  `setHost` clears it ("Setting a host should override any SPANNER_EMULATOR_HOST setting"), so
+  `build()` takes the production branch; `GapicSpannerRpc`'s own reads of the variable apply only
+  to a host beginning with `http://localhost`. A test in a JVM of its own, with the variable naming
+  the endpoint's own authority, holds this against a client-library bump.
+- **DirectPath is turned off with an endpoint.** `GOOGLE_SPANNER_ENABLE_DIRECT_ACCESS` turns it on
+  for every client the process builds, and on Compute Engine gax would then dial a host containing
+  `googleapis.com`, which a Private Service Connect name for Google APIs also does, as a
+  `google-c2p` target through Google's xDS control plane, without the configured port, instead of
+  the configured address (gax-grpc 2.92.0). As with the emulator variable, the configured endpoint
+  takes precedence over the environment, through `setEnableDirectAccess(false)`; a regional
+  endpoint therefore runs without DirectPath, which the connector does not log.
+- **The experimental location API is refused beside an endpoint.** With
+  `GOOGLE_SPANNER_EXPERIMENTAL_LOCATION_API=true`, the client wraps the provider in a key-aware one
+  that starts at the endpoint and also opens channels to addresses the service returns
+  (`GrpcChannelEndpointCache`), and the library has no setter that turns it off again, so settings for an endpoint fail to build while it is on, in the process that opens
+  the client.
+- **The built-in Cloud Monitoring export stays the library's decision.** The library keeps it beside
+  a host only for the service's default `spanner.<universe>:443` or with a monitoring host, which
+  `SPANNER_MONITORING_HOST` can supply, and otherwise turns it off, logging a `WARNING` at each
+  build of settings that carry credentials, which is each client a component opens. `exportClientMetricsToCloudMonitoring`
+  still turns it off, without the `WARNING`.
+- **gax's experimental S2A path stays as it is for the default endpoint**, as for Pub/Sub: under
+  `EXPERIMENTAL_GOOGLE_API_USE_S2A_JAVA`, a configured target that the default
+  `spanner.googleapis.com:443` contains, such as the default itself, remains eligible and can dial
+  `spanner.mtls.googleapis.com` instead (gax 2.92.0 `EndpointContext.shouldUseS2A`); a name the
+  default does not contain, such as a regional endpoint's, is not.
+
 ## Alternatives considered
 
 - **`FirestoreOptions.setHost` for Native mode.** It is the library's own setting, but it reaches
@@ -267,6 +318,11 @@ v2beta3. The setting serves a Private Service Connect endpoint for Google APIs u
   an authority; a URL form is added with the first client that needs one. BigQuery's REST and Cloud
   Storage clients take a root URL, so `getHttpsUrl()` was added with them ([#2448]).
 
+- **Turning the Cloud Monitoring export off for every Spanner endpoint**, which would also have
+  removed the library's `WARNING`. It would override `SPANNER_MONITORING_HOST`, with which an
+  operator keeps the export beside a regional endpoint, and turn the export off for the default
+  host written out explicitly ([#2490]).
+
 ## Consequences
 
 - Whoever sets an endpoint chooses where the job's credentials are presented: the clients send the
@@ -278,7 +334,8 @@ v2beta3. The setting serves a Private Service Connect endpoint for Google APIs u
   catalog's identity. Flink's `table.dynamic-table-options.enabled` (on by default) refuses hints
   only on the tables a statement reads: measured on 2026-12-12 with Flink 1.20.6 and 2.2.1, a hint
   on an `INSERT` target reached the sink factory with the option off. The Firestore, Datastore,
-  Pub/Sub, BigQuery and Cloud Tasks endpoint documentation says so ([#2448], [#2489]).
+  Pub/Sub, BigQuery, Cloud Tasks and Spanner endpoint documentation says so ([#2448], [#2489],
+  [#2490]).
 - The endpoint moves the API calls only. Credentials that obtain an access token still call the
   OAuth token endpoint or the metadata server, so a network that admits only the API endpoint must
   let those through.
@@ -287,8 +344,10 @@ v2beta3. The setting serves a Private Service Connect endpoint for Google APIs u
 - Tests show the endpoint reaching each client's settings and, for the Native-mode client, the
   Datastore-mode gRPC client and the query splitter, a TLS handshake reaching a loopback server, the
   Native-mode client dialling it as `localhost`, for Pub/Sub's publisher, subscriber and both admin
-  clients, and for Cloud Tasks' creation client, with and without a channel pool, and its retention
-  readback. No emulator can exercise a regional endpoint or TLS; the real-service check runs
+  clients, for Cloud Tasks' creation client, with and without a channel pool, and its retention
+  readback, and for a Spanner client under both `localhost` and `127.0.0.1` and the Spanner
+  catalog's metadata requests. No emulator can exercise a regional endpoint or TLS; the real-service
+  check runs
   once, after every connector's part of #1993 is in.
 
 [#1993]: https://github.com/flink-gcp/flink-connector-gcp/issues/1993
@@ -296,3 +355,4 @@ v2beta3. The setting serves a Private Service Connect endpoint for Google APIs u
 [#2447]: https://github.com/flink-gcp/flink-connector-gcp/issues/2447
 [#2448]: https://github.com/flink-gcp/flink-connector-gcp/issues/2448
 [#2489]: https://github.com/flink-gcp/flink-connector-gcp/issues/2489
+[#2490]: https://github.com/flink-gcp/flink-connector-gcp/issues/2490

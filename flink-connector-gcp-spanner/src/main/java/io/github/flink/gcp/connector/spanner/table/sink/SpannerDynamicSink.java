@@ -46,6 +46,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
     private final String table;
     @Nullable private final SpannerTableLineage lineage;
     private final SpannerWriterOptions writerOptions;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final Integer parallelism;
@@ -58,6 +59,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
         this.table = Preconditions.checkNotNull(builder.table, "table must not be null");
         this.writerOptions =
                 Preconditions.checkNotNull(builder.writerOptions, "writerOptions must not be null");
+        this.endpoint = builder.endpoint;
         this.emulatorEndpoint = builder.emulatorEndpoint;
         this.serviceAccountKeyFile = builder.serviceAccountKeyFile;
         this.parallelism = builder.parallelism;
@@ -84,6 +86,9 @@ public final class SpannerDynamicSink implements DynamicTableSink {
                         .database(database)
                         .serializer(new RowDataSerializationSchema(schema, table))
                         .writerOptions(writerOptions);
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -103,6 +108,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
                 .database(database)
                 .table(table)
                 .writerOptions(writerOptions)
+                .endpoint(endpoint)
                 .emulatorEndpoint(emulatorEndpoint)
                 .serviceAccountKeyFile(serviceAccountKeyFile)
                 .parallelism(parallelism)
@@ -129,6 +135,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
                 && database.equals(that.database)
                 && table.equals(that.table)
                 && writerOptions.equals(that.writerOptions)
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(parallelism, that.parallelism)
@@ -142,6 +149,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
                 database,
                 table,
                 writerOptions,
+                endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
                 parallelism,
@@ -155,6 +163,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
         private DatabaseDestination database;
         private String table;
         private SpannerWriterOptions writerOptions;
+        @Nullable private String endpoint;
         @Nullable private String emulatorEndpoint;
         @Nullable private String serviceAccountKeyFile;
         @Nullable private Integer parallelism;
@@ -179,6 +188,11 @@ public final class SpannerDynamicSink implements DynamicTableSink {
 
         public Builder writerOptions(SpannerWriterOptions writerOptions) {
             this.writerOptions = writerOptions;
+            return this;
+        }
+
+        public Builder endpoint(@Nullable String endpoint) {
+            this.endpoint = endpoint;
             return this;
         }
 

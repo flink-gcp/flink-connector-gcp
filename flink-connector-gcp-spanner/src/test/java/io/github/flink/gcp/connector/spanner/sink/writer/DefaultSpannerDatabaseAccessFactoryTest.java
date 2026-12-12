@@ -24,8 +24,10 @@ import com.google.cloud.spanner.Options;
 import com.google.cloud.spanner.SpannerOptions;
 import com.google.cloud.spanner.v1.stub.SpannerStubSettings;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.ClosedEmulator;
 import io.github.flink.gcp.connector.spanner.ClosingSpanner;
@@ -106,21 +108,25 @@ class DefaultSpannerDatabaseAccessFactoryTest {
                 GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE)));
         DefaultSpannerDatabaseAccessFactory factory =
                 new DefaultSpannerDatabaseAccessFactory(
-                        DATABASE, SpannerWriterOptions.defaults(), null, credentials);
+                        DATABASE,
+                        SpannerWriterOptions.defaults(),
+                        ClientEndpoint.serviceDefault(),
+                        credentials);
 
         assertThat(factory.settings().getCredentials() == credentials).isTrue();
     }
 
     @Test
     void changesOnlyBatchWriteAndKeepsSdkRetriesDisabled() {
-        SpannerOptions baseline = SpannerClients.settings(DATABASE, null, null);
+        SpannerOptions baseline =
+                SpannerClients.settings(DATABASE, ClientEndpoint.serviceDefault(), null);
         SpannerOptions actual =
                 new DefaultSpannerDatabaseAccessFactory(
                                 DATABASE,
                                 SpannerWriterOptions.builder()
                                         .batchWriteTimeout(Duration.ofSeconds(17))
                                         .build(),
-                                null)
+                                ClientEndpoint.serviceDefault())
                         .settings();
 
         RetrySettings retry =
@@ -150,7 +156,8 @@ class DefaultSpannerDatabaseAccessFactoryTest {
 
         assertThatThrownBy(
                         () ->
-                                new DefaultSpannerDatabaseAccessFactory(DATABASE, forged, null)
+                                new DefaultSpannerDatabaseAccessFactory(
+                                                DATABASE, forged, ClientEndpoint.serviceDefault())
                                         .settings())
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("batchWriteTimeout")
@@ -228,7 +235,8 @@ class DefaultSpannerDatabaseAccessFactoryTest {
         return new DefaultSpannerDatabaseAccessFactory(
                 DATABASE,
                 SpannerWriterOptions.defaults(),
-                EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint"));
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint")));
     }
 
     @Test
@@ -243,14 +251,17 @@ class DefaultSpannerDatabaseAccessFactoryTest {
                 new DefaultSpannerDatabaseAccessFactory(
                                 DATABASE,
                                 SpannerWriterOptions.defaults(),
-                                null,
+                                ClientEndpoint.serviceDefault(),
                                 credentials,
                                 false,
                                 metrics)
                         .settings();
         SpannerOptions on =
                 new DefaultSpannerDatabaseAccessFactory(
-                                DATABASE, SpannerWriterOptions.defaults(), null, credentials)
+                                DATABASE,
+                                SpannerWriterOptions.defaults(),
+                                ClientEndpoint.serviceDefault(),
+                                credentials)
                         .settings();
 
         assertThat(off.getClientMetricsProvider())
@@ -296,7 +307,7 @@ class DefaultSpannerDatabaseAccessFactoryTest {
                 new DefaultSpannerDatabaseAccessFactory(
                         DATABASE,
                         SpannerWriterOptions.defaults(),
-                        ClosedEmulator.endpoint(),
+                        ClientEndpoint.emulator(ClosedEmulator.endpoint()),
                         null,
                         true,
                         metrics);
@@ -310,7 +321,8 @@ class DefaultSpannerDatabaseAccessFactoryTest {
         return new DefaultSpannerDatabaseAccessFactory(
                 DATABASE,
                 SpannerWriterOptions.defaults(),
-                EmulatorEndpoint.parse("localhost:9010", "emulatorEndpoint"),
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse("localhost:9010", "emulatorEndpoint")),
                 null,
                 true,
                 metrics);
@@ -321,5 +333,25 @@ class DefaultSpannerDatabaseAccessFactoryTest {
                 .setProjectId(DATABASE.getProject())
                 .setCredentials(credentials)
                 .build();
+    }
+
+    @Test
+    void carriesTheEndpointIntoTheWritersClientSettingsBesideTheCredentials() {
+        GoogleCredentials credentials =
+                GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE)));
+        SpannerOptions settings =
+                new DefaultSpannerDatabaseAccessFactory(
+                                DATABASE,
+                                SpannerWriterOptions.defaults(),
+                                ClientEndpoint.service(
+                                        ServiceEndpoint.parse(
+                                                "spanner.us-central1.rep.googleapis.com",
+                                                "endpoint")),
+                                credentials)
+                        .settings();
+
+        assertThat(settings.getHost())
+                .isEqualTo("https://spanner.us-central1.rep.googleapis.com:443");
+        assertThat(settings.getCredentials()).isSameAs(credentials);
     }
 }

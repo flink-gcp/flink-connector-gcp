@@ -32,7 +32,7 @@ import com.google.cloud.spanner.Struct;
 import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
@@ -58,7 +58,7 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
     private static final long serialVersionUID = 1L;
 
     private final DatabaseDestination database;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToCloudMonitoring;
     @Nullable private final DirectedReadOptions directedReadOptions;
 
@@ -97,8 +97,8 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
      * the partitions themselves were planned without directed-read options and carry none.
      *
      * @param database the database to read
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for the real service
+     * @param endpoint the endpoint the client reaches: the default, a configured one, or an
+     *     emulator
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
      * @param directedReadOptions the replicas or regions the partitions' reads go to, or {@code
@@ -106,11 +106,11 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
      */
     public BatchClientStructStreamOpener(
             DatabaseDestination database,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToCloudMonitoring,
             @Nullable DirectedReadOptions directedReadOptions) {
         this.database = database;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.directedReadOptions = directedReadOptions;
     }
@@ -204,7 +204,7 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
     SpannerOptions settings() throws IOException {
         return SpannerClients.settings(
                 database,
-                emulatorEndpoint,
+                endpoint,
                 credentials,
                 clientMetrics,
                 exportClientMetricsToCloudMonitoring,

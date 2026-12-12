@@ -24,7 +24,9 @@ import org.apache.flink.util.Preconditions;
 import com.google.cloud.spanner.PartitionOptions;
 import com.google.cloud.spanner.TimestampBound;
 import com.google.spanner.v1.DirectedReadOptions;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.DirectedReadOptionsChecks;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
@@ -67,6 +69,7 @@ public class SpannerSourceBuilder<T> {
     private @Nullable SpannerRpcPriority rpcPriority;
     private @Nullable DirectedReadOptions directedReadOptions;
     private @Nullable String serviceAccountKeyFile;
+    private @Nullable ServiceEndpoint endpoint;
     private @Nullable EmulatorEndpoint emulatorEndpoint;
     private @Nullable PartitionPlannerFactory plannerFactory;
     private @Nullable StructStreamOpener opener;
@@ -287,8 +290,31 @@ public class SpannerSourceBuilder<T> {
     }
 
     /**
+     * Sends the source's calls to the given Spanner endpoint instead of the default {@code
+     * spanner.googleapis.com}, over TLS with the source's credentials: a regional endpoint such as
+     * {@code spanner.us-central1.rep.googleapis.com}, or a Private Service Connect endpoint.
+     * Optional. Every client the source opens follows it: the planner on the JobManager and the
+     * readers on the TaskManagers.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public SpannerSourceBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
      * Points the source at an emulator, over a plaintext channel with no credentials. Never
      * production.
+     *
+     * <p>This setting cannot be combined with {@link #endpoint(String)}.
      *
      * @param emulatorEndpoint the emulator endpoint as {@code host:port}
      * @return this builder
@@ -405,7 +431,8 @@ public class SpannerSourceBuilder<T> {
      * Builds the source.
      *
      * @return the source
-     * @throws IllegalStateException if a required option was not set
+     * @throws IllegalStateException if a required option was not set, or if a service-account key
+     *     file or an endpoint was combined with an emulator endpoint
      */
     public Source<T, BatchReadSplit, SpannerBatchReadEnumeratorState> build() {
         Preconditions.checkState(database != null, "A database is required: set database(...).");
@@ -414,10 +441,16 @@ public class SpannerSourceBuilder<T> {
         Preconditions.checkState(
                 deserializer != null, "A deserializer is required: set deserializer(...).");
         Preconditions.checkState(
+                endpoint == null || emulatorEndpoint == null,
+                "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                        + " service over TLS with credentials, the second an emulator over plaintext"
+                        + " without them. Remove one of the two settings.");
+        Preconditions.checkState(
                 serviceAccountKeyFile == null || emulatorEndpoint == null,
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        ClientEndpoint clientEndpoint = ClientEndpoint.of(endpoint, emulatorEndpoint);
         return new SpannerBatchReadSource<>(
                 new SpannerSourceConfig<>(
                         database,
@@ -432,14 +465,14 @@ public class SpannerSourceBuilder<T> {
                                 ? plannerFactory
                                 : new DefaultPartitionPlannerFactory(
                                         database,
-                                        emulatorEndpoint,
+                                        clientEndpoint,
                                         exportClientMetricsToCloudMonitoring,
                                         directedReadOptions),
                         opener != null
                                 ? opener
                                 : new BatchClientStructStreamOpener(
                                         database,
-                                        emulatorEndpoint,
+                                        clientEndpoint,
                                         exportClientMetricsToCloudMonitoring,
                                         directedReadOptions),
                         maxRowsPerFetch,

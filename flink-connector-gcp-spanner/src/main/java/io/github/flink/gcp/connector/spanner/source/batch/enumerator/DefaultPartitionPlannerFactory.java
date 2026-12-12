@@ -19,7 +19,7 @@ package io.github.flink.gcp.connector.spanner.source.batch.enumerator;
 import org.apache.flink.annotation.Internal;
 
 import com.google.spanner.v1.DirectedReadOptions;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 
 import javax.annotation.Nullable;
@@ -39,7 +39,7 @@ public final class DefaultPartitionPlannerFactory implements PartitionPlannerFac
     private static final long serialVersionUID = 1L;
 
     private final DatabaseDestination database;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToCloudMonitoring;
     @Nullable private final DirectedReadOptions directedReadOptions;
 
@@ -47,8 +47,8 @@ public final class DefaultPartitionPlannerFactory implements PartitionPlannerFac
      * Creates the factory with the Cloud Monitoring choice and the directed-read options.
      *
      * @param database the database to read
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for the real service
+     * @param endpoint the endpoint the client reaches: the default, a configured one, or an
+     *     emulator
      * @param exportClientMetricsToCloudMonitoring whether each planner's client keeps its built-in
      *     Cloud Monitoring export
      * @param directedReadOptions the replicas or regions each planner's reads go to, or {@code
@@ -56,11 +56,11 @@ public final class DefaultPartitionPlannerFactory implements PartitionPlannerFac
      */
     public DefaultPartitionPlannerFactory(
             DatabaseDestination database,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToCloudMonitoring,
             @Nullable DirectedReadOptions directedReadOptions) {
         this.database = database;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.directedReadOptions = directedReadOptions;
     }
@@ -68,9 +68,6 @@ public final class DefaultPartitionPlannerFactory implements PartitionPlannerFac
     @Override
     public PartitionPlanner create() {
         return new BatchClientPartitionPlanner(
-                database,
-                emulatorEndpoint,
-                exportClientMetricsToCloudMonitoring,
-                directedReadOptions);
+                database, endpoint, exportClientMetricsToCloudMonitoring, directedReadOptions);
     }
 }

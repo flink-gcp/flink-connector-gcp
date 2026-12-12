@@ -28,8 +28,10 @@ import com.google.cloud.spanner.SpannerOptions;
 import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.grpc.ManagedChannelBuilder;
 
 import javax.annotation.Nullable;
@@ -47,6 +49,10 @@ import java.io.IOException;
  * <p>Spanner's own {@code setEmulatorHost} switches the channel to plaintext and the credentials to
  * none in one call, so this connector never goes through the shared plaintext-channel helpers the
  * other connectors need.
+ *
+ * <p>A configured production endpoint becomes the settings' host, {@code https://host:port}, which
+ * the client dials over TLS with the settings' credentials (docs/adr/0213). It is not set on a
+ * channel provider, which the client would use in place of the channel configurator below.
  *
  * <p>The one other thing configured about the connection is where its channels run: on {@link
  * GrpcEventLoops}' group rather than gRPC's own, whose delayed teardown can outlive the job's class
@@ -113,28 +119,29 @@ public final class SpannerClients {
      * testable without opening a channel.
      *
      * @param database the database the handle will reach
-     * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service
+     * @param endpoint the endpoint the handle reaches: the default, a configured production
+     *     endpoint, or an emulator
      * @return the settings
      */
-    public static SpannerOptions settings(
-            DatabaseDestination database, @Nullable EmulatorEndpoint emulatorEndpoint) {
-        return settings(database, emulatorEndpoint, null);
+    public static SpannerOptions settings(DatabaseDestination database, ClientEndpoint endpoint) {
+        return settings(database, endpoint, null);
     }
 
     /**
      * Builds client settings with an optional runtime-loaded credential override.
      *
      * @param database the database the handle will reach
-     * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service
+     * @param endpoint the endpoint the handle reaches: the default, a configured production
+     *     endpoint, or an emulator
      * @param credentialsOverride credentials loaded by the runtime component, or {@code null} for
      *     ADC
      * @return the settings
      */
     public static SpannerOptions settings(
             DatabaseDestination database,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride) {
-        return settings(database.getProject(), emulatorEndpoint, credentialsOverride);
+        return settings(database.getProject(), endpoint, credentialsOverride);
     }
 
     /**
@@ -142,26 +149,43 @@ public final class SpannerClients {
      * the catalog does: the handle carries only the project, and each database is named per call.
      *
      * @param project the project the handle will reach
-     * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service
+     * @param endpoint the endpoint the handle reaches: the default, a configured production
+     *     endpoint, or an emulator
      * @param credentialsOverride credentials loaded by the runtime component, or {@code null} for
      *     ADC
      * @return the settings
      */
     public static SpannerOptions settings(
-            String project,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            @Nullable Credentials credentialsOverride) {
-        return builder(project, emulatorEndpoint, credentialsOverride).build();
+            String project, ClientEndpoint endpoint, @Nullable Credentials credentialsOverride) {
+        return builder(project, endpoint, credentialsOverride).build();
     }
 
     private static SpannerOptions.Builder builder(
-            String project,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            @Nullable Credentials credentialsOverride) {
+            String project, ClientEndpoint endpoint, @Nullable Credentials credentialsOverride) {
+        Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         Preconditions.checkArgument(
-                emulatorEndpoint == null || credentialsOverride == null,
+                !endpoint.isEmulator() || credentialsOverride == null,
                 "credentialsOverride cannot be combined with an emulator endpoint");
-        SpannerOptions.Builder settings = new EventLoopOptionsBuilder().setProjectId(project);
+        EmulatorEndpoint emulatorEndpoint = endpoint.getEmulatorEndpoint();
+        ServiceEndpoint serviceEndpoint = endpoint.getServiceEndpoint();
+        SpannerOptions.Builder settings =
+                new EventLoopOptionsBuilder(serviceEndpoint != null).setProjectId(project);
+        if (serviceEndpoint != null) {
+            // setHost also clears the emulator host the builder read from SPANNER_EMULATOR_HOST
+            // when it was created, so the variable cannot replace the endpoint (6.129.0). The
+            // built-in Cloud Monitoring export stays the library's decision: it keeps the export
+            // beside a host other than the service's default only with a monitoring host, which
+            // SPANNER_MONITORING_HOST can supply.
+            //
+            // DirectPath, which GOOGLE_SPANNER_ENABLE_DIRECT_ACCESS turns on, would let gax dial a
+            // google-c2p target named after the host, through Google's xDS control plane and
+            // without the configured port, instead of the configured host and port; it does so
+            // for a host containing googleapis.com on Compute Engine (gax-grpc 2.92.0), which
+            // Private Service Connect names can be too. Turning it off keeps DirectPath from
+            // taking the calls elsewhere, at the cost of DirectPath for a regional endpoint; gax's
+            // experimental S2A transport is left as it is (docs/adr/0213).
+            settings.setHost(serviceEndpoint.getHttpsUrl()).setEnableDirectAccess(false);
+        }
         if (emulatorEndpoint != null) {
             settings.setEmulatorHost(emulatorEndpoint.getTarget()).setBuiltInMetricsEnabled(false);
             if (emulatorModeBypassed) {
@@ -192,7 +216,8 @@ public final class SpannerClients {
      * which no source opens.
      *
      * @param database the database the handle will reach
-     * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service
+     * @param endpoint the endpoint the handle reaches: the default, a configured production
+     *     endpoint, or an emulator
      * @param credentialsOverride credentials loaded by the runtime component, or {@code null} for
      *     ADC
      * @param clientMetrics the client metrics the client records into, or {@code null} to export
@@ -205,7 +230,7 @@ public final class SpannerClients {
      */
     public static SpannerOptions settings(
             DatabaseDestination database,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride,
             @Nullable ClientMetrics clientMetrics,
             boolean exportClientMetricsToCloudMonitoring,
@@ -213,7 +238,7 @@ public final class SpannerClients {
         SpannerOptions.Builder settings =
                 settingsBuilder(
                         database,
-                        emulatorEndpoint,
+                        endpoint,
                         credentialsOverride,
                         clientMetrics,
                         exportClientMetricsToCloudMonitoring);
@@ -224,7 +249,7 @@ public final class SpannerClients {
     }
 
     /**
-     * Returns the builder {@link #settings(DatabaseDestination, EmulatorEndpoint, Credentials,
+     * Returns the builder {@link #settings(DatabaseDestination, ClientEndpoint, Credentials,
      * ClientMetrics, boolean, DirectedReadOptions)} builds without directed-read options, for a
      * component that sets more on it.
      *
@@ -234,7 +259,8 @@ public final class SpannerClients {
      * run on the connector's event-loop group.
      *
      * @param database the database the handle will reach
-     * @param emulatorEndpoint the emulator to reach, or {@code null} for the real service
+     * @param endpoint the endpoint the handle reaches: the default, a configured production
+     *     endpoint, or an emulator
      * @param credentialsOverride credentials loaded by the runtime component, or {@code null} for
      *     ADC
      * @param clientMetrics the client metrics the client records into, or {@code null} to export
@@ -245,12 +271,12 @@ public final class SpannerClients {
      */
     public static SpannerOptions.Builder settingsBuilder(
             DatabaseDestination database,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride,
             @Nullable ClientMetrics clientMetrics,
             boolean exportClientMetricsToCloudMonitoring) {
         SpannerOptions.Builder settings =
-                builder(database.getProject(), emulatorEndpoint, credentialsOverride);
+                builder(database.getProject(), endpoint, credentialsOverride);
         applyClientMetrics(settings, clientMetrics, exportClientMetricsToCloudMonitoring);
         return settings;
     }
@@ -391,8 +417,29 @@ public final class SpannerClients {
      */
     private static final class EventLoopOptionsBuilder extends SpannerOptions.Builder {
 
-        EventLoopOptionsBuilder() {
+        /**
+         * Whether {@link #build()} refuses settings on which the client's experimental location API
+         * is on, which a configured production endpoint sets: that API opens channels to addresses
+         * the service returns rather than to the endpoint, and no setter turns it off once {@code
+         * GOOGLE_SPANNER_EXPERIMENTAL_LOCATION_API} turns it on (6.129.0).
+         */
+        private final boolean refuseLocationApi;
+
+        EventLoopOptionsBuilder(boolean refuseLocationApi) {
+            this.refuseLocationApi = refuseLocationApi;
             setChannelConfigurator(null);
+        }
+
+        @Override
+        public SpannerOptions build() {
+            SpannerOptions settings = super.build();
+            Preconditions.checkArgument(
+                    !(refuseLocationApi && settings.isEnableLocationApi()),
+                    "A Spanner endpoint cannot be combined with the client's experimental location"
+                            + " API, which GOOGLE_SPANNER_EXPERIMENTAL_LOCATION_API turns on: it"
+                            + " also sends calls to addresses the service returns, not only to the"
+                            + " endpoint. Unset the variable or remove the endpoint.");
+            return settings;
         }
 
         @Override

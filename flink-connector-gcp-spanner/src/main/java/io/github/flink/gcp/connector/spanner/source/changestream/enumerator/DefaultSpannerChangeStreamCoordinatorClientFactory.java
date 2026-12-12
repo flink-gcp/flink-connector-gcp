@@ -27,7 +27,7 @@ import com.google.cloud.spanner.SpannerOptions;
 import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
@@ -48,7 +48,7 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
     private final DatabaseDestination database;
     private final String changeStreamName;
     private final Duration absentRetentionFallback;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final String serviceAccountKeyFile;
     private final boolean exportClientMetricsToCloudMonitoring;
     @Nullable private final DirectedReadOptions directedReadOptions;
@@ -57,7 +57,7 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
             DatabaseDestination database,
             String changeStreamName,
             Duration absentRetentionFallback,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable String serviceAccountKeyFile,
             boolean exportClientMetricsToCloudMonitoring,
             @Nullable DirectedReadOptions directedReadOptions) {
@@ -73,7 +73,7 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
                 !absentRetentionFallback.isZero() && !absentRetentionFallback.isNegative(),
                 "absentRetentionFallback must be positive, but was %s",
                 absentRetentionFallback);
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.directedReadOptions = directedReadOptions;
@@ -91,7 +91,7 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
     SpannerOptions settings(@Nullable ClientMetrics clientMetrics) throws IOException {
         return SpannerClients.settings(
                 database,
-                emulatorEndpoint,
+                endpoint,
                 SpannerCredentials.load(serviceAccountKeyFile),
                 clientMetrics,
                 exportClientMetricsToCloudMonitoring,

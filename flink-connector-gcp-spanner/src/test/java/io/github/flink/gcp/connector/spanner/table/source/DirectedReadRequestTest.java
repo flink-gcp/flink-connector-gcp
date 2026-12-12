@@ -22,6 +22,7 @@ import com.google.cloud.spanner.Key;
 import com.google.cloud.spanner.TestPartitions;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.StallingSpannerServer;
@@ -67,7 +68,10 @@ class DirectedReadRequestTest {
         StallingSpannerServer server = StallingSpannerServer.startAnsweringSessions();
         BatchClientStructStreamOpener opener =
                 new BatchClientStructStreamOpener(
-                        DATABASE, server.endpoint(), true, TestDirectedReads.US_EAST1_READ_ONLY);
+                        DATABASE,
+                        ClientEndpoint.emulator(server.endpoint()),
+                        true,
+                        TestDirectedReads.US_EAST1_READ_ONLY);
         StructStream stream = null;
         try {
             stream =
@@ -111,7 +115,7 @@ class DirectedReadRequestTest {
                                     DATABASE,
                                     "orders",
                                     Duration.ofDays(7),
-                                    server.endpoint(),
+                                    ClientEndpoint.emulator(server.endpoint()),
                                     null,
                                     true,
                                     TestDirectedReads.US_EAST1_READ_ONLY)
@@ -148,6 +152,7 @@ class DirectedReadRequestTest {
                         DATABASE,
                         "people",
                         Collections.singletonList("id"),
+                        null,
                         server.endpoint().getTarget(),
                         null,
                         SpannerClientMetricsConfig.unset(),

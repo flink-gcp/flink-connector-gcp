@@ -124,15 +124,21 @@ final class SpannerCatalog extends AbstractReadOnlyCatalog<SpannerCatalogClient>
      * The options every resolved table carries besides its identity, in the connector's keys.
      *
      * @param serviceAccountKeyFile the key-file path, or {@code null}
+     * @param endpoint the production endpoint, or {@code null}
      * @param emulatorEndpoint the emulator's endpoint, or {@code null}
      * @return the options, without absent ones
      */
     static Map<String, String> carriedOptions(
-            @Nullable String serviceAccountKeyFile, @Nullable String emulatorEndpoint) {
+            @Nullable String serviceAccountKeyFile,
+            @Nullable String endpoint,
+            @Nullable String emulatorEndpoint) {
         Map<String, String> options = new LinkedHashMap<>();
         if (serviceAccountKeyFile != null) {
             options.put(
                     SpannerConnectorOptions.SERVICE_ACCOUNT_KEY_FILE.key(), serviceAccountKeyFile);
+        }
+        if (endpoint != null) {
+            options.put(SpannerConnectorOptions.ENDPOINT.key(), endpoint);
         }
         if (emulatorEndpoint != null) {
             options.put(SpannerConnectorOptions.EMULATOR_ENDPOINT.key(), emulatorEndpoint);

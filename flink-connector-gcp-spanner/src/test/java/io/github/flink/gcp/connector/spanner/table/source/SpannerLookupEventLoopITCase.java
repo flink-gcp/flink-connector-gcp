@@ -71,6 +71,7 @@ class SpannerLookupEventLoopITCase extends AbstractSpannerEmulatorITCase {
                         database,
                         "people",
                         Arrays.asList("id", "name"),
+                        null,
                         emulatorEndpoint(),
                         null,
                         SpannerClientMetricsConfig.unset(),

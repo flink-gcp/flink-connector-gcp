@@ -41,7 +41,9 @@ import com.google.cloud.spanner.Dialect;
 import com.google.cloud.spanner.Mutation;
 import io.github.flink.gcp.connector.base.lineage.internal.TableLineageSink;
 import io.github.flink.gcp.connector.base.lineage.internal.TableLineageSource;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
@@ -77,6 +79,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 
 class SpannerDynamicTableFactoryTest {
+
+    private static final String REGIONAL_ENDPOINT = "spanner.us-central1.rep.googleapis.com";
 
     private static final ResolvedSchema SCHEMA =
             ResolvedSchema.of(
@@ -388,7 +392,7 @@ class SpannerDynamicTableFactoryTest {
         assertThat(sink.getConfig().getWriterOptions().getRecoveryMaxAttempts()).isEqualTo(4);
         assertThat(sink.getConfig().getWriterOptions().getOrderingMode())
                 .isEqualTo(OrderingMode.PER_KEY);
-        assertThat(sink.getConfig().getEmulatorEndpoint())
+        assertThat(sink.getConfig().getEndpoint().getEmulatorEndpoint())
                 .isEqualTo(EmulatorEndpoint.parse("localhost:9010", "emulatorEndpoint"));
     }
 
@@ -436,6 +440,114 @@ class SpannerDynamicTableFactoryTest {
         assertThat(changes.getQueryClientFactory())
                 .extracting("exportClientMetricsToCloudMonitoring")
                 .isEqualTo(false);
+    }
+
+    @Test
+    void mapsTheEndpointToTheSinkTheScanAndTheChangeStream() {
+        ClientEndpoint endpoint =
+                ClientEndpoint.service(ServiceEndpoint.parse(REGIONAL_ENDPOINT, "endpoint"));
+        Map<String, String> options = options();
+        options.put("endpoint", REGIONAL_ENDPOINT);
+        options.put("service-account-key-file", "/key.json");
+        Map<String, String> changeStream = changeStreamOptions("full");
+        changeStream.put("endpoint", REGIONAL_ENDPOINT);
+
+        assertThat(built(SCHEMA, options).getConfig().getEndpoint()).isEqualTo(endpoint);
+        SpannerSourceConfig<?> scan = builtSource(SCHEMA, options);
+        assertThat(scan.getPlannerFactory()).extracting("endpoint").isEqualTo(endpoint);
+        assertThat(scan.getOpener()).extracting("endpoint").isEqualTo(endpoint);
+        SourceProvider provider =
+                (SourceProvider)
+                        ((ScanTableSource) source(SCHEMA, changeStream))
+                                .getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE);
+        SpannerChangeStreamSourceConfig<?> changes =
+                TestSources.changeStreamConfig(runtimeSource(provider.createSource()));
+        assertThat(changes.getCoordinatorClientFactory())
+                .extracting("endpoint")
+                .isEqualTo(endpoint);
+        assertThat(changes.getQueryClientFactory()).extracting("endpoint").isEqualTo(endpoint);
+    }
+
+    @Test
+    void copiesAndComparesTheEndpoint() {
+        Map<String, String> options = options();
+        options.put("endpoint", REGIONAL_ENDPOINT);
+        Map<String, String> changeStream = changeStreamOptions("full");
+        changeStream.put("endpoint", REGIONAL_ENDPOINT);
+
+        DynamicTableSink sink = sink(SCHEMA, options);
+        DynamicTableSource scan = source(SCHEMA, options);
+        DynamicTableSource changes = source(SCHEMA, changeStream);
+
+        assertThat(sink.copy()).isEqualTo(sink).isNotEqualTo(sink(SCHEMA, options()));
+        assertThat(scan.copy()).isEqualTo(scan).isNotEqualTo(source(SCHEMA, options()));
+        assertThat(changes.copy())
+                .isEqualTo(changes)
+                .isNotEqualTo(source(SCHEMA, changeStreamOptions("full")));
+    }
+
+    /**
+     * The pair is refused before either value is parsed, so a malformed value in it does not answer
+     * instead.
+     */
+    @Test
+    void refusesAnEndpointBesideAnEmulatorEndpointOnEveryPath() {
+        String message = "Options 'endpoint' and 'emulator-endpoint' cannot be combined";
+        Map<String, String> bounded = options();
+        bounded.put("endpoint", "http://malformed");
+        bounded.put("emulator-endpoint", "localhost:9010");
+        assertThatThrownBy(() -> sink(SCHEMA, bounded))
+                .as("sink")
+                .rootCause()
+                .hasMessageContaining(message);
+        assertThatThrownBy(() -> source(SCHEMA, bounded))
+                .as("bounded scan and lookup")
+                .rootCause()
+                .hasMessageContaining(message);
+        Map<String, String> changeStream = changeStreamOptions("full");
+        changeStream.put("endpoint", REGIONAL_ENDPOINT);
+        changeStream.put("emulator-endpoint", "localhost");
+        assertThatThrownBy(() -> source(SCHEMA, changeStream))
+                .as("change stream")
+                .rootCause()
+                .hasMessageContaining(message);
+    }
+
+    @Test
+    void rejectsAMalformedEndpointUnderItsKeyOnEveryPath() {
+        String message = "endpoint must not be an http:// endpoint, was 'http://localhost:9010'";
+        Map<String, String> bounded = options();
+        bounded.put("endpoint", "http://localhost:9010");
+        assertThatThrownBy(() -> sink(SCHEMA, bounded)).as("sink").hasStackTraceContaining(message);
+        assertThatThrownBy(() -> source(SCHEMA, bounded))
+                .as("bounded scan and lookup")
+                .hasStackTraceContaining(message);
+        Map<String, String> changeStream = changeStreamOptions("full");
+        changeStream.put("endpoint", "http://localhost:9010");
+        assertThatThrownBy(() -> source(SCHEMA, changeStream))
+                .as("change stream")
+                .hasStackTraceContaining(message);
+    }
+
+    @Test
+    void refusesAnOptionOutrightBeforeReportingTheServiceEndpointShape() {
+        Map<String, String> changeStream = changeStreamOptions("full");
+        changeStream.put("scan.index", "idx");
+        changeStream.put("endpoint", "http://localhost");
+        assertThatThrownBy(() -> source(SCHEMA, changeStream))
+                .as("a bounded-only option on a change-stream source")
+                .rootCause()
+                .hasMessageContaining("scan.index is incompatible with scan.mode=change-stream")
+                .hasMessageNotContaining("http://");
+
+        Map<String, String> written = options();
+        written.put("scan.change-stream.name", "people_changes");
+        written.put("endpoint", "http://localhost");
+        assertThatThrownBy(() -> sink(SCHEMA, written))
+                .as("a change-stream option on a sink")
+                .rootCause()
+                .hasMessageContaining("scan.change-stream.name is incompatible with a sink")
+                .hasMessageNotContaining("http://");
     }
 
     @Test

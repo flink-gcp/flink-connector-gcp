@@ -25,6 +25,7 @@ import com.google.cloud.spanner.InstanceInfo;
 import com.google.cloud.spanner.ResultSet;
 import com.google.cloud.spanner.Spanner;
 import com.google.cloud.spanner.Statement;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.testutils.spanner.SpannerEmulatorContainers;
@@ -133,8 +134,10 @@ class SpannerStaticExecutorsITCase {
                         database,
                         SpannerClients.settings(
                                 database,
-                                EmulatorEndpoint.parse(
-                                        EMULATOR.getEmulatorGrpcEndpoint(), "emulatorEndpoint")));
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                EMULATOR.getEmulatorGrpcEndpoint(),
+                                                "emulatorEndpoint"))));
         try {
             // This open applied the connector's policy: the shortened keep-alive is distinctive,
             // so a value an earlier client in this fork left behind cannot pass for it.

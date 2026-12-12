@@ -26,6 +26,8 @@ import com.google.spanner.v1.DirectedReadOptions;
 import com.google.spanner.v1.DirectedReadOptions.ExcludeReplicas;
 import com.google.spanner.v1.DirectedReadOptions.ReplicaSelection;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
@@ -392,7 +394,13 @@ class SpannerChangeStreamSourceBuilderTest {
                 .usingRecursiveComparison()
                 .isEqualTo(
                         new DefaultSpannerChangeStreamCoordinatorClientFactory(
-                                DATABASE, "changes", Duration.ofDays(7), null, null, true, null));
+                                DATABASE,
+                                "changes",
+                                Duration.ofDays(7),
+                                ClientEndpoint.serviceDefault(),
+                                null,
+                                true,
+                                null));
     }
 
     @Test
@@ -408,7 +416,13 @@ class SpannerChangeStreamSourceBuilderTest {
                 .usingRecursiveComparison()
                 .isEqualTo(
                         new DefaultSpannerChangeStreamCoordinatorClientFactory(
-                                DATABASE, "changes", Duration.ofDays(7), null, null, false, null));
+                                DATABASE,
+                                "changes",
+                                Duration.ofDays(7),
+                                ClientEndpoint.serviceDefault(),
+                                null,
+                                false,
+                                null));
         assertThat(config.getQueryClientFactory())
                 .usingRecursiveComparison()
                 .isEqualTo(
@@ -417,7 +431,7 @@ class SpannerChangeStreamSourceBuilderTest {
                                 "changes",
                                 config.getRpcPriority(),
                                 config.getMaxConcurrentQueriesPerSubtask(),
-                                null,
+                                ClientEndpoint.serviceDefault(),
                                 null,
                                 false,
                                 null));
@@ -478,6 +492,66 @@ class SpannerChangeStreamSourceBuilderTest {
     }
 
     @Test
+    void anEndpointReachesTheCoordinatorAndTheReadersThroughTheJobGraph() throws Exception {
+        ClientEndpoint endpoint =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse(
+                                "spanner.us-central1.rep.googleapis.com", "endpoint"));
+        SpannerChangeStreamSourceConfig<Long> config =
+                InstantiationUtil.clone(
+                                builderWithoutEndpoint()
+                                        .endpoint("spanner.us-central1.rep.googleapis.com")
+                                        .serviceAccountKeyFile("/key.json")
+                                        .build())
+                        .getConfig();
+
+        assertThat(config.getCoordinatorClientFactory())
+                .usingRecursiveComparison()
+                .isEqualTo(
+                        new DefaultSpannerChangeStreamCoordinatorClientFactory(
+                                DATABASE,
+                                "changes",
+                                Duration.ofDays(7),
+                                endpoint,
+                                "/key.json",
+                                true,
+                                null));
+        assertThat(config.getQueryClientFactory())
+                .usingRecursiveComparison()
+                .isEqualTo(
+                        new DefaultSpannerChangeStreamQueryClientFactory(
+                                DATABASE,
+                                "changes",
+                                config.getRpcPriority(),
+                                config.getMaxConcurrentQueriesPerSubtask(),
+                                endpoint,
+                                "/key.json",
+                                true,
+                                null));
+    }
+
+    @Test
+    void anEndpointCannotBeCombinedWithAnEmulatorInEitherOrder() {
+        assertThatThrownBy(
+                        () -> builder().endpoint("spanner.us-central1.rep.googleapis.com").build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+        assertThatThrownBy(
+                        () ->
+                                builderWithoutEndpoint()
+                                        .endpoint("spanner.us-central1.rep.googleapis.com")
+                                        .emulatorEndpoint("localhost:1")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+        assertThatThrownBy(() -> builderWithoutEndpoint().endpoint("dns:///localhost:1"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("endpoint ");
+    }
+
+    @Test
     void carriesTheDirectedReadOptionsToTheCoordinatorAndTheReaders() {
         DirectedReadOptions directed =
                 DirectedReadOptions.newBuilder()
@@ -497,7 +571,7 @@ class SpannerChangeStreamSourceBuilderTest {
                                 DATABASE,
                                 "changes",
                                 Duration.ofDays(7),
-                                null,
+                                ClientEndpoint.serviceDefault(),
                                 null,
                                 true,
                                 directed));
@@ -509,7 +583,7 @@ class SpannerChangeStreamSourceBuilderTest {
                                 "changes",
                                 config.getRpcPriority(),
                                 config.getMaxConcurrentQueriesPerSubtask(),
-                                null,
+                                ClientEndpoint.serviceDefault(),
                                 null,
                                 true,
                                 directed));

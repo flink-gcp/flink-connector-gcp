@@ -169,10 +169,21 @@ class SpannerCatalogTest {
     }
 
     @Test
+    void carriesTheEndpointsIntoTheTablesItResolves() {
+        assertThat(
+                        SpannerCatalog.carriedOptions(
+                                null, "spanner.us-central1.rep.googleapis.com", null))
+                .containsOnly(Map.entry("endpoint", "spanner.us-central1.rep.googleapis.com"));
+        assertThat(SpannerCatalog.carriedOptions(null, null, "localhost:9010"))
+                .containsOnly(Map.entry("emulator-endpoint", "localhost:9010"));
+        assertThat(SpannerCatalog.carriedOptions(null, null, null)).isEmpty();
+    }
+
+    @Test
     void aDefaultSchemaTableCarriesItsNativeNameAndANamedOneItsCanonicalParts() throws Exception {
         client.table("gsql", "", "Orders", key("Id", "INT64", 1))
                 .table("pg", "Sales", "Items", key("id", "bigint", 1));
-        Map<String, String> carried = SpannerCatalog.carriedOptions("/key.json", null);
+        Map<String, String> carried = SpannerCatalog.carriedOptions("/key.json", null, null);
         SpannerCatalog catalog = catalog(carried);
 
         assertThat(catalog.getTable(new ObjectPath("gsql", "Orders")).getOptions())

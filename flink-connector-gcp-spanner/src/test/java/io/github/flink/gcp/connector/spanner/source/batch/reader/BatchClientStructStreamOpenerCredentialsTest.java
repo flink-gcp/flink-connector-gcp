@@ -21,6 +21,8 @@ import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.spanner.CustomOpenTelemetryMetricsProvider;
 import com.google.cloud.spanner.SpannerOptions;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
@@ -43,7 +45,10 @@ class BatchClientStructStreamOpenerCredentialsTest {
                 SpannerCredentials.load(ServiceAccountKeyFiles.create(tempDir).toString());
         BatchClientStructStreamOpener opener =
                 new BatchClientStructStreamOpener(
-                        DatabaseDestination.of("p", "i", "d"), null, true, null);
+                        DatabaseDestination.of("p", "i", "d"),
+                        ClientEndpoint.serviceDefault(),
+                        true,
+                        null);
 
         opener.useCredentials(loaded);
 
@@ -55,7 +60,10 @@ class BatchClientStructStreamOpenerCredentialsTest {
         ClientMetrics metrics = ClientMetricsProbe.create();
         BatchClientStructStreamOpener opener =
                 new BatchClientStructStreamOpener(
-                        DatabaseDestination.of("p", "i", "d"), null, false, null);
+                        DatabaseDestination.of("p", "i", "d"),
+                        ClientEndpoint.serviceDefault(),
+                        false,
+                        null);
         opener.useCredentials(
                 GoogleCredentials.create(new AccessToken("token", new Date(Long.MAX_VALUE))));
 
@@ -76,7 +84,10 @@ class BatchClientStructStreamOpenerCredentialsTest {
         ClientMetrics metrics = ClientMetricsProbe.create();
         BatchClientStructStreamOpener opener =
                 new BatchClientStructStreamOpener(
-                        DatabaseDestination.of("p", "i", "d"), null, true, null);
+                        DatabaseDestination.of("p", "i", "d"),
+                        ClientEndpoint.serviceDefault(),
+                        true,
+                        null);
         opener.useClientMetrics(metrics);
 
         opener.close();
@@ -89,7 +100,7 @@ class BatchClientStructStreamOpenerCredentialsTest {
         BatchClientStructStreamOpener opener =
                 new BatchClientStructStreamOpener(
                         DatabaseDestination.of("p", "i", "d"),
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         true,
                         TestDirectedReads.US_EAST1_READ_ONLY);
         opener.useCredentials(
@@ -97,5 +108,25 @@ class BatchClientStructStreamOpenerCredentialsTest {
 
         assertThat(opener.settings().getDirectedReadOptions())
                 .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
+    }
+
+    @Test
+    void carriesTheEndpointIntoTheClientSettingsBesideTheCredentials() throws Exception {
+        GoogleCredentials loaded =
+                SpannerCredentials.load(ServiceAccountKeyFiles.create(tempDir).toString());
+        BatchClientStructStreamOpener opener =
+                new BatchClientStructStreamOpener(
+                        DatabaseDestination.of("p", "i", "d"),
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "spanner.us-central1.rep.googleapis.com", "endpoint")),
+                        true,
+                        null);
+        opener.useCredentials(loaded);
+
+        SpannerOptions settings = opener.settings();
+        assertThat(settings.getHost())
+                .isEqualTo("https://spanner.us-central1.rep.googleapis.com:443");
+        assertThat(settings.getCredentials()).isSameAs(loaded);
     }
 }

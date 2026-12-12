@@ -32,6 +32,7 @@ import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
 
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
 import io.github.flink.gcp.connector.spanner.table.sink.SpannerDynamicSink;
@@ -87,6 +88,7 @@ public final class SpannerDynamicTableFactory
     public Set<ConfigOption<?>> optionalOptions() {
         return new HashSet<>(
                 Arrays.asList(
+                        SpannerConnectorOptions.ENDPOINT,
                         SpannerConnectorOptions.EMULATOR_ENDPOINT,
                         SpannerConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         SpannerConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK,
@@ -162,8 +164,8 @@ public final class SpannerDynamicTableFactory
         ReadableConfig config = helper.getOptions();
         validateCredentialsMode(config);
         rejectChangeStreamOptions(context.getCatalogTable().getOptions(), "a sink");
-        // After the check that refuses an option outright; see validateEmulatorEndpoint.
-        validateEmulatorEndpoint(config);
+        // After the check that refuses an option outright; see validateEndpoints.
+        validateEndpoints(config);
         DataType physicalType = context.getPhysicalRowDataType();
         SpannerTableSchemaConverter schema = createSchema(context, config, physicalType);
         SpannerTableName table = tableName(context.getCatalogTable().getOptions(), config);
@@ -177,6 +179,7 @@ public final class SpannerDynamicTableFactory
                                 config.get(SpannerConnectorOptions.DATABASE)))
                 .table(table.apiName())
                 .writerOptions(WriterOptionsMapper.map(config))
+                .endpoint(config.getOptional(SpannerConnectorOptions.ENDPOINT).orElse(null))
                 .emulatorEndpoint(
                         config.getOptional(SpannerConnectorOptions.EMULATOR_ENDPOINT).orElse(null))
                 .serviceAccountKeyFile(
@@ -229,8 +232,8 @@ public final class SpannerDynamicTableFactory
                                 coordinateColumns.getDataType(),
                                 coordinateColumns.getDataPrimaryKeyIndexes());
         validateSourceMode(context.getCatalogTable().getOptions(), config, schema);
-        // After the check that refuses an option outright; see validateEmulatorEndpoint.
-        validateEmulatorEndpoint(config);
+        // After the check that refuses an option outright; see validateEndpoints.
+        validateEndpoints(config);
         // Before anything else parses the name, so a malformed one is reported under the key the
         // DDL wrote.
         SpannerTableName table = tableName(context.getCatalogTable().getOptions(), config);
@@ -546,8 +549,12 @@ public final class SpannerDynamicTableFactory
     }
 
     /**
-     * Refuses a blank key file and a key file beside an emulator endpoint, which connects without
-     * credentials. Shared with the catalog factory, which reads the same keys.
+     * Refuses a blank key file, a key file beside an emulator endpoint, which connects without
+     * credentials, and a production endpoint beside an emulator endpoint. Shared with the catalog
+     * factory, which reads the same keys.
+     *
+     * <p>The pair is refused here, before either endpoint is parsed, so that a statement told to
+     * remove one of them is not answered about either value's shape.
      *
      * @param config the options
      */
@@ -557,23 +564,40 @@ public final class SpannerDynamicTableFactory
         if (keyFile != null && keyFile.isBlank()) {
             throw new ValidationException("service-account-key-file must not be blank.");
         }
-        if (keyFile != null
-                && config.getOptional(SpannerConnectorOptions.EMULATOR_ENDPOINT).isPresent()) {
+        boolean emulator =
+                config.getOptional(SpannerConnectorOptions.EMULATOR_ENDPOINT).isPresent();
+        if (keyFile != null && emulator) {
             throw new ValidationException(
                     "service-account-key-file cannot be combined with emulator-endpoint.");
+        }
+        if (emulator && config.getOptional(SpannerConnectorOptions.ENDPOINT).isPresent()) {
+            throw new ValidationException(
+                    String.format(
+                            "Options '%s' and '%s' cannot be combined: the first reaches the"
+                                    + " service over TLS with credentials, the second an emulator"
+                                    + " over plaintext without them. Remove one of the two"
+                                    + " options.",
+                            SpannerConnectorOptions.ENDPOINT.key(),
+                            SpannerConnectorOptions.EMULATOR_ENDPOINT.key()));
         }
     }
 
     /**
-     * Reaches the lookup path, which {@code SpannerDatabaseRowLookup} left until it opened on a
-     * TaskManager (issue #1013, {@code docs/adr/0127}).
+     * Checks the production and the emulator endpoint's grammar, each under its option key, which
+     * the lookup path, parsing them only when it opens on a TaskManager, would otherwise report
+     * there (issue #1013, {@code docs/adr/0127}, {@code docs/adr/0213}).
      *
-     * <p>Call it after every check that refuses an option outright, never before one. An emulator
+     * <p>Call it after every check that refuses an option outright, never before one. Either
      * endpoint is itself legal in every Spanner mode, but {@code validateSourceMode} and {@code
      * rejectChangeStreamOptions} refuse <em>other</em> options, and a DDL told to remove one of
-     * those is not helped by an answer about this one's shape.
+     * those is not helped by an answer about an endpoint's shape.
      */
-    private static void validateEmulatorEndpoint(ReadableConfig config) {
+    private static void validateEndpoints(ReadableConfig config) {
+        config.getOptional(SpannerConnectorOptions.ENDPOINT)
+                .ifPresent(
+                        value ->
+                                ServiceEndpoint.parse(
+                                        value, SpannerConnectorOptions.ENDPOINT.key()));
         config.getOptional(SpannerConnectorOptions.EMULATOR_ENDPOINT)
                 .ifPresent(
                         value ->

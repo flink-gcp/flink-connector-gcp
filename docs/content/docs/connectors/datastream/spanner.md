@@ -47,6 +47,34 @@ Restart and restore load the mounted file again instead of retaining credential 
 Prefer an attached service account or Workload Identity over a long-lived key where the deployment supports one.
 The option accepts service-account JSON only, and a loading failure is sanitized so neither the path nor credential contents enter the exception.
 
+## Regional and private endpoints
+
+When neither `endpoint(...)` nor `emulatorEndpoint(...)` is set, the bounded source, the Change Streams source and the sink leave the endpoint to the client library, whose default is Spanner's global endpoint `spanner.googleapis.com` in Google's default universe.
+Google also offers regional endpoints, `spanner.REGION.rep.googleapis.com`, which keep the data a request stores and processes in the regional instance configuration the instance resides in, and which a workload with residency or jurisdictional requirements must use ([Spanner global and regional service endpoints](https://cloud.google.com/spanner/docs/endpoints)).
+The endpoint the builder takes is a production endpoint, which the clients reach over TLS with the job's credentials: a regional endpoint such as `spanner.us-central1.rep.googleapis.com`, or a Private Service Connect endpoint.
+The value is written as `host`, `host:port`, `https://host` or `https://host:port`, with an IPv6 address in brackets, and a value without a port takes 443.
+The setter refuses `http://`, any other scheme, a path, user information, a port outside 1..65535, and a value that does not parse as a host.
+
+{{< java-snippet file="SpannerConnectorEndpoint.java" tag="spanner-connector-endpoint" >}}
+
+Every client a component opens follows its endpoint: the bounded source's planner on the JobManager and its readers, the Change Streams coordinator and its query readers, the sink's writers, the Table API lookups and full lookup cache, and the catalog's metadata requests, subject to the client-library settings listed below.
+A regional endpoint serves only an instance in the matching regional instance configuration: Google's page lists the regions that have one, says that an instance in a dual-region or multi-region configuration must be reached through the global endpoint, and that moving the instance to another configuration affects every request sent through the regional endpoint.
+The connector checks the value's form, not whether the endpoint serves the database, so a mismatch fails as the service answers it, on the first call a component makes.
+The endpoint moves the API calls only, not the requests the credentials make to obtain an access token, so a network that admits only the API endpoint must still let those through.
+
+`endpoint(...)` and `emulatorEndpoint(...)` are mutually exclusive, and `serviceAccountKeyFile(...)` combines with an endpoint as it does with the global one.
+Whoever sets an endpoint chooses the host the job's access token is sent to; in SQL, an `OPTIONS` hint on a catalog table can set one, and `table.dynamic-table-options.enabled` refuses hints only on the tables a statement reads, not on an `INSERT` target, so a deployment that lets statements set options must keep them from setting an endpoint by other means ([ADR-0213]({{< param BookRepo >}}/blob/main/docs/adr/0213-connectors-reach-a-configured-production-endpoint-over-tls.md)).
+
+Four settings of the client libraries interact with an endpoint:
+
+- The client library reads `SPANNER_EMULATOR_HOST` when it builds a client's settings, and a configured endpoint replaces it, so the variable never redirects a client that has an endpoint.
+- DirectPath, which `GOOGLE_SPANNER_ENABLE_DIRECT_ACCESS` turns on, is turned off for a client with an endpoint. On Compute Engine it would dial a host containing `googleapis.com`, a Private Service Connect name among them, through Google's xDS control plane and without the configured port, instead of the configured address; a regional endpoint therefore runs without DirectPath.
+- The experimental location API, which `GOOGLE_SPANNER_EXPERIMENTAL_LOCATION_API` turns on, also sends calls to addresses the service returns, not only to the endpoint, and the client library offers no setting to turn it off again; a client with an endpoint refuses to start while the variable turns it on.
+- gax's experimental S2A transport, which `EXPERIMENTAL_GOOGLE_API_USE_S2A_JAVA` turns on, can dial `spanner.mtls.googleapis.com` instead of an endpoint that `spanner.googleapis.com:443` contains, such as the default host itself; an endpoint whose name the default does not contain, such as a regional one, is not affected.
+
+The client library keeps its built-in export of client metrics to Cloud Monitoring beside an endpoint only when the endpoint is the service's default host or a monitoring host is configured, which `SPANNER_MONITORING_HOST` can do; otherwise it turns the export off for that client and logs a `WARNING` each time a component opens one.
+The connector leaves that decision to the library; `exportClientMetricsToCloudMonitoring(false)` turns the export off without the `WARNING` ([Client-library metrics](#client-library-metrics)).
+
 ## Lineage
 
 The batch source, Change Streams source, and mutations sink implement Flink's `LineageVertexProvider`.

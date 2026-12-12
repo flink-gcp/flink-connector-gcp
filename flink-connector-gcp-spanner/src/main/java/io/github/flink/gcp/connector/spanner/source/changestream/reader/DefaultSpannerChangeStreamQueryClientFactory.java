@@ -36,7 +36,7 @@ import com.google.cloud.spanner.TimestampBound;
 import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
@@ -71,7 +71,7 @@ public final class DefaultSpannerChangeStreamQueryClientFactory
     private final String changeStreamName;
     private final SpannerRpcPriority rpcPriority;
     private final int maxConcurrentQueries;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final String serviceAccountKeyFile;
     private final boolean exportClientMetricsToCloudMonitoring;
     @Nullable private final DirectedReadOptions directedReadOptions;
@@ -81,7 +81,7 @@ public final class DefaultSpannerChangeStreamQueryClientFactory
             String changeStreamName,
             SpannerRpcPriority rpcPriority,
             int maxConcurrentQueries,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable String serviceAccountKeyFile,
             boolean exportClientMetricsToCloudMonitoring,
             @Nullable DirectedReadOptions directedReadOptions) {
@@ -92,7 +92,7 @@ public final class DefaultSpannerChangeStreamQueryClientFactory
         Preconditions.checkArgument(
                 maxConcurrentQueries > 0, "maxConcurrentQueries must be positive");
         this.maxConcurrentQueries = maxConcurrentQueries;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.directedReadOptions = directedReadOptions;
@@ -130,7 +130,7 @@ public final class DefaultSpannerChangeStreamQueryClientFactory
     SpannerOptions settings(@Nullable ClientMetrics clientMetrics) throws IOException {
         return SpannerClients.settings(
                 database,
-                emulatorEndpoint,
+                endpoint,
                 SpannerCredentials.load(serviceAccountKeyFile),
                 clientMetrics,
                 exportClientMetricsToCloudMonitoring,

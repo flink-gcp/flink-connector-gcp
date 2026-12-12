@@ -94,6 +94,21 @@ public final class SpannerConnectorOptions {
                     .defaultValue(Dialect.GOOGLE_STANDARD_SQL)
                     .withDescription("The database dialect: GOOGLE_STANDARD_SQL or POSTGRESQL.");
 
+    /**
+     * The production endpoint the connector's clients reach over TLS with their credentials, in
+     * place of the default one: a regional or Private Service Connect endpoint, written as host,
+     * host:port, https://host or https://host:port.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The production endpoint the connector's clients reach over TLS with"
+                                    + " their credentials, in place of the default one: a regional"
+                                    + " or Private Service Connect endpoint, written as host,"
+                                    + " host:port, https://host or https://host:port.");
+
     /** The host:port of a Spanner emulator. */
     public static final ConfigOption<String> EMULATOR_ENDPOINT =
             ConfigOptions.key("emulator-endpoint")

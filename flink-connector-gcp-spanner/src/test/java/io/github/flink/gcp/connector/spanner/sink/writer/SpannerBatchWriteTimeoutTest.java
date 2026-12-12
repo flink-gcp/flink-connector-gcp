@@ -29,6 +29,7 @@ import com.google.spanner.v1.BatchWriteResponse;
 import com.google.spanner.v1.BeginTransactionRequest;
 import com.google.spanner.v1.SpannerGrpc;
 import com.google.spanner.v1.Transaction;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.sink.SpannerWriterOptions;
 import io.grpc.ManagedChannel;
@@ -101,7 +102,7 @@ class SpannerBatchWriteTimeoutTest {
                                     SpannerWriterOptions.builder()
                                             .batchWriteTimeout(BATCH_WRITE_TIMEOUT)
                                             .build(),
-                                    null)
+                                    ClientEndpoint.serviceDefault())
                             .settings().getSpannerStubSettings().toBuilder();
             settings.setTransportChannelProvider(
                     FixedTransportChannelProvider.create(GrpcTransportChannel.create(channel)));

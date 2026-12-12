@@ -21,6 +21,7 @@ import com.google.cloud.spanner.Dialect;
 import com.google.cloud.spanner.Key;
 import com.google.cloud.spanner.Mutation;
 import com.google.cloud.spanner.MutationGroup;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.spanner.AbstractSpannerEmulatorITCase;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
@@ -213,7 +214,9 @@ class SpannerRejectionITCase extends AbstractSpannerEmulatorITCase {
                 new DefaultSpannerDatabaseAccessFactory(
                                 database,
                                 SpannerWriterOptions.defaults(),
-                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"))
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                emulatorEndpoint(), "emulatorEndpoint")))
                         .create()) {
             Refusal refusal = new Refusal();
             try {

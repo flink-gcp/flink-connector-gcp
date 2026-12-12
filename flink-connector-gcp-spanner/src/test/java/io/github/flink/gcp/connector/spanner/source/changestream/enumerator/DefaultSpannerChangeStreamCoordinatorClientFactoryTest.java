@@ -26,18 +26,23 @@ import com.google.cloud.spanner.InstanceAdminClient;
 import com.google.cloud.spanner.Spanner;
 import com.google.cloud.spanner.SpannerOptions;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.ClosedEmulator;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.StallingSpannerServer;
 import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.spanner.TestLeasedSpanners;
+import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -65,7 +70,7 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
                                     DatabaseDestination.of("project", "instance", "database"),
                                     "orders",
                                     Duration.ofDays(7),
-                                    server.endpoint(),
+                                    ClientEndpoint.emulator(server.endpoint()),
                                     null,
                                     true,
                                     null)
@@ -106,7 +111,7 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
                         DatabaseDestination.of("project", "instance", "database"),
                         "orders",
                         Duration.ofDays(7),
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         null,
                         true,
                         null);
@@ -174,7 +179,7 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
                                 DatabaseDestination.of("project", "instance", "database"),
                                 "orders",
                                 Duration.ofDays(7),
-                                ClosedEmulator.endpoint(),
+                                ClientEndpoint.emulator(ClosedEmulator.endpoint()),
                                 null,
                                 true,
                                 TestDirectedReads.US_EAST1_READ_ONLY)
@@ -217,7 +222,7 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
                                                         "project", "instance", "database"),
                                                 "orders",
                                                 Duration.ofDays(7),
-                                                ClosedEmulator.endpoint(),
+                                                ClientEndpoint.emulator(ClosedEmulator.endpoint()),
                                                 null,
                                                 true,
                                                 null)
@@ -233,9 +238,32 @@ class DefaultSpannerChangeStreamCoordinatorClientFactoryTest {
                 DatabaseDestination.of("project", "instance", "database"),
                 "orders",
                 Duration.ofDays(7),
-                null,
+                ClientEndpoint.serviceDefault(),
                 null,
                 exportToCloudMonitoring,
                 null);
+    }
+
+    @Test
+    void carriesTheEndpointIntoTheClientSettings(@TempDir Path tempDir) throws Exception {
+        // A key file keeps the settings off application-default credentials.
+        String keyFile = ServiceAccountKeyFiles.create(tempDir).toString();
+        SpannerOptions settings =
+                new DefaultSpannerChangeStreamCoordinatorClientFactory(
+                                DatabaseDestination.of("project", "instance", "database"),
+                                "orders",
+                                Duration.ofDays(7),
+                                ClientEndpoint.service(
+                                        ServiceEndpoint.parse(
+                                                "spanner.us-central1.rep.googleapis.com",
+                                                "endpoint")),
+                                keyFile,
+                                true,
+                                null)
+                        .settings(null);
+
+        assertThat(settings.getHost())
+                .isEqualTo("https://spanner.us-central1.rep.googleapis.com:443");
+        assertThat(settings.isEmulatorEnabled()).isFalse();
     }
 }

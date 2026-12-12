@@ -23,7 +23,9 @@ import org.apache.flink.util.StringUtils;
 
 import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.options.OptionChecks;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.base.source.StartPositionResolver;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
@@ -103,6 +105,7 @@ public final class SpannerChangeStreamSourceBuilder<T> {
     private boolean skipMessagesWithoutChange;
     @Nullable private String serviceAccountKeyFile;
     @Nullable private Instant boundedTimestamp;
+    @Nullable private ServiceEndpoint endpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
     @Nullable private SpannerChangeStreamCoordinatorClientFactory coordinatorClientFactory;
     @Nullable private SpannerChangeStreamQueryClientFactory queryClientFactory;
@@ -498,11 +501,34 @@ public final class SpannerChangeStreamSourceBuilder<T> {
     }
 
     /**
+     * Sends the source's calls to the given Spanner endpoint instead of the default {@code
+     * spanner.googleapis.com}, over TLS with the source's credentials: a regional endpoint such as
+     * {@code spanner.us-central1.rep.googleapis.com}, or a Private Service Connect endpoint.
+     * Optional. Every client the source opens follows it: the coordinator on the JobManager and the
+     * readers on the TaskManagers.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public SpannerChangeStreamSourceBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
      * Points the source at a Spanner emulator, over a plaintext channel with no credentials. Never
      * production.
      *
      * <p>The endpoint is parsed here rather than when the source connects, so a malformed value
      * fails where the job is assembled instead of on a TaskManager.
+     *
+     * <p>This setting cannot be combined with {@link #endpoint(String)}.
      *
      * @param emulatorEndpoint the emulator endpoint as {@code host:port}
      * @return this builder
@@ -577,8 +603,8 @@ public final class SpannerChangeStreamSourceBuilder<T> {
      *
      * @return the source
      * @throws IllegalStateException if a required option was not set, if both sides of a mutually
-     *     exclusive filter pair were set, or if a service-account key file was combined with an
-     *     emulator endpoint
+     *     exclusive filter pair were set, or if a service-account key file or an endpoint was
+     *     combined with an emulator endpoint
      */
     public SpannerChangeStreamSource<T> build() {
         Preconditions.checkState(database != null, "A database is required: set database(...).");
@@ -594,10 +620,16 @@ public final class SpannerChangeStreamSourceBuilder<T> {
                 columnIncludeList.isEmpty() || columnExcludeList.isEmpty(),
                 "columnIncludeList(...) and columnExcludeList(...) must not both be set.");
         Preconditions.checkState(
+                endpoint == null || emulatorEndpoint == null,
+                "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                        + " service over TLS with credentials, the second an emulator over plaintext"
+                        + " without them. Remove one of the two settings.");
+        Preconditions.checkState(
                 serviceAccountKeyFile == null || emulatorEndpoint == null,
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        ClientEndpoint clientEndpoint = ClientEndpoint.of(endpoint, emulatorEndpoint);
         SpannerChangeStreamCoordinatorClientFactory coordinatorFactory =
                 coordinatorClientFactory != null
                         ? coordinatorClientFactory
@@ -605,7 +637,7 @@ public final class SpannerChangeStreamSourceBuilder<T> {
                                 database,
                                 changeStreamName,
                                 absentRetentionFallback,
-                                emulatorEndpoint,
+                                clientEndpoint,
                                 serviceAccountKeyFile,
                                 exportClientMetricsToCloudMonitoring,
                                 directedReadOptions);
@@ -617,7 +649,7 @@ public final class SpannerChangeStreamSourceBuilder<T> {
                                 changeStreamName,
                                 rpcPriority,
                                 maxConcurrentQueriesPerSubtask,
-                                emulatorEndpoint,
+                                clientEndpoint,
                                 serviceAccountKeyFile,
                                 exportClientMetricsToCloudMonitoring,
                                 directedReadOptions);

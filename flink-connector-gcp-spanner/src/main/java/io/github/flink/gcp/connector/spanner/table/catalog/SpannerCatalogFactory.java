@@ -25,7 +25,9 @@ import org.apache.flink.table.factories.CatalogFactory;
 import org.apache.flink.table.factories.FactoryUtil;
 
 import io.github.flink.gcp.connector.base.options.ResourceNames;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
@@ -66,6 +68,7 @@ public class SpannerCatalogFactory implements CatalogFactory {
         return new HashSet<>(
                 Arrays.asList(
                         SpannerCatalogOptions.SERVICE_ACCOUNT_KEY_FILE,
+                        SpannerCatalogOptions.ENDPOINT,
                         SpannerCatalogOptions.EMULATOR_ENDPOINT));
     }
 
@@ -81,6 +84,7 @@ public class SpannerCatalogFactory implements CatalogFactory {
         String defaultDatabase = config.get(SpannerCatalogOptions.DEFAULT_DATABASE);
         String keyFile =
                 config.getOptional(SpannerCatalogOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null);
+        String endpoint = config.getOptional(SpannerCatalogOptions.ENDPOINT).orElse(null);
         String emulatorEndpoint =
                 config.getOptional(SpannerCatalogOptions.EMULATOR_ENDPOINT).orElse(null);
 
@@ -105,25 +109,31 @@ public class SpannerCatalogFactory implements CatalogFactory {
         }
         // Parsed last, after every check that refuses an option outright, as the table factory
         // does: a statement told to remove an option is not helped by an answer about its shape.
-        EmulatorEndpoint endpoint =
-                emulatorEndpoint == null
-                        ? null
-                        : EmulatorEndpoint.parse(
-                                emulatorEndpoint, SpannerCatalogOptions.EMULATOR_ENDPOINT.key());
+        ClientEndpoint clientEndpoint =
+                ClientEndpoint.of(
+                        endpoint == null
+                                ? null
+                                : ServiceEndpoint.parse(
+                                        endpoint, SpannerCatalogOptions.ENDPOINT.key()),
+                        emulatorEndpoint == null
+                                ? null
+                                : EmulatorEndpoint.parse(
+                                        emulatorEndpoint,
+                                        SpannerCatalogOptions.EMULATOR_ENDPOINT.key()));
 
         return new SpannerCatalog(
                 context.getName(),
                 project,
                 instance,
                 defaultDatabase,
-                SpannerCatalog.carriedOptions(keyFile, emulatorEndpoint),
+                SpannerCatalog.carriedOptions(keyFile, endpoint, emulatorEndpoint),
                 () ->
                         new SpannerServiceCatalogClient(
                                 SpannerClients.open(
                                         "Spanner instance " + project + "/" + instance,
                                         SpannerClients.settings(
                                                 project,
-                                                endpoint,
+                                                clientEndpoint,
                                                 SpannerCredentials.load(keyFile))),
                                 project,
                                 instance));

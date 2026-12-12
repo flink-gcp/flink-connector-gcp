@@ -199,11 +199,11 @@ class SpannerBatchReadSourceRuntimeCredentialsTest {
      *
      * <p>No emulator endpoint, unlike {@link TestSources#source}: the builder rejects one combined
      * with a key file, and a key file is what this test is about. That also means nothing here may
-     * reach {@code SpannerClients.settings(database, null, null)}, which would resolve application
-     * default credentials and make these tests answer differently on a developer machine than in
-     * CI. Nothing does today — no client is built, because no fetcher starts and no enumerator is
-     * started — and a change that made {@code createReader} build one eagerly would have to keep
-     * that true.
+     * reach {@code SpannerClients.settings(database, ClientEndpoint.serviceDefault(), null)}, which
+     * would resolve application default credentials and make these tests answer differently on a
+     * developer machine than in CI. Nothing does today — no client is built, because no fetcher
+     * starts and no enumerator is started — and a change that made {@code createReader} build one
+     * eagerly would have to keep that true.
      */
     private SpannerBatchReadSource<Long> source(
             CapturingOpener opener, CapturingPlannerFactory planners) throws Exception {

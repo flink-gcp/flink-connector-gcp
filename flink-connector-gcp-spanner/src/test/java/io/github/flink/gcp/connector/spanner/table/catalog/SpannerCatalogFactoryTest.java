@@ -24,11 +24,18 @@ import org.apache.flink.table.factories.FactoryUtil;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.CollectionUtil;
 
+import io.github.flink.gcp.connector.testutils.FirstByteServer;
+import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -156,5 +163,75 @@ class SpannerCatalogFactoryTest {
     void namesTheEndpointKeyWhenTheEndpointIsMalformed() {
         assertThatThrownBy(() -> create(options("emulator-endpoint", "no-port")))
                 .hasStackTraceContaining("emulator-endpoint must be host:port");
+    }
+
+    @Test
+    void carriesTheEndpointIntoTheTablesItResolves() {
+        assertThat(
+                        create(
+                                options(
+                                        "endpoint",
+                                        "spanner.us-central1.rep.googleapis.com",
+                                        "service-account-key-file",
+                                        "/key.json")))
+                .extracting("carriedOptions")
+                .isEqualTo(
+                        Map.of(
+                                "service-account-key-file",
+                                "/key.json",
+                                "endpoint",
+                                "spanner.us-central1.rep.googleapis.com"));
+    }
+
+    @Test
+    void refusesAnEndpointBesideAnEmulatorEndpointBeforeParsingEither() {
+        assertThatThrownBy(
+                        () ->
+                                create(
+                                        options(
+                                                "endpoint", "http://malformed",
+                                                "emulator-endpoint", "localhost:9010")))
+                .hasStackTraceContaining(
+                        "Options 'endpoint' and 'emulator-endpoint' cannot be combined");
+    }
+
+    @Test
+    void namesTheEndpointKeyWhenTheServiceEndpointIsMalformed() {
+        assertThatThrownBy(() -> create(options("endpoint", "http://localhost:9010")))
+                .hasStackTraceContaining(
+                        "endpoint must not be an http:// endpoint, was 'http://localhost:9010'");
+    }
+
+    /**
+     * The catalog's own metadata requests reach the endpoint over TLS: the first byte its server
+     * sees opens a TLS handshake record. A key file keeps the client off application-default
+     * credentials.
+     */
+    @Test
+    void theCatalogsMetadataRequestsReachTheEndpointOverTls(@TempDir Path tempDir)
+            throws Exception {
+        ExecutorService calls = Executors.newSingleThreadExecutor();
+        try (FirstByteServer server = new FirstByteServer()) {
+            Catalog catalog =
+                    create(
+                            options(
+                                    "endpoint",
+                                    "127.0.0.1:" + server.port(),
+                                    "service-account-key-file",
+                                    ServiceAccountKeyFiles.create(tempDir).toString()));
+            catalog.open();
+            try {
+                Future<?> listing = calls.submit(catalog::listDatabases);
+                try {
+                    assertThat(server.firstByte(listing)).isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+                } finally {
+                    listing.cancel(true);
+                }
+            } finally {
+                catalog.close();
+            }
+        } finally {
+            calls.shutdownNow();
+        }
     }
 }

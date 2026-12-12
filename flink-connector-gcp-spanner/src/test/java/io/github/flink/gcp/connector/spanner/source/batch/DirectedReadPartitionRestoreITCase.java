@@ -29,6 +29,7 @@ import com.google.cloud.spanner.TimestampBound;
 import com.google.spanner.v1.DirectedReadOptions;
 import com.google.spanner.v1.DirectedReadOptions.IncludeReplicas;
 import com.google.spanner.v1.DirectedReadOptions.ReplicaSelection;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.spanner.AbstractSpannerEmulatorITCase;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
@@ -90,7 +91,8 @@ class DirectedReadPartitionRestoreITCase extends AbstractSpannerEmulatorITCase {
         PartitionPlan query;
         PartitionPlan read;
         try (BatchClientPartitionPlanner planner =
-                new BatchClientPartitionPlanner(database, emulator, true, PLANNED)) {
+                new BatchClientPartitionPlanner(
+                        database, ClientEndpoint.emulator(emulator), true, PLANNED)) {
             query =
                     planner.plan(
                             SpannerReadOperation.query(Statement.of("SELECT id FROM singers")),
@@ -100,7 +102,8 @@ class DirectedReadPartitionRestoreITCase extends AbstractSpannerEmulatorITCase {
                             null);
         }
         try (BatchClientPartitionPlanner planner =
-                new BatchClientPartitionPlanner(database, emulator, true, PLANNED)) {
+                new BatchClientPartitionPlanner(
+                        database, ClientEndpoint.emulator(emulator), true, PLANNED)) {
             read =
                     planner.plan(
                             SpannerReadOperation.read(
@@ -130,7 +133,10 @@ class DirectedReadPartitionRestoreITCase extends AbstractSpannerEmulatorITCase {
         StallingSpannerServer server = StallingSpannerServer.startAnsweringSessions();
         BatchClientStructStreamOpener opener =
                 new BatchClientStructStreamOpener(
-                        database, server.endpoint(), true, TestDirectedReads.US_EAST1_READ_ONLY);
+                        database,
+                        ClientEndpoint.emulator(server.endpoint()),
+                        true,
+                        TestDirectedReads.US_EAST1_READ_ONLY);
         StructStream stream = null;
         try {
             stream = opener.open(query.getBatchTransactionId(), restored);

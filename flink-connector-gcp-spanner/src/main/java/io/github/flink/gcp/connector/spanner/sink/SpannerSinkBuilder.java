@@ -21,7 +21,9 @@ import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.sink.serializer.SpannerMutationSerializationSchema;
@@ -46,6 +48,7 @@ public class SpannerSinkBuilder<T> {
     private ConstraintViolationPolicy constraintViolationPolicy =
             ConstraintViolationPolicy.FAIL_JOB;
     @Nullable private String serviceAccountKeyFile;
+    @Nullable private ServiceEndpoint endpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
     private boolean exportClientMetricsToFlink =
             SpannerClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_FLINK;
@@ -148,10 +151,32 @@ public class SpannerSinkBuilder<T> {
     }
 
     /**
+     * Sends the sink's calls to the given Spanner endpoint instead of the default {@code
+     * spanner.googleapis.com}, over TLS with the sink's credentials: a regional endpoint such as
+     * {@code spanner.us-central1.rep.googleapis.com}, or a Private Service Connect endpoint.
+     * Optional. Every client the sink opens follows it: the writers on the TaskManagers.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public SpannerSinkBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
      * Points the sink at a Spanner emulator instead of the real service. Optional; for tests.
      *
      * <p>The emulator needs no credentials, so setting this also stops the client from looking for
      * any.
+     *
+     * <p>This setting cannot be combined with {@link #endpoint(String)}.
      *
      * @param emulatorEndpoint the emulator's gRPC endpoint as {@code host:port}
      * @return this builder
@@ -208,13 +233,19 @@ public class SpannerSinkBuilder<T> {
      * Builds the sink.
      *
      * @return the sink
-     * @throws IllegalStateException if a required option is missing
+     * @throws IllegalStateException if a required option is missing, or if a service-account key
+     *     file or an endpoint was combined with an emulator endpoint
      */
     public Sink<T> build() {
         Preconditions.checkState(
                 database != null, "A database is required. Set it with database(...).");
         Preconditions.checkState(
                 serializer != null, "A serializer is required. Set it with serializer(...).");
+        Preconditions.checkState(
+                endpoint == null || emulatorEndpoint == null,
+                "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                        + " service over TLS with credentials, the second an emulator over plaintext"
+                        + " without them. Remove one of the two settings.");
         Preconditions.checkState(
                 serviceAccountKeyFile == null || emulatorEndpoint == null,
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
@@ -228,7 +259,7 @@ public class SpannerSinkBuilder<T> {
                         failedMutationHandler,
                         constraintViolationPolicy,
                         serviceAccountKeyFile,
-                        emulatorEndpoint,
+                        ClientEndpoint.of(endpoint, emulatorEndpoint),
                         exportClientMetricsToFlink,
                         exportClientMetricsToCloudMonitoring));
     }
