@@ -50,10 +50,10 @@ import java.util.concurrent.Callable;
  * enumerator's {@code close()} closes this reporter first: before it sets that flag and before it
  * closes what the work calls. A closed reporter refuses the claim, so a handler that claims once
  * that {@code close()} has begun stays quiet, and a failure that closing what the work calls causes
- * is logged at INFO. Flink itself still drops a failure the handler throws if the coordinator
- * context closes before Flink's handler of a throwing callback checks it ({@code
- * SourceCoordinatorContext.handleUncaughtExceptionFromAsyncCall}); the enumerator cannot observe
- * that.
+ * is logged at INFO. Flink itself suppresses, on purpose though undocumented, a failure the handler
+ * throws if the coordinator context closes before Flink's handler of a throwing callback checks it
+ * ({@code SourceCoordinatorContext.handleUncaughtExceptionFromAsyncCall}); the enumerator cannot
+ * observe that.
  *
  * <p>The work runs on Flink's worker thread, the handler on the coordinator thread, and {@link
  * #close()} usually on Flink's closer thread, so every access to the reporter's state synchronizes

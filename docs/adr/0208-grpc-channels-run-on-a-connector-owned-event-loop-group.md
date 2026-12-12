@@ -17,7 +17,8 @@ limitations under the License.
 # ADR-0208: gRPC channels run on a connector-owned event-loop group that stops before the job's class loader closes
 
 - Status: Accepted
-- Date: 2026-11-21
+- Date: 2026-11-21; revised by [#2371](https://github.com/flink-gcp/flink-connector-gcp/issues/2371)
+  (2026-12-12)
 - Issues: [#2237](https://github.com/flink-gcp/flink-connector-gcp/issues/2237),
   [#2243](https://github.com/flink-gcp/flink-connector-gcp/issues/2243),
   [#2262](https://github.com/flink-gcp/flink-connector-gcp/issues/2262),
@@ -38,6 +39,7 @@ limitations under the License.
   [#2358](https://github.com/flink-gcp/flink-connector-gcp/issues/2358),
   [#2369](https://github.com/flink-gcp/flink-connector-gcp/issues/2369),
   [#2370](https://github.com/flink-gcp/flink-connector-gcp/issues/2370),
+  [#2371](https://github.com/flink-gcp/flink-connector-gcp/issues/2371),
   [#2391](https://github.com/flink-gcp/flink-connector-gcp/issues/2391)
 - Modules: base, bigquery, bigtable, cloudtasks, firestore, pubsub, spanner
 - Refines: [ADR-0081](0081-emulator-transport-is-shared-by-channel-ownership-not-by-settings-type.md)
@@ -491,11 +493,18 @@ releases the group's last lease shuts it down and waits for its threads.**
   on enumerator close failures below).
   A failed call of an installed client that `close()` took over is logged at INFO, since that close
   may have caused it, or overtaken a failure of the call's own.
-  One loss remains, and it is Flink's: a failure `onInitialized` throws on an open enumerator is
-  dropped without a trace when the coordinator context closes before Flink's handler of a throwing
-  callback checks it (`SourceCoordinatorContext.handleUncaughtExceptionFromAsyncCall` returns once
-  the context is closed), which the enumerator cannot observe; reporting it to Flink is tracked by
-  [#2371](https://github.com/flink-gcp/flink-connector-gcp/issues/2371).
+  One failure still goes unlogged: Flink suppresses, without a trace, a failure `onInitialized`
+  throws on an open enumerator when the coordinator context closes before Flink's handler of a
+  throwing callback checks it (`SourceCoordinatorContext.handleUncaughtExceptionFromAsyncCall`
+  returns once the context is closed), and the enumerator cannot observe that.
+  Flink does this on purpose for every failure a `callAsync` handler throws after the context
+  closes, though it does not document it (Evidence); a failure in another coordinator callback,
+  such as `handleSourceEvent`, is still logged.
+  Nothing could act on such a failure: the closing coordinator no longer fails the job, and one
+  recreated on a reset initializes again, so a failure that recurs is reported there unless that
+  coordinator's context closes first too.
+  Reporting it to Flink was therefore declined
+  ([#2371](https://github.com/flink-gcp/flink-connector-gcp/issues/2371)).
   The other split enumerators' start-up failures are covered below (#2369).
   The end of a bounded read is never published while the client is open: initialization closes
   the client before it returns, and if the enumerator's `close()` took the client over first, the
@@ -1068,9 +1077,8 @@ initialization, and the Pub/Sub enumerator's subscription check.
   The question is worth reopening when another enumerator comes to hold, under its own monitor, a
   client that both its start-up work and its `close()` may release; a planner that closes its own
   client inside the work, as the Spanner batch planner does, is not that case.
-- **Flink's residual applies to these handlers too**: a failure a handler throws on an open
-  enumerator is dropped when the coordinator context closes before Flink's handler of a throwing
-  callback checks it (#2371).
+- **Flink's suppression after close, described for the Spanner Change Streams enumerator above,
+  applies to these handlers too** (#2371).
 
 ## Evidence
 
@@ -1244,6 +1252,23 @@ shaded Netty allocator, reachable after six jobs, so that is unrelated to this c
 A later investigation traced this kind of retention, on reading jobs, to Netty's finalizers
 ([ADR-0210](0210-a-session-cluster-can-opt-out-of-grpc-buffer-pools-and-spanner-static-executors-let-idle-threads-exit.md)); the
 writing jobs here were not traced.
+
+Flink's suppression of a `callAsync` handler's failure after the coordinator context closes (#2371)
+was read on 2026-12-12 in Flink 1.20.5, 1.20.6, 2.2.1, 2.2.2, 2.3.0, 2.3.1 and on `master`.
+`handleUncaughtExceptionFromAsyncCall` and `SourceCoordinatorContext.close()` are identical in all
+of them, and nothing on the path from a throwing handler to that method's early return logs.
+A standalone test against each of those releases checked it: a `callAsync` handler that throws an
+`IllegalStateException` of its own once the context's closed flag is set neither fails the job nor
+is logged at WARN or above by `SourceCoordinatorContext`.
+The closed-context check came with
+[FLINK-20114](https://issues.apache.org/jira/browse/FLINK-20114), whose review suggested not
+logging there: "I would suggest to not even log here, because the contract is that exceptions after
+closing are suppressed. We do a similar thing during task cancellation"
+([apache/flink#15161](https://github.com/apache/flink/pull/15161#discussion_r599670918)), and the
+logging was removed.
+Flink documents none of this: `SplitEnumeratorContext#callAsync` says that an exception the
+handler throws fails the job and makes no exception for a closed context, and
+`SourceCoordinatorContext` is `@Internal`, so a Flink upgrade may change the behaviour.
 
 ## Alternatives declined
 
