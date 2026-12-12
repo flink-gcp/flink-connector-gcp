@@ -17,9 +17,13 @@
 package io.github.flink.gcp.connector.bigquery.sink.storage;
 
 import com.google.protobuf.Empty;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySink;
+import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkBuilder;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.WriteMethod;
+import io.github.flink.gcp.connector.bigquery.sink.storage.writer.WriteClientBufferedStreamServiceFactory;
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
 import io.github.flink.gcp.connector.bigquery.sink.tables.RetryingTableAdmin;
 import io.github.flink.gcp.connector.bigquery.sink.tables.TableAdmin;
@@ -117,6 +121,60 @@ class BigQueryStorageSinkTableAdminWiringTest {
                                 BigQueryTableAdmin.class))
                 .extracting(BigQueryTableAdmin::getJobProject)
                 .isEqualTo("jobs-project");
+    }
+
+    /**
+     * The production endpoints reach every client the at-least-once sink opens: the Storage API one
+     * its writers' factory, the REST one its admin (ADR-0213).
+     */
+    @Test
+    void theAtLeastOnceSinkSendsEachClientToItsEndpoint() {
+        BigQueryDefaultStreamSink<String> sink =
+                (BigQueryDefaultStreamSink<String>)
+                        withEndpoints(BigQuerySink.<String>builder()).build();
+
+        assertThat(sink.createRowAppenderFactory().getEndpoint()).isEqualTo(STORAGE_API);
+        assertThat(delegate(sink.createTableAdmin()).getEndpoint()).isEqualTo(REST);
+    }
+
+    /**
+     * The exactly-once sink's service factory, which its writers and its committer share, takes the
+     * Storage API endpoint, and its admin the REST one.
+     */
+    @Test
+    void theExactlyOnceSinkSendsEachClientToItsEndpoint() {
+        BigQueryBufferedStreamSink<String> sink =
+                (BigQueryBufferedStreamSink<String>)
+                        withEndpoints(BigQuerySink.<String>builder())
+                                .writeMethod(WriteMethod.STORAGE_API_EXACTLY_ONCE)
+                                .bufferedStreamOptions(BufferedStreamOptions.builder().build())
+                                .build();
+
+        assertThat(
+                        ((WriteClientBufferedStreamServiceFactory) sink.getServiceFactory())
+                                .getEndpoint())
+                .isEqualTo(STORAGE_API);
+        assertThat(delegate(sink.createTableAdmin()).getEndpoint()).isEqualTo(REST);
+    }
+
+    private static final ClientEndpoint STORAGE_API =
+            ClientEndpoint.service(
+                    ServiceEndpoint.parse(
+                            "bigquerystorage.us-central1.rep.googleapis.com", "endpoint"));
+
+    private static final ClientEndpoint REST =
+            ClientEndpoint.service(
+                    ServiceEndpoint.parse("bigquery.us-central1.rep.googleapis.com", "endpoint"));
+
+    private static BigQuerySinkBuilder<String> withEndpoints(BigQuerySinkBuilder<String> builder) {
+        return builder.table(DESTINATION)
+                .serializer(new NameValueRowSerializer())
+                .endpoint("bigquerystorage.us-central1.rep.googleapis.com")
+                .restEndpoint("bigquery.us-central1.rep.googleapis.com");
+    }
+
+    private static BigQueryTableAdmin delegate(TableAdmin admin) {
+        return (BigQueryTableAdmin) ((RetryingTableAdmin) admin).getDelegate();
     }
 
     private static void assertWrappedOnRecovery(TableAdmin admin) {

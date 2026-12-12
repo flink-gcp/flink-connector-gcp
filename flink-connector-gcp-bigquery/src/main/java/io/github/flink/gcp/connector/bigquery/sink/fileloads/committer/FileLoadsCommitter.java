@@ -23,9 +23,7 @@ import org.apache.flink.metrics.groups.SinkCommitterMetricGroup;
 import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.bigquery.BigQuery;
-import com.google.cloud.bigquery.BigQueryOptions;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
-import io.github.flink.gcp.connector.bigquery.BigQueryCredentials;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkConfig;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.FileLoadsCommittable;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.FileLoadsOptions;
@@ -287,20 +285,25 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
      * environment to name one; every job id of such a sink names its project anyway (see {@link
      * #jobProject}). Without it the client takes the project the client library resolves, where
      * every commit whose committables record no project runs its jobs, as before the option
-     * existed.
+     * existed. Either way it goes to the sink's configured REST endpoint, if there is one; the
+     * builder refuses an emulator endpoint for this write method.
      */
-    private static BigQuery jobClient(BigQuerySinkConfig<?> config) throws IOException {
+    @VisibleForTesting
+    static BigQuery jobClient(BigQuerySinkConfig<?> config) throws IOException {
+        Preconditions.checkState(
+                !config.getRestEndpoint().isEmulator(),
+                "FILE_LOADS has no emulator endpoint; the builder refuses one.");
         String parentProject = config.getParentProject();
-        if (parentProject != null) {
-            return BigQueryTableAdmin.restClient(
-                    config.getServiceAccountKeyFile(), null, parentProject);
-        }
         try {
-            return config.getServiceAccountKeyFile() == null
-                    ? BigQueryOptions.getDefaultInstance().getService()
-                    : BigQueryCredentials.bigQueryOptions(config.getServiceAccountKeyFile())
-                            .getService();
+            return BigQueryTableAdmin.productionOptions(
+                            config.getServiceAccountKeyFile(),
+                            config.getRestEndpoint().getServiceEndpoint(),
+                            parentProject)
+                    .getService();
         } catch (IllegalArgumentException failure) {
+            if (parentProject != null) {
+                throw failure;
+            }
             // The client library's own message says to set a project on its builder, which a sink
             // user has no access to; this one names what they can set.
             throw new IllegalArgumentException(

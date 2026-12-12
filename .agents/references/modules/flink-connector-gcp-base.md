@@ -299,7 +299,7 @@ record — context, evidence, declined alternatives — is the named ADR under `
   setters spent their life naming a setter the user may not have called.
 - **A production endpoint is a `ServiceEndpoint`, never an `EmulatorEndpoint`** (`docs/adr/0213`):
   TLS with the connector's credentials, `host`, `host:port` or `https://host[:port]` reduced to
-  `getTarget()`'s `host:port` with 443 supplied, IPv6 only in brackets, and `http://`, other
+  `getTarget()`'s `host:port` with 443 supplied (`getHttpsUrl()` for a client that takes a root URL), IPv6 only in brackets, and `http://`, other
   schemes, paths and user information refused. No host suffix or universe check. A connector's
   choice travels as one `ClientEndpoint` (default, service or emulator, never both); builders refuse
   the pair in `build()` and table factories before either value is parsed, each under its own
@@ -323,11 +323,13 @@ record — context, evidence, declined alternatives — is the named ADR under `
   never dialled was accepted before: BigQuery's `emulator-rest-endpoint` on a direct-table scan,
   which opens no REST client, now fails planning when written `http://:port`.
 - **The check runs where the value is configured**, which for SQL is the factory — not the runtime,
-  and not a builder setter (#1009, #1013, #1019, `docs/adr/0127`). **All five table factories parse**,
-  through a private `validateEmulatorEndpoint(ReadableConfig)` passing `EMULATOR_ENDPOINT.key()` —
-  `validateEmulatorEndpoints` on BigQuery, which covers `emulator-rest-endpoint` too under its own
-  key, and `validateEndpoints` on Firestore, Datastore and Pub/Sub, which covers `endpoint` too —
-  in both directions, even on a direct-table source that leaves the value unused (measured:
+  and not a builder setter (#1009, #1013, #1019, `docs/adr/0127`). **All seven table factories
+  parse**: Bigtable, Cloud Tasks and Spanner through a private
+  `validateEmulatorEndpoint(ReadableConfig)` passing `EMULATOR_ENDPOINT.key()`, Firestore, Datastore
+  and Pub/Sub through a private `validateEndpoints`, which covers `endpoint` too, and BigQuery
+  through a public `validateEndpoints`, which `BigQueryCatalogFactory` also calls and which covers
+  `emulator-rest-endpoint` under its own key and the production endpoint options — in every
+  direction the factory serves, even on a direct-table source that leaves the value unused (measured:
   before this nothing parsed it there at all). Being on the client is not enough on its own:
   Pub/Sub, BigQuery and Cloud Tasks already failed during plan-to-runtime translation, but through
   the builder setter, so the message named `emulatorEndpoint` to a caller who had written a DDL key.

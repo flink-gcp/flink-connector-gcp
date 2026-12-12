@@ -27,11 +27,12 @@ import java.util.Objects;
 /**
  * Where a connector's clients for one API send their calls: the API's default endpoint, a
  * configured production endpoint ({@link ServiceEndpoint}), or an emulator ({@link
- * EmulatorEndpoint}), never both of the last two (ADR-0213). A builder makes the choice once and
- * hands this one value to every client it assembles, so no class between them carries the two
- * settings apart. The table layer carries the two option strings, as it carried the emulator
- * endpoint alone, into the builder it assembles or into a lookup, which makes the choice when it
- * opens.
+ * EmulatorEndpoint}), never both of the last two (ADR-0213). A builder makes the choice once per
+ * API and hands that one value to every client of the API it assembles, so no class between them
+ * carries the two settings apart. A connector whose clients reach more than one API, such as
+ * BigQuery's Storage API, REST API and Cloud Storage clients, makes one such choice per API. The
+ * table layer carries the two option strings, as it carried the emulator endpoint alone, into the
+ * builder it assembles or into a lookup, which makes the choice when it opens.
  */
 @Internal
 public final class ClientEndpoint implements Serializable {

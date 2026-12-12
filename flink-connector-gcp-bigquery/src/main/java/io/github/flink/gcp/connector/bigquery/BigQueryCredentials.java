@@ -19,7 +19,6 @@ package io.github.flink.gcp.connector.bigquery;
 import org.apache.flink.annotation.Internal;
 
 import com.google.auth.oauth2.GoogleCredentials;
-import com.google.cloud.bigquery.BigQueryOptions;
 import io.github.flink.gcp.connector.base.auth.ServiceAccountKeys;
 
 import javax.annotation.Nullable;
@@ -52,10 +51,5 @@ public final class BigQueryCredentials {
             throws IOException {
         return ServiceAccountKeys.load(
                 serviceAccountKeyFile, Collections.singleton(CLOUD_PLATFORM_SCOPE), "BigQuery");
-    }
-
-    /** Builds BigQuery REST client options carrying the configured service-account credentials. */
-    public static BigQueryOptions bigQueryOptions(String serviceAccountKeyFile) throws IOException {
-        return BigQueryOptions.newBuilder().setCredentials(load(serviceAccountKeyFile)).build();
     }
 }

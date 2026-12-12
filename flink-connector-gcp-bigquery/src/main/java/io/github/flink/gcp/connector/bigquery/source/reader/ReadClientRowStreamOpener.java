@@ -18,12 +18,13 @@ package io.github.flink.gcp.connector.bigquery.source.reader;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
 import com.google.api.gax.rpc.ServerStream;
 import com.google.cloud.bigquery.storage.v1.BigQueryReadClient;
 import com.google.cloud.bigquery.storage.v1.ReadRowsRequest;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigquery.source.BigQueryReadClients;
 
@@ -58,7 +59,7 @@ public final class ReadClientRowStreamOpener implements RowStreamOpener {
     private static final long serialVersionUID = 1L;
 
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final int retryMaxAttempts;
 
     /** The client with the event-loop lease covering it; closing it releases both, in order. */
@@ -77,27 +78,26 @@ public final class ReadClientRowStreamOpener implements RowStreamOpener {
     /**
      * Creates the opener.
      *
-     * @param emulatorEndpoint the emulator's gRPC endpoint, or {@code null} for BigQuery itself
+     * @param endpoint where the Storage Read API calls go: the default endpoint, a production
+     *     endpoint or an emulator
      * @param retryMaxAttempts the bound put on the client's own {@code ReadRows} retry
      */
-    public ReadClientRowStreamOpener(
-            @Nullable EmulatorEndpoint emulatorEndpoint, int retryMaxAttempts) {
-        this(null, emulatorEndpoint, retryMaxAttempts);
+    public ReadClientRowStreamOpener(ClientEndpoint endpoint, int retryMaxAttempts) {
+        this(null, endpoint, retryMaxAttempts);
     }
 
     /**
      * Creates the opener.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
-     * @param emulatorEndpoint the emulator's gRPC endpoint, or {@code null} for BigQuery itself
+     * @param endpoint where the Storage Read API calls go: the default endpoint, a production
+     *     endpoint or an emulator
      * @param retryMaxAttempts the bound put on the client's own {@code ReadRows} retry
      */
     public ReadClientRowStreamOpener(
-            @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            int retryMaxAttempts) {
+            @Nullable String serviceAccountKeyFile, ClientEndpoint endpoint, int retryMaxAttempts) {
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.retryMaxAttempts = retryMaxAttempts;
     }
 
@@ -121,6 +121,17 @@ public final class ReadClientRowStreamOpener implements RowStreamOpener {
         return retryMaxAttempts;
     }
 
+    /**
+     * Returns where this opener's client sends its calls; {@code public} for the builder's tests,
+     * under the argument {@link #retryMaxAttempts()} gives.
+     *
+     * @return the endpoint
+     */
+    @VisibleForTesting
+    public ClientEndpoint endpoint() {
+        return endpoint;
+    }
+
     @Override
     public RowStream open(String streamName, long offset) throws IOException {
         BigQueryReadClient open;
@@ -132,7 +143,7 @@ public final class ReadClientRowStreamOpener implements RowStreamOpener {
             if (client == null) {
                 client =
                         BigQueryReadClients.createForReads(
-                                serviceAccountKeyFile, emulatorEndpoint, retryMaxAttempts, onRetry);
+                                serviceAccountKeyFile, endpoint, retryMaxAttempts, onRetry);
             }
             open = client.client();
         }

@@ -125,6 +125,12 @@ Only service-account JSON is accepted, and failures do not include the path or p
 The option is rejected with either emulator endpoint because emulator connections are
 credential-free.
 
+`endpoint`, `rest-endpoint` and `sink.file-loads.staging-endpoint` send the table's clients to regional or Private Service Connect endpoints, one per API, over TLS with these credentials.
+A configuration that would move only some of the clients a statement opens is refused when the statement is planned: a query or view source and a Storage API sink take `endpoint` and `rest-endpoint` together, a `file-loads` sink takes `rest-endpoint` and the staging endpoint together, and a direct table scan takes `endpoint`.
+[Regional and private endpoints]({{< relref "docs/connectors/datastream/bigquery" >}}#regional-and-private-endpoints) covers the forms they take and what each moves.
+An endpoint decides where the table's credentials are presented, so an `OPTIONS` hint that sets one, on a catalog table that carries a key file or under application-default credentials, sends that identity's access token to the host it names.
+`table.dynamic-table-options.enabled = false`, set where users cannot change it in their session, refuses such hints on the tables a statement reads, but Flink 1.20.6 and 2.2.1 apply a hint on an `INSERT` target whatever the option's value, so a deployment that accepts statements from users it does not trust with that identity has to keep their hints from setting an endpoint on the tables they write to by other means, such as by checking their statements before they reach Flink.
+
 ### Licensing
 
 `META-INF/NOTICE` inside the jar lists every bundled artifact grouped by licence, and
@@ -291,7 +297,8 @@ After `USE CATALOG bq`, `events` names `my-project.analytics.events`, and `stagi
 
 A table the catalog resolves behaves as the equivalent hand-written `CREATE TABLE` would, for `SELECT` and `INSERT INTO` alike.
 
-- **Options**: `connector`, `project`, `dataset` and `table`, plus the catalog's `service-account-key-file`, emulator endpoints, `scan.parent-project` and `sink.parent-project` when those are set.
+- **Options**: `connector`, `project`, `dataset` and `table`, plus the catalog's `service-account-key-file`, production endpoints (`endpoint` and `rest-endpoint`), emulator endpoints, `scan.parent-project` and `sink.parent-project` when those are set.
+  When the catalog sets production endpoints, a `file-loads` statement over its table adds `sink.file-loads.staging-endpoint` in its hint, beside its staging path, since the staging bucket, and so its endpoint, is the statement's choice.
   Every other option is per statement, through an `OPTIONS` hint, which also overrides a carried value: `SELECT * FROM events /*+ OPTIONS('scan.row-restriction' = 'amount > 0') */`.
 - **Schema**: each column resolves as the last column of the [type mapping](#type-mapping) gives, `REQUIRED` as `NOT NULL`, and BigQuery descriptions become the table and column comments.
   A sink-created table therefore reads back with the lossy cases that column names: an `INT` declaration as `BIGINT`, a `VARCHAR(n)` as `STRING`, and a `NOT NULL` as nullable unless `sink.derive-required-columns` made the column `REQUIRED`.
@@ -333,6 +340,8 @@ The dataset is read through its metadata view, which needs `bigquery.datasets.ge
 | `project` | yes | String | The project whose datasets are listed and whose tables resolve; carried as each table's `project` |
 | `default-database` | yes | String | The dataset a table name without a database resolves against |
 | `service-account-key-file` | no | String | A service-account JSON key-file path, read where the statement is planned and carried to every table; absent uses ADC. Rejected with either emulator endpoint |
+| `endpoint` | no | String | A production Storage API endpoint, unused by the catalog itself and carried to every table for its rows; see the [destination options](#destination). Set together with `rest-endpoint` or not at all, and rejected with either emulator endpoint |
+| `rest-endpoint` | no | String | A production BigQuery API (REST) endpoint, used over TLS with the catalog's credentials for its metadata requests and carried to every table. Set together with `endpoint` or not at all: either alone would send one half of the catalog to a global endpoint. Rejected with either emulator endpoint |
 | `emulator-endpoint` | no | String | The emulator's gRPC endpoint as `host:port`, unused by the catalog itself and carried to every table for its rows |
 | `emulator-rest-endpoint` | no | String | The emulator's REST endpoint as `host:port`, used for the catalog's metadata requests and carried to every table. The two endpoints are set together or not at all: either alone would send one half of the catalog to BigQuery itself |
 | `scan.parent-project` | no | String | Carried to every table as the Storage Read billing project; see [Source options](#source-options) |
@@ -959,6 +968,8 @@ or SDK already uses. The full list of defaults is in the
 | `project` | String | The project part of `table(...)`; also the source billing project unless `scan.parent-project` overrides it. Required for sinks and direct sources; a query source may instead set `scan.parent-project` |
 | `dataset` | String | The dataset part of `table(...)`; required for a sink or direct table source, unused by a query source |
 | `table` | String | The table part of `table(...)`; required for a sink or direct table source. One SQL table writes to one BigQuery table: per-record routing has no SQL surface and stays on the DataStream API |
+| `endpoint` | String | `endpoint(...)`, a production endpoint for the Storage Read and Write API, such as `bigquerystorage.us-central1.rep.googleapis.com`, reached over TLS with the table's credentials; `host`, `host:port`, `https://host` or `https://host:port`, with port 443 when it is left out. A query or view source and a Storage API sink require `rest-endpoint` beside it; a `file-loads` sink accepts it only beside `rest-endpoint` and `sink.file-loads.staging-endpoint`, and it has no effect there. *Unset ⇒ `bigquerystorage.googleapis.com`*. Rejected with either emulator endpoint. See [Regional and private endpoints]({{< relref "docs/connectors/datastream/bigquery" >}}#regional-and-private-endpoints) |
+| `rest-endpoint` | String | `restEndpoint(...)`, a production endpoint for the BigQuery API (REST), such as `bigquery.us-central1.rep.googleapis.com`, for source query/view materialization, sink table metadata and CDC tables, and `file-loads` jobs. Written as `endpoint` is. A query or view source and a Storage API sink require `endpoint` beside it, and a `file-loads` sink requires `sink.file-loads.staging-endpoint`. A direct table scan makes no REST call and leaves it unused, but refuses it without `endpoint`. Rejected with either emulator endpoint. *Unset ⇒ `bigquery.googleapis.com`* |
 | `emulator-endpoint` | String | `emulatorEndpoint(...)`, the Storage Read or Write API's gRPC endpoint as `host:port`. Parsed when the statement is planned, so a malformed value fails on the client in either direction, and the rejection names `emulator-endpoint` — the key written in the DDL. Refused outright under `file-loads`, before its shape is looked at |
 | `emulator-rest-endpoint` | String | `emulatorRestEndpoint(...)`, used for source query/view materialization and sink table metadata. Separate because BigQuery serves the two transports on different ports. Parsed and refused on the same terms as `emulator-endpoint`, under its own name. A direct table source leaves it unused — one `WITH` clause serves both directions — but a malformed value is still rejected |
 | `service-account-key-file` | String | `serviceAccountKeyFile(...)`; a service-account JSON key-file path loaded on JobManagers and TaskManagers at runtime. Absent uses ADC; rejected with either emulator endpoint |
@@ -1149,6 +1160,7 @@ default, and required by the write method rather than by the connector — and l
 | Option | Type | Maps to |
 |---|---|---|
 | `sink.file-loads.staging-path` | String | `stagingPath(...)` — `gs://bucket` or `gs://bucket/prefix`. **Required** under this write method |
+| `sink.file-loads.staging-endpoint` | String | `stagingEndpoint(...)`, a production Cloud Storage endpoint, such as `storage.us-central1.rep.googleapis.com`, for the staged files' uploads and deletion, written as `endpoint` is. Requires `rest-endpoint`. With it set, staged files are deleted one request per object, because regional endpoints refuse batch requests. *Unset ⇒ `storage.googleapis.com`*. See [Regional and private endpoints]({{< relref "docs/connectors/datastream/bigquery" >}}#regional-and-private-endpoints) |
 | `sink.file-loads.temp-dataset` | String | `tempDataset(...)`, holding leaf, intermediate and aggregate temporary tables when a load is too large for one job or replacement rows span staging formats. It must share the final destination's BigQuery location. Absent, each destination table's own dataset |
 | `sink.file-loads.temp-table-expiration` | Duration | `tempTableExpiration(...)`, how long a temporary table lives after a commit attempt creates or extends it; at least 1 hour. A table that expires before a retry is created and filled again from the staged files. Absent, 1 day |
 | `sink.file-loads.write-disposition` | Enum | `writeDisposition(...)` — `write-append`, `write-truncate`, `write-truncate-data` or `write-empty`. `write-truncate-data` preserves the existing table schema and constraints. Streaming execution accepts `write-append` only, since every checkpoint commits its own staged files |

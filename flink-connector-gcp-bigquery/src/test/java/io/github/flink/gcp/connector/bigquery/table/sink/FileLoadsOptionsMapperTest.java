@@ -58,6 +58,8 @@ class FileLoadsOptionsMapperTest {
 
     static {
         SETTER_TO_OPTION.put("stagingPath", BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_PATH);
+        SETTER_TO_OPTION.put(
+                "stagingEndpoint", BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT);
         SETTER_TO_OPTION.put("tempDataset", BigQueryConnectorOptions.SINK_FILE_LOADS_TEMP_DATASET);
         SETTER_TO_OPTION.put(
                 "tempTableExpiration",

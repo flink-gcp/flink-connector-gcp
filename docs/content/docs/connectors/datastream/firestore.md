@@ -64,6 +64,9 @@ The builder refuses `http://`, any other scheme, a path, user information, a por
 {{< java-snippet file="FirestoreConnectorEndpoint.java" tag="firestore-connector-endpoint" >}}
 
 Every client the connector builds follows the endpoint: the sink's writer, the source's planner and readers, the Table API lookup, and in Datastore mode also the HTTP client that the planner's query splitter calls.
+Whoever sets an endpoint therefore chooses where the job's access token is sent: the clients present the configured or application-default credentials to that host, and any host with a valid certificate for its name receives them, even when the request then fails.
+The connector checks the value's form, not who may set it, so an endpoint is a setting for the job's authors, and a SQL deployment that lets untrusted users write `OPTIONS` hints on tables it defines for them lets them redirect those tables' credentials.
+Flink's `table.dynamic-table-options.enabled = false`, set where those users cannot change it in their session, refuses hints only on the tables a statement reads: measured on Flink 1.20.6 and 2.2.1, a hint on an `INSERT` target still reaches the sink whatever the option's value, so such a deployment has to keep those users' hints from setting an endpoint on the tables they write to by other means, such as by checking their statements before they reach Flink.
 The endpoint moves the API calls only, not the requests the credentials make to obtain an access token, so a network that admits only the API endpoint must still let those through.
 `endpoint(...)` and `emulatorEndpoint(...)` are mutually exclusive, and `serviceAccountKeyFile(...)` combines with an endpoint as it does with the global one.
 

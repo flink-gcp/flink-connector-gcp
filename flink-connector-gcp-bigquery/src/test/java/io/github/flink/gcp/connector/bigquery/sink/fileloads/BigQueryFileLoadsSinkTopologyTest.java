@@ -76,6 +76,30 @@ class BigQueryFileLoadsSinkTopologyTest {
                 .isEqualTo(keyFile);
     }
 
+    /** The staging endpoint reaches the staging storage, and the REST one the sink's config. */
+    @Test
+    void theSinkPassesItsEndpointsToGcsStagingAndItsConfig() {
+        BigQueryFileLoadsSink<String> sink =
+                (BigQueryFileLoadsSink<String>)
+                        BigQuerySink.<String>builder()
+                                .writeMethod(WriteMethod.FILE_LOADS)
+                                .table(TableDestination.of("p", "d", "t"))
+                                .serializer(new TestSerializer())
+                                .restEndpoint("bigquery.us-central1.rep.googleapis.com")
+                                .fileLoadsOptions(
+                                        FileLoadsOptions.builder()
+                                                .stagingPath("gs://bucket")
+                                                .stagingEndpoint(
+                                                        "storage.us-central1.rep.googleapis.com")
+                                                .build())
+                                .build();
+
+        assertThat(((GcsStagingStorage) sink.stagingStorage()).getEndpoint())
+                .hasToString("storage.us-central1.rep.googleapis.com:443");
+        assertThat(sink.getConfig().getRestEndpoint())
+                .hasToString("bigquery.us-central1.rep.googleapis.com:443");
+    }
+
     /** A trivial serializable test serializer. */
     private static class TestSerializer extends BigQueryProtoSerializationSchema<Object> {
         private static final long serialVersionUID = 1L;

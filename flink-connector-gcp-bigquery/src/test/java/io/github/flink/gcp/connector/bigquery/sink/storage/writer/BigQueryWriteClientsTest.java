@@ -16,9 +16,12 @@
 
 package io.github.flink.gcp.connector.bigquery.sink.storage.writer;
 
+import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.grpc.GrpcCallContext;
 import com.google.api.gax.grpc.InstantiatingGrpcChannelProvider;
+import com.google.auth.oauth2.AccessToken;
+import com.google.auth.oauth2.GoogleCredentials;
 import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.google.cloud.bigquery.storage.v1.BigQueryWriteClient;
 import com.google.cloud.bigquery.storage.v1.BigQueryWriteGrpc;
@@ -27,8 +30,10 @@ import com.google.cloud.bigquery.storage.v1.GetWriteStreamRequest;
 import com.google.cloud.bigquery.storage.v1.WriteStream;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.EmulatorConnections;
 import io.github.flink.gcp.connector.testutils.EventLoopObserver;
+import io.github.flink.gcp.connector.testutils.FirstByteServer;
 import io.github.flink.gcp.connector.testutils.GrpcEventLoopThreads;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import io.grpc.Server;
@@ -61,7 +66,7 @@ class BigQueryWriteClientsTest {
         try (GrpcEventLoops.Lease lease = GrpcEventLoops.acquire()) {
             settings =
                     BigQueryWriteClients.productionSettings(
-                            ServiceAccountKeyFiles.create(tempDir).toString(), lease);
+                            ServiceAccountKeyFiles.create(tempDir).toString(), null, lease);
         }
 
         assertThat(settings.getCredentialsProvider().getCredentials())
@@ -169,7 +174,7 @@ class BigQueryWriteClientsTest {
     void theProductionSettingsRunOnTheEventLoopGroup() throws IOException {
         BigQueryWriteSettings settings;
         try (GrpcEventLoops.Lease lease = GrpcEventLoops.acquire()) {
-            settings = BigQueryWriteClients.productionSettings(null, lease);
+            settings = BigQueryWriteClients.productionSettings(null, null, lease);
         }
 
         assertThat(provider(settings).toBuilder().getChannelConfigurator()).isNotNull();
@@ -179,5 +184,71 @@ class BigQueryWriteClientsTest {
         // The cast is safe by construction: the production settings keep the SDK's default
         // provider type.
         return (InstantiatingGrpcChannelProvider) settings.getTransportChannelProvider();
+    }
+
+    /**
+     * A configured endpoint reaches the production settings beside the key file's credentials. A
+     * {@code StreamWriter} built on the client copies these settings, so the buffered writer's
+     * connections follow it too.
+     */
+    @Test
+    void aConfiguredEndpointReachesTheProductionSettingsWithTheirCredentials() throws Exception {
+        BigQueryWriteSettings settings;
+        try (GrpcEventLoops.Lease lease = GrpcEventLoops.acquire()) {
+            settings =
+                    BigQueryWriteClients.productionSettings(
+                            ServiceAccountKeyFiles.create(tempDir).toString(),
+                            ServiceEndpoint.parse(
+                                    "bigquerystorage.us-central1.rep.googleapis.com", "endpoint"),
+                            lease);
+        }
+
+        assertThat(settings.getEndpoint())
+                .isEqualTo("bigquerystorage.us-central1.rep.googleapis.com:443");
+        assertThat(settings.getCredentialsProvider().getCredentials())
+                .isInstanceOf(ServiceAccountCredentials.class);
+    }
+
+    /** Without one, the client keeps the endpoint the client library resolves by itself. */
+    @Test
+    void withoutAnEndpointTheDefaultEndpointStays() throws Exception {
+        try (GrpcEventLoops.Lease lease = GrpcEventLoops.acquire()) {
+            assertThat(BigQueryWriteClients.productionSettings(null, null, lease).getEndpoint())
+                    .isEqualTo(BigQueryWriteSettings.newBuilder().build().getEndpoint());
+        }
+    }
+
+    /**
+     * The endpoint is dialled over TLS: the first byte the client sends to it opens a TLS
+     * handshake. The credentials are a fixed token so no token endpoint is called.
+     */
+    @Test
+    void theEndpointIsDialledOverTls() throws Exception {
+        try (FirstByteServer server = new FirstByteServer();
+                GrpcEventLoops.Lease lease = GrpcEventLoops.acquire()) {
+            BigQueryWriteSettings settings =
+                    BigQueryWriteClients.productionSettings(
+                                    null,
+                                    ServiceEndpoint.parse("127.0.0.1:" + server.port(), "endpoint"),
+                                    lease)
+                            .toBuilder()
+                            .setCredentialsProvider(
+                                    FixedCredentialsProvider.create(
+                                            GoogleCredentials.create(new AccessToken("t", null))))
+                            .build();
+            try (BigQueryWriteClient client = BigQueryWriteClient.create(settings)) {
+                assertThat(
+                                server.firstByte(
+                                        client.getWriteStreamCallable()
+                                                .futureCall(
+                                                        GetWriteStreamRequest.newBuilder()
+                                                                .setName(
+                                                                        "projects/p/datasets/d"
+                                                                                + "/tables/t"
+                                                                                + "/_default")
+                                                                .build())))
+                        .isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+            }
+        }
     }
 }

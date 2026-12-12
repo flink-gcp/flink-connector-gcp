@@ -36,7 +36,7 @@ import java.util.Objects;
  * components, as it carries the emulator endpoint, and a table lookup parses it a second time when
  * it opens, the check behind its {@code @Internal} constructor. A gRPC client takes {@link
  * #getTarget()}, the {@code host:port} form gax requires; a client that builds an HTTPS URL from an
- * authority takes the same value.
+ * authority takes the same value, and a client that takes a root URL takes {@link #getHttpsUrl()}.
  */
 @Internal
 public final class ServiceEndpoint implements Serializable {
@@ -154,6 +154,15 @@ public final class ServiceEndpoint implements Serializable {
      */
     public String getTarget() {
         return host + ":" + port;
+    }
+
+    /**
+     * Returns the endpoint as the root URL an HTTPS client library takes, {@code
+     * https://host:port}, with no trailing slash: the BigQuery and Cloud Storage REST clients put
+     * their service paths after it.
+     */
+    public String getHttpsUrl() {
+        return HTTPS + SCHEME_SEPARATOR + getTarget();
     }
 
     @Override

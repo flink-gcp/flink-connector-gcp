@@ -20,9 +20,13 @@ import com.google.api.gax.core.CredentialsProvider;
 import com.google.api.gax.grpc.InstantiatingGrpcChannelProvider;
 import com.google.api.gax.retrying.RetrySettings;
 import com.google.auth.oauth2.ServiceAccountCredentials;
+import com.google.cloud.bigquery.storage.v1.BigQueryWriteSettings;
+import com.google.cloud.bigquery.storage.v1.StreamWriter;
 import com.google.cloud.bigquery.storage.v1.TestStreamWriterSettings;
 import com.google.protobuf.Empty;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
 import io.github.flink.gcp.connector.bigquery.sink.storage.DefaultStreamOptions;
@@ -101,7 +105,9 @@ class StreamWriterRowAppenderFactoryTest {
         String missingPath = tempDir.resolve("missing-default-stream-secret.json").toString();
         StreamWriterRowAppenderFactory factory =
                 new StreamWriterRowAppenderFactory(
-                        DefaultStreamOptions.builder().build(), missingPath, null);
+                        DefaultStreamOptions.builder().build(),
+                        missingPath,
+                        ClientEndpoint.serviceDefault());
 
         assertThatThrownBy(
                         () ->
@@ -121,7 +127,7 @@ class StreamWriterRowAppenderFactoryTest {
                 new StreamWriterRowAppenderFactory(
                         DefaultStreamOptions.builder().build(),
                         ServiceAccountKeyFiles.create(tempDir).toString(),
-                        null);
+                        ClientEndpoint.serviceDefault());
         AtomicReference<CredentialsProvider> configured = new AtomicReference<>();
 
         factory.configureCredentials(configured::set);
@@ -225,5 +231,44 @@ class StreamWriterRowAppenderFactoryTest {
             assertThat(sdk.toBuilder().getChannelConfigurator()).isNull();
             assertThat(provider.toBuilder().getChannelConfigurator()).isNotNull();
         }
+    }
+
+    /**
+     * A configured endpoint is set on the pooled writer's builder, so it reaches the settings the
+     * SDK builds the writer's client from: the location look-up, the pool's key and the pool's
+     * connections all read it there ({@link StreamWriterPoolKeyTest}).
+     */
+    @Test
+    void aConfiguredEndpointReachesThePooledWritersSettings() throws Exception {
+        StreamWriterRowAppenderFactory factory =
+                new StreamWriterRowAppenderFactory(
+                        DefaultStreamOptions.builder().build(),
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "bigquerystorage.us-central1.rep.googleapis.com",
+                                        "endpoint")));
+        StreamWriter.Builder builder =
+                StreamWriter.newBuilder("projects/p/datasets/d/tables/t/_default");
+
+        factory.configureEndpoint(builder);
+
+        assertThat(TestStreamWriterSettings.settingsOf(builder).getEndpoint())
+                .isEqualTo("bigquerystorage.us-central1.rep.googleapis.com:443");
+    }
+
+    /**
+     * Without one, the builder is left alone and the writer keeps the endpoint the client library
+     * resolves by itself.
+     */
+    @Test
+    void withoutAnEndpointThePooledWriterKeepsTheDefaultEndpoint() throws Exception {
+        StreamWriter.Builder builder =
+                StreamWriter.newBuilder("projects/p/datasets/d/tables/t/_default");
+
+        new StreamWriterRowAppenderFactory(DefaultStreamOptions.builder().build())
+                .configureEndpoint(builder);
+
+        assertThat(TestStreamWriterSettings.settingsOf(builder).getEndpoint())
+                .isEqualTo(BigQueryWriteSettings.newBuilder().build().getEndpoint());
     }
 }

@@ -214,7 +214,8 @@ class BigQueryCatalogPlanTest {
         StreamTableEnvironment table =
                 tableEnvironment(
                         keyedTable(),
-                        BigQueryCatalog.carriedOptions(null, "localhost:1", null, null, "jobs"),
+                        BigQueryCatalog.carriedOptions(
+                                null, null, null, "localhost:1", null, null, "jobs"),
                         catalog -> catalog);
         table.executeSql(
                 "CREATE TABLE current_rows_cdc ("
@@ -242,7 +243,7 @@ class BigQueryCatalogPlanTest {
         StreamTableEnvironment table =
                 tableEnvironment(
                         unkeyedTable(),
-                        BigQueryCatalog.carriedOptions(null, null, null, null, "jobs"),
+                        BigQueryCatalog.carriedOptions(null, null, null, null, null, null, "jobs"),
                         catalog -> recordingSinks(catalog, factory));
         // FILE_LOADS refuses a streaming plan without checkpointing, or with an interval below its
         // minimum.

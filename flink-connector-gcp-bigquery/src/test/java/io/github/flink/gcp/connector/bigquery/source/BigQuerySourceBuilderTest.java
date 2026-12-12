@@ -27,6 +27,7 @@ import io.github.flink.gcp.connector.bigquery.source.enumerator.BigQueryReadEnum
 import io.github.flink.gcp.connector.bigquery.source.enumerator.DefaultReadSessionCreatorFactory;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.ReadClientSessionCreator;
 import io.github.flink.gcp.connector.bigquery.source.query.QuerySpec;
+import io.github.flink.gcp.connector.bigquery.source.query.TestQueryRunners;
 import io.github.flink.gcp.connector.bigquery.source.reader.ReadClientRowStreamOpener;
 import io.github.flink.gcp.connector.bigquery.source.serializer.BigQueryRowDeserializationSchema;
 import io.github.flink.gcp.connector.bigquery.source.split.ReadStreamSplit;
@@ -594,6 +595,95 @@ class BigQuerySourceBuilderTest {
         assertThatThrownBy(() -> builder().queryResultKmsKeyName(" "))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("queryResultKmsKeyName must not be blank");
+    }
+
+    private static final String STORAGE_API = "bigquerystorage.us-central1.rep.googleapis.com";
+    private static final String REST = "bigquery.us-central1.rep.googleapis.com";
+
+    /**
+     * The production endpoints reach every client the source opens, in every mode, and travel with
+     * the job graph: the Storage API one the session creator and the stream opener, the REST one
+     * the query runner (ADR-0213).
+     */
+    @Test
+    void theProductionEndpointsReachEveryClientInEveryMode() throws Exception {
+        List<BigQueryStorageReadSource<GenericRecord>> sources =
+                Arrays.asList(
+                        built(productionTableBuilder().endpoint(STORAGE_API)),
+                        built(productionQueryBuilder().endpoint(STORAGE_API).restEndpoint(REST)),
+                        built(
+                                productionTableBuilder()
+                                        .materializeViews()
+                                        .endpoint(STORAGE_API)
+                                        .restEndpoint(REST)));
+
+        for (BigQueryStorageReadSource<GenericRecord> source : sources) {
+            BigQuerySourceConfig<GenericRecord> config =
+                    InstantiationUtil.clone(source).getConfig();
+            assertThat(
+                            ((DefaultReadSessionCreatorFactory) config.getSessionCreatorFactory())
+                                    .endpoint())
+                    .hasToString(STORAGE_API + ":443");
+            assertThat(((ReadClientRowStreamOpener) config.getRowStreamOpener()).endpoint())
+                    .hasToString(STORAGE_API + ":443");
+            if (config.getQueryRunner() != null) {
+                assertThat(TestQueryRunners.endpoint(config.getQueryRunner()))
+                        .hasToString(REST + ":443");
+            }
+        }
+    }
+
+    /**
+     * A query or view materialization reaches both APIs, so either production endpoint alone is
+     * refused; a table source makes no REST call and refuses the REST endpoint as it refuses the
+     * emulator one.
+     */
+    @Test
+    void refusesAProductionEndpointConfigurationThatMovesOnlySomeClients() {
+        for (BigQuerySourceBuilder<GenericRecord> builder :
+                Arrays.asList(
+                        productionQueryBuilder().endpoint(STORAGE_API),
+                        productionQueryBuilder().restEndpoint(REST),
+                        productionTableBuilder().materializeViews().endpoint(STORAGE_API))) {
+            assertThatThrownBy(builder::build)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith(
+                            "query(...) and materializeViews() with a production endpoint require"
+                                    + " both endpoint(...) and restEndpoint(...)");
+        }
+        assertThatThrownBy(
+                        () ->
+                                productionTableBuilder()
+                                        .endpoint(STORAGE_API)
+                                        .restEndpoint(REST)
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(
+                        "restEndpoint(...) applies to query(...) or materializeViews() only");
+    }
+
+    @Test
+    void aProductionEndpointCannotBeCombinedWithAnEmulatorEndpoint() {
+        assertThatThrownBy(
+                        () ->
+                                productionTableBuilder()
+                                        .endpoint(STORAGE_API)
+                                        .emulatorEndpoint("localhost:1")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(
+                        "endpoint(...) and restEndpoint(...) cannot be combined with"
+                                + " emulatorEndpoint(...) or emulatorRestEndpoint(...)");
+    }
+
+    @Test
+    void rejectsAMalformedProductionEndpointWhereItIsWritten() {
+        assertThatThrownBy(() -> productionTableBuilder().endpoint("dns:///" + STORAGE_API))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("endpoint must be host, host:port");
+        assertThatThrownBy(() -> productionQueryBuilder().restEndpoint("http://" + REST))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("restEndpoint must not be an http:// endpoint");
     }
 
     private static BigQuerySourceBuilder<GenericRecord> builder() {

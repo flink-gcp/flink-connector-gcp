@@ -256,6 +256,8 @@ class BigQueryDynamicSourceTest {
         varied.put("maxBytesPerFetch", args -> args.maxBytesPerFetch = 4096L);
         varied.put("retryMaxAttempts", args -> args.retryMaxAttempts = 9);
         varied.put("serviceAccountKeyFile", args -> args.serviceAccountKeyFile = "/key.json");
+        varied.put("endpoint", args -> args.endpoint = "bigquerystorage.eu.example:443");
+        varied.put("restEndpoint", args -> args.restEndpoint = "bigquery.eu.example:443");
         varied.put("emulatorEndpoint", args -> args.emulatorEndpoint = "localhost:1");
         varied.put("emulatorRestEndpoint", args -> args.emulatorRestEndpoint = "localhost:2");
         varied.put("parallelism", args -> args.parallelism = 2);
@@ -299,6 +301,8 @@ class BigQueryDynamicSourceTest {
         @Nullable Long maxBytesPerFetch;
         @Nullable Integer retryMaxAttempts;
         @Nullable String serviceAccountKeyFile;
+        @Nullable String endpoint;
+        @Nullable String restEndpoint;
         @Nullable String emulatorEndpoint;
         @Nullable String emulatorRestEndpoint;
         @Nullable Integer parallelism;
@@ -325,6 +329,8 @@ class BigQueryDynamicSourceTest {
                     .maxBytesPerFetch(maxBytesPerFetch)
                     .retryMaxAttempts(retryMaxAttempts)
                     .serviceAccountKeyFile(serviceAccountKeyFile)
+                    .endpoint(endpoint)
+                    .restEndpoint(restEndpoint)
                     .emulatorEndpoint(emulatorEndpoint)
                     .emulatorRestEndpoint(emulatorRestEndpoint)
                     .parallelism(parallelism)

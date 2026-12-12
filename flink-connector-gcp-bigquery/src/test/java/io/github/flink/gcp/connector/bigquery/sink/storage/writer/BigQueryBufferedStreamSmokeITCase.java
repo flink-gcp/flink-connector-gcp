@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigquery.sink.storage.writer;
 
 import com.google.cloud.bigquery.storage.v1.AppendRowsResponse;
 import com.google.cloud.bigquery.storage.v1.ProtoRows;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
@@ -51,7 +52,8 @@ class BigQueryBufferedStreamSmokeITCase extends AbstractBigQueryEmulatorITCase {
                 new WriteClientBufferedStreamService(
                         null,
                         BufferedStreamOptions.builder().build(),
-                        EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint"))) {
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint")))) {
             String streamName = service.createBufferedStream(destination);
             assertThat(streamName).contains("buffered_smoke");
 
@@ -89,7 +91,8 @@ class BigQueryBufferedStreamSmokeITCase extends AbstractBigQueryEmulatorITCase {
                 new WriteClientBufferedStreamService(
                         null,
                         BufferedStreamOptions.builder().build(),
-                        EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint"))) {
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint")))) {
             String firstStream = service.createBufferedStream(first);
             String secondStream = service.createBufferedStream(second);
             assertThat(firstStream).contains("buffered_dynamic_first");

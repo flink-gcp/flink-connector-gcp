@@ -51,6 +51,8 @@ section; the three forms of the Default column are explained
 | `defaultStreamOptions` | [defaults](#defaultstreamoptions) | Tuning for `STORAGE_API_AT_LEAST_ONCE`; rejected for the other two |
 | `bufferedStreamOptions` | **required** for `STORAGE_API_EXACTLY_ONCE` | [Tuning](#bufferedstreamoptions) for that method; rejected for the other two |
 | `fileLoadsOptions` | **required** for `FILE_LOADS` | [Settings](#fileloadsoptions) for that method; rejected for the other two |
+| `endpoint` | *unset ⇒ `bigquerystorage.googleapis.com`* | Production endpoint for the Storage Write API connections, reached over TLS with the sink's credentials: a regional or Private Service Connect endpoint, as `host`, `host:port`, `https://host` or `https://host:port`, with port 443 when it is left out. A Storage Write API sink requires `restEndpoint` beside it; under `FILE_LOADS` it has no effect and is accepted only beside `restEndpoint` and `stagingEndpoint`. Rejected with either emulator endpoint. See [Regional and private endpoints]({{< relref "docs/connectors/datastream/bigquery" >}}#regional-and-private-endpoints) |
+| `restEndpoint` | *unset ⇒ `bigquery.googleapis.com`* | Production endpoint for the BigQuery API (REST): table creation, schema updates, the CDC table contract, and under `FILE_LOADS` the load jobs and temporary tables. Written as `endpoint` is; required beside `endpoint` under a Storage Write API method and beside `stagingEndpoint` under `FILE_LOADS`. Rejected with either emulator endpoint |
 | `emulatorEndpoint` | — | Sends the Storage Write API traffic to a BigQuery emulator at `host:port`, over plaintext and without credentials. Rejected under `FILE_LOADS` |
 | `emulatorRestEndpoint` | — | The same for table creation, schema updates and the CDC table contract, which go over REST — a transport BigQuery serves on a different port, so the two endpoints are separate |
 
@@ -120,8 +122,8 @@ why the pool's caveats are JVM-global, is under
 | `retryMaxAttempts` | 5 | Attempt cap |
 | `maxRetryDuration` | 5 min *(the SDK's own)* | Ceiling on retrying one failure across attempts; `0` is the SDK's own value for *no* time limit |
 
-**Connection pool (multiplexing).** JVM-global: the pool is static per (location, credentials) and
-adopts whichever stream writer is built first.
+**Connection pool (multiplexing).** JVM-global: the pool is static per (location, credentials,
+endpoint) and adopts whichever stream writer is built first.
 
 | Option | Default | What it does |
 |---|---|---|
@@ -190,6 +192,7 @@ where the daily job and destination-table limits that shape `minCheckpointInterv
 | Option | Default | What it does |
 |---|---|---|
 | `stagingPath` | **required** | The `gs://` prefix staged files are written to |
+| `stagingEndpoint` | *unset ⇒ `storage.googleapis.com`* | Production Cloud Storage endpoint the staged files are uploaded to and deleted through, reached over TLS with the sink's credentials, written as the builder's `endpoint` is. Requires the builder's `restEndpoint`. With it set, staged files are deleted one request per object, because regional endpoints refuse batch requests. See [Regional and private endpoints]({{< relref "docs/connectors/datastream/bigquery" >}}#regional-and-private-endpoints) |
 | `writeDisposition` | `WRITE_APPEND` | How loaded rows land in a table that already holds data: `WRITE_APPEND`, `WRITE_TRUNCATE`, `WRITE_TRUNCATE_DATA`, or `WRITE_EMPTY`. `WRITE_TRUNCATE_DATA` preserves the existing table schema and constraints. Streaming requires `WRITE_APPEND` |
 | `tempDataset` | the destination's own dataset | Where leaf, intermediate and aggregate temporary tables go when a table's staged files exceed one load job's limits or replacement rows span staging formats. It must share the final destination's BigQuery location |
 | `tempTableExpiration` | 1 day | How long a temporary table lives after a commit attempt creates or extends it; at least 1 hour. A commit left pending longer loads its staged files again. See [File loads]({{< relref "docs/connectors/datastream/bigquery" >}}#file-loads) for how temporary tables are prepared and what a short value costs |
@@ -343,5 +346,7 @@ does with the two stream-count knobs, is under
 | `maxBytesPerFetch` | 8 MiB | The target serialized Avro bytes one fetch hands to the task thread. The reader stops before a row would take a non-empty batch over it; one oversized row is emitted alone so the source makes progress |
 | `retryMaxAttempts` | 25 | How many consecutive attempts at a read stream the client library may make **without progress** before the read fails. An attempt that delivered rows resets the count; without a bound the client retries for twenty-four hours |
 | `serviceAccountKeyFile` | *unset → ADC* | Uses the service account in this JSON key file for the read-session, stream-reading, query, and view-materialization clients. Loaded at runtime; the same key file must exist at this path on the JobManager and every TaskManager. Rejected with either emulator endpoint |
+| `endpoint` | *unset ⇒ `bigquerystorage.googleapis.com`* | Production endpoint for the read session and the read streams, reached over TLS with the source's credentials: a regional or Private Service Connect endpoint, as `host`, `host:port`, `https://host` or `https://host:port`, with port 443 when it is left out. `query` or `materializeViews` requires `restEndpoint` beside it. Rejected with either emulator endpoint. See [Regional and private endpoints]({{< relref "docs/connectors/datastream/bigquery" >}}#regional-and-private-endpoints) |
+| `restEndpoint` | *unset ⇒ `bigquery.googleapis.com`* | Production endpoint for the query job and the view look-up, written as `endpoint` is. `query` or `materializeViews` only, and required beside `endpoint` there |
 | `emulatorEndpoint` | — | Sends the source's read traffic to a BigQuery emulator at `host:port`, over plaintext and without credentials. The whole of it for a `table` source that does not ask for `materializeViews` |
 | `emulatorRestEndpoint` | — | The REST half of `emulatorEndpoint`, for the query job and the view lookup. `query` or `materializeViews` only |

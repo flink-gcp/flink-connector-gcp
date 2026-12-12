@@ -118,7 +118,7 @@ public class BigQueryBufferedStreamSink<T>
                 config,
                 options,
                 new WriteClientBufferedStreamServiceFactory(
-                        config.getServiceAccountKeyFile(), config.getEmulatorEndpoint()));
+                        config.getServiceAccountKeyFile(), config.getEndpoint()));
     }
 
     @VisibleForTesting
@@ -178,8 +178,7 @@ public class BigQueryBufferedStreamSink<T>
     @VisibleForTesting
     TableAdmin createTableAdmin() {
         return new RetryingTableAdmin(
-                new BigQueryTableAdmin(
-                        config.getServiceAccountKeyFile(), config.getEmulatorRestEndpoint()),
+                new BigQueryTableAdmin(config.getServiceAccountKeyFile(), config.getRestEndpoint()),
                 options.toRecoverySchedule());
     }
 

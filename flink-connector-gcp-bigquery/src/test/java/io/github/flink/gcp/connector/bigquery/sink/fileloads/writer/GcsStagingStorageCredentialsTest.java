@@ -35,7 +35,7 @@ class GcsStagingStorageCredentialsTest {
     @Test
     void configuredCredentialsAreLoadedWhenTheFirstStagingObjectOpens() {
         String missingPath = tempDir.resolve("missing-gcs-staging-secret.json").toString();
-        GcsStagingStorage storage = new GcsStagingStorage(missingPath);
+        GcsStagingStorage storage = new GcsStagingStorage(missingPath, null);
 
         assertThatThrownBy(() -> storage.createObject("gs://bucket/object", 4 * 1024 * 1024))
                 .isInstanceOf(java.io.IOException.class)
@@ -48,7 +48,7 @@ class GcsStagingStorageCredentialsTest {
     void productionOptionsCarryTheConfiguredCredentials() throws Exception {
         StorageOptions options =
                 GcsStagingStorage.productionOptions(
-                        ServiceAccountKeyFiles.create(tempDir).toString());
+                        ServiceAccountKeyFiles.create(tempDir).toString(), null);
 
         assertThat(options.getCredentials())
                 .isInstanceOf(ServiceAccountCredentials.class)

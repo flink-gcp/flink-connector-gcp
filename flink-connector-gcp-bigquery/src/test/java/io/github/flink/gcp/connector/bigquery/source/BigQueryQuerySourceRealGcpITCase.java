@@ -25,6 +25,7 @@ import com.google.cloud.bigquery.Field;
 import com.google.cloud.bigquery.Schema;
 import com.google.cloud.bigquery.StandardSQLTypeName;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.RealTables;
 import io.github.flink.gcp.connector.bigquery.source.query.BigQueryQueryRunner;
 import io.github.flink.gcp.connector.bigquery.source.query.QueryJobIdentity;
@@ -246,9 +247,9 @@ class BigQueryQuerySourceRealGcpITCase {
                                 Duration.ofHours(1),
                                 System.currentTimeMillis()));
 
-        QueryResult first = new BigQueryQueryRunner(null).run(reusable);
+        QueryResult first = new BigQueryQueryRunner(ClientEndpoint.serviceDefault()).run(reusable);
         // A fresh runner, as a failed-over JobManager's enumerator would build one.
-        QueryResult second = new BigQueryQueryRunner(null).run(reusable);
+        QueryResult second = new BigQueryQueryRunner(ClientEndpoint.serviceDefault()).run(reusable);
 
         assertThat(first.isReattached()).isFalse();
         assertThat(second.isReattached()).isTrue();
@@ -280,11 +281,11 @@ class BigQueryQuerySourceRealGcpITCase {
                                 Duration.ofHours(1),
                                 System.currentTimeMillis()));
 
-        QueryResult first = new BigQueryQueryRunner(null).run(reusable);
+        QueryResult first = new BigQueryQueryRunner(ClientEndpoint.serviceDefault()).run(reusable);
         RealBigQuery.deleteTables(first.getTable().getTable());
 
         // A fresh runner, as a failed-over JobManager's enumerator would build one.
-        QueryResult second = new BigQueryQueryRunner(null).run(reusable);
+        QueryResult second = new BigQueryQueryRunner(ClientEndpoint.serviceDefault()).run(reusable);
 
         assertThat(first.isReattached()).isFalse();
         assertThat(second.isReattached()).isFalse();

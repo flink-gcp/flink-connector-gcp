@@ -1302,9 +1302,215 @@ class BigQueryDynamicTableFactoryTest {
         BigQueryDefaultStreamSink<?> built = (BigQueryDefaultStreamSink<?>) built(options);
         assertThat(built.getConfig().getLocation()).isEqualTo("asia-northeast1");
         assertThat(built.getConfig().getCreateDisposition().name()).isEqualTo("CREATE_NEVER");
-        assertThat(built.getConfig().getEmulatorEndpoint().getTarget()).isEqualTo("localhost:9060");
-        assertThat(built.getConfig().getEmulatorRestEndpoint().getTarget())
+        assertThat(built.getConfig().getEndpoint().getEmulatorEndpoint().getTarget())
+                .isEqualTo("localhost:9060");
+        assertThat(built.getConfig().getRestEndpoint().getEmulatorEndpoint().getTarget())
                 .isEqualTo("localhost:9050");
+    }
+
+    private static final String STORAGE_API = "bigquerystorage.us-central1.rep.googleapis.com";
+    private static final String REST = "bigquery.us-central1.rep.googleapis.com";
+    private static final String GCS = "storage.us-central1.rep.googleapis.com";
+
+    /** {@link #optionsFor} plus every production endpoint the write method requires. */
+    private static Map<String, String> withEndpoints(WriteMethod writeMethod) {
+        Map<String, String> options = optionsFor(writeMethod);
+        options.put("endpoint", STORAGE_API);
+        options.put("rest-endpoint", REST);
+        if (writeMethod == WriteMethod.FILE_LOADS) {
+            options.put("sink.file-loads.staging-endpoint", GCS);
+        }
+        return options;
+    }
+
+    /**
+     * Every production endpoint reaches the built sink under every write method; under {@code
+     * file-loads} the Storage API one is accepted beside the other two, as a catalog carries it.
+     */
+    @Test
+    void theProductionEndpointsReachTheBuiltSinkUnderEveryWriteMethod() {
+        for (WriteMethod writeMethod : WriteMethod.values()) {
+            Sink<?> built = built(withEndpoints(writeMethod));
+            BigQuerySinkConfig<?> config = configOf(built);
+
+            assertThat(config.getEndpoint().getServiceEndpoint())
+                    .as("Storage API endpoint under %s", writeMethod)
+                    .hasToString(STORAGE_API + ":443");
+            assertThat(config.getRestEndpoint().getServiceEndpoint())
+                    .as("REST endpoint under %s", writeMethod)
+                    .hasToString(REST + ":443");
+            if (writeMethod == WriteMethod.FILE_LOADS) {
+                assertThat(((BigQueryFileLoadsSink<?>) built).getOptions().getStagingEndpoint())
+                        .hasToString(GCS + ":443");
+            }
+        }
+    }
+
+    /**
+     * A direct table scan takes the Storage API endpoint and leaves the REST one unused, which a
+     * catalog carries into it; a query takes both.
+     */
+    @Test
+    void theProductionEndpointsReachTheSourceTheyServe() {
+        Map<String, String> table = minimalOptions();
+        table.put("endpoint", STORAGE_API);
+        table.put("rest-endpoint", REST);
+        BigQuerySourceConfig<?> tableConfig = sourceConfig(table);
+        assertThat(
+                        ((io.github.flink.gcp.connector.bigquery.source.enumerator
+                                                .DefaultReadSessionCreatorFactory)
+                                        tableConfig.getSessionCreatorFactory())
+                                .endpoint())
+                .hasToString(STORAGE_API + ":443");
+        assertThat(
+                        ((io.github.flink.gcp.connector.bigquery.source.reader
+                                                .ReadClientRowStreamOpener)
+                                        tableConfig.getRowStreamOpener())
+                                .endpoint())
+                .hasToString(STORAGE_API + ":443");
+        assertThat(tableConfig.getQueryRunner()).isNull();
+
+        Map<String, String> query = new HashMap<>(table);
+        query.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        assertThat(
+                        io.github.flink.gcp.connector.bigquery.source.query.TestQueryRunners
+                                .endpoint(sourceConfig(query).getQueryRunner()))
+                .hasToString(REST + ":443");
+    }
+
+    /**
+     * A configuration that moves only some of the clients a table opens is refused, naming the keys
+     * (ADR-0213): a Storage Write sink with one of its two endpoints, a {@code file-loads} sink
+     * without both of its own, a query with one of its two, and a table scan with only the REST
+     * endpoint, which would leave its one client on the default endpoint.
+     */
+    @Test
+    void refusesAnEndpointConfigurationThatMovesOnlySomeClients() {
+        for (WriteMethod writeMethod :
+                new WriteMethod[] {
+                    WriteMethod.STORAGE_API_AT_LEAST_ONCE, WriteMethod.STORAGE_API_EXACTLY_ONCE
+                }) {
+            for (String dropped : new String[] {"endpoint", "rest-endpoint"}) {
+                Map<String, String> options = withEndpoints(writeMethod);
+                options.remove(dropped);
+                assertThatThrownBy(() -> sink(options))
+                        .as("%s without '%s'", writeMethod, dropped)
+                        .rootCause()
+                        .hasMessageStartingWith(
+                                "Options 'endpoint' and 'rest-endpoint' go together when"
+                                        + " 'sink.write-method' = '"
+                                        + writeMethod
+                                        + "'")
+                        .hasMessageEndingWith(
+                                String.format(
+                                        " '%s' is set, by the table's own options or by its"
+                                                + " catalog, and '%s' is not.",
+                                        dropped.equals("endpoint") ? "rest-endpoint" : "endpoint",
+                                        dropped));
+            }
+        }
+        for (String dropped : new String[] {"rest-endpoint", "sink.file-loads.staging-endpoint"}) {
+            Map<String, String> options = withEndpoints(WriteMethod.FILE_LOADS);
+            options.remove(dropped);
+            assertThatThrownBy(() -> sink(options))
+                    .as("file-loads without '%s'", dropped)
+                    .rootCause()
+                    .hasMessageStartingWith(
+                            "Options 'rest-endpoint' and 'sink.file-loads.staging-endpoint' go"
+                                    + " together when 'sink.write-method' = 'file-loads'");
+        }
+        Map<String, String> query = minimalOptions();
+        query.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        query.put("endpoint", STORAGE_API);
+        assertThatThrownBy(() -> source(query))
+                .rootCause()
+                .hasMessageStartingWith(
+                        "Options 'endpoint' and 'rest-endpoint' go together for a source");
+        Map<String, String> table = minimalOptions();
+        table.put("rest-endpoint", REST);
+        assertThatThrownBy(() -> source(table))
+                .rootCause()
+                .hasMessageStartingWith("Option 'rest-endpoint' is set but 'endpoint' is not");
+    }
+
+    @Test
+    void aProductionEndpointCannotBeCombinedWithAnEmulatorEndpoint() {
+        Map<String, String> options = withEndpoints(WriteMethod.STORAGE_API_AT_LEAST_ONCE);
+        options.put("emulator-endpoint", "localhost:9060");
+
+        assertThatThrownBy(() -> sink(options))
+                .rootCause()
+                .hasMessageStartingWith(
+                        "Options 'endpoint', 'rest-endpoint' cannot be combined with"
+                                + " 'emulator-endpoint'");
+        assertThatThrownBy(() -> source(options))
+                .rootCause()
+                .hasMessageStartingWith(
+                        "Options 'endpoint', 'rest-endpoint' cannot be combined with"
+                                + " 'emulator-endpoint'");
+    }
+
+    /**
+     * A malformed production endpoint is refused under its key on every path, including the REST
+     * endpoint a direct table scan leaves unused, as {@link
+     * #rejectsAMalformedEmulatorEndpointByKeyNameOnEveryPath()} holds for the emulator keys.
+     */
+    @Test
+    void rejectsAMalformedProductionEndpointByKeyNameOnEveryPath() {
+        for (String key : new String[] {"endpoint", "rest-endpoint"}) {
+            String message = key + " must not be an http:// endpoint, was 'http://host'";
+
+            Map<String, String> sinkOptions = withEndpoints(WriteMethod.STORAGE_API_AT_LEAST_ONCE);
+            sinkOptions.put(key, "http://host");
+            assertThatThrownBy(() -> sink(sinkOptions))
+                    .as("sink, '%s'", key)
+                    .rootCause()
+                    .hasMessageStartingWith(message);
+
+            Map<String, String> tableSource = minimalOptions();
+            tableSource.put("endpoint", STORAGE_API);
+            tableSource.put("rest-endpoint", REST);
+            tableSource.put(key, "http://host");
+            assertThatThrownBy(() -> source(tableSource))
+                    .as("direct-table source, '%s'", key)
+                    .rootCause()
+                    .hasMessageStartingWith(message);
+        }
+        Map<String, String> fileLoads = withEndpoints(WriteMethod.FILE_LOADS);
+        fileLoads.put("sink.file-loads.staging-endpoint", "dns:///" + GCS);
+        assertThatThrownBy(() -> sink(fileLoads))
+                .rootCause()
+                .hasMessageStartingWith("sink.file-loads.staging-endpoint must be host, host:port");
+    }
+
+    /**
+     * The production endpoints' parse follows every check that refuses an option outright, as the
+     * emulator endpoints' does: a staging endpoint under another write method is refused with its
+     * family, and a half-moved configuration is refused, before either value's shape is reported.
+     */
+    @Test
+    void refusesAProductionEndpointCombinationBeforeReportingItsShape() {
+        Map<String, String> foreign = withEndpoints(WriteMethod.STORAGE_API_AT_LEAST_ONCE);
+        foreign.put("sink.file-loads.staging-endpoint", "http://host");
+        assertThatThrownBy(() -> sink(foreign))
+                .rootCause()
+                .hasMessageContaining("tune the 'file-loads' write method")
+                .hasMessageNotContaining("http:// endpoint");
+
+        Map<String, String> half = optionsFor(WriteMethod.STORAGE_API_AT_LEAST_ONCE);
+        half.put("endpoint", "http://host");
+        assertThatThrownBy(() -> sink(half))
+                .rootCause()
+                .hasMessageContaining("go together")
+                .hasMessageNotContaining("http:// endpoint");
+
+        Map<String, String> mixed = withEndpoints(WriteMethod.STORAGE_API_AT_LEAST_ONCE);
+        mixed.put("endpoint", "http://host");
+        mixed.put("emulator-rest-endpoint", "localhost:9050");
+        assertThatThrownBy(() -> sink(mixed))
+                .rootCause()
+                .hasMessageContaining("cannot be combined with")
+                .hasMessageNotContaining("http:// endpoint");
     }
 
     @Test

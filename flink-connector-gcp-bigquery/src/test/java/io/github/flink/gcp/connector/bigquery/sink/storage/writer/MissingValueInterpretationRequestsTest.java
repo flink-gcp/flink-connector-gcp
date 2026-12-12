@@ -28,6 +28,7 @@ import com.google.cloud.bigquery.storage.v1.WriteStream;
 import com.google.protobuf.DescriptorProtos;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.Int64Value;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.MissingValueInterpretation;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
@@ -139,7 +140,8 @@ class MissingValueInterpretationRequestsTest {
 
         assertThatThrownBy(
                         () ->
-                                new StreamWriterRowAppenderFactory(options, endpoint)
+                                new StreamWriterRowAppenderFactory(
+                                                options, ClientEndpoint.emulator(endpoint))
                                         .create(DESTINATION, Int64Value.getDescriptor(), null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage(
@@ -157,7 +159,8 @@ class MissingValueInterpretationRequestsTest {
                         .build();
 
         try (WriteClientBufferedStreamService service =
-                new WriteClientBufferedStreamService(null, options, endpoint)) {
+                new WriteClientBufferedStreamService(
+                        null, options, ClientEndpoint.emulator(endpoint))) {
             assertThatThrownBy(
                             () ->
                                     service.openAppender(
@@ -366,7 +369,7 @@ class MissingValueInterpretationRequestsTest {
 
     private void appendToDefaultStream(DefaultStreamOptions options) throws Exception {
         try (RowAppender appender =
-                new StreamWriterRowAppenderFactory(options, endpoint)
+                new StreamWriterRowAppenderFactory(options, ClientEndpoint.emulator(endpoint))
                         .create(DESTINATION, Int64Value.getDescriptor(), null)) {
             appender.append(rows()).get(30, TimeUnit.SECONDS);
         }
@@ -374,7 +377,8 @@ class MissingValueInterpretationRequestsTest {
 
     private void appendToBufferedStream(BufferedStreamOptions options) throws Exception {
         try (WriteClientBufferedStreamService service =
-                new WriteClientBufferedStreamService(null, options, endpoint)) {
+                new WriteClientBufferedStreamService(
+                        null, options, ClientEndpoint.emulator(endpoint))) {
             OffsetRowAppender appender =
                     service.openAppender(
                             DESTINATION.toTablePath() + "/streams/buffered",

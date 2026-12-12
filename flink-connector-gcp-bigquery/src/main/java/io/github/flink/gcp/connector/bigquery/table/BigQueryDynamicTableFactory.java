@@ -35,6 +35,7 @@ import org.apache.flink.table.types.logical.RowType;
 
 import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.bigquery.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigquery.sink.SchemaUpdateOptions;
@@ -66,6 +67,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Creates the {@code bigquery} table source or sink from a {@code CREATE TABLE} statement's
@@ -118,6 +120,8 @@ public class BigQueryDynamicTableFactory
                         BigQueryConnectorOptions.PROJECT,
                         BigQueryConnectorOptions.DATASET,
                         BigQueryConnectorOptions.TABLE,
+                        BigQueryConnectorOptions.ENDPOINT,
+                        BigQueryConnectorOptions.REST_ENDPOINT,
                         BigQueryConnectorOptions.EMULATOR_ENDPOINT,
                         BigQueryConnectorOptions.EMULATOR_REST_ENDPOINT,
                         BigQueryConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
@@ -197,6 +201,7 @@ public class BigQueryDynamicTableFactory
                         BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATION,
                         BigQueryConnectorOptions.SINK_BUFFERED_STREAM_MISSING_VALUE_INTERPRETATIONS,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_PATH,
+                        BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_TEMP_DATASET,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_TEMP_TABLE_EXPIRATION,
                         BigQueryConnectorOptions.SINK_FILE_LOADS_WRITE_DISPOSITION,
@@ -257,9 +262,13 @@ public class BigQueryDynamicTableFactory
         checkEmulatorEndpointsAreSupported(config, writeMethod);
         checkCredentials(config);
         TableDestination destination = destination(config, "sink");
+        // After the destination, as on the source side, so a table that has not said where it
+        // points hears that before anything about its endpoints.
+        checkEndpointsAreExclusive(config);
+        checkSinkEndpointsAreComplete(config, writeMethod);
         // After the checks that refuse an option outright, and after the one that reports a
-        // required option missing; see validateEmulatorEndpoints.
-        validateEmulatorEndpoints(config);
+        // required option missing; see validateEndpoints.
+        validateEndpoints(config);
 
         // Built from the write method rather than from key presence, unlike the default-stream
         // family: the builder requires each of these for its write method, so a DDL that selects
@@ -321,6 +330,9 @@ public class BigQueryDynamicTableFactory
                 .serviceAccountKeyFile(
                         config.getOptional(BigQueryConnectorOptions.SERVICE_ACCOUNT_KEY_FILE)
                                 .orElse(null))
+                .endpoint(config.getOptional(BigQueryConnectorOptions.ENDPOINT).orElse(null))
+                .restEndpoint(
+                        config.getOptional(BigQueryConnectorOptions.REST_ENDPOINT).orElse(null))
                 .emulatorEndpoint(
                         config.getOptional(BigQueryConnectorOptions.EMULATOR_ENDPOINT).orElse(null))
                 .emulatorRestEndpoint(
@@ -442,10 +454,12 @@ public class BigQueryDynamicTableFactory
         }
         TableDestination table = query.isPresent() ? null : destination(config, "source");
         String parentProject = parentProject(config);
-        // After the checks that refuse an option outright, and after the ones that report a
-        // required option missing; see validateEmulatorEndpoints.
-        validateEmulatorEndpoints(config);
         boolean runsQuery = query.isPresent() || materializeViews;
+        checkEndpointsAreExclusive(config);
+        checkSourceEndpointsAreComplete(config, runsQuery);
+        // After the checks that refuse an option outright, and after the ones that report a
+        // required option missing; see validateEndpoints.
+        validateEndpoints(config);
 
         return BigQueryDynamicSource.builder()
                 .physicalDataType(physicalDataType)
@@ -492,6 +506,14 @@ public class BigQueryDynamicTableFactory
                 .serviceAccountKeyFile(
                         config.getOptional(BigQueryConnectorOptions.SERVICE_ACCOUNT_KEY_FILE)
                                 .orElse(null))
+                .endpoint(config.getOptional(BigQueryConnectorOptions.ENDPOINT).orElse(null))
+                // A direct table scan makes no REST call, and its builder refuses a REST endpoint
+                // it would never use; the value was validated above with the rest of the table's.
+                .restEndpoint(
+                        runsQuery
+                                ? config.getOptional(BigQueryConnectorOptions.REST_ENDPOINT)
+                                        .orElse(null)
+                                : null)
                 .emulatorEndpoint(
                         config.getOptional(BigQueryConnectorOptions.EMULATOR_ENDPOINT).orElse(null))
                 .emulatorRestEndpoint(
@@ -610,11 +632,26 @@ public class BigQueryDynamicTableFactory
      * query source, which need different ones. Calling it here keeps the answer the same: a table
      * that has not said where it points hears that first.
      *
-     * <p>Public because the catalog factory parses the same two keys under the same rule.
+     * <p>The production endpoints, {@code endpoint}, {@code rest-endpoint} and {@code
+     * sink.file-loads.staging-endpoint}, are parsed here too, under the same rule and in the same
+     * place (ADR-0213): {@code rest-endpoint} also where a direct table scan leaves it unused,
+     * since a catalog carries it into every table it resolves. {@code checkEndpointsAreExclusive}
+     * and the two {@code check*EndpointsAreComplete} checks, which refuse a combination, run before
+     * this.
+     *
+     * <p>Public because the catalog factory parses the same keys under the same rule.
      *
      * @param config the table or catalog options
      */
-    public static void validateEmulatorEndpoints(ReadableConfig config) {
+    public static void validateEndpoints(ReadableConfig config) {
+        for (ConfigOption<String> option :
+                Arrays.asList(
+                        BigQueryConnectorOptions.ENDPOINT,
+                        BigQueryConnectorOptions.REST_ENDPOINT,
+                        BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT)) {
+            config.getOptional(option)
+                    .ifPresent(value -> ServiceEndpoint.parse(value, option.key()));
+        }
         for (ConfigOption<String> option :
                 Arrays.asList(
                         BigQueryConnectorOptions.EMULATOR_ENDPOINT,
@@ -622,6 +659,178 @@ public class BigQueryDynamicTableFactory
             config.getOptional(option)
                     .ifPresent(value -> EmulatorEndpoint.parse(value, option.key()));
         }
+    }
+
+    /**
+     * Refuses a production endpoint beside an emulator endpoint: the first is reached over TLS with
+     * credentials, the second over plaintext without them, and a table pointing its clients at both
+     * would split them across the two. The builders refuse it too, in their setters' names.
+     *
+     * <p>Public because the catalog factory applies the same rule to the same keys.
+     *
+     * @param config the table or catalog options
+     */
+    public static void checkEndpointsAreExclusive(ReadableConfig config) {
+        List<String> production =
+                presentKeys(
+                        config,
+                        BigQueryConnectorOptions.ENDPOINT,
+                        BigQueryConnectorOptions.REST_ENDPOINT,
+                        BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT);
+        List<String> emulator =
+                presentKeys(
+                        config,
+                        BigQueryConnectorOptions.EMULATOR_ENDPOINT,
+                        BigQueryConnectorOptions.EMULATOR_REST_ENDPOINT);
+        if (!production.isEmpty() && !emulator.isEmpty()) {
+            throw new ValidationException(
+                    String.format(
+                            "Options %s cannot be combined with %s: a production endpoint is"
+                                    + " reached over TLS with credentials, an emulator over"
+                                    + " plaintext without them.",
+                            quoted(production), quoted(emulator)));
+        }
+    }
+
+    /**
+     * Refuses a sink configuration that moves only some of the clients its write method opens
+     * (ADR-0213). A Storage Write API write method reaches the Storage API and the REST API, so
+     * {@code endpoint} and {@code rest-endpoint} go together. {@code file-loads} reaches the REST
+     * API and Cloud Storage, so {@code rest-endpoint} and {@code sink.file-loads.staging-endpoint}
+     * go together, and {@code endpoint}, which moves none of its clients, is accepted beside them,
+     * as a catalog carries it, and refused alone. A staging endpoint under another write method is
+     * refused earlier, with the rest of its family.
+     */
+    private static void checkSinkEndpointsAreComplete(
+            ReadableConfig config, WriteMethod writeMethod) {
+        boolean endpoint = config.getOptional(BigQueryConnectorOptions.ENDPOINT).isPresent();
+        boolean restEndpoint =
+                config.getOptional(BigQueryConnectorOptions.REST_ENDPOINT).isPresent();
+        boolean stagingEndpoint =
+                config.getOptional(BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT)
+                        .isPresent();
+        if (!endpoint && !restEndpoint && !stagingEndpoint) {
+            return;
+        }
+        if (writeMethod == WriteMethod.FILE_LOADS) {
+            if (!restEndpoint || !stagingEndpoint) {
+                throw new ValidationException(
+                        String.format(
+                                        "Options '%s' and '%s' go together when '%s' = '%s' and a"
+                                                + " production endpoint is set: its load jobs and table"
+                                                + " metadata go to the BigQuery API and its staged files"
+                                                + " to Cloud Storage, which are separate hosts, and an"
+                                                + " unset one would send that traffic to its default"
+                                                + " endpoint. '%s' moves no client of this write method.",
+                                        BigQueryConnectorOptions.REST_ENDPOINT.key(),
+                                        BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT
+                                                .key(),
+                                        BigQueryConnectorOptions.SINK_WRITE_METHOD.key(),
+                                        WriteMethod.FILE_LOADS,
+                                        BigQueryConnectorOptions.ENDPOINT.key())
+                                + whichIsMissing(
+                                        restEndpoint,
+                                        BigQueryConnectorOptions.REST_ENDPOINT,
+                                        stagingEndpoint,
+                                        BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT));
+            }
+            return;
+        }
+        if (!endpoint || !restEndpoint) {
+            throw new ValidationException(
+                    String.format(
+                                    "Options '%s' and '%s' go together when '%s' = '%s': its Storage Write"
+                                            + " API connections go to '%s' and its table creation, schema"
+                                            + " and CDC calls to '%s', which are separate hosts, and an"
+                                            + " unset one would send that traffic to its default"
+                                            + " endpoint.",
+                                    BigQueryConnectorOptions.ENDPOINT.key(),
+                                    BigQueryConnectorOptions.REST_ENDPOINT.key(),
+                                    BigQueryConnectorOptions.SINK_WRITE_METHOD.key(),
+                                    writeMethod,
+                                    BigQueryConnectorOptions.ENDPOINT.key(),
+                                    BigQueryConnectorOptions.REST_ENDPOINT.key())
+                            + whichIsMissing(
+                                    endpoint,
+                                    BigQueryConnectorOptions.ENDPOINT,
+                                    restEndpoint,
+                                    BigQueryConnectorOptions.REST_ENDPOINT));
+        }
+    }
+
+    /**
+     * Refuses a source configuration that moves only some of the clients it opens (ADR-0213). A
+     * query or view materialization reaches the REST API and the Storage Read API, so {@code
+     * endpoint} and {@code rest-endpoint} go together. A direct table scan reaches the Storage Read
+     * API alone, so it needs {@code endpoint}, and accepts {@code rest-endpoint} beside it unused,
+     * as a catalog carries both; {@code rest-endpoint} alone would leave its one client on the
+     * default endpoint, and is refused.
+     */
+    private static void checkSourceEndpointsAreComplete(ReadableConfig config, boolean runsQuery) {
+        boolean endpoint = config.getOptional(BigQueryConnectorOptions.ENDPOINT).isPresent();
+        boolean restEndpoint =
+                config.getOptional(BigQueryConnectorOptions.REST_ENDPOINT).isPresent();
+        if (runsQuery && endpoint != restEndpoint) {
+            throw new ValidationException(
+                    String.format(
+                                    "Options '%s' and '%s' go together for a source with '%s' or '%s': the"
+                                            + " query job and the view look-up go to the BigQuery API and"
+                                            + " the rows are read through the Storage Read API, which are"
+                                            + " separate hosts, and an unset one would send that traffic"
+                                            + " to its default endpoint.",
+                                    BigQueryConnectorOptions.ENDPOINT.key(),
+                                    BigQueryConnectorOptions.REST_ENDPOINT.key(),
+                                    BigQueryConnectorOptions.SCAN_QUERY.key(),
+                                    BigQueryConnectorOptions.SCAN_MATERIALIZE_VIEWS.key())
+                            + whichIsMissing(
+                                    endpoint,
+                                    BigQueryConnectorOptions.ENDPOINT,
+                                    restEndpoint,
+                                    BigQueryConnectorOptions.REST_ENDPOINT));
+        }
+        if (!runsQuery && restEndpoint && !endpoint) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' is set but '%s' is not: a direct table scan reads its"
+                                    + " rows through the Storage Read API, which '%s' points at,"
+                                    + " and makes no REST call, so the scan would read from the"
+                                    + " default endpoint.",
+                            BigQueryConnectorOptions.REST_ENDPOINT.key(),
+                            BigQueryConnectorOptions.ENDPOINT.key(),
+                            BigQueryConnectorOptions.ENDPOINT.key()));
+        }
+    }
+
+    /** Renders keys as the module's messages quote them: {@code 'a', 'b'}. */
+    private static String quoted(List<String> keys) {
+        return keys.stream().map(key -> "'" + key + "'").collect(Collectors.joining(", "));
+    }
+
+    /**
+     * Names which of a pair of options the table sets and which it does not, for a refusal that may
+     * reach a table whose set half came from a catalog rather than from its own {@code WITH}
+     * clause.
+     */
+    private static String whichIsMissing(
+            boolean firstSet, ConfigOption<?> first, boolean secondSet, ConfigOption<?> second) {
+        if (firstSet == secondSet) {
+            return String.format(" Neither '%s' nor '%s' is set.", first.key(), second.key());
+        }
+        ConfigOption<?> set = firstSet ? first : second;
+        ConfigOption<?> unset = firstSet ? second : first;
+        return String.format(
+                " '%s' is set, by the table's own options or by its catalog, and '%s' is not.",
+                set.key(), unset.key());
+    }
+
+    private static List<String> presentKeys(ReadableConfig config, ConfigOption<?>... options) {
+        List<String> present = new ArrayList<>();
+        for (ConfigOption<?> option : options) {
+            if (config.getOptional(option).isPresent()) {
+                present.add(option.key());
+            }
+        }
+        return present;
     }
 
     /**

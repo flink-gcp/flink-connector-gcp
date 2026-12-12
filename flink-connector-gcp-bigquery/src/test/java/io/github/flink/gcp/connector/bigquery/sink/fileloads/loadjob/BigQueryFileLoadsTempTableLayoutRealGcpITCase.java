@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob;
 
 import org.apache.flink.metrics.SimpleCounter;
 
+import com.google.cloud.bigquery.BigQueryOptions;
 import com.google.cloud.bigquery.Clustering;
 import com.google.cloud.bigquery.Field;
 import com.google.cloud.bigquery.JobInfo;
@@ -252,7 +253,9 @@ class BigQueryFileLoadsTempTableLayoutRealGcpITCase {
         List<FileLoadsCommittable> committables = stagedByOlderVersion(stage(table));
         DestinationCommitPlan planned = plan(committables);
         assertThat(planned.copy.intermediateLevels).isNotEmpty();
-        BigQueryLoadJobRunner earlier = new BigQueryLoadJobRunner(null, POLL);
+        BigQueryLoadJobRunner earlier =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         // That version's jobs created the temporary tables they filled.
         for (PlannedLoad load : planned.loads) {
             earlier.submitLoad(
@@ -530,7 +533,9 @@ class BigQueryFileLoadsTempTableLayoutRealGcpITCase {
      * attempt that stopped after its copy into the aggregate table.
      */
     private static LoadJobRunner refusingQueries() {
-        LoadJobRunner runner = new BigQueryLoadJobRunner(null, POLL);
+        LoadJobRunner runner =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         return new LoadJobRunner() {
             @Override
             public void submitLoad(String jobId, LoadJobSpec spec) throws IOException {
@@ -564,7 +569,9 @@ class BigQueryFileLoadsTempTableLayoutRealGcpITCase {
      * after its leaf loads and before its first copy.
      */
     private static LoadJobRunner refusingCopies() {
-        LoadJobRunner runner = new BigQueryLoadJobRunner(null, POLL);
+        LoadJobRunner runner =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         return new LoadJobRunner() {
             @Override
             public void submitLoad(String jobId, LoadJobSpec spec) throws IOException {
@@ -662,7 +669,9 @@ class BigQueryFileLoadsTempTableLayoutRealGcpITCase {
                                 temp, schema, tableLayout, null, Duration.ofDays(1));
                     }
                 });
-        BigQueryLoadJobRunner earlier = new BigQueryLoadJobRunner(null, POLL);
+        BigQueryLoadJobRunner earlier =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         for (PlannedLoad load : planned.loads) {
             earlier.submitLoad(load.jobId, specOf(load, schema));
             earlier.awaitJob(load.jobId);
@@ -755,7 +764,9 @@ class BigQueryFileLoadsTempTableLayoutRealGcpITCase {
     void aDestinationDroppedBeforeItsDirectLoadComesBackWithItsCreationOptions() throws Exception {
         String dropped = table("dropped");
         List<FileLoadsCommittable> committables = stage(dropped);
-        LoadJobRunner runner = new BigQueryLoadJobRunner(null, POLL);
+        LoadJobRunner runner =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         LoadJobRunner dropping =
                 new LoadJobRunner() {
                     @Override
@@ -809,7 +820,11 @@ class BigQueryFileLoadsTempTableLayoutRealGcpITCase {
     private static LoadJobOrchestrator orchestrator(
             WriteDisposition disposition, @Nullable Long checkpointId) {
         return orchestrator(
-                disposition, new BigQueryLoadJobRunner(null, POLL), LIMITS, checkpointId);
+                disposition,
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL),
+                LIMITS,
+                checkpointId);
     }
 
     /** An appending commit whose three files fit one direct load per destination. */

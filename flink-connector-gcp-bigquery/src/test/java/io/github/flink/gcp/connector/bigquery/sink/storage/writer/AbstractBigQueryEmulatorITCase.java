@@ -25,6 +25,7 @@ import com.google.cloud.bigquery.StandardTableDefinition;
 import com.google.cloud.bigquery.TableId;
 import com.google.cloud.bigquery.TableInfo;
 import com.google.cloud.bigquery.storage.v1.TableSchema;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.storage.DefaultStreamOptions;
 import io.github.flink.gcp.connector.bigquery.sink.tables.StorageSchemaConverter;
@@ -80,7 +81,8 @@ public abstract class AbstractBigQueryEmulatorITCase {
     public static RowAppenderFactory emulatorAppenderFactory() {
         return new StreamWriterRowAppenderFactory(
                 DefaultStreamOptions.builder().build(),
-                EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint"));
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint")));
     }
 
     /** Creates a table in the emulator dataset with the given Storage-form schema. */

@@ -17,8 +17,10 @@
 package io.github.flink.gcp.connector.bigquery.source.enumerator;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 
 import javax.annotation.Nullable;
 
@@ -38,22 +40,34 @@ public final class DefaultReadSessionCreatorFactory implements ReadSessionCreato
     private static final long serialVersionUID = 1L;
 
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     /**
      * Creates the factory.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
-     * @param emulatorEndpoint the emulator's gRPC endpoint, or {@code null} for BigQuery itself
+     * @param endpoint where the Storage Read API calls go: the default endpoint, a production
+     *     endpoint or an emulator
      */
     public DefaultReadSessionCreatorFactory(
-            @Nullable String serviceAccountKeyFile, @Nullable EmulatorEndpoint emulatorEndpoint) {
+            @Nullable String serviceAccountKeyFile, ClientEndpoint endpoint) {
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
     }
 
     @Override
     public ReadSessionCreator create() {
-        return new ReadClientSessionCreator(serviceAccountKeyFile, emulatorEndpoint);
+        return new ReadClientSessionCreator(serviceAccountKeyFile, endpoint);
+    }
+
+    /**
+     * Returns where the minted creators send their calls; {@code public} for the builder's tests a
+     * package away, as {@code ReadClientRowStreamOpener#retryMaxAttempts()} is.
+     *
+     * @return the endpoint
+     */
+    @VisibleForTesting
+    public ClientEndpoint endpoint() {
+        return endpoint;
     }
 }
