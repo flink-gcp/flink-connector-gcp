@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0217: Bigtable reads and writes address an authorized view configured beside the table
 
 - Status: Accepted
-- Date: 2026-12-12
+- Date: 2026-12-12; revised by [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474) (2026-12-12)
 - Issues: [#1997](https://github.com/flink-gcp/flink-connector-gcp/issues/1997), [#2473](https://github.com/flink-gcp/flink-connector-gcp/issues/2473), [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474)
 - Modules: base (`lineage.internal`), bigtable (`connector.bigtable`, `.source`, `.sink`, `.table`, `.table.function`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md` § Authorized views, and the `authorized-view-id` row of `docs/content/docs/connectors/table/bigtable.md` § Options
@@ -51,7 +51,7 @@ One internal helper, `BigtableTargets.of(TableDestination, String)`, turns the p
   - Change Streams: the Table key is rejected with `scan.mode` = `change-stream`, and the Change Streams builder has no setter, because neither of its requests can name a view.
   - `CREATE_IF_NEEDED`: a missing table or view cannot be created through a view, so the repair has nothing to do; a view's `NOT_FOUND` therefore never enters the table repair, and the writer re-states the check for a configuration that skipped the builder.
   - `sink.write-mode` = `aggregate`: the aggregate write checks its families' aggregate types in the table's schema, which a view-only principal cannot read, and without that check a declared SUM could be applied by a family of another aggregate type.
-  - `EXACTLY_ONCE`: the staged sink checks the app profile and the marker family's policy through `GetAppProfile` and `GetTable`, and only `GetAuthorizedView` could show the marker family inside the view; [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474) carries the question.
+  - `EXACTLY_ONCE`: the staged sink checks the app profile's routing and the marker family's GC rule through `GetAppProfile` and `GetTable`, which a principal granted only the view cannot call; building a view path for it is declined below.
 - **Failure messages name the view.**
   A `NOT_FOUND` through a view, which a principal holding table permissions can receive, reads "the table, the authorized view or one of its column families does not exist", because the service status does not say which.
   A principal granted only views receives `PERMISSION_DENIED` for a view that does not exist instead.
@@ -89,6 +89,17 @@ One internal helper, `BigtableTargets.of(TableDestination, String)`, turns the p
   A principal granted only the view cannot sample the table, so the job would fail to plan exactly where views are meant to help.
 - **Validating a view's definition before writing.**
   `GetAuthorizedView` needs `bigtable.authorizedViews.get`, the service already refuses a request outside the view, and a definition read at startup can change while the job runs.
+- **The staged `EXACTLY_ONCE` sink writing through a view** ([#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474)).
+  The staged guarantee rests on two checks a grant on the view cannot reach ([ADR-0163](0163-bigtable-checkpointed-writes-stage-immutable-mutations-and-retain-row-markers.md)): `GetAppProfile` shows that the profile routes every conditional write to one cluster with transactional writes, and `GetTable` shows that the marker family is raw and carries no GC rule, which the markers' retention requires.
+  `GetAuthorizedView` returns neither a family's GC rule nor a profile's routing policy, so it cannot stand in for either check.
+  The sink could keep both checks by requiring a metadata grant beside the view, `bigtable.appProfiles.get` on the instance and `bigtable.tables.get` on the table (both in `roles/bigtable.viewer`, which carries no data permission), but it would then no longer run on a grant on the view alone, as every write this record allows does.
+  The view's own definition needs no check to keep the guarantee: a marker the view does not admit is written in the same row-atomic request as the record's mutations, so it should fail that whole request with `PERMISSION_DENIED`, as the separate condition and qualifier refusals measured above suggest; that composition is inferred, not measured as one request.
+  What the build would add is narrow.
+  The Table API would gain only `upsert` and `keep-latest`, because `aggregate` is refused with a view for its own reason, and a replay under them can add a writer-clock version or replace a newer value but cannot add a sum twice.
+  On the DataStream API a serializer emitting `AddToCell` would gain the protection [ADR-0166](0166-bigtable-implementation-precedes-final-stage2-acceptance.md) names as the mode's use, a SUM contribution not applied twice, though whether the service accepts an aggregate mutation through a view is unmeasured.
+  No user has asked for either, and the staged mode has no supported workload ([ADR-0166](0166-bigtable-implementation-precedes-final-stage2-acceptance.md)).
+  The question reopens when a user needs a non-idempotent write through a view and can grant the metadata reads, or when the service exposes a profile's routing and a family's GC rule to a grant on the view.
+  The staged mode leaving experimental status would not reopen it alone, because the conflict is between the checks and the view's permissions, not about performance.
 - **Reporting the view as its own lineage dataset.**
   It would separate a view scan from the table's writers, though both touch the same cells.
 
