@@ -382,6 +382,22 @@ public final class CloudTasksConnectorOptions {
                                     + " TaskManager. Cannot be combined with emulator-endpoint.");
 
     /**
+     * The production endpoint the sink's clients reach over TLS with their credentials, in place of
+     * the default one: a Private Service Connect endpoint or a TLS proxy, written as host,
+     * host:port, https://host or https://host:port. Cannot be combined with emulator-endpoint.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The production endpoint the sink's clients reach over TLS with their"
+                                    + " credentials, in place of the default one: a Private Service"
+                                    + " Connect endpoint or a TLS proxy, written as host, host:port,"
+                                    + " https://host or https://host:port. Cannot be combined with"
+                                    + " emulator-endpoint.");
+
+    /**
      * Host and port of a Cloud Tasks emulator. It uses plaintext with no credentials and is for
      * tests only.
      */

@@ -29,6 +29,8 @@ import org.apache.flink.table.factories.utils.FactoryMocks;
 import org.apache.flink.table.runtime.connector.sink.SinkRuntimeProviderContext;
 
 import com.google.cloud.tasks.v2.Task;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksCreateTaskSink;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksStagedCreateTaskSink;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksWriterOptions;
@@ -43,6 +45,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -337,7 +340,103 @@ class CloudTasksDynamicTableFactoryTest {
 
         assertThat(runtimeSink(credentials).getConfig().getServiceAccountKeyFile())
                 .isEqualTo("/var/run/secrets/gcp/key.json");
-        assertThat(runtimeSink(emulator).getConfig().getEmulatorEndpoint()).isNotNull();
+        assertThat(runtimeSink(emulator).getConfig().getEndpoint().isEmulator()).isTrue();
+    }
+
+    @Test
+    void mapsAnEndpointBesideCredentialsAndAChannelPool() {
+        Map<String, String> options = minimalOptions();
+        options.put("endpoint", "cloudtasks-psc.p.googleapis.com");
+        options.put("service-account-key-file", "/var/run/secrets/gcp/key.json");
+        options.put("sink.channel-pool-size", "4");
+
+        var config = runtimeSink(options).getConfig();
+        assertThat(config.getEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "cloudtasks-psc.p.googleapis.com", "endpoint")));
+        assertThat(config.getServiceAccountKeyFile()).isEqualTo("/var/run/secrets/gcp/key.json");
+        assertThat(config.getWriterOptions().getChannelPoolSize()).isEqualTo(4);
+    }
+
+    @Test
+    void theEndpointTakesPartInPlannerEqualityAndSurvivesCopy() {
+        Map<String, String> options = minimalOptions();
+        options.put("endpoint", "cloudtasks-psc.p.googleapis.com");
+        DynamicTableSink withEndpoint = FactoryMocks.createTableSink(SCHEMA, options);
+
+        assertThat(withEndpoint)
+                .isNotEqualTo(FactoryMocks.createTableSink(SCHEMA, minimalOptions()));
+        assertThat(withEndpoint.copy()).isEqualTo(withEndpoint).hasSameHashCodeAs(withEndpoint);
+    }
+
+    /**
+     * The pair is refused before either value is parsed, so a DDL with both, malformed or not,
+     * hears that it must remove one.
+     */
+    @Test
+    void rejectsAnEndpointAlongsideAnEmulatorBeforeParsingEither() {
+        for (String[] values :
+                new String[][] {
+                    {"cloudtasks-psc.p.googleapis.com", "localhost:8123"},
+                    {"http://localhost:1", "localhost"}
+                }) {
+            Map<String, String> options = minimalOptions();
+            options.put("endpoint", values[0]);
+            options.put("emulator-endpoint", values[1]);
+            assertThatThrownBy(() -> FactoryMocks.createTableSink(SCHEMA, options))
+                    .as(Arrays.toString(values))
+                    .rootCause()
+                    .hasMessage(
+                            "Options 'endpoint' and 'emulator-endpoint' cannot be combined: the"
+                                    + " first reaches the service over TLS with credentials, the"
+                                    + " second an emulator over plaintext without them. Remove one"
+                                    + " of the two options.");
+        }
+    }
+
+    /**
+     * The rejection names {@code endpoint}, the key the DDL carried, and is asserted on the root
+     * cause for the reason {@link #rejectsAMalformedEmulatorEndpoint()} gives; the empty value
+     * shows that an option written {@code ''} reaches the parse.
+     */
+    @Test
+    void rejectsAMalformedEndpoint() {
+        for (String malformed : new String[] {"cloudtasks.googleapis.com/v2", ""}) {
+            Map<String, String> options = minimalOptions();
+            options.put("endpoint", malformed);
+
+            assertThatThrownBy(() -> FactoryMocks.createTableSink(SCHEMA, options))
+                    .as("'%s'", malformed)
+                    .rootCause()
+                    .hasMessage(
+                            "endpoint must be host, host:port, https://host or https://host:port,"
+                                    + " with an IPv6 address in brackets and a port in 1..65535,"
+                                    + " was '"
+                                    + malformed
+                                    + "'");
+        }
+    }
+
+    /**
+     * {@link #refusesAnOptionOutrightBeforeReportingTheEndpointShape()} for {@code endpoint}: its
+     * parse runs where the emulator endpoint's does, behind every check that refuses an option
+     * outright. A production endpoint combines with a key file and a channel pool, so the target
+     * family's refusal is the one left to pre-empt it.
+     */
+    @Test
+    void refusesAnOptionOutrightBeforeReportingTheProductionEndpointShape() {
+        Map<String, String> foreignFamily = minimalOptions();
+        foreignFamily.put("target.type", "app-engine");
+        foreignFamily.put("app-engine.relative-uri", "/tasks");
+        foreignFamily.put("endpoint", "localhost/v2");
+        assertThatThrownBy(() -> FactoryMocks.createTableSink(SCHEMA, foreignFamily))
+                .as("an http option under the App Engine target")
+                .rootCause()
+                .hasMessageContaining(
+                        "Option 'http.url' does not belong to target.type 'app-engine'")
+                .hasMessageNotContaining("must be host, host:port");
     }
 
     @Test

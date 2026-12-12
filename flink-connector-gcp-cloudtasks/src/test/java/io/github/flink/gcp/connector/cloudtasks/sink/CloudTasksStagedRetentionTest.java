@@ -23,6 +23,7 @@ import org.apache.flink.metrics.groups.SinkCommitterMetricGroup;
 
 import com.google.cloud.tasks.v2.Task;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.DefaultTaskCreatorFactory;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.TaskCreator;
 import io.github.flink.gcp.connector.testutils.TestSinkCommitterMetricGroup;
@@ -38,6 +39,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -88,6 +90,22 @@ class CloudTasksStagedRetentionTest {
         assertThat(factory.closed).isEqualTo(3);
     }
 
+    @Test
+    void aConfiguredEndpointKeepsTheReadback() throws Exception {
+        // Only an emulator skips it: a production endpoint serves v2beta3 as the default does.
+        var factory = new RecordingFactory();
+        try (var ignored =
+                sink(
+                                CloudTasksStagedOptions.builder().build(),
+                                builder -> builder.endpoint("cloudtasks-psc.p.googleapis.com"),
+                                factory,
+                                false)
+                        .createCommitter(context())) {
+            assertThat(factory.reads).isEqualTo(1);
+            assertThat(factory.creators).isEqualTo(1);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void theCommitterRegistersTheClientSeriesOnlyWhenExportedAndHandsTheirMetricsToItsCreator(
@@ -117,14 +135,28 @@ class CloudTasksStagedRetentionTest {
             boolean emulator,
             RecordingFactory factory,
             boolean exportClientMetricsToFlink) {
+        return sink(
+                options,
+                builder -> {
+                    if (emulator) {
+                        builder.emulatorEndpoint("localhost:1");
+                    }
+                },
+                factory,
+                exportClientMetricsToFlink);
+    }
+
+    private static CloudTasksStagedCreateTaskSink<String> sink(
+            CloudTasksStagedOptions options,
+            Consumer<CloudTasksSinkBuilder<String>> configure,
+            RecordingFactory factory,
+            boolean exportClientMetricsToFlink) {
         var builder =
                 CloudTasksSink.<String>builder()
                         .queue(QueueDestination.of("p", "l", "q"))
                         .serializer(value -> Task.getDefaultInstance())
                         .exportClientMetricsToFlink(exportClientMetricsToFlink);
-        if (emulator) {
-            builder.emulatorEndpoint("localhost:1");
-        }
+        configure.accept(builder);
         var config = ((CloudTasksCreateTaskSink<String>) builder.build()).getConfig();
         return new CloudTasksStagedCreateTaskSink<>(config, options) {
             private static final long serialVersionUID = 1L;
@@ -175,7 +207,7 @@ class CloudTasksStagedRetentionTest {
         private final List<ClientMetrics> clientMetrics = new ArrayList<>();
 
         private RecordingFactory() {
-            super(null, null, null);
+            super(null, ClientEndpoint.serviceDefault(), null);
         }
 
         @Override

@@ -32,9 +32,10 @@ import com.google.cloud.tasks.v2.CreateTaskRequest;
 import com.google.cloud.tasks.v2.Task;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.grpc.CallOptions;
 import io.grpc.Deadline;
 
@@ -45,7 +46,8 @@ import java.io.IOException;
 /**
  * Creates a {@link TaskCreator} backed by a {@code google-cloud-tasks} {@link CloudTasksClient},
  * connecting either to production Cloud Tasks with application-default or configured
- * service-account credentials, or to an emulator over a plaintext channel with no credentials.
+ * service-account credentials, at the default endpoint or a configured one (ADR-0213), or to an
+ * emulator over a plaintext channel with no credentials.
  *
  * <p>The client's own retry configuration is left alone: it retries {@code CreateTask} on nothing
  * at all, which is the reason the writer owns retrying (see {@code CloudTasksWriterOptions}).
@@ -65,8 +67,14 @@ import java.io.IOException;
  * bump (ADR-0186).
  *
  * <p>Checkpointed creation also uses this factory for a production-only v2beta3 queue-retention
- * readback with the same credential selection. That client surface is beta in the pinned SDK;
- * retain its published retention semantics when updating the dependency (ADR-0158).
+ * readback with the same credential selection and endpoint. That client surface is beta in the
+ * pinned SDK; retain its published retention semantics when updating the dependency (ADR-0158).
+ *
+ * <p>A configured endpoint is set on each client's settings, not on its transport provider: a
+ * provider without an endpoint of its own, the resized one included, takes the settings' endpoint
+ * when the client opens, and an endpoint set on the settings also turns off gax's automatic switch
+ * to the API's mTLS host. gax's experimental S2A path decides separately and still applies to an
+ * endpoint whose target the default {@code cloudtasks.googleapis.com:443} contains (ADR-0213).
  *
  * <p>Every channel runs on the connector's gRPC event-loop group ({@link GrpcEventLoops},
  * ADR-0208), not on gRPC's own, whose delayed destroy can run after Flink closes the job's class
@@ -82,28 +90,29 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
     private static final long serialVersionUID = 1L;
 
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final Integer channelPoolSize;
 
     /**
      * Creates the factory.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Cloud Tasks
+     * @param endpoint where the clients send their calls: Cloud Tasks' default endpoint, a
+     *     configured production endpoint, or an emulator (plaintext, no credentials)
      * @param channelPoolSize the production transport's gRPC channel count, or {@code null} to
      *     leave the client's default transport alone; rejected beside an emulator endpoint
      */
     public DefaultTaskCreatorFactory(
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable Integer channelPoolSize) {
+        Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         Preconditions.checkArgument(
-                emulatorEndpoint == null || channelPoolSize == null,
+                !endpoint.isEmulator() || channelPoolSize == null,
                 "channelPoolSize cannot be combined with an emulator endpoint: the emulator uses"
                         + " one plaintext channel.");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.channelPoolSize = channelPoolSize;
     }
 
@@ -113,10 +122,9 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
         return serviceAccountKeyFile;
     }
 
-    /** The configured emulator endpoint; the test seam pinning the sink's wiring. */
-    @Nullable
-    EmulatorEndpoint emulatorEndpoint() {
-        return emulatorEndpoint;
+    /** The configured endpoint; the test seam pinning the sink's wiring. */
+    ClientEndpoint endpoint() {
+        return endpoint;
     }
 
     /** The configured channel-pool size; the test seam pinning the sink's wiring. */
@@ -129,9 +137,12 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
     public TaskCreator create(@Nullable ClientMetrics clientMetrics) throws IOException {
         GrpcEventLoops.LeasedClient<CloudTasksClient> client = null;
         try {
-            if (emulatorEndpoint == null) {
+            if (!endpoint.isEmulator()) {
                 CloudTasksSettings.Builder settings =
-                        productionSettings(serviceAccountKeyFile, channelPoolSize);
+                        productionSettings(
+                                CloudTasksCredentials.load(serviceAccountKeyFile),
+                                endpoint.getServiceEndpoint(),
+                                channelPoolSize);
                 applyClientMetrics(settings, clientMetrics);
                 client =
                         GrpcEventLoops.open(
@@ -140,7 +151,7 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
                 client =
                         EmulatorChannels.openLeasedClient(
                                 CloudTasksSettings.defaultGrpcTransportProviderBuilder(),
-                                emulatorEndpoint,
+                                endpoint.getEmulatorEndpoint(),
                                 channel -> {
                                     CloudTasksSettings.Builder settings =
                                             CloudTasksSettings.newBuilder()
@@ -160,19 +171,34 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
         }
     }
 
+    /**
+     * The production client's settings.
+     *
+     * @param credentials the credentials, or {@code null} to leave the client's application-default
+     *     credentials alone
+     * @param endpoint the configured endpoint, or {@code null} for the client's default
+     * @param channelPoolSize the transport's gRPC channel count, or {@code null} for the client's
+     *     default transport
+     * @return the settings
+     * @throws IOException if the settings cannot be created
+     */
     static CloudTasksSettings.Builder productionSettings(
-            @Nullable String serviceAccountKeyFile, @Nullable Integer channelPoolSize)
+            @Nullable CredentialsProvider credentials,
+            @Nullable ServiceEndpoint endpoint,
+            @Nullable Integer channelPoolSize)
             throws IOException {
         CloudTasksSettings.Builder settings = CloudTasksSettings.newBuilder();
-        CredentialsProvider credentials = CloudTasksCredentials.load(serviceAccountKeyFile);
         if (credentials != null) {
             settings.setCredentialsProvider(credentials);
+        }
+        if (endpoint != null) {
+            settings.setEndpoint(endpoint.getTarget());
         }
         if (channelPoolSize != null) {
             // The service's default transport provider builder, resized. Starting from it keeps
             // the provider-level default a bare builder would lose — the unbounded inbound message
-            // size — while the endpoint and credentials are applied by the client context
-            // regardless of which builder produced the provider.
+            // size — while the client context gives the provider, which carries no endpoint of its
+            // own, the settings' endpoint and credentials.
             settings.setTransportChannelProvider(
                     CloudTasksSettings.defaultGrpcTransportProviderBuilder()
                             .setChannelPoolSettings(
@@ -200,7 +226,7 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
     }
 
     /**
-     * Reads queue retention using v2beta3 and the creation client's credentials.
+     * Reads queue retention using v2beta3 and the creation client's credentials and endpoint.
      *
      * @param queuePath the pre-provisioned queue
      * @return its published retention, using the one-hour default for an absent field
@@ -208,19 +234,42 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
      */
     public java.time.Duration readQueueRetention(String queuePath) throws IOException {
         Preconditions.checkState(
-                emulatorEndpoint == null,
+                !endpoint.isEmulator(),
                 "Queue retention readback is unavailable for an emulator endpoint.");
-        try (var client = openRetentionClient(serviceAccountKeyFile)) {
+        try (var client = openRetentionClient()) {
             return queueRetention(client.client().getQueue(queuePath));
         } catch (RuntimeException e) {
             throw retentionReadFailure(e);
         }
     }
 
-    /** Opens the v2beta3 client the retention readback uses, on the event-loop group. */
+    /**
+     * Opens the v2beta3 client the retention readback uses, with this factory's credentials and
+     * endpoint, on the event-loop group. Separate so that a test can open the readback's own client
+     * and dial it.
+     *
+     * @return the client and its lease
+     * @throws IOException if the configured key file cannot be read or the client cannot be created
+     */
+    GrpcEventLoops.LeasedClient<com.google.cloud.tasks.v2beta3.CloudTasksClient>
+            openRetentionClient() throws IOException {
+        return openRetentionClient(
+                retentionSettings(
+                        CloudTasksCredentials.load(serviceAccountKeyFile),
+                        endpoint.getServiceEndpoint()));
+    }
+
+    /**
+     * Opens the v2beta3 client the retention readback uses, on the event-loop group.
+     *
+     * @param settings the settings {@link #retentionSettings(CredentialsProvider, ServiceEndpoint)}
+     *     built
+     * @return the client and its lease
+     * @throws IOException if the client cannot be created
+     */
     static GrpcEventLoops.LeasedClient<com.google.cloud.tasks.v2beta3.CloudTasksClient>
-            openRetentionClient(@Nullable String serviceAccountKeyFile) throws IOException {
-        var settings = retentionSettings(serviceAccountKeyFile);
+            openRetentionClient(com.google.cloud.tasks.v2beta3.CloudTasksSettings.Builder settings)
+                    throws IOException {
         return GrpcEventLoops.open(
                 lease ->
                         com.google.cloud.tasks.v2beta3.CloudTasksClient.create(
@@ -235,12 +284,24 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
                         + "; verify cloudtasks.queues.get, queue configuration and service availability.");
     }
 
+    /**
+     * The retention readback client's settings.
+     *
+     * @param credentials the credentials, or {@code null} to leave the client's application-default
+     *     credentials alone
+     * @param endpoint the configured endpoint, or {@code null} for the client's default
+     * @return the settings
+     * @throws IOException if the settings cannot be created
+     */
     static com.google.cloud.tasks.v2beta3.CloudTasksSettings.Builder retentionSettings(
-            @Nullable String serviceAccountKeyFile) throws IOException {
+            @Nullable CredentialsProvider credentials, @Nullable ServiceEndpoint endpoint)
+            throws IOException {
         var settings = com.google.cloud.tasks.v2beta3.CloudTasksSettings.newBuilder();
-        CredentialsProvider credentials = CloudTasksCredentials.load(serviceAccountKeyFile);
         if (credentials != null) {
             settings.setCredentialsProvider(credentials);
+        }
+        if (endpoint != null) {
+            settings.setEndpoint(endpoint.getTarget());
         }
         return settings;
     }

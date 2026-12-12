@@ -281,7 +281,7 @@ Cloud Tasks or App Engine and cannot be overridden.
 
 ### Authentication has two independent identities
 
-`service-account-key-file` authenticates the eager writer or staged committer to the Cloud Tasks API.
+`service-account-key-file` authenticates the eager writer or staged committer to the Cloud Tasks API, at its default endpoint or at the one `endpoint` names.
 When it is absent that component uses application-default credentials.
 The file path, not the credential contents, travels in the job graph, and each TaskManager reads the file when its eager writer or staged committer starts.
 
@@ -360,10 +360,14 @@ An option left out leaves the corresponding DataStream setting at its existing d
 | `format` | String | **required** | serialization format discovery for physical columns; `form-urlencoded` provides the built-in form encoding described above |
 | `target.type` | `http` \| `app-engine` | `http` | selects the external HTTP or App Engine protobuf request arm |
 | `service-account-key-file` | String | application-default credentials | `CloudTasksSinkBuilder.serviceAccountKeyFile(...)` |
-| `emulator-endpoint` | String | production Cloud Tasks | `CloudTasksSinkBuilder.emulatorEndpoint(...)` as `host:port`; plaintext and no credentials. Parsed when the statement is planned, so a malformed value fails on the client, and the rejection names `emulator-endpoint` — the key written in the DDL |
+| `endpoint` | String | the client library's default, `cloudtasks.googleapis.com` in Google's default universe | `CloudTasksSinkBuilder.endpoint(...)`: a Private Service Connect endpoint or a TLS proxy the clients reach over TLS with their credentials, written as `host`, `host:port`, `https://host` or `https://host:port`. The rejection of a malformed value names `endpoint`. See [Private endpoints]({{< relref "docs/connectors/datastream/cloudtasks" >}}#private-endpoints) |
+| `emulator-endpoint` | String | production Cloud Tasks, at the default or configured endpoint | `CloudTasksSinkBuilder.emulatorEndpoint(...)` as `host:port`; plaintext and no credentials. Parsed when the statement is planned, so a malformed value fails on the client, and the rejection names `emulator-endpoint` — the key written in the DDL |
 | `client-metrics.export-to-flink` | Boolean | off | `CloudTasksSinkBuilder.exportClientMetricsToFlink(...)`: reports the client's `CreateTask` call count and duration on the writer's metric group, or on the committer's with `sink.delivery-guarantee = 'exactly-once'`; see [Client RPC metrics]({{< relref "docs/connectors/datastream/cloudtasks" >}}#client-rpc-metrics) |
 
 `service-account-key-file` and `emulator-endpoint` are mutually exclusive.
+`endpoint` and `emulator-endpoint` are mutually exclusive too, and the statement is refused before either value is parsed.
+An endpoint decides where the table's credentials are presented, so an `OPTIONS` hint that sets one, on a table that carries a key file or under application-default credentials, decides where that identity's access token is sent.
+`table.dynamic-table-options.enabled = false`, set where users cannot change it in their session, refuses such hints on the tables a statement reads, but Flink 1.20.6 and 2.2.1 apply a hint on an `INSERT` target whatever the option's value, so a deployment that accepts statements from users it does not trust with that identity has to keep their hints from setting an endpoint on the tables they write to by other means, such as by checking their statements before they reach Flink.
 Service-account keys are long-lived secrets, so prefer an attached service account or Workload
 Identity where the deployment supports one.
 
@@ -508,7 +512,7 @@ Streaming planners report false even for finite input, so finite STREAMING jobs 
 The shared graph check rejects BATCH, AUTOMATIC, disabled checkpointing, at-least-once checkpoint alignment and disabled checkpoints after tasks finish.
 In a Table job, `execution.runtime-mode=AUTOMATIC` does not get that far on the supported Flink versions: their Table API accepts only an explicit BATCH or STREAMING mode and refuses AUTOMATIC before the sink is planned.
 These are planning checks, not remote queue checks.
-The committer performs the retention readback at startup; an emulator endpoint skips it, and disabling verification makes retention the operator's responsibility.
+The committer performs the retention readback at startup, using the same endpoint setting as task creation; an emulator endpoint skips it, and disabling verification makes retention the operator's responsibility.
 No path creates a queue or updates queue policy.
 
 Recovery requires the latest retained checkpoint, a finite restart policy, and the same mapped operator state and queue.

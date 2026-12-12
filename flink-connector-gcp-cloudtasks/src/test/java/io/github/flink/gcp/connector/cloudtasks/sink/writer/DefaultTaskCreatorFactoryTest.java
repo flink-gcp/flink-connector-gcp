@@ -37,13 +37,18 @@ import com.google.cloud.tasks.v2.CreateTaskRequest;
 import com.google.cloud.tasks.v2.Task;
 import com.google.cloud.tasks.v2.stub.CloudTasksStub;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.CloudTasksClientMetrics;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksCreateTaskSink;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSinkConfig;
+import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksStagedCreateTaskSink;
+import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksStagedOptions;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksWriterOptions;
 import io.github.flink.gcp.connector.testutils.EventLoopObserver;
+import io.github.flink.gcp.connector.testutils.FirstByteServer;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
@@ -55,6 +60,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -66,6 +72,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Tests for {@link DefaultTaskCreatorFactory}. */
 class DefaultTaskCreatorFactoryTest {
+
+    /** A Private Service Connect name, the kind of endpoint Cloud Tasks is reached through. */
+    private static final ServiceEndpoint ENDPOINT =
+            ServiceEndpoint.parse("cloudtasks-psc.p.googleapis.com", "endpoint");
 
     @TempDir Path tempDir;
 
@@ -81,7 +91,9 @@ class DefaultTaskCreatorFactoryTest {
         Path keyFile = ServiceAccountKeyFiles.create(tempDir);
 
         CloudTasksSettings settings =
-                DefaultTaskCreatorFactory.productionSettings(keyFile.toString(), null).build();
+                DefaultTaskCreatorFactory.productionSettings(
+                                CloudTasksCredentials.load(keyFile.toString()), null, null)
+                        .build();
 
         assertThat(settings.getCredentialsProvider()).isInstanceOf(FixedCredentialsProvider.class);
         assertThat(settings.getCredentialsProvider().getCredentials())
@@ -91,14 +103,15 @@ class DefaultTaskCreatorFactoryTest {
     @Test
     void absentConfiguredCredentialsLeaveApplicationDefaultsInEffect() throws Exception {
         CloudTasksSettings settings =
-                DefaultTaskCreatorFactory.productionSettings(null, null).build();
+                DefaultTaskCreatorFactory.productionSettings(null, null, null).build();
 
         assertThat(settings.getCredentialsProvider()).isInstanceOf(GoogleCredentialsProvider.class);
     }
 
     @Test
     void aConfiguredChannelPoolSizesTheProductionTransport() throws Exception {
-        CloudTasksSettings settings = DefaultTaskCreatorFactory.productionSettings(null, 4).build();
+        CloudTasksSettings settings =
+                DefaultTaskCreatorFactory.productionSettings(null, null, 4).build();
 
         InstantiatingGrpcChannelProvider provider =
                 (InstantiatingGrpcChannelProvider) settings.getTransportChannelProvider();
@@ -117,12 +130,159 @@ class DefaultTaskCreatorFactoryTest {
         // itself touches no transport code. If a gax bump fails this, the factory is not at fault:
         // update ADR-0134, the channelPoolSize javadoc and the docs' throughput formula instead.
         CloudTasksSettings settings =
-                DefaultTaskCreatorFactory.productionSettings(null, null).build();
+                DefaultTaskCreatorFactory.productionSettings(null, null, null).build();
 
         InstantiatingGrpcChannelProvider provider =
                 (InstantiatingGrpcChannelProvider) settings.getTransportChannelProvider();
         assertThat(provider.getChannelPoolSettings())
                 .isEqualTo(ChannelPoolSettings.staticallySized(1));
+    }
+
+    @Test
+    void aConfiguredEndpointReachesBothClientsSettingsWithEitherTransport() throws Exception {
+        // The resized provider carries no endpoint of its own, so the settings' endpoint is the
+        // one the client resolves with a pool as without one.
+        for (Integer pool : new Integer[] {null, 4}) {
+            assertThat(
+                            DefaultTaskCreatorFactory.productionSettings(null, ENDPOINT, pool)
+                                    .build()
+                                    .getEndpoint())
+                    .as("the creator's endpoint with channel pool %s", pool)
+                    .isEqualTo("cloudtasks-psc.p.googleapis.com:443");
+        }
+        assertThat(
+                        DefaultTaskCreatorFactory.retentionSettings(null, ENDPOINT)
+                                .build()
+                                .getEndpoint())
+                .isEqualTo("cloudtasks-psc.p.googleapis.com:443");
+    }
+
+    @Test
+    void withoutAConfiguredEndpointBothClientsKeepTheirDefault() throws Exception {
+        // Compared with the SDK's own settings built here rather than with the static default: a
+        // GOOGLE_CLOUD_UNIVERSE_DOMAIN in the environment moves the built endpoint, not that
+        // constant.
+        assertThat(
+                        DefaultTaskCreatorFactory.productionSettings(null, null, null)
+                                .build()
+                                .getEndpoint())
+                .isEqualTo(CloudTasksSettings.newBuilder().build().getEndpoint());
+        assertThat(DefaultTaskCreatorFactory.retentionSettings(null, null).build().getEndpoint())
+                .isEqualTo(
+                        com.google.cloud.tasks.v2beta3.CloudTasksSettings.newBuilder()
+                                .build()
+                                .getEndpoint());
+    }
+
+    @Test
+    void theFactoryCarriesItsEndpointAndCredentialsToTheCreatorAndTheReadback() throws Exception {
+        // Through create() and the readback's own opener, on both transports. The channels
+        // connect lazily, so nothing here talks to the service.
+        Path keyFile = ServiceAccountKeyFiles.create(tempDir);
+        for (Integer pool : new Integer[] {null, 2}) {
+            DefaultTaskCreatorFactory factory =
+                    new DefaultTaskCreatorFactory(
+                            keyFile.toString(), ClientEndpoint.service(ENDPOINT), pool);
+            try (var creator =
+                    (DefaultTaskCreatorFactory.CloudTasksClientAdapter) factory.create(null)) {
+                CloudTasksSettings settings = creator.client().getSettings();
+                assertThat(settings.getEndpoint())
+                        .as("the creator's endpoint with channel pool %s", pool)
+                        .isEqualTo(ENDPOINT.getTarget());
+                assertThat(settings.getCredentialsProvider().getCredentials())
+                        .isInstanceOf(ServiceAccountCredentials.class);
+            }
+            try (var readback = factory.openRetentionClient()) {
+                var settings = readback.client().getSettings();
+                assertThat(settings.getEndpoint()).isEqualTo(ENDPOINT.getTarget());
+                assertThat(settings.getCredentialsProvider().getCredentials())
+                        .isInstanceOf(ServiceAccountCredentials.class);
+            }
+        }
+    }
+
+    /**
+     * A configured endpoint is dialled over TLS by the creator the factory builds, with the
+     * client's default transport and with a resized pool. The first byte the loopback server reads
+     * is a TLS handshake record, where the emulator arm's plaintext channel would send HTTP/2's
+     * preface. The key file only lets the client be created without application-default
+     * credentials: gRPC asks the credentials for a token once the connection is ready, and the
+     * server closes it after that byte, so no token is requested.
+     */
+    @Test
+    void aConfiguredEndpointIsDialledOverTlsByTheCreatorWithEitherTransport() throws Exception {
+        Path keyFile = ServiceAccountKeyFiles.create(tempDir);
+        for (Integer pool : new Integer[] {null, 2}) {
+            try (FirstByteServer server = new FirstByteServer();
+                    TaskCreator creator =
+                            new DefaultTaskCreatorFactory(
+                                            keyFile.toString(), loopback(server), pool)
+                                    .create(null)) {
+                ApiFuture<Task> call =
+                        creator.createTask(
+                                CreateTaskRequest.newBuilder()
+                                        .setParent("projects/p/locations/l/queues/q")
+                                        .build());
+                try {
+                    assertThat(server.firstByte(call))
+                            .as("the first byte with channel pool %s", pool)
+                            .isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+                } finally {
+                    call.cancel(true);
+                }
+            }
+        }
+    }
+
+    /** As above, for the v2beta3 client the factory opens for the retention readback. */
+    @Test
+    void aConfiguredEndpointIsDialledOverTlsByTheRetentionReadback() throws Exception {
+        Path keyFile = ServiceAccountKeyFiles.create(tempDir);
+        try (FirstByteServer server = new FirstByteServer();
+                var client =
+                        new DefaultTaskCreatorFactory(keyFile.toString(), loopback(server), null)
+                                .openRetentionClient()) {
+            ApiFuture<com.google.cloud.tasks.v2beta3.Queue> call =
+                    client.client()
+                            .getQueueCallable()
+                            .futureCall(
+                                    com.google.cloud.tasks.v2beta3.GetQueueRequest.newBuilder()
+                                            .setName("projects/p/locations/l/queues/q")
+                                            .build());
+            try {
+                assertThat(server.firstByte(call)).isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+            } finally {
+                call.cancel(true);
+            }
+        }
+    }
+
+    /**
+     * The readback at a configured endpoint passes the emulator precondition and opens its client
+     * through {@link DefaultTaskCreatorFactory#openRetentionClient()}, which the two tests above
+     * dial. The opener stops the call there, so nothing is dialled.
+     */
+    @Test
+    void theReadbackAtAConfiguredEndpointOpensTheFactorysOwnClient() {
+        DefaultTaskCreatorFactory factory =
+                new DefaultTaskCreatorFactory(null, ClientEndpoint.service(ENDPOINT), null) {
+                    private static final long serialVersionUID = 1L;
+
+                    @Override
+                    GrpcEventLoops.LeasedClient<com.google.cloud.tasks.v2beta3.CloudTasksClient>
+                            openRetentionClient() throws IOException {
+                        throw new IOException("opened the factory's readback client");
+                    }
+                };
+
+        assertThatThrownBy(() -> factory.readQueueRetention("projects/p/locations/l/queues/q"))
+                .isInstanceOf(IOException.class)
+                .hasMessage("opened the factory's readback client");
+    }
+
+    private static ClientEndpoint loopback(FirstByteServer server) {
+        return ClientEndpoint.service(
+                ServiceEndpoint.parse("127.0.0.1:" + server.port(), "endpoint"));
     }
 
     @Test
@@ -132,7 +292,8 @@ class DefaultTaskCreatorFactoryTest {
         // The channels connect lazily, so nothing here talks to the service.
         Path keyFile = ServiceAccountKeyFiles.create(tempDir);
         DefaultTaskCreatorFactory factory =
-                new DefaultTaskCreatorFactory(keyFile.toString(), null, null);
+                new DefaultTaskCreatorFactory(
+                        keyFile.toString(), ClientEndpoint.serviceDefault(), null);
 
         try (var exporting =
                         (DefaultTaskCreatorFactory.CloudTasksClientAdapter)
@@ -150,31 +311,42 @@ class DefaultTaskCreatorFactoryTest {
 
     @Test
     void aProductionCreatorBuildsItsChannelsOnTheEventLoopGroup() throws Exception {
-        // Both transports: the client's default one and a resized pool, which the lease must not
-        // cost its size. The channels connect lazily, so nothing here talks to the service.
+        // Both transports, the client's default one and a resized pool, which the lease must not
+        // cost its size, at the default endpoint and at a configured one. The channels connect
+        // lazily, so nothing here talks to the service.
         Path keyFile = ServiceAccountKeyFiles.create(tempDir);
 
-        for (Integer pool : new Integer[] {null, 2}) {
-            EventLoopObserver.LoopStarts starts = loopStartsFromNow();
-            TaskCreator creator =
-                    new DefaultTaskCreatorFactory(keyFile.toString(), null, pool).create(null);
-            try {
+        for (ClientEndpoint endpoint :
+                new ClientEndpoint[] {
+                    ClientEndpoint.serviceDefault(), ClientEndpoint.service(ENDPOINT)
+                }) {
+            for (Integer pool : new Integer[] {null, 2}) {
+                EventLoopObserver.LoopStarts starts = loopStartsFromNow();
+                TaskCreator creator =
+                        new DefaultTaskCreatorFactory(keyFile.toString(), endpoint, pool)
+                                .create(null);
+                try {
+                    assertThat(GrpcEventLoops.isRunning())
+                            .as("the creator holds an event-loop lease")
+                            .isTrue();
+                    InstantiatingGrpcChannelProvider provider =
+                            provider(
+                                    ((DefaultTaskCreatorFactory.CloudTasksClientAdapter) creator)
+                                            .client()
+                                            .getSettings()
+                                            .getTransportChannelProvider());
+                    assertThat(provider.getChannelPoolSettings())
+                            .as("%s with channel pool %s", endpoint, pool)
+                            .isEqualTo(
+                                    ChannelPoolSettings.staticallySized(pool == null ? 1 : pool));
+                    assertBuildsChannelsOnTheGroup(provider, starts);
+                } finally {
+                    creator.close();
+                }
                 assertThat(GrpcEventLoops.isRunning())
-                        .as("the creator holds an event-loop lease")
-                        .isTrue();
-                InstantiatingGrpcChannelProvider provider =
-                        provider(
-                                ((DefaultTaskCreatorFactory.CloudTasksClientAdapter) creator)
-                                        .client()
-                                        .getSettings()
-                                        .getTransportChannelProvider());
-                assertThat(provider.getChannelPoolSettings())
-                        .isEqualTo(ChannelPoolSettings.staticallySized(pool == null ? 1 : pool));
-                assertBuildsChannelsOnTheGroup(provider, starts);
-            } finally {
-                creator.close();
+                        .as("the creator released its lease")
+                        .isFalse();
             }
-            assertThat(GrpcEventLoops.isRunning()).as("the creator released its lease").isFalse();
         }
     }
 
@@ -183,10 +355,18 @@ class DefaultTaskCreatorFactoryTest {
         // A key file rather than ADC: the client resolves its credentials as it is created, and a
         // build machine need not have application-default credentials.
         Path keyFile = ServiceAccountKeyFiles.create(tempDir);
-        EventLoopObserver.LoopStarts starts = loopStartsFromNow();
-        try (var client = DefaultTaskCreatorFactory.openRetentionClient(keyFile.toString())) {
-            assertBuildsChannelsOnTheGroup(
-                    provider(client.client().getSettings().getTransportChannelProvider()), starts);
+        for (ClientEndpoint endpoint :
+                new ClientEndpoint[] {
+                    ClientEndpoint.serviceDefault(), ClientEndpoint.service(ENDPOINT)
+                }) {
+            EventLoopObserver.LoopStarts starts = loopStartsFromNow();
+            try (var client =
+                    new DefaultTaskCreatorFactory(keyFile.toString(), endpoint, null)
+                            .openRetentionClient()) {
+                assertBuildsChannelsOnTheGroup(
+                        provider(client.client().getSettings().getTransportChannelProvider()),
+                        starts);
+            }
         }
     }
 
@@ -246,8 +426,9 @@ class DefaultTaskCreatorFactoryTest {
                         () ->
                                 new DefaultTaskCreatorFactory(
                                         null,
-                                        EmulatorEndpoint.parse(
-                                                "localhost:8123", "emulatorEndpoint"),
+                                        ClientEndpoint.emulator(
+                                                EmulatorEndpoint.parse(
+                                                        "localhost:8123", "emulatorEndpoint")),
                                         4))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("channelPoolSize");
@@ -266,7 +447,8 @@ class DefaultTaskCreatorFactoryTest {
                 TaskCreator creator =
                         new DefaultTaskCreatorFactory(
                                         null,
-                                        EmulatorEndpoint.parse(target, "emulatorEndpoint"),
+                                        ClientEndpoint.emulator(
+                                                EmulatorEndpoint.parse(target, "emulatorEndpoint")),
                                         null)
                                 .create(null);
                 try {
@@ -318,6 +500,7 @@ class DefaultTaskCreatorFactoryTest {
                 TestSinkConfigs.config(
                         TestSinkConfigs.builder()
                                 .serviceAccountKeyFile("/var/run/secrets/gcp/key.json")
+                                .endpoint("cloudtasks-psc.p.googleapis.com")
                                 .writerOptions(
                                         CloudTasksWriterOptions.builder()
                                                 .channelPoolSize(3)
@@ -327,8 +510,36 @@ class DefaultTaskCreatorFactoryTest {
                 new CloudTasksCreateTaskSink<>(config).taskCreatorFactory();
 
         assertThat(factory.serviceAccountKeyFile()).isEqualTo("/var/run/secrets/gcp/key.json");
-        assertThat(factory.emulatorEndpoint()).isNull();
+        assertThat(factory.endpoint()).isEqualTo(ClientEndpoint.service(ENDPOINT));
         assertThat(factory.channelPoolSize()).isEqualTo(3);
+    }
+
+    @Test
+    void theStagedSinkPassesItsConfigurationIntoTheFactoryItReadsBackAndCreatesWith() {
+        // The committer's factory serves both the readback and the creator, so the endpoint must
+        // reach it as it reaches the eager writer's.
+        CloudTasksSinkConfig<String> config =
+                TestSinkConfigs.config(
+                        TestSinkConfigs.builder()
+                                .serviceAccountKeyFile("/var/run/secrets/gcp/key.json")
+                                .endpoint("cloudtasks-psc.p.googleapis.com")
+                                .writerOptions(
+                                        CloudTasksWriterOptions.builder()
+                                                .channelPoolSize(3)
+                                                .build()));
+        DefaultTaskCreatorFactory[] factory = new DefaultTaskCreatorFactory[1];
+        new CloudTasksStagedCreateTaskSink<>(
+                config, CloudTasksStagedOptions.builder().build(), null) {
+            private static final long serialVersionUID = 1L;
+
+            {
+                factory[0] = taskCreatorFactory();
+            }
+        };
+
+        assertThat(factory[0].serviceAccountKeyFile()).isEqualTo("/var/run/secrets/gcp/key.json");
+        assertThat(factory[0].endpoint()).isEqualTo(ClientEndpoint.service(ENDPOINT));
+        assertThat(factory[0].channelPoolSize()).isEqualTo(3);
     }
 
     @Test
@@ -336,14 +547,16 @@ class DefaultTaskCreatorFactoryTest {
             throws Exception {
         Path key = ServiceAccountKeyFiles.create(tempDir);
         assertThat(
-                        DefaultTaskCreatorFactory.retentionSettings(key.toString())
+                        DefaultTaskCreatorFactory.retentionSettings(
+                                        CloudTasksCredentials.load(key.toString()), null)
                                 .getCredentialsProvider()
                                 .getCredentials())
                 .isEqualTo(
-                        DefaultTaskCreatorFactory.productionSettings(key.toString(), null)
+                        DefaultTaskCreatorFactory.productionSettings(
+                                        CloudTasksCredentials.load(key.toString()), null, null)
                                 .getCredentialsProvider()
                                 .getCredentials());
-        assertThat(DefaultTaskCreatorFactory.retentionSettings(null).getCredentialsProvider())
+        assertThat(DefaultTaskCreatorFactory.retentionSettings(null, null).getCredentialsProvider())
                 .isInstanceOf(GoogleCredentialsProvider.class);
         var queue = com.google.cloud.tasks.v2beta3.Queue.newBuilder();
         assertThat(DefaultTaskCreatorFactory.queueRetention(queue.build()))
@@ -364,7 +577,8 @@ class DefaultTaskCreatorFactoryTest {
         var factory =
                 new DefaultTaskCreatorFactory(
                         "/missing-must-not-be-read.json",
-                        EmulatorEndpoint.parse("localhost:8123", "emulatorEndpoint"),
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:8123", "emulatorEndpoint")),
                         null);
         assertThatThrownBy(() -> factory.readQueueRetention("projects/p/locations/l/queues/q"))
                 .isInstanceOf(IllegalStateException.class)
@@ -501,9 +715,13 @@ class DefaultTaskCreatorFactoryTest {
     void isSerializableIntoTheJobGraph() throws Exception {
         DefaultTaskCreatorFactory emulator =
                 new DefaultTaskCreatorFactory(
-                        null, EmulatorEndpoint.parse("localhost:8123", "emulatorEndpoint"), null);
+                        null,
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:8123", "emulatorEndpoint")),
+                        null);
         DefaultTaskCreatorFactory pooled =
-                new DefaultTaskCreatorFactory("/var/run/secrets/gcp/key.json", null, 4);
+                new DefaultTaskCreatorFactory(
+                        "/var/run/secrets/gcp/key.json", ClientEndpoint.service(ENDPOINT), 4);
 
         DefaultTaskCreatorFactory restoredEmulator =
                 InstantiationUtil.deserializeObject(
@@ -512,11 +730,12 @@ class DefaultTaskCreatorFactoryTest {
                 InstantiationUtil.deserializeObject(
                         InstantiationUtil.serializeObject(pooled), getClass().getClassLoader());
 
-        assertThat(restoredEmulator.emulatorEndpoint()).isNotNull();
+        assertThat(restoredEmulator.endpoint().isEmulator()).isTrue();
         assertThat(restoredEmulator.channelPoolSize()).isNull();
         assertThat(restoredPooled.serviceAccountKeyFile())
                 .isEqualTo("/var/run/secrets/gcp/key.json");
         assertThat(restoredPooled.channelPoolSize()).isEqualTo(4);
+        assertThat(restoredPooled.endpoint()).isEqualTo(ClientEndpoint.service(ENDPOINT));
     }
 
     /** A stub that serves no call and terminates at once, running a hook as it does. */

@@ -175,7 +175,7 @@ public class CloudTasksStagedCreateTaskSink<T>
                         .getDestination()
                         .toQueuePath();
         DefaultTaskCreatorFactory factory = taskCreatorFactory();
-        if (options.isVerifyQueueRetention() && config.getEmulatorEndpoint() == null) {
+        if (options.isVerifyQueueRetention() && !config.getEndpoint().isEmulator()) {
             verifyQueueRetention(factory, queue);
         }
         // Registered as the committer opens, before any reporter reads its group; the creator
@@ -204,7 +204,7 @@ public class CloudTasksStagedCreateTaskSink<T>
     protected DefaultTaskCreatorFactory taskCreatorFactory() {
         return new DefaultTaskCreatorFactory(
                 config.getServiceAccountKeyFile(),
-                config.getEmulatorEndpoint(),
+                config.getEndpoint(),
                 config.getWriterOptions().getChannelPoolSize());
     }
 

@@ -111,7 +111,7 @@ public class CloudTasksCreateTaskSink<T> implements CrossVersionSink<T>, Lineage
     public DefaultTaskCreatorFactory taskCreatorFactory() {
         return new DefaultTaskCreatorFactory(
                 config.getServiceAccountKeyFile(),
-                config.getEmulatorEndpoint(),
+                config.getEndpoint(),
                 config.getWriterOptions().getChannelPoolSize());
     }
 

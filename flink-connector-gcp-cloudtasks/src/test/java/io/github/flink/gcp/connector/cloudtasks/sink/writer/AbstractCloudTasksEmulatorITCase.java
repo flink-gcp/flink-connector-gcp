@@ -26,6 +26,7 @@ import com.google.cloud.tasks.v2.RateLimits;
 import com.google.cloud.tasks.v2.Task;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSinkBuilder;
 import io.github.flink.gcp.connector.cloudtasks.sink.QueueDestination;
@@ -135,7 +136,9 @@ abstract class AbstractCloudTasksEmulatorITCase {
                 TestSinkConfigs.config(builder),
                 new DefaultTaskCreatorFactory(
                                 null,
-                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"),
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                emulatorEndpoint(), "emulatorEndpoint")),
                                 null)
                         .create(null),
                 new FakeMailboxExecutor(),

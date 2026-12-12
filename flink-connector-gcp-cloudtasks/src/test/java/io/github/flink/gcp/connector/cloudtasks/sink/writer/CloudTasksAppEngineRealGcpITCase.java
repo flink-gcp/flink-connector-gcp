@@ -31,6 +31,7 @@ import com.google.cloud.tasks.v2.RateLimits;
 import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
 import com.google.protobuf.Duration;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSink;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSinkBuilder;
 import io.github.flink.gcp.connector.cloudtasks.sink.QueueDestination;
@@ -287,7 +288,8 @@ class CloudTasksAppEngineRealGcpITCase {
         try (CloudTasksWriter<String> writer =
                 new CloudTasksWriter<>(
                         TestSinkConfigs.config(builder),
-                        new DefaultTaskCreatorFactory(null, null, null).create(null),
+                        new DefaultTaskCreatorFactory(null, ClientEndpoint.serviceDefault(), null)
+                                .create(null),
                         new FakeMailboxExecutor(),
                         TestSinkWriterMetricGroup.create())) {
             for (String record : records) {

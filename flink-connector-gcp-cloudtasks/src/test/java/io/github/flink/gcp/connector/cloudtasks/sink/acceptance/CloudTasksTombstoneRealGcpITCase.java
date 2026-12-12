@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.cloudtasks.sink.acceptance;
 
 import com.google.cloud.tasks.v2.CreateTaskRequest;
 import com.google.cloud.tasks.v2.Task;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.DefaultTaskCreatorFactory;
 import io.grpc.Deadline;
@@ -221,8 +222,9 @@ class CloudTasksTombstoneRealGcpITCase {
                 var creator =
                         new DefaultTaskCreatorFactory(
                                         null,
-                                        EmulatorEndpoint.parse(
-                                                proxy.endpoint(), "acceptance proxy"),
+                                        ClientEndpoint.emulator(
+                                                EmulatorEndpoint.parse(
+                                                        proxy.endpoint(), "acceptance proxy")),
                                         null)
                                 .create(null)) {
             proxy.inject(RecordingTaskProxy.Fault.HOLD_RESPONSE, 1);

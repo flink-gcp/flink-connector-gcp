@@ -30,6 +30,7 @@ import org.apache.flink.table.factories.FactoryUtil;
 import org.apache.flink.table.factories.SerializationFormatFactory;
 
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.QueueDestination;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.AppEngineTargetSpec;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.CloudTasksDynamicSink;
@@ -97,6 +98,7 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
                         CloudTasksConnectorOptions.TASK_RETRY_MAX_BACKOFF,
                         CloudTasksConnectorOptions.TASK_RETRY_MAX_DOUBLINGS,
                         CloudTasksConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
+                        CloudTasksConnectorOptions.ENDPOINT,
                         CloudTasksConnectorOptions.EMULATOR_ENDPOINT,
                         CloudTasksConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK,
                         CloudTasksConnectorOptions.SINK_IN_FLIGHT_MAX_TASKS,
@@ -132,8 +134,8 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
         validateTransport(config);
         CloudTasksTargetType targetType = config.get(CloudTasksConnectorOptions.TARGET_TYPE);
         validateTargetFamily(context, targetType);
-        // After the checks that refuse an option outright; see validateEmulatorEndpoint.
-        validateEmulatorEndpoint(config);
+        // After the checks that refuse an option outright; see validateEndpoints.
+        validateEndpoints(config);
         TargetSpec target =
                 targetType == CloudTasksTargetType.HTTP
                         ? HttpTargetSpec.from(config, contentType)
@@ -154,6 +156,7 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
                 WriterOptionsMapper.mapStaged(config),
                 config.getOptional(CloudTasksConnectorOptions.SERVICE_ACCOUNT_KEY_FILE)
                         .orElse(null),
+                config.getOptional(CloudTasksConnectorOptions.ENDPOINT).orElse(null),
                 config.getOptional(CloudTasksConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 config.getOptional(CloudTasksConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK)
                         .orElse(null),
@@ -196,6 +199,17 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
                             CloudTasksConnectorOptions.SERVICE_ACCOUNT_KEY_FILE.key(),
                             CloudTasksConnectorOptions.EMULATOR_ENDPOINT.key()));
         }
+        if (config.getOptional(CloudTasksConnectorOptions.ENDPOINT).isPresent()
+                && config.getOptional(CloudTasksConnectorOptions.EMULATOR_ENDPOINT).isPresent()) {
+            throw new ValidationException(
+                    String.format(
+                            "Options '%s' and '%s' cannot be combined: the first reaches the"
+                                    + " service over TLS with credentials, the second an emulator"
+                                    + " over plaintext without them. Remove one of the two"
+                                    + " options.",
+                            CloudTasksConnectorOptions.ENDPOINT.key(),
+                            CloudTasksConnectorOptions.EMULATOR_ENDPOINT.key()));
+        }
     }
 
     private static void validateTransport(ReadableConfig config) {
@@ -211,25 +225,31 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
     }
 
     /**
-     * Names the option key rather than the builder setter a SQL caller never wrote (issue #1019,
-     * {@code docs/adr/0127}).
+     * Checks the production and the emulator endpoint's grammar, each under its option key rather
+     * than the builder setter a SQL caller never wrote (issue #1019, {@code docs/adr/0127}, {@code
+     * docs/adr/0213}).
      *
-     * <p>The value reached {@code EmulatorEndpoint.parse} before this, through {@code
-     * CloudTasksSinkBuilder.emulatorEndpoint(String)} during plan-to-runtime translation, so the
-     * failure already landed on the client — but named {@code emulatorEndpoint}. That setter keeps
-     * its parse: it is the check a DataStream caller meets, where that name is the right one.
+     * <p>Each value also reaches its parse through {@code CloudTasksSinkBuilder} during
+     * plan-to-runtime translation, where the failure would name the setter. Those setters keep
+     * their parse: it is the check a DataStream caller meets, where that name is the right one.
      *
      * <p>Call it after every check that refuses an option outright, never before one: a DDL told to
-     * remove {@code emulator-endpoint} beside {@code service-account-key-file}, or to remove a key
-     * of the other target family, is not helped by an answer about this option's shape. {@code
-     * HttpTargetSpec.from} and {@code AppEngineTargetSpec.from} run later and refuse options too,
-     * so a DDL that trips one of those and carries a malformed endpoint reads this message first.
+     * remove {@code emulator-endpoint} beside {@code service-account-key-file}, {@code endpoint} or
+     * {@code sink.channel-pool-size}, or to remove a key of the other target family, is not helped
+     * by an answer about either value's shape. {@code HttpTargetSpec.from} and {@code
+     * AppEngineTargetSpec.from} run later and refuse options too, so a DDL that trips one of those
+     * and carries a malformed endpoint reads this message first.
      *
      * <p>The rejection is left as the {@code IllegalArgumentException} the parse throws, which
      * {@code FactoryUtil} wraps, rather than the {@code ValidationException} the option checks in
      * this class raise directly.
      */
-    private static void validateEmulatorEndpoint(ReadableConfig config) {
+    private static void validateEndpoints(ReadableConfig config) {
+        config.getOptional(CloudTasksConnectorOptions.ENDPOINT)
+                .ifPresent(
+                        value ->
+                                ServiceEndpoint.parse(
+                                        value, CloudTasksConnectorOptions.ENDPOINT.key()));
         config.getOptional(CloudTasksConnectorOptions.EMULATOR_ENDPOINT)
                 .ifPresent(
                         value ->

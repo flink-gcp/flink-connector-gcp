@@ -64,6 +64,15 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   channel closes after the client, on the failure path too. Do not hand that arm's target to gax through an instantiating
   provider instead: ADR-0208 records the two emulator setups it breaks. `CloudTasksEventLoopITCase` and `DefaultTaskCreatorFactoryTest` check that the channels
   run on the group and that closing releases it.
+- **A production endpoint is a `ClientEndpoint`, never a second nullable beside the emulator's**
+  (`docs/adr/0213`, #2489). `CloudTasksSinkConfig` and `DefaultTaskCreatorFactory` carry the one
+  value; both the v2 creator and the v2beta3 retention readback take a service endpoint through
+  their settings' `setEndpoint`, never on the transport provider, so a resized pool keeps it and
+  gax's automatic switch to the mTLS host is off. That switch is not gax's experimental S2A path,
+  which still applies to an endpoint whose target the default `cloudtasks.googleapis.com:443`
+  contains (`docs/adr/0213`). Only an emulator skips the readback. The client library reads no
+  emulator variable (google-cloud-tasks 2.104.0), so there is no emulator variable to refuse;
+  re-check on a BOM bump before assuming so.
 - Recheck the v2beta3 retention client on a BOM bump: `CloudTasksClient` and `CloudTasksSettings`
   are `@BetaApi` in the pinned SDK. ADR-0158 records this dependency; losing that surface
   requires a replacement retention readback or an explicit operator-verified deployment decision,
