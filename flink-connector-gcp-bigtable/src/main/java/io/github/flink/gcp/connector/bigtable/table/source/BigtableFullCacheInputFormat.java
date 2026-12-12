@@ -22,6 +22,7 @@ import org.apache.flink.api.common.io.GenericInputFormat;
 import org.apache.flink.core.io.GenericInputSplit;
 import org.apache.flink.table.data.RowData;
 
+import com.google.api.gax.core.CredentialsProvider;
 import com.google.api.gax.rpc.ServerStream;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
@@ -29,11 +30,13 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
@@ -72,6 +75,10 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
     private final Filters.Filter filter;
     private final List<ByteStringRange> ranges;
     @Nullable private final String appProfileId;
+
+    /** The profile check's calls, which a test scripts; {@code null} sends real ones. */
+    @Nullable private transient ProfileEndpointChecks.Probe probe;
+
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
@@ -149,7 +156,29 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
         }
         try {
             if (rowStreamOpener == null) {
-                client = BigtableClients.openData(settingsBuilder());
+                // Every load, the first and each reload: Flink opens a fresh copy of this format
+                // for each, so no flag on an instance could limit it to the first (#2496).
+                ClientEndpoint dataEndpoint = TableEndpoints.data(endpoint, emulatorEndpoint);
+                // Loaded once and shared, so the check and the load present the same identity.
+                CredentialsProvider credentials =
+                        BigtableCredentials.loadData(serviceAccountKeyFile);
+                if (probe == null) {
+                    ProfileEndpointChecks.checkServed(
+                            "The Bigtable FULL lookup cache",
+                            destination,
+                            authorizedViewId,
+                            appProfileId,
+                            dataEndpoint,
+                            () -> credentials);
+                } else {
+                    ProfileEndpointChecks.checkServed(
+                            "The Bigtable FULL lookup cache",
+                            BigtableTargets.describe(destination, authorizedViewId),
+                            appProfileId,
+                            dataEndpoint,
+                            probe);
+                }
+                client = BigtableClients.openData(settingsBuilder(credentials));
             }
             remainingRanges = ranges.iterator();
             if (remainingRanges.hasNext()) {
@@ -161,22 +190,29 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
         }
     }
 
+    /** Scripts the profile check's calls, for the module's tests. */
+    @VisibleForTesting
+    void useProbe(ProfileEndpointChecks.Probe probe) {
+        this.probe = probe;
+    }
+
     /**
      * Builds the client settings. Visible to the module's tests, which see the Cloud Monitoring
      * choice reach them.
      */
     @VisibleForTesting
     BigtableDataSettings settings() throws IOException {
-        return settingsBuilder().build();
+        return settingsBuilder(BigtableCredentials.loadData(serviceAccountKeyFile)).build();
     }
 
-    private BigtableDataSettings.Builder settingsBuilder() throws IOException {
+    private BigtableDataSettings.Builder settingsBuilder(
+            @Nullable CredentialsProvider credentials) {
         BigtableDataSettings.Builder settings =
                 BigtableDataClients.settings(
                         destination,
                         appProfileId,
                         TableEndpoints.data(endpoint, emulatorEndpoint),
-                        BigtableCredentials.loadData(serviceAccountKeyFile));
+                        credentials);
         BigtableDataClients.applyClientMetrics(
                 settings, null, exportClientMetricsToCloudMonitoring);
         return settings;

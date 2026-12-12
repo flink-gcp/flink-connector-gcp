@@ -19,11 +19,13 @@ package io.github.flink.gcp.connector.bigtable.source.readrows.enumerator;
 import org.apache.flink.util.InstantiationUtil;
 
 import com.google.api.gax.core.NoCredentialsProvider;
+import com.google.api.gax.rpc.StatusCode;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.TestSources;
@@ -180,5 +182,56 @@ class DataClientRowKeySamplerTest {
                 .hasMessageContaining("Bigtable row key sampler")
                 .hasMessageContaining("was closed; the job is shutting down");
         assertThat(GrpcEventLoops.isRunning()).as("a refused sample opened a client").isFalse();
+    }
+
+    @Test
+    void checksTheProfileBeforeItSamples() {
+        DataClientRowKeySampler sampler =
+                new DataClientRowKeySampler(
+                        "boost",
+                        "view",
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "bigtable.us-central1.rep.googleapis.com", "endpoint")));
+        java.util.List<String> profiles = new java.util.ArrayList<>();
+        java.util.Iterator<StatusCode.Code> answers =
+                java.util.Arrays.asList(
+                                StatusCode.Code.UNAVAILABLE, null, StatusCode.Code.UNAVAILABLE)
+                        .iterator();
+        sampler.useProbe(
+                profile -> {
+                    profiles.add(profile);
+                    return answers.next();
+                });
+
+        // Refused before any client opens: a sample would need application-default credentials.
+        assertThatThrownBy(() -> sampler.sample(TABLE))
+                .isInstanceOf(IOException.class)
+                .hasMessageStartingWith(
+                        "The Bigtable scan cannot start: the configured endpoint"
+                                + " bigtable.us-central1.rep.googleapis.com:443 answered"
+                                + " application profile 'boost' UNAVAILABLE twice for "
+                                + TABLE
+                                + " through authorized view view,");
+        assertThat(profiles).containsExactly("boost", null, "boost");
+    }
+
+    @Test
+    void theProfileChecksClientsTakeTheRuntimeCredentialsAndTheProfile() {
+        DataClientRowKeySampler sampler =
+                new DataClientRowKeySampler(
+                        "boost",
+                        null,
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "bigtable.us-central1.rep.googleapis.com", "endpoint")));
+        NoCredentialsProvider provider = NoCredentialsProvider.create();
+        sampler.useCredentials(provider);
+
+        BigtableDataSettings settings = sampler.probeSettings(TABLE, null);
+        assertThat(settings.getStubSettings().getCredentialsProvider()).isSameAs(provider);
+        assertThat(settings.getAppProfileId()).isEmpty();
+        assertThat(settings.getStubSettings().sampleRowKeysSettings().getRetryableCodes())
+                .isEmpty();
     }
 }

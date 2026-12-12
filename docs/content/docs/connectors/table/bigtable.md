@@ -978,7 +978,10 @@ serves the point reads as well, but Google's
 [Data Boost limitations](https://docs.cloud.google.com/bigtable/docs/data-boost-overview)
 list point-read-heavy traffic and more than 1,000 reads per second per cluster as unsupported, and
 each request is billed for at least 60 SPU-seconds. A FULL cache, which loads through a scan, is the
-lookup mode that matches Data Boost's intended workload.
+lookup mode that matches Data Boost's intended workload. A regional `endpoint` serves no Data Boost
+profile, and the lookup and the FULL cache check for that combination when they start, rather than
+let each point read retry the service's `UNAVAILABLE` answer for up to ten minutes; see
+[Regional and private endpoints]({{< relref "docs/connectors/datastream/bigtable" >}}#regional-and-private-endpoints).
 An additional equality key may name a whole physical family `ROW` whose children are scalar.
 Only the row key addresses the point read; the connector compares every field of the converted
 family row before returning it, independently of Flink's internal row representation.

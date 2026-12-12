@@ -174,6 +174,15 @@ They confine where requests are served, not where the data is replicated: an ins
 There is no regional endpoint for the Admin API, and a regional endpoint serves no Data Boost profile.
 It serves only a cluster in its own region, so the application profile has to route to a cluster there: a request through a profile that routes elsewhere fails with `FAILED_PRECONDITION`, and a multi-cluster profile is confined to the endpoint's region.
 
+A Data Boost profile at a regional endpoint is refused differently.
+The service answers each call through one `UNAVAILABLE: The service is currently unavailable.`, with nothing that tells it from an outage, and the client library would retry that status for up to ten minutes per `SampleRowKeys` or point read by default: measured on 2026-12-12, a scan's planning failed only after 592 seconds.
+So when an endpoint and an application profile are both set, the scan's planning, each lookup and each load of a FULL lookup cache first send a `SampleRowKeys`, which reads no rows, through the profile without retries.
+If that is answered `UNAVAILABLE`, one more goes through the instance's default profile, and if the endpoint serves that one, the profile is tried once more; answered `UNAVAILABLE` again, the component fails at once, naming the endpoint and the profile.
+A momentary failure of the first call passes on the third, and an outage of the endpoint fails the default profile's call and leaves the client's retries to decide, as before.
+The check needs no Admin API permission, since telling which kind a profile is would take the Admin API, which a read job is not expected to be granted; it costs one short-lived client per call, one call for a served profile and three for a refused one.
+A FULL cache's refusal surfaces, as any failure of its load does, at a lookup after the load; Flink can let the first lookup see the still empty cache instead.
+A scan restored with its plan already taken does not sample again, so its readers, which the client gives up on after ten `ReadRows` attempts, fail with the bare status.
+
 The builders take a production endpoint for each API, which the clients reach over TLS with the job's credentials.
 `endpoint(...)` moves the Data API clients: the scan source's readers and row-key sampler, the Change Streams readers and partition listing, every sink's writes, and the Table API lookups and full cache.
 `adminEndpoint(...)` moves the Admin API clients: the MutateRows sink's table creation and column-family checks, the exactly-once sink's application profile and table checks, and the Change Streams source's application profile check and retention read.
@@ -388,9 +397,10 @@ watermark strategy over the records instead.
 [Data Boost](https://docs.cloud.google.com/bigtable/docs/data-boost-overview)
 is Bigtable's read-only serverless compute, selected **by the application profile** — so a job
 points at it with `appProfileId(...)`, exactly as it would name any other profile. There is
-no separate switch, and there is nothing for the connector to validate: the profile is the
-server-side source of truth, and asking what kind a profile is would need admin permissions a read
-job should not have.
+no separate switch, and the connector does not ask what kind a profile is: the profile is the
+server-side source of truth, and asking would need admin permissions a read job should not have.
+With a regional endpoint the connector does check, without them, that the endpoint serves the
+profile ([Regional and private endpoints](#regional-and-private-endpoints)).
 
 Its eligible methods are `ReadRows`, `SampleRowKeys` and `PingAndWarm` — this source's whole RPC
 set, so both the scan and the split planning behind it are compatible with such a profile. Data

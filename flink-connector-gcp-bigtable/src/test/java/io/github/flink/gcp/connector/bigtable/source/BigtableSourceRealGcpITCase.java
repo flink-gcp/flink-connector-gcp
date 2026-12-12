@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.UnaryOperator;
@@ -179,6 +180,42 @@ class BigtableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
 
         assertThat(read(table, builder -> builder.appProfileId(APP_PROFILE), 1))
                 .containsExactly(key(0), key(1));
+    }
+
+    @Test
+    void refusesADataBoostProfileAtARegionalEndpointBeforeSampling() throws Exception {
+        // A regional endpoint serves no Data Boost profile and answers it UNAVAILABLE, which the
+        // client would retry for ten minutes; the start-up check names it at once (#2496).
+        TableDestination table = createTable("source-data-boost-regional");
+        seedRows(table, key(0));
+        createSingleClusterAppProfile("source-regional");
+        createDataBoostAppProfile("source-data-boost");
+
+        // The control: the same endpoint serves a profile without Data Boost.
+        assertThat(
+                        read(
+                                table,
+                                builder ->
+                                        builder.endpoint(REGIONAL_DATA_ENDPOINT)
+                                                .appProfileId("source-regional"),
+                                1))
+                .containsExactly(key(0));
+
+        long start = System.nanoTime();
+        assertThatThrownBy(
+                        () ->
+                                read(
+                                        table,
+                                        builder ->
+                                                builder.endpoint(REGIONAL_DATA_ENDPOINT)
+                                                        .appProfileId("source-data-boost"),
+                                        1))
+                .satisfies(
+                        thrown ->
+                                ExceptionUtils.assertThrowableWithMessage(
+                                        thrown,
+                                        "answered application profile 'source-data-boost' UNAVAILABLE twice"));
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMinutes(2));
     }
 
     @Test

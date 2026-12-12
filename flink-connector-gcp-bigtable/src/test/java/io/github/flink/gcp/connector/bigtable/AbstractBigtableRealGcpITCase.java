@@ -145,6 +145,10 @@ public abstract class AbstractBigtableRealGcpITCase {
     /** Where the ephemeral cluster goes — in the region the other IT resources already use. */
     private static final String ZONE = "us-central1-b";
 
+    /** The regional Data API endpoint of {@link #ZONE}'s region, which serves the instance. */
+    protected static final String REGIONAL_DATA_ENDPOINT =
+            "bigtable.us-central1.rep.googleapis.com";
+
     /** An instance older than this belongs to a run that crashed; see the class javadoc. */
     private static final Duration STALE_AFTER = Duration.ofHours(2);
 
@@ -658,6 +662,30 @@ public abstract class AbstractBigtableRealGcpITCase {
                 AppProfile.newBuilder()
                         .setMultiClusterRoutingUseAny(
                                 AppProfile.MultiClusterRoutingUseAny.getDefaultInstance()));
+    }
+
+    /**
+     * Creates a Data Boost application profile, billed to the instance's project, routing to the
+     * instance's only cluster. Data Boost takes single-cluster routing: the service refuses a
+     * profile that names no routing policy.
+     */
+    protected static void createDataBoostAppProfile(String appProfileId) {
+        ListClustersResponse clusters =
+                instanceAdmin.listClusters(InstanceName.of(PROJECT, instanceId));
+        BigtableAdminProtos.checkListedEverywhere(clusters.getFailedLocationsList(), "clusters");
+        createAppProfile(
+                appProfileId,
+                AppProfile.newBuilder()
+                        .setSingleClusterRouting(
+                                AppProfile.SingleClusterRouting.newBuilder()
+                                        .setClusterId(
+                                                ClusterName.parse(clusters.getClusters(0).getName())
+                                                        .getCluster()))
+                        .setDataBoostIsolationReadOnly(
+                                AppProfile.DataBoostIsolationReadOnly.newBuilder()
+                                        .setComputeBillingOwner(
+                                                AppProfile.DataBoostIsolationReadOnly
+                                                        .ComputeBillingOwner.HOST_PAYS)));
     }
 
     private static void createAppProfile(String appProfileId, AppProfile.Builder profile) {

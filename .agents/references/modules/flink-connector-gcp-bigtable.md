@@ -61,6 +61,15 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   goes on the settings (`stubSettings().setEndpoint`, `Base*AdminSettings.setEndpoint`), never the
   provider. A new client must take the matching `ClientEndpoint`; a new admin-using component must
   join the paired rule.
+- **A read component checks its profile against a configured endpoint before it starts**
+  (`ProfileEndpointChecks`, `docs/adr/0213` § Bigtable, #2496): a regional endpoint answers a Data
+  Boost profile `UNAVAILABLE`, which the client would retry for ten minutes per `SampleRowKeys` or
+  point read. With an endpoint and a profile set, the sampler (on its `PerCallClientRunner`), each
+  lookup's open and every FULL cache load (Flink clones the format per load, so no instance flag
+  can limit it) compare no-retry `SampleRowKeys` calls (profile, default profile, profile) and fail
+  at once only on `UNAVAILABLE`, served, `UNAVAILABLE`. A new read path that takes a profile and an
+  endpoint must run it; a scan restored with its plan already taken does not sample and does not
+  check.
 - **A JobManager-side client is opened per call through base's `PerCallClientRunner`**: the row-key sampler
   and the Change Streams coordinator (profile check, retention, partition listing incl. the 10 s
   reconciliation scan). Every new JobManager call goes through `runner.call(<settings builder
@@ -528,10 +537,12 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   `OptionSetters`.
 - **Retries stay in the client** on this side too: `ReadRowsResumptionStrategy` resumes a broken
   stream from its last key. A sampling failure **fails the job**; no single-split fallback.
-- **Data Boost was measured once, by hand, and has no recurring gate** (#248, ADR-0080 § Data
-  Boost measurement). Any instance is Enterprise unless told otherwise, so a Data Boost profile
-  needs no special instance. The recurring testable statement is that a configured `appProfileId`
-  reaches the wire, and only the gated suite can make it — the emulator ignores profiles. Data
+- **Data Boost's own serving was measured once, by hand** (#248, ADR-0080 § Data Boost
+  measurement). Any instance is Enterprise unless told otherwise, so a Data Boost profile needs no
+  special instance (`createDataBoostAppProfile`). The recurring testable statements are that a
+  configured `appProfileId` reaches the wire, and that a regional endpoint's refusal of a Data Boost
+  profile fails the scan and the lookups at once (#2496); only the gated suite can make them — the
+  emulator ignores profiles. Data
   Boost serves lookup point reads too (ADR-0095), but refuses writes and Change Streams with
   `UNIMPLEMENTED`.
 - **Split planning is never an emulator test**: the emulator models no tablets (final key plus

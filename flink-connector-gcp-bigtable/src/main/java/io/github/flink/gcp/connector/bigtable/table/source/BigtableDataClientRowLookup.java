@@ -22,6 +22,7 @@ import org.apache.flink.metrics.MetricGroup;
 
 import com.google.api.core.ApiFuture;
 import com.google.api.core.ApiFutures;
+import com.google.api.gax.core.CredentialsProvider;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.Filters;
@@ -29,12 +30,14 @@ import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.TableEndpoints;
@@ -70,6 +73,9 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
     private final boolean exportClientMetricsToFlink;
     private final boolean exportClientMetricsToCloudMonitoring;
 
+    /** The profile check's calls, which a test scripts; {@code null} sends real ones. */
+    @Nullable private transient ProfileEndpointChecks.Probe probe;
+
     /** The client and its event-loop lease (ADR-0208), from {@link #open} to {@link #close}. */
     @Nullable private transient GrpcEventLoops.LeasedClient<BigtableDataClient> client;
 
@@ -96,13 +102,40 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
     }
 
+    /** Scripts the profile check's calls, for the module's tests. */
+    @VisibleForTesting
+    void useProbe(ProfileEndpointChecks.Probe probe) {
+        this.probe = probe;
+    }
+
     @Override
     public void open(MetricGroup metricGroup) throws Exception {
         ClientMetrics clientMetrics =
                 exportClientMetricsToFlink
                         ? BigtableClientMetrics.register(metricGroup, READ_ROW)
                         : null;
-        client = BigtableClients.openData(settingsBuilder(clientMetrics));
+        // Before the client whose point reads would each retry for ten minutes when a regional
+        // endpoint answers a Data Boost profile UNAVAILABLE (#2496).
+        ClientEndpoint dataEndpoint = TableEndpoints.data(endpoint, emulatorEndpoint);
+        // Loaded once and shared, so the check and the reads present the same identity (ADR-0086).
+        CredentialsProvider credentials = BigtableCredentials.loadData(serviceAccountKeyFile);
+        if (probe == null) {
+            ProfileEndpointChecks.checkServed(
+                    "The Bigtable lookup",
+                    destination,
+                    authorizedViewId,
+                    appProfileId,
+                    dataEndpoint,
+                    () -> credentials);
+        } else {
+            ProfileEndpointChecks.checkServed(
+                    "The Bigtable lookup",
+                    BigtableTargets.describe(destination, authorizedViewId),
+                    appProfileId,
+                    dataEndpoint,
+                    probe);
+        }
+        client = BigtableClients.openData(settingsBuilder(clientMetrics, credentials));
     }
 
     /**
@@ -111,17 +144,18 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
      */
     @VisibleForTesting
     BigtableDataSettings settings(@Nullable ClientMetrics clientMetrics) throws IOException {
-        return settingsBuilder(clientMetrics).build();
+        return settingsBuilder(clientMetrics, BigtableCredentials.loadData(serviceAccountKeyFile))
+                .build();
     }
 
-    private BigtableDataSettings.Builder settingsBuilder(@Nullable ClientMetrics clientMetrics)
-            throws IOException {
+    private BigtableDataSettings.Builder settingsBuilder(
+            @Nullable ClientMetrics clientMetrics, @Nullable CredentialsProvider credentials) {
         BigtableDataSettings.Builder settings =
                 BigtableDataClients.settings(
                         destination,
                         appProfileId,
                         TableEndpoints.data(endpoint, emulatorEndpoint),
-                        BigtableCredentials.loadData(serviceAccountKeyFile));
+                        credentials);
         BigtableDataClients.applyClientMetrics(
                 settings, clientMetrics, exportClientMetricsToCloudMonitoring);
         return settings;
