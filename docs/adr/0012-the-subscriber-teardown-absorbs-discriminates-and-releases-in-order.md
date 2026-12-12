@@ -23,7 +23,7 @@ limitations under the License.
   failed-start deliveries released by [#2307] (2026-11-23); throwing nacks qualified by [#2326]
   (2026-11-25); throwing acks aligned by [#2337] (2026-11-26)
 - Issues: [#297], [#325], [#348], [#349], [#350], [#351], [#358], [#2263], [#2291], [#2302],
-  [#2307], [#2324], [#2326], [#2337]
+  [#2307], [#2324], [#2326], [#2337], [#2482], [#2483]
 - Modules: pubsub (source); the cross-connector re-report contract is ADR-0003
 - Current behavior: `docs/content/docs/connectors/datastream/pubsub.md` (source lifecycle,
   including the four-outcome teardown message table, and the reader metrics)
@@ -243,7 +243,7 @@ transport opened. This change leaves untouched what that decision says about the
   constructor threw before handing it a subscriber. Correcting only the record would have left the
   late-delivery window open and held by no test; it was the smaller change, since both callers
   normally fail the job and discard the reader with its budget and tracker (Evidence has the Flink
-  2.x window where the reader misses that failure, [#2324]).
+  window where the reader misses that failure, [FLINK-41902]).
 - **`BoundedShutdown` is deliberately not adopted here**, though the base module names this
   teardown as its nearest future adopter: [#265]'s problem was `Publisher.shutdown()` blocking
   the **task thread** uninterruptibly and without bound, and here the task thread's wait is
@@ -269,9 +269,9 @@ transport opened. This change leaves untouched what that decision says about the
     the unreported failure is the case [#351] exists to isolate and the only report of it there
     is. They are read on different days and acted on differently, and a sum answers neither.
   - **Not four.** The re-report and the failed-start release are each a footnote to a *louder*
-    report of the same incident — a job failure the reader is already raising, and the
-    `IOException` `startOrRelease` is propagating as `stopQuietly()` runs — so a series for either
-    would increment only when something more visible already had. What the failed-start release
+    report of the same incident — a job failure the reader is already raising, and the job
+    failure a failed start goes on to cause (barring [FLINK-41902]) — so a series for either would
+    increment only alongside something more visible. What the failed-start release
     would otherwise report, stranded resources, the SDK releases itself when a connection fails to
     start: read from the source, through the same connection listener that [#349] measured
     releasing the executors when a stream dies after a successful start. And [#2291] measured that
@@ -377,7 +377,11 @@ transport opened. This change leaves untouched what that decision says about the
   failure is recorded between the reader's error check and its queue poll, the empty poll consumes
   the wake-up: on 2.2.1 the probe's reader was still waiting after 3 s, because the fetcher thread
   waits on a latch before the exit hook that would wake it again ([#2324], a Flink defect); on
-  1.20.5 that hook woke it. The release this change adds runs before the start failure is
+  1.20.5 that hook woke it. That probe waited only until the failure was recorded, so the hook's
+  second notification could still arrive after the poll. A later reproduction (2026-12-11) that
+  waited until the fetcher had made both notifications hung 1.20.5 and 1.20.6 too (one run each),
+  and an unpaused race hung 4 and 7 of 20,000 iterations on them, so the window is not 2.x-only;
+  it is reported as [FLINK-41902]. The release this change adds runs before the start failure is
   propagated, so it does not depend on the reader failing.
 - [#348]'s premise ("alignment pauses splits routinely") was measured rather than argued:
   `PubSubSourceWatermarkAlignmentITCase` (2026-08-07, emulator, one run: 13 of 200 ahead records
@@ -439,3 +443,6 @@ transport opened. This change leaves untouched what that decision says about the
 [#2324]: https://github.com/flink-gcp/flink-connector-gcp/issues/2324
 [#2326]: https://github.com/flink-gcp/flink-connector-gcp/issues/2326
 [#2337]: https://github.com/flink-gcp/flink-connector-gcp/issues/2337
+[#2482]: https://github.com/flink-gcp/flink-connector-gcp/issues/2482
+[#2483]: https://github.com/flink-gcp/flink-connector-gcp/issues/2483
+[FLINK-41902]: https://issues.apache.org/jira/browse/FLINK-41902
