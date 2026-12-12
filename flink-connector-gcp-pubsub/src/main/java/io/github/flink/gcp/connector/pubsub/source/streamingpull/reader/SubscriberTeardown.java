@@ -162,13 +162,13 @@ final class SubscriberTeardown {
      * {@code WARN}: an expired wait (Guava's {@code TimeoutException} carries no cause), or a cause
      * other than the start's.
      *
-     * <p><b>Counted by nothing either</b> (#358), which is the same argument once more: the start
-     * failure this runs beneath is an {@code IOException} on its way to failing the job (barring
-     * the Flink 2.x window in which the reader misses a fetcher failure, #2324), so an expiry here
-     * is a footnote to something already reported, not a signal of its own. What it would otherwise
-     * report — resources stranded by a client that never ran — the SDK releases itself when a
-     * connection fails to start (#349), and when a client context's credentials or transport
-     * channel fail, the subscriber's executor has started no thread (#2291).
+     * <p><b>Counted by nothing either</b> (#358), which is the same argument once more: this runs
+     * only within a failed start, which goes on to fail the job (barring the Flink window in which
+     * the reader misses a fetcher failure, FLINK-41902), so an expiry here is a footnote to
+     * something the job reports anyway, not a signal of its own. What it would otherwise report —
+     * resources stranded by a client that never ran — the SDK releases itself when a connection
+     * fails to start (#349), and when a client context's credentials or transport channel fail, the
+     * subscriber's executor has started no thread (#2291).
      *
      * @param startFailure the failure the start raised, which the caller propagates after this
      */

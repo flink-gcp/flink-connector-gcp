@@ -622,11 +622,13 @@ reading of "not drained".
 
 That guarantee stops at the park, and deliberately: **a parked split has no client**, so a
 subscription deleted or its access revoked *during* the pause goes unnoticed until the split
-resumes, where reopening its subscriber fails the job instead. On Flink 2.x a narrow window lets the
-reader miss that failure and wait instead of failing
-([#2324]({{< param BookRepo >}}/issues/2324), a Flink defect). A failure recorded before the park is
+resumes, where reopening its subscriber fails the job instead. A failure recorded before the park is
 still reported. The alternative is the unbounded buffer this replaces — detection that costs a
 TaskManager.
+
+Each of these reports, like any failure a fetch raises, fails the job through Flink's split fetcher,
+and a narrow window in Flink can let the reader miss it: the subtask then keeps running without
+reading instead of failing ([FLINK-41902](https://issues.apache.org/jira/browse/FLINK-41902)).
 
 Only a *permanent* failure fails a paused split's job: the client library reports one just for a
 status it will not retry, so a `PERMISSION_DENIED` or a deleted subscription, never a blip. Note what that means for a
@@ -1001,8 +1003,8 @@ measure, having swallowed a failure — and this counter is the only thing that 
 
 **The teardown's other two outcomes are counted by nothing, deliberately.** A client repeating at
 teardown a failure the reader already has accompanies a job failure already under way over that very
-failure, and a release that follows a *failed start* accompanies the `IOException` that fails the job
-there (barring the Flink 2.x window in [#2324]({{< param BookRepo >}}/issues/2324)). Both would be series whose every increment coincides with a louder report; both still log,
+failure, and a release that follows a *failed start* accompanies the job failure that start sets off
+there (barring the Flink window in [FLINK-41902](https://issues.apache.org/jira/browse/FLINK-41902)). Both would be series whose every increment coincides with a louder report; both still log,
 and [Testing](#testing) has the four messages side by side.
 
 ## Sink
