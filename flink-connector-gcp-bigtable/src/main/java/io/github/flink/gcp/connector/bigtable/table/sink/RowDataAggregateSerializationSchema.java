@@ -94,7 +94,7 @@ final class RowDataAggregateSerializationSchema implements BigtableSerialization
                     entry.addToCell(
                             family.name,
                             family.qualifiers[i],
-                            addresses.cellTimestampMicros(row),
+                            addresses.aggregateTimestampMicros(row),
                             integer(cells, i, family.types[i]));
                     written++;
                 }
@@ -127,7 +127,7 @@ final class RowDataAggregateSerializationSchema implements BigtableSerialization
             entry.addToCell(
                     family.name,
                     ByteString.copyFrom(family.keyEncoder.encode(keys, i)),
-                    addresses.cellTimestampMicros(row),
+                    addresses.aggregateTimestampMicros(row),
                     integer(values, i, family.valueType));
             written++;
         }

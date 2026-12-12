@@ -53,6 +53,8 @@ import io.github.flink.gcp.connector.bigtable.sink.BigtableWriterOptions;
 import io.github.flink.gcp.connector.bigtable.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigtable.sink.FixedDestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.GcRule;
+import io.github.flink.gcp.connector.bigtable.sink.TableCreateOptions;
+import io.github.flink.gcp.connector.bigtable.sink.TimestampGranularity;
 import io.github.flink.gcp.connector.bigtable.sink.conditional.BigtableConditionalSink;
 import io.github.flink.gcp.connector.bigtable.sink.readmodifywrite.BigtableReadModifyWriteSink;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableStagedSink;
@@ -297,6 +299,34 @@ class BigtableDynamicTableFactoryTest {
         assertThatThrownBy(() -> sink(eager))
                 .hasStackTraceContaining(
                         "Option 'sink.staged.marker-family' requires 'sink.delivery-guarantee' = 'exactly-once'");
+    }
+
+    @Test
+    void exactlyOnceRefusesACreationKeyByTheDeliveryGuaranteeRatherThanSuggestingCreation() {
+        // The staged sink creates no table. Left to the creation mapper, a creation key drew its
+        // advice to set 'create-if-needed', which the staged sink then refused in turn.
+        for (String[] keyAndValue :
+                new String[][] {
+                    {"sink.table-create.gc-rule.max-versions", "1"},
+                    {"sink.table-create.gc-rule.max-age", "1h"},
+                    {"sink.table-create.timestamp-granularity", "micros"}
+                }) {
+            Map<String, String> options = stagedOptions();
+            options.put(keyAndValue[0], keyAndValue[1]);
+            assertThatThrownBy(() -> sink(options))
+                    .as(keyAndValue[0])
+                    .hasStackTraceContaining(
+                            "Option '"
+                                    + keyAndValue[0]
+                                    + "' cannot be used with 'sink.write-mode' = 'upsert' and"
+                                    + " 'sink.delivery-guarantee' = 'exactly-once'.")
+                    .satisfies(
+                            failure ->
+                                    assertThat(failure)
+                                            .hasStackTraceContaining("exactly-once")
+                                            .rootCause()
+                                            .hasMessageNotContaining("create-if-needed"));
+        }
     }
 
     private static Map<String, String> stagedOptions() {
@@ -611,6 +641,25 @@ class BigtableDynamicTableFactoryTest {
     }
 
     @Test
+    void carriesTheTimestampGranularityTheDdlAsksFor() {
+        Map<String, String> options = minimalOptions();
+        options.put("sink.create-disposition", "create-if-needed");
+        options.put("sink.table-create.gc-rule.max-versions", "2");
+        options.put("sink.table-create.timestamp-granularity", "MICROS");
+
+        // Case-insensitively, as Flink resolves every enum option against its toString().
+        assertThat(built(SCHEMA, options).getConfig().getTableCreateOptions())
+                .extracting(TableCreateOptions::getTimestampGranularity)
+                .isEqualTo(TimestampGranularity.MICROS);
+
+        options.put("sink.table-create.timestamp-granularity", "nanos");
+        assertThatThrownBy(() -> sink(options))
+                .hasStackTraceContaining(
+                        "Could not parse value 'nanos' for key"
+                                + " 'sink.table-create.timestamp-granularity'");
+    }
+
+    @Test
     void rejectsATableWithoutItsThreeDestinationParts() {
         for (String missing : new String[] {"project", "instance", "table"}) {
             Map<String, String> options = minimalOptions();
@@ -825,13 +874,13 @@ class BigtableDynamicTableFactoryTest {
 
         assertThatThrownBy(() -> sink(options))
                 .hasStackTraceContaining(
-                        "Options 'sink.table-create.gc-rule.max-versions' describe the column families the sink would create, but this table does not create any");
+                        "Options 'sink.table-create.gc-rule.max-versions' describe the table the sink would create, but this table is not created by the sink");
 
         options.put("sink.create-disposition", "create-never");
         assertThatThrownBy(() -> sink(options))
                 .as("an explicit create-never is rejected the same way as an absent disposition")
                 .hasStackTraceContaining(
-                        "Options 'sink.table-create.gc-rule.max-versions' describe the column families the sink would create, but this table does not create any");
+                        "Options 'sink.table-create.gc-rule.max-versions' describe the table the sink would create, but this table is not created by the sink");
     }
 
     @Test

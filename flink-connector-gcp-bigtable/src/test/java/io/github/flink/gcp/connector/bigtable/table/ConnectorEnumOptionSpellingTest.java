@@ -23,6 +23,7 @@ import org.apache.flink.configuration.Configuration;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableDeliveryGuarantee;
 import io.github.flink.gcp.connector.bigtable.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigtable.sink.OrderingMode;
+import io.github.flink.gcp.connector.bigtable.sink.TimestampGranularity;
 import io.github.flink.gcp.connector.bigtable.sink.conditional.EmptyBranchPolicy;
 import io.github.flink.gcp.connector.bigtable.source.PartitionHandoff;
 import org.junit.jupiter.api.Test;
@@ -67,6 +68,7 @@ class ConnectorEnumOptionSpellingTest {
         assertSpellings(MapFamilyUpdateMode.class, "merge", "replace");
         assertSpellings(OrderingMode.class, "none", "per-key");
         assertSpellings(PartitionHandoff.class, "after-checkpoint", "immediate");
+        assertSpellings(TimestampGranularity.class, "millis", "micros");
     }
 
     @Test
@@ -83,6 +85,7 @@ class ConnectorEnumOptionSpellingTest {
         assertRoundTrips(CreateDisposition.class);
         assertRoundTrips(InsertOnlyInputMode.class);
         assertRoundTrips(MapFamilyUpdateMode.class);
+        assertRoundTrips(TimestampGranularity.class);
         assertRoundTrips(OrderingMode.class);
         assertRoundTrips(PartitionHandoff.class);
     }

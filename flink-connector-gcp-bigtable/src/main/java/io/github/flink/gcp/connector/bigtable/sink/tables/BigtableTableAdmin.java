@@ -40,6 +40,7 @@ import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.ColumnFamilyType;
 import io.github.flink.gcp.connector.bigtable.sink.GcRule;
 import io.github.flink.gcp.connector.bigtable.sink.TableCreateOptions;
+import io.github.flink.gcp.connector.bigtable.sink.TimestampGranularity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -293,6 +294,8 @@ public class BigtableTableAdmin implements TableAdmin {
      *
      * <p>A raw family declared without a rule goes on the wire as an empty family; every other
      * family carries its rule, an empty one standing for none, and its value type unless it is raw.
+     * The granularity is set only when the options name one, so a request without it is the one
+     * this connector sent before the option existed.
      */
     @VisibleForTesting
     static CreateTableRequest toCreateTableRequest(
@@ -309,6 +312,10 @@ public class BigtableTableAdmin implements TableAdmin {
                                             ? ColumnFamily.getDefaultInstance()
                                             : toColumnFamily(rule, type));
                         });
+        TimestampGranularity granularity = options.getTimestampGranularity();
+        if (granularity != null) {
+            table.setGranularity(toGranularity(granularity));
+        }
         return CreateTableRequest.newBuilder()
                 .setParent(
                         InstanceName.of(destination.getProject(), destination.getInstance())
@@ -316,6 +323,17 @@ public class BigtableTableAdmin implements TableAdmin {
                 .setTableId(destination.getTable())
                 .setTable(table)
                 .build();
+    }
+
+    private static Table.TimestampGranularity toGranularity(TimestampGranularity granularity) {
+        switch (granularity) {
+            case MILLIS:
+                return Table.TimestampGranularity.MILLIS;
+            case MICROS:
+                return Table.TimestampGranularity.MICROS;
+            default:
+                throw new IllegalStateException("Unknown timestamp granularity " + granularity);
+        }
     }
 
     /**

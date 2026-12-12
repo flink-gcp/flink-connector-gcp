@@ -187,6 +187,35 @@ class ConditionalRequestTest {
         assertThatThrownBy(() -> ConditionalFilter.chain()).hasMessageContaining("empty");
     }
 
+    @Test
+    void aClientTimeCellIsMarkedClientGeneratedAndAnExplicitOneIsNot() {
+        List<com.google.bigtable.v2.Mutation> mutations =
+                sent(ConditionalRequest.of(
+                                KEY,
+                                ConditionalFilter.rowExists(),
+                                List.of(
+                                        ConditionalMutation.setCellAtClientTime(
+                                                "cf", QUALIFIER, 1_234_567L, KEY),
+                                        ConditionalMutation.setCell(
+                                                "cf", QUALIFIER, 1_234_000L, KEY)),
+                                List.of()))
+                        .getTrueMutationsList();
+
+        // The reading goes on the wire whole; the service truncates it to the table's granularity.
+        assertThat(mutations)
+                .extracting(mutation -> mutation.getSetCell().getTimestampMicros())
+                .containsExactly(1_234_567L, 1_234_000L);
+        assertThat(mutations)
+                .extracting(com.google.bigtable.v2.Mutation::getTimestampOrigin)
+                .containsExactly(
+                        com.google.bigtable.v2.Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED,
+                        com.google.bigtable.v2.Mutation.TimestampOrigin
+                                .TIMESTAMP_ORIGIN_UNSPECIFIED);
+        // A clock reading has no server-time sentinel to offer.
+        assertThatThrownBy(() -> ConditionalMutation.setCellAtClientTime("cf", KEY, -1, KEY))
+                .hasMessageContaining("nonnegative");
+    }
+
     private static CheckAndMutateRowRequest sent(ConditionalRequest request) {
         ConditionalTestClients client = new ConditionalTestClients();
         new ConditionalRowRequest(request, EmptyBranchPolicy.IGNORE)

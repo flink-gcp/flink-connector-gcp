@@ -173,11 +173,17 @@ class ConditionalTableTemplateTest {
         var config = InstantiationUtil.clone(config(options), getClass().getClassLoader());
         ConditionalCommandTestSupport.FakeClients client =
                 new ConditionalCommandTestSupport.FakeClients();
+        long beforeMillis = System.currentTimeMillis();
         config.getSerializer()
                 .serialize(row(), TestContexts.NO_OP)
                 .start(client, BigtableTargets.of(TABLE, null));
-        assertThat(client.sent.get(0).getTrueMutations(0).getSetCell().getTimestampMicros() % 1000)
-                .isZero();
+        // A graph that crossed serialization still stamps a production reading, sent as client
+        // time.
+        long afterMillis = System.currentTimeMillis();
+        assertThat(client.sent.get(0).getTrueMutations(0).getSetCell().getTimestampMicros())
+                .isBetween(beforeMillis * 1_000L, afterMillis * 1_000L + 999L);
+        assertThat(client.sent.get(0).getTrueMutations(0).getTimestampOrigin())
+                .isEqualTo(Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED);
     }
 
     @Test
@@ -200,6 +206,14 @@ class ConditionalTableTemplateTest {
         assertThat(client.sent.get(0).getTrueMutationsList())
                 .extracting(mutation -> mutation.getSetCell().getTimestampMicros())
                 .containsExactly(1000L, 2000L, 1234L);
+        // Only the clock readings are client time; the bound timestamp keeps the unset origin an
+        // explicit conditional timestamp has always been sent with.
+        assertThat(client.sent.get(0).getTrueMutationsList())
+                .extracting(Mutation::getTimestampOrigin)
+                .containsExactly(
+                        Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED,
+                        Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED,
+                        Mutation.TimestampOrigin.TIMESTAMP_ORIGIN_UNSPECIFIED);
     }
 
     @ParameterizedTest

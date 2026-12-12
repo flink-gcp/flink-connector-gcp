@@ -25,10 +25,14 @@ import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.types.RowKind;
 import org.apache.flink.util.InstantiationUtil;
 
+import com.google.bigtable.v2.CheckAndMutateRowRequest;
 import com.google.bigtable.v2.MutateRowsRequest;
 import com.google.bigtable.v2.Mutation;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.sink.conditional.ConditionalRequest;
+import io.github.flink.gcp.connector.bigtable.sink.conditional.ConditionalRequests;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -37,6 +41,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -192,6 +197,11 @@ class RowDataSerializationSchemaTest {
                 .extracting(mutation -> mutation.getSetCell().getTimestampMicros())
                 .containsOnly(1_700_123L)
                 .hasSize(3);
+        // An explicit value is the user's assertion about when the cell happened, so it stays
+        // USER_SPECIFIED: the service stores it exactly or rejects it, and never truncates it.
+        assertThat(entry.getMutationsList())
+                .extracting(Mutation::getTimestampOrigin)
+                .containsOnly(Mutation.TimestampOrigin.USER_SPECIFIED);
     }
 
     @Test
@@ -223,39 +233,36 @@ class RowDataSerializationSchemaTest {
                 serializer.serialize(rowWithTimestamp(RowKind.INSERT, null), null).toProto();
         long afterMillis = System.currentTimeMillis();
 
-        // Inside the bracket, and millisecond-aligned. Both are now this connector's own
-        // guarantee rather than the client library's: the schema stamps the cell itself, so the
-        // alignment does not move under a client upgrade. It did move once —
-        // google-cloud-bigtable 2.81.0 stamped an aligned currentTimeMillis * 1000 and 2.82.0
-        // switched to a microsecond Instant.now() — which is what this path stopped depending on
-        // (ADR-0149). The upper bound needs no ceiling for the same reason: an aligned value
-        // cannot land above the floor of the millisecond it was read in.
+        // Inside the bracket of the milliseconds read around it, at microsecond precision: the
+        // reading is sent whole, and the upper bound is the last microsecond of the millisecond
+        // read after it.
         assertThat(entry.getMutationsList())
                 .extracting(mutation -> mutation.getSetCell().getTimestampMicros())
                 .hasSize(3)
                 .allSatisfy(
                         timestamp ->
                                 assertThat(timestamp)
-                                        .isBetween(beforeMillis * 1_000L, afterMillis * 1_000L));
-        assertThat(entry.getMutationsList())
-                .extracting(mutation -> mutation.getSetCell().getTimestampMicros() % 1_000L)
-                .containsOnly(0L);
-        // USER_SPECIFIED, because this connector specified it. The distinction is what the
-        // service acts on: measured 2026-09-03, it truncates a CLIENT_AUTO_GENERATED timestamp to
-        // the table's granularity and rejects a USER_SPECIFIED one whose precision does not match
-        // (ADR-0044) — so stamping it here is only safe while the value is aligned, which the
-        // assertion above holds.
+                                        .isBetween(
+                                                beforeMillis * 1_000L,
+                                                afterMillis * 1_000L + 999L));
+        // CLIENT_AUTO_GENERATED, which is what makes an unaligned reading safe: the service
+        // truncates such a timestamp to the table's granularity and rejects a USER_SPECIFIED one
+        // whose precision does not match (ADR-0149). So a millisecond table stores the reading's
+        // millisecond and a microsecond table the whole reading.
         assertThat(entry.getMutationsList())
                 .extracting(Mutation::getTimestampOrigin)
-                .containsOnly(Mutation.TimestampOrigin.USER_SPECIFIED);
+                .containsOnly(Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED);
     }
 
-    /** A clock returning a value no wall clock produces, advancing once per read. */
+    /**
+     * A clock returning a value no wall clock produces, advancing once per read. Each reading has a
+     * sub-millisecond part, which is what shows the reading is sent whole rather than rounded.
+     */
     private static final class FakeClock implements RowDataSerializationSchema.CellClock {
 
         private static final long serialVersionUID = 1L;
 
-        private long next = 5_000L;
+        private long next = 5_123L;
 
         @Override
         public long micros() {
@@ -267,11 +274,10 @@ class RowDataSerializationSchemaTest {
 
     @Test
     void theConnectorStampsTheWriterClockCellRatherThanTheClientLibrary() throws Exception {
-        // The only assertion that can tell the two apart. Against google-cloud-bigtable 2.81.0 the
-        // client's own timestamp-less overload produces exactly currentTimeMillis() * 1000, so a
-        // bracket-and-alignment check passes whoever stamped the cell — the value is identical by
-        // construction, which is this change's point (ADR-0149) and would otherwise be its blind
-        // spot. Feeding a clock no wall clock could produce is what pins the stamping here.
+        // The only assertion that can tell the two apart. The client's own timestamp-less overload
+        // reads the same wall clock at the same precision and marks it the same way, so a bracket
+        // check passes whoever stamped the cell (ADR-0149). Feeding a clock no wall clock could
+        // produce is what pins the stamping here.
         RowDataSerializationSchema serializer =
                 new RowDataSerializationSchema(
                         SCHEMA, "NULL", WITH_TIMESTAMP, true, false, new FakeClock());
@@ -285,7 +291,17 @@ class RowDataSerializationSchemaTest {
         // distinct values here refuse.
         assertThat(entry.getMutationsList())
                 .extracting(mutation -> mutation.getSetCell().getTimestampMicros())
-                .containsExactly(5_000L, 6_000L, 7_000L);
+                .containsExactly(5_123L, 6_123L, 7_123L);
+    }
+
+    @Test
+    void theProductionClockKeepsTheMicrosecondsOfItsReading() {
+        // The bracket tests above pass for a millisecond-aligned value too, so this is what holds
+        // the sub-millisecond part a MICROS table stores.
+        assertThat(
+                        RowDataSerializationSchema.WallClock.micros(
+                                Instant.ofEpochSecond(1_700_000_000L, 123_456_789)))
+                .isEqualTo(1_700_000_000_123_456L);
     }
 
     @Test
@@ -311,7 +327,9 @@ class RowDataSerializationSchemaTest {
                 .allSatisfy(
                         timestamp ->
                                 assertThat(timestamp)
-                                        .isBetween(beforeMillis * 1_000L, afterMillis * 1_000L));
+                                        .isBetween(
+                                                beforeMillis * 1_000L,
+                                                afterMillis * 1_000L + 999L));
     }
 
     @Test
@@ -336,14 +354,13 @@ class RowDataSerializationSchemaTest {
 
         assertThat(entry.getMutationsList())
                 .extracting(mutation -> mutation.getSetCell().getTimestampMicros())
-                .containsExactly(5_000L, 6_000L, 7_000L);
-        // The origin too, not only the value: both metadata shapes reach the same arm today, and
-        // this is what would notice if the no-metadata case — the most common DDL — were ever
-        // routed back to the client's timestamp-less overload, where it would silently become
-        // CLIENT_AUTO_GENERATED.
+                .containsExactly(5_123L, 6_123L, 7_123L);
+        // The origin too, not only the value: the no-metadata case — the most common DDL — reaches
+        // the same arm by another route, and a writer-clock cell marked USER_SPECIFIED would be
+        // rejected on a millisecond table once its reading has a sub-millisecond part.
         assertThat(entry.getMutationsList())
                 .extracting(Mutation::getTimestampOrigin)
-                .containsOnly(Mutation.TimestampOrigin.USER_SPECIFIED);
+                .containsOnly(Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED);
     }
 
     @Test
@@ -402,6 +419,44 @@ class RowDataSerializationSchemaTest {
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("'timestamp' metadata value")
                 .hasMessageContaining("before the Unix epoch");
+    }
+
+    @Test
+    void insertIfAbsentSendsOnlyAWriterClockCellAsClientTime() throws Exception {
+        RowDataSerializationSchema serializer =
+                new RowDataSerializationSchema(
+                        SCHEMA, "NULL", WITH_TIMESTAMP, false, false, new FakeClock());
+
+        List<Mutation> clocked =
+                checkAndMutate(serializer.insertIfAbsent(rowWithTimestamp(RowKind.INSERT, null)))
+                        .getFalseMutationsList();
+        assertThat(clocked)
+                .extracting(mutation -> mutation.getSetCell().getTimestampMicros())
+                .containsExactly(5_123L, 6_123L, 7_123L);
+        assertThat(clocked)
+                .extracting(Mutation::getTimestampOrigin)
+                .containsOnly(Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED);
+
+        // An explicit timestamp keeps the unset origin a conditional cell has always carried.
+        assertThat(
+                        checkAndMutate(
+                                        serializer.insertIfAbsent(
+                                                rowWithTimestamp(
+                                                        RowKind.INSERT,
+                                                        TimestampData.fromEpochMillis(
+                                                                1_700L, 123_000))))
+                                .getFalseMutationsList())
+                .extracting(Mutation::getTimestampOrigin)
+                .containsOnly(Mutation.TimestampOrigin.TIMESTAMP_ORIGIN_UNSPECIFIED);
+    }
+
+    private static CheckAndMutateRowRequest checkAndMutate(ConditionalRequest request)
+            throws Exception {
+        ConditionalCommandTestSupport.FakeClients client =
+                new ConditionalCommandTestSupport.FakeClients();
+        ConditionalRequests.adapt(request)
+                .start(client, BigtableTargets.of(ConditionalCommandTestSupport.TABLE, null));
+        return client.sent.get(0);
     }
 
     @ParameterizedTest

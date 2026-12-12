@@ -23,6 +23,7 @@ import org.apache.flink.table.types.logical.RowType;
 
 import io.github.flink.gcp.connector.bigtable.sink.GcRule;
 import io.github.flink.gcp.connector.bigtable.sink.TableCreateOptions;
+import io.github.flink.gcp.connector.bigtable.sink.TimestampGranularity;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import org.junit.jupiter.api.Test;
 
@@ -117,6 +118,66 @@ class TableCreateOptionsMapperTest {
     }
 
     @Test
+    void theGranularityIsMappedOntoTheCreationSettings() {
+        assertThat(
+                        TableCreateOptionsMapper.map(
+                                        configuration(
+                                                "sink.create-disposition", "create-if-needed",
+                                                "sink.table-create.gc-rule.max-versions", "1"),
+                                        TWO_FAMILIES)
+                                .getTimestampGranularity())
+                .isNull();
+        assertThat(
+                        TableCreateOptionsMapper.map(
+                                        configuration(
+                                                "sink.create-disposition",
+                                                "create-if-needed",
+                                                "sink.table-create.gc-rule.max-versions",
+                                                "1",
+                                                "sink.table-create.timestamp-granularity",
+                                                "micros"),
+                                        TWO_FAMILIES)
+                                .getTimestampGranularity())
+                .isEqualTo(TimestampGranularity.MICROS);
+    }
+
+    @Test
+    void theGranularityDoesNotStandInForARule() {
+        assertThatThrownBy(
+                        () ->
+                                TableCreateOptionsMapper.map(
+                                        configuration(
+                                                "sink.create-disposition",
+                                                "create-if-needed",
+                                                "sink.table-create.timestamp-granularity",
+                                                "micros"),
+                                        TWO_FAMILIES))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("needs a garbage-collection rule");
+    }
+
+    @Test
+    void theGranularityUnderADispositionThatCreatesNothingIsRejectedByItsKey() {
+        for (String[] options :
+                new String[][] {
+                    {"sink.table-create.timestamp-granularity", "micros"},
+                    {
+                        "sink.create-disposition", "create-never",
+                        "sink.table-create.timestamp-granularity", "millis"
+                    }
+                }) {
+            assertThatThrownBy(
+                            () ->
+                                    TableCreateOptionsMapper.map(
+                                            configuration(options), TWO_FAMILIES))
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageContaining(
+                            "Options 'sink.table-create.timestamp-granularity' describe the table"
+                                    + " the sink would create");
+        }
+    }
+
+    @Test
     void creatingWithNoRuleIsRejected() {
         // The Table API requires an explicit retention rule independently of the write mode.
         assertThatThrownBy(
@@ -147,7 +208,7 @@ class TableCreateOptionsMapperTest {
                                     TableCreateOptionsMapper.map(
                                             configuration(options), TWO_FAMILIES))
                     .isInstanceOf(ValidationException.class)
-                    .hasMessageContaining("this table does not create any");
+                    .hasMessageContaining("this table is not created by the sink");
         }
     }
 

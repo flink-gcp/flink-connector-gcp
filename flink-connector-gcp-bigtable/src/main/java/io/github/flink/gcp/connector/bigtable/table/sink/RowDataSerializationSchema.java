@@ -24,6 +24,7 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.TimestampData;
 import org.apache.flink.types.RowKind;
 
+import com.google.bigtable.v2.Mutation;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
@@ -40,6 +41,7 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -53,9 +55,11 @@ import java.util.List;
  * whole column family that is null writes no cells at all, since there is no value to encode. When
  * the DDL selects writable {@code timestamp} metadata, its non-null value is applied to every cell
  * this row writes; a null value, or no metadata column at all, takes the writer clock this schema
- * stamps itself ({@link WallClock}, ADR-0149). This connector stamps only mutations it builds: a
- * DataStream serializer that builds its own {@code RowMutationEntry} owns its timestamps, and
- * nothing here rewrites one a user handed over.
+ * stamps itself ({@link WallClock}, ADR-0149). A writer-clock cell is sent as client-generated, so
+ * the service stores it at the table's granularity: whole on a microsecond table, truncated to its
+ * millisecond on a millisecond one. This connector stamps only mutations it builds: a DataStream
+ * serializer that builds its own {@code RowMutationEntry} owns its timestamps, and nothing here
+ * rewrites one a user handed over.
  *
  * <p>A {@code MAP} family writes one cell per entry, keyed by the entry's key; a null value is
  * encoded as a null qualifier of a {@code ROW} family is. Its other qualifiers are left as they
@@ -150,8 +154,8 @@ final class RowDataSerializationSchema implements BigtableSerializationSchema<Ro
      *
      * <p>Package-private and not reachable from the factory: production always takes {@link
      * WallClock}. Without it nothing could tell this connector's stamping apart from the client
-     * library's, because against google-cloud-bigtable 2.81.0 the two produce identical values —
-     * which is this change's point and would otherwise be its blind spot.
+     * library's, because both read the same wall clock at the same precision — which would
+     * otherwise be the blind spot of a test asserting on the value.
      *
      * @param clock the source of the writer-clock cell timestamp
      */
@@ -246,27 +250,23 @@ final class RowDataSerializationSchema implements BigtableSerializationSchema<Ro
         /**
          * Returns the timestamp to stamp one cell with.
          *
-         * @return microseconds since the epoch, a multiple of 1000
+         * @return microseconds since the epoch, at whatever precision the clock has
          */
         long micros();
     }
 
     /**
-     * The production clock: the current millisecond, expressed in microseconds.
+     * The production clock: the current instant, in microseconds.
      *
-     * <p>The client library's own writer clock would do, and did until google-cloud-bigtable 2.82.0
-     * changed {@code setCell(family, qualifier, value)} from {@code currentTimeMillis() * 1000} to
-     * a microsecond {@code Instant.now()} marked {@code CLIENT_AUTO_GENERATED}. The service reads
-     * that marker and truncates, so both spellings store the same cell — measured 2026-09-03
-     * against a real instance. Stamping it here rather than leaving it to the client keeps three
-     * things this connector would otherwise inherit from a dependency's clock: the value on the
-     * wire does not change under a client upgrade, it is the same value this connector wrote before
-     * 2.82.0, and it is expressible on every server that speaks the API.
-     *
-     * <p>The cost is the sub-millisecond part, which a Bigtable table cannot store anyway: cell
-     * granularity is milliseconds. A table created with {@code MICROS} granularity could store it,
-     * and this connector neither creates one nor offers a DDL option asking for one — writing to a
-     * pre-existing one loses precision the client's own clock would have kept (ADR-0149).
+     * <p>The client library's own writer clock would read the same value: since
+     * google-cloud-bigtable 2.82.0, {@code setCell(family, qualifier, value)} stamps a microsecond
+     * {@code Instant.now()} marked {@code CLIENT_AUTO_GENERATED}, which the service truncates to
+     * the table's granularity. Reading it here rather than leaving it to the client keeps the value
+     * this connector's own: it does not move under a client upgrade, and a test can substitute it.
+     * The schema marks the cell client-generated itself, so the service treats it as it would the
+     * client's: whole on a microsecond-granularity table, truncated to its millisecond on a
+     * millisecond one, which stores exactly the {@code currentTimeMillis() * 1000} this connector
+     * stamped before (ADR-0149).
      */
     static final class WallClock implements CellClock {
 
@@ -274,7 +274,12 @@ final class RowDataSerializationSchema implements BigtableSerializationSchema<Ro
 
         @Override
         public long micros() {
-            return System.currentTimeMillis() * 1_000L;
+            return micros(Instant.now());
+        }
+
+        /** Returns an instant in microseconds since the epoch, its nanoseconds truncated. */
+        static long micros(Instant instant) {
+            return instant.getEpochSecond() * 1_000_000L + instant.getNano() / 1_000L;
         }
     }
 
@@ -324,7 +329,33 @@ final class RowDataSerializationSchema implements BigtableSerializationSchema<Ro
                         entry.setCell(family, qualifier, timestamp, value);
                     }
                 });
-        return entry;
+        return hasExplicitTimestamp(element) ? entry : atClientTime(key, entry);
+    }
+
+    /**
+     * Rebuilds a writer-clock entry with every {@code SetCell} marked client-generated, which the
+     * service truncates to the table's granularity rather than rejecting.
+     *
+     * <p>The model's timestamped {@code setCell} marks a cell user-specified and has no overload
+     * taking the origin, so the entry is built with it as for an explicit timestamp and then
+     * re-marked here. Every {@code SetCell} of such an entry carries a clock reading: a row's
+     * timestamp is either its metadata value for every cell or the clock for every cell. The
+     * deletes keep-latest and a replaced map family add are passed through unchanged.
+     */
+    private static RowMutationEntry atClientTime(ByteString key, RowMutationEntry entry) {
+        List<Mutation> stamped = entry.toProto().getMutationsList();
+        List<Mutation> result = new ArrayList<>(stamped.size());
+        for (Mutation mutation : stamped) {
+            result.add(
+                    mutation.hasSetCell()
+                            ? mutation.toBuilder()
+                                    .setTimestampOrigin(
+                                            Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED)
+                                    .build()
+                            : mutation);
+        }
+        return RowMutationEntry.createFromMutationUnsafe(
+                key, com.google.cloud.bigtable.data.v2.models.Mutation.fromProtoUnsafe(result));
     }
 
     ConditionalRequest insertIfAbsent(RowData element) throws IOException {
@@ -335,6 +366,7 @@ final class RowDataSerializationSchema implements BigtableSerializationSchema<Ro
                             + ".");
         }
         ByteString key = rowKey(element);
+        boolean clientTime = !hasExplicitTimestamp(element);
         List<ConditionalMutation> cells = new ArrayList<>();
         // Never replacing: the row this request writes is absent, so there is no family to delete,
         // and the factory refuses the option for this mode.
@@ -355,7 +387,12 @@ final class RowDataSerializationSchema implements BigtableSerializationSchema<Ro
                             long timestamp,
                             ByteString value,
                             boolean familyDeleted) {
-                        cells.add(ConditionalMutation.setCell(family, qualifier, timestamp, value));
+                        cells.add(
+                                clientTime
+                                        ? ConditionalMutation.setCellAtClientTime(
+                                                family, qualifier, timestamp, value)
+                                        : ConditionalMutation.setCell(
+                                                family, qualifier, timestamp, value));
                     }
                 });
         return ConditionalRequest.of(key, ConditionalFilter.rowExists(), List.of(), cells);
@@ -364,8 +401,7 @@ final class RowDataSerializationSchema implements BigtableSerializationSchema<Ro
     private void writeCells(
             RowData element, ByteString key, boolean replaceMaps, CellConsumer consumer)
             throws IOException {
-        boolean hasExplicitTimestamp =
-                timestampMetadataIndex >= 0 && !element.isNullAt(timestampMetadataIndex);
+        boolean hasExplicitTimestamp = hasExplicitTimestamp(element);
         long timestampMicros = hasExplicitTimestamp ? timestampMicros(element) : 0L;
         int written = 0;
         for (Family family : families) {
@@ -472,10 +508,23 @@ final class RowDataSerializationSchema implements BigtableSerializationSchema<Ro
                 boolean familyDeleted);
     }
 
-    long cellTimestampMicros(RowData element) throws IOException {
-        return timestampMetadataIndex >= 0 && !element.isNullAt(timestampMetadataIndex)
+    private boolean hasExplicitTimestamp(RowData element) {
+        return timestampMetadataIndex >= 0 && !element.isNullAt(timestampMetadataIndex);
+    }
+
+    /**
+     * Returns the timestamp of an aggregate contribution: the row's metadata value, or the writer
+     * clock's millisecond.
+     *
+     * <p>Not the clock's full reading, as a {@code SetCell} takes: an aggregate timestamp addresses
+     * the cell a contribution merges into, so it is sent exactly as given and must already match
+     * the table's granularity. A millisecond is valid on both granularities, and it is the address
+     * this connector has always used.
+     */
+    long aggregateTimestampMicros(RowData element) throws IOException {
+        return hasExplicitTimestamp(element)
                 ? timestampMicros(element)
-                : clock.micros();
+                : Math.floorDiv(clock.micros(), 1_000L) * 1_000L;
     }
 
     private long timestampMicros(RowData element) throws IOException {

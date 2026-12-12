@@ -25,6 +25,7 @@ import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.bigtable.sink.conditional.ConditionalMutation;
 
 import java.io.Serializable;
+import java.time.Instant;
 import java.util.List;
 
 /** One ordered conditional mutation, with its target fixed by the SQL settings. */
@@ -107,13 +108,16 @@ final class SqlMutationTemplate implements Serializable {
                 }
                 return ConditionalMutation.deleteCells(family, qualifier, from, to);
             case "set-cell":
-                return ConditionalMutation.setCell(
-                        family,
-                        qualifier,
-                        timestamp == null
-                                ? System.currentTimeMillis() * 1000L
-                                : timestamp.numberAtLeast(input, -1),
-                        value.bytes(input));
+                // Without a timestamp binding the cell takes the writer clock, sent as client time
+                // so the service stores it at the table's granularity.
+                return timestamp == null
+                        ? ConditionalMutation.setCellAtClientTime(
+                                family, qualifier, nowMicros(), value.bytes(input))
+                        : ConditionalMutation.setCell(
+                                family,
+                                qualifier,
+                                timestamp.numberAtLeast(input, -1),
+                                value.bytes(input));
             case "add-to-cell":
                 return ConditionalMutation.addToCell(
                         family,
@@ -129,5 +133,15 @@ final class SqlMutationTemplate implements Serializable {
             default:
                 throw new IllegalStateException("Unknown compiled mutation");
         }
+    }
+
+    /** The writer clock's reading: the current instant in microseconds since the epoch. */
+    private static long nowMicros() {
+        return micros(Instant.now());
+    }
+
+    /** Returns an instant in microseconds since the epoch, its nanoseconds truncated. */
+    static long micros(Instant instant) {
+        return instant.getEpochSecond() * 1_000_000L + instant.getNano() / 1_000L;
     }
 }

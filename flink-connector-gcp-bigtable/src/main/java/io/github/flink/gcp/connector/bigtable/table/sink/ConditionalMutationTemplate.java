@@ -127,11 +127,13 @@ final class ConditionalMutationTemplate implements Serializable {
                 }
                 return ConditionalMutation.deleteCells(family, qualifier, from, to);
             case "set-cell":
-                return ConditionalMutation.setCell(
-                        family,
-                        qualifier,
-                        timestamp == null ? clock.micros() : timestamp.number(input, -1),
-                        value.bytes(input));
+                // Without a timestamp binding the cell takes the writer clock, sent as client time
+                // so the service stores it at the table's granularity.
+                return timestamp == null
+                        ? ConditionalMutation.setCellAtClientTime(
+                                family, qualifier, clock.micros(), value.bytes(input))
+                        : ConditionalMutation.setCell(
+                                family, qualifier, timestamp.number(input, -1), value.bytes(input));
             case "add-to-cell":
                 return ConditionalMutation.addToCell(
                         family, qualifier, timestamp.number(input, 0), value.aggregate(input));

@@ -243,13 +243,19 @@ class BigtableOptionParityTest {
         return Collections.unmodifiableMap(map);
     }
 
-    /** {@code TableCreateOptions.Builder}: the one setter, which the DDL feeds structurally. */
+    /** {@code TableCreateOptions.Builder}: the setter the DDL feeds structurally. */
     private static final Map<String, String> TABLE_CREATE_NO_DDL =
             Collections.singletonMap(
                     "columnFamily",
                     "the families are the DDL's ROW<...> columns, not a key; only their"
                             + " garbage-collection rule is configured, by two keys that build a"
                             + " GcRule rather than call a setter");
+
+    /** {@code TableCreateOptions.Builder}: the setters one key each maps onto. */
+    private static final Map<String, ConfigOption<?>> TABLE_CREATE_OPTIONS =
+            Collections.singletonMap(
+                    "timestampGranularity",
+                    BigtableConnectorOptions.SINK_TABLE_CREATE_TIMESTAMP_GRANULARITY);
 
     /** Options that configure something other than one setter, each with what it does reach. */
     private static final Map<String, String> NOT_A_SETTER = notASetter();
@@ -436,8 +442,10 @@ class BigtableOptionParityTest {
 
     @Test
     void everyTableCreateKnobIsMappedOrExempt() {
-        assertThat(publicSettersOf(TableCreateOptions.Builder.class))
-                .isEqualTo(TABLE_CREATE_NO_DDL.keySet());
+        Set<String> expected = new LinkedHashSet<>(TABLE_CREATE_OPTIONS.keySet());
+        expected.addAll(TABLE_CREATE_NO_DDL.keySet());
+
+        assertThat(publicSettersOf(TableCreateOptions.Builder.class)).isEqualTo(expected);
     }
 
     @Test
@@ -553,6 +561,7 @@ class BigtableOptionParityTest {
         CHANGE_STREAM_SOURCE_BUILDER.values().forEach(o -> mapped.add(o.key()));
         REQUEST_OPTIONS.values().forEach(o -> mapped.add(o.key()));
         STAGED_OPTIONS.values().forEach(o -> mapped.add(o.key()));
+        TABLE_CREATE_OPTIONS.values().forEach(o -> mapped.add(o.key()));
         mapped.add(BigtableConnectorOptions.SINK_CONDITIONAL_EMPTY_BRANCH_POLICY.key());
         mapped.addAll(NOT_A_SETTER.keySet());
 

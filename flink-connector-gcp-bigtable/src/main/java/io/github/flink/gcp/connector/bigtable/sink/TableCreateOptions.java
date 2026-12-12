@@ -29,8 +29,9 @@ import java.util.Objects;
 
 /**
  * The settings for the table the sink creates under {@link CreateDisposition#CREATE_IF_NEEDED}: its
- * column families, their {@link ColumnFamilyType value types} and optional {@link GcRule
- * garbage-collection rules}.
+ * column families, their {@link ColumnFamilyType value types}, optional {@link GcRule
+ * garbage-collection rules}, and an optional {@link TimestampGranularity cell-timestamp
+ * granularity}.
  *
  * <p>Unlike the Pub/Sub sink's topic settings, this object is <em>required</em> beside {@code
  * CREATE_IF_NEEDED} rather than additive: a topic can meaningfully be created with defaults, but a
@@ -45,6 +46,11 @@ import java.util.Objects;
  * retain name-only reconciliation of existing families. An existing family's garbage-collection
  * rule is neither compared nor updated. A family declared without a rule keeps Bigtable's default
  * of collecting nothing; see {@link GcRule} for why that choice matters for an at-least-once sink.
+ *
+ * <p><b>Granularity is a property of the table the sink creates.</b> It is sent only on creation,
+ * and an existing table's granularity is neither compared nor changed: Bigtable fixes it at
+ * creation. The sink's own writer-clock timestamps are stored at whatever granularity the table
+ * has, so a table of the other granularity is still written correctly.
  *
  * <p>Validation stops at what would otherwise fail obscurely (a blank name, an empty family set);
  * Bigtable's own name grammar and limits are left to the service, whose rejection names the field
@@ -61,9 +67,13 @@ public final class TableCreateOptions implements Serializable {
     /** Family name to value type, with the same keys in the same order as the families. */
     private final LinkedHashMap<String, ColumnFamilyType> columnFamilyTypes;
 
+    /** The granularity to create the table with, or {@code null} to leave it to Bigtable. */
+    @Nullable private final TimestampGranularity timestampGranularity;
+
     private TableCreateOptions(Builder builder) {
         this.columnFamilies = new LinkedHashMap<>(builder.columnFamilies);
         this.columnFamilyTypes = new LinkedHashMap<>(builder.columnFamilyTypes);
+        this.timestampGranularity = builder.timestampGranularity;
     }
 
     /**
@@ -92,6 +102,17 @@ public final class TableCreateOptions implements Serializable {
         return Collections.unmodifiableMap(columnFamilyTypes);
     }
 
+    /**
+     * Returns the cell-timestamp granularity to create the table with.
+     *
+     * @return the granularity, or {@code null} when the table is created without one and Bigtable
+     *     chooses
+     */
+    @Nullable
+    public TimestampGranularity getTimestampGranularity() {
+        return timestampGranularity;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -102,12 +123,13 @@ public final class TableCreateOptions implements Serializable {
         }
         TableCreateOptions that = (TableCreateOptions) o;
         return columnFamilies.equals(that.columnFamilies)
-                && columnFamilyTypes.equals(that.columnFamilyTypes);
+                && columnFamilyTypes.equals(that.columnFamilyTypes)
+                && timestampGranularity == that.timestampGranularity;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(columnFamilies, columnFamilyTypes);
+        return Objects.hash(columnFamilies, columnFamilyTypes, timestampGranularity);
     }
 
     @Override
@@ -116,6 +138,8 @@ public final class TableCreateOptions implements Serializable {
                 + columnFamilies
                 + ", columnFamilyTypes="
                 + columnFamilyTypes
+                + ", timestampGranularity="
+                + timestampGranularity
                 + "}";
     }
 
@@ -125,8 +149,25 @@ public final class TableCreateOptions implements Serializable {
 
         private final LinkedHashMap<String, GcRule> columnFamilies = new LinkedHashMap<>();
         private final Map<String, ColumnFamilyType> columnFamilyTypes = new LinkedHashMap<>();
+        @Nullable private TimestampGranularity timestampGranularity;
 
         private Builder() {}
+
+        /**
+         * Sets the cell-timestamp granularity the table is created with. Without it the table is
+         * created without one, and Bigtable gives it {@link TimestampGranularity#MILLIS}.
+         *
+         * <p>Only creation reads it: an existing table keeps the granularity it was created with,
+         * and the sink does not compare the two.
+         *
+         * @param granularity the granularity, not null
+         * @return this builder
+         */
+        public Builder timestampGranularity(TimestampGranularity granularity) {
+            this.timestampGranularity =
+                    Preconditions.checkNotNull(granularity, "granularity must not be null");
+            return this;
+        }
 
         /**
          * Declares a column family without a garbage-collection rule, keeping Bigtable's default of

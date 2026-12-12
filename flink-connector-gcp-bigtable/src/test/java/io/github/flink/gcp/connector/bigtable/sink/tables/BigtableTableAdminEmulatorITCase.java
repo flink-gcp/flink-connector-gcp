@@ -28,6 +28,7 @@ import io.github.flink.gcp.connector.bigtable.BigtableAdminProtos;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.GcRule;
 import io.github.flink.gcp.connector.bigtable.sink.TableCreateOptions;
+import io.github.flink.gcp.connector.bigtable.sink.TimestampGranularity;
 import io.github.flink.gcp.connector.testutils.bigtable.BigtableEmulatorContainers;
 import io.github.flink.gcp.connector.testutils.bigtable.BigtableTestClients;
 import org.junit.jupiter.api.AfterAll;
@@ -151,6 +152,38 @@ class BigtableTableAdminEmulatorITCase {
     }
 
     @Test
+    void createsTheTableAtTheRequestedGranularityAndLeavesAnExistingOneAlone() throws Exception {
+        TableCreateOptions micros =
+                TableCreateOptions.builder()
+                        .columnFamily("cf")
+                        .timestampGranularity(TimestampGranularity.MICROS)
+                        .build();
+
+        assertThat(
+                        admin.ensureTable(
+                                        TableDestination.of(PROJECT, INSTANCE, "ensure-micros"),
+                                        micros)
+                                .tableCreated())
+                .isTrue();
+        assertThat(granularityOf("ensure-micros")).isEqualTo(Table.TimestampGranularity.MICROS);
+
+        // Granularity is fixed at creation and creation-only here: an existing millisecond table
+        // keeps its granularity while the ensure still adds the family it lacks.
+        createTable("ensure-millis", "existing", BigtableAdminProtos.rawFamily());
+        TableAdmin.EnsureResult result =
+                admin.ensureTable(
+                        TableDestination.of(PROJECT, INSTANCE, "ensure-millis"),
+                        TableCreateOptions.builder()
+                                .columnFamily("existing")
+                                .columnFamily("added")
+                                .timestampGranularity(TimestampGranularity.MICROS)
+                                .build());
+        assertThat(result.tableCreated()).isFalse();
+        assertThat(result.columnFamiliesAdded()).isEqualTo(1);
+        assertThat(granularityOf("ensure-millis")).isEqualTo(Table.TimestampGranularity.MILLIS);
+    }
+
+    @Test
     void isANoOpWhenTheTableAndEveryFamilyExist() throws Exception {
         // The lost-race shape: another subtask created exactly this table first, and the loser's
         // ensure must succeed silently without modifying anything.
@@ -172,6 +205,16 @@ class BigtableTableAdminEmulatorITCase {
                         .setTableId(tableId)
                         .setTable(Table.newBuilder().putColumnFamilies(family, definition))
                         .build());
+    }
+
+    private static Table.TimestampGranularity granularityOf(String tableId) {
+        return verification
+                .getTable(
+                        GetTableRequest.newBuilder()
+                                .setName(TableName.of(PROJECT, INSTANCE, tableId).toString())
+                                .setView(Table.View.SCHEMA_VIEW)
+                                .build())
+                .getGranularity();
     }
 
     private static Map<String, com.google.bigtable.admin.v2.GcRule> familiesOf(String tableId) {

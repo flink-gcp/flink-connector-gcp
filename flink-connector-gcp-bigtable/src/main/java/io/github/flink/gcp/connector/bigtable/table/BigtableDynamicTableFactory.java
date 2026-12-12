@@ -198,6 +198,7 @@ public class BigtableDynamicTableFactory
                         BigtableConnectorOptions.SINK_MAP_FAMILY_UPDATE_MODE,
                         BigtableConnectorOptions.SINK_TABLE_CREATE_GC_RULE_MAX_VERSIONS,
                         BigtableConnectorOptions.SINK_TABLE_CREATE_GC_RULE_MAX_AGE,
+                        BigtableConnectorOptions.SINK_TABLE_CREATE_TIMESTAMP_GRANULARITY,
                         BigtableConnectorOptions.SINK_BATCHING_ELEMENT_COUNT_THRESHOLD,
                         BigtableConnectorOptions.SINK_BATCHING_REQUEST_BYTE_THRESHOLD,
                         BigtableConnectorOptions.SINK_IN_FLIGHT_MAX_ENTRIES,

@@ -78,7 +78,8 @@ rather than assumed:
   the in-flight bound counts and the `FailedElement` payload — the entry exposes neither its key
   nor its mutations. Accepted deliberately: nothing mechanical flags it, since
   `check-flink-api-tiers` audits `org.apache.flink` imports only. If it ever disappears, the
-  byte bound and `FailedMutation.getPayloadBytes()`/`getRowKey()` are the call sites to revisit.
+  byte bound, `FailedMutation.getPayloadBytes()`/`getRowKey()` and the Table sink's writer-clock
+  rebuild (ADR-0149's 2026-12-12 refinement) are the call sites to revisit.
   **Its per-record cost is measured, not assumed** ([#236]): the writer's call is one of four
   identical constructions per record, three of which are the client's own, and it is immaterial —
   the Evidence section carries the numbers and their limits. There is no local fix to weigh
@@ -244,6 +245,10 @@ surfaces late and as a different exception type; the **byte** limit has no backs
 that is the half genuinely lost. It reaches this connector only through
 `createFromMutationUnsafe`. The sink runtime does not construct entries through that factory,
 but the aggregate-state serializer example added by [#1175] does; its limits are recorded below.
+Since ADR-0149's 2026-12-12 refinement the Table sink's serializer does too, for every row stamped
+by the writer clock. It builds that entry through the ordinary model first, where `addMutation`
+enforces both limits, and only then re-wraps the same mutations with their origin set, so neither
+limit is lost on that path.
 
 **Aggregate state through protobuf wrappers, measured 2026-09-05 ([#1175]).** With
 `google-cloud-bigtable` 2.82.0, the first real-GCP run of `BigtableSinkRealGcpITCase` passed five
