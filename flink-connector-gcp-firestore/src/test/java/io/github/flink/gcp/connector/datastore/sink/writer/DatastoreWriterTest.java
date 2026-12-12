@@ -31,6 +31,7 @@ import io.github.flink.gcp.connector.datastore.sink.DatastoreCommitSink;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreKeyAllocator;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreMutation;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreSink;
+import io.github.flink.gcp.connector.datastore.sink.DatastoreSinkBuilder;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreSinkConfig;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreWriterOptions;
 import io.github.flink.gcp.connector.datastore.sink.FailedMutation;
@@ -1322,8 +1323,60 @@ class DatastoreWriterTest {
         assertThatThrownBy(() -> writer.flush(false))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("which is not a failure of one mutation")
-                .hasMessageContaining("roles/datastore.user");
+                .hasMessageEndingWith("which roles/datastore.user carries.");
         assertThat(handler.routed).isEmpty();
+    }
+
+    @Test
+    void aPermissionRefusalAtAConfiguredEndpointAlsoNamesTheEndpoint() throws Exception {
+        access.failNextCommits(StatusCode.Code.PERMISSION_DENIED);
+        DatastoreWriter<DatastoreMutation> writer =
+                new DatastoreWriter<>(
+                        config(
+                                identity(),
+                                DatastoreWriterOptions.defaults(),
+                                dropping(),
+                                "datastore.us-east1.rep.googleapis.com"),
+                        () -> access,
+                        (RampUpThrottle) null,
+                        metrics);
+        writer.write(upsert("a"), TestContexts.NO_OP);
+
+        assertThatThrownBy(() -> writer.flush(false))
+                .isInstanceOf(IOException.class)
+                .hasMessageEndingWith(
+                        " Either the job's identity lacks datastore.entities.* permissions on the"
+                                + " database, which roles/datastore.user carries, or the configured"
+                                + " endpoint datastore.us-east1.rep.googleapis.com:443 does not"
+                                + " serve the database, as a regional endpoint in a region other"
+                                + " than the database's does; Datastore answers both with"
+                                + " PERMISSION_DENIED.");
+        assertThat(handler.routed).isEmpty();
+    }
+
+    @Test
+    void aPermissionRefusalAtTheEmulatorNamesOnlyTheGrant() throws Exception {
+        // The emulator is not a production endpoint the operator could have pointed at the wrong
+        // region, so the message stays the default endpoint's.
+        access.failNextCommits(StatusCode.Code.PERMISSION_DENIED);
+        DatastoreWriter<DatastoreMutation> writer =
+                new DatastoreWriter<>(
+                        ((DatastoreCommitSink<DatastoreMutation>)
+                                        DatastoreSink.<DatastoreMutation>builder()
+                                                .database(DATABASE)
+                                                .serializer(identity())
+                                                .failedMutationHandler(dropping())
+                                                .emulatorEndpoint("localhost:8081")
+                                                .build())
+                                .getConfig(),
+                        () -> access,
+                        (RampUpThrottle) null,
+                        metrics);
+        writer.write(upsert("a"), TestContexts.NO_OP);
+
+        assertThatThrownBy(() -> writer.flush(false))
+                .isInstanceOf(IOException.class)
+                .hasMessageEndingWith("which roles/datastore.user carries.");
     }
 
     @Test
@@ -1464,19 +1517,29 @@ class DatastoreWriterTest {
                 metrics);
     }
 
-    @SuppressWarnings("unchecked")
     private static <T> DatastoreSinkConfig<T> config(
             DatastoreMutationSerializationSchema<T> serializer,
             DatastoreWriterOptions options,
             RecordingHandler failureHandler) {
-        return ((DatastoreCommitSink<T>)
-                        DatastoreSink.<T>builder()
-                                .database(DATABASE)
-                                .serializer(serializer)
-                                .writerOptions(options)
-                                .failedMutationHandler(failureHandler)
-                                .build())
-                .getConfig();
+        return config(serializer, options, failureHandler, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> DatastoreSinkConfig<T> config(
+            DatastoreMutationSerializationSchema<T> serializer,
+            DatastoreWriterOptions options,
+            RecordingHandler failureHandler,
+            @Nullable String endpoint) {
+        DatastoreSinkBuilder<T> builder =
+                DatastoreSink.<T>builder()
+                        .database(DATABASE)
+                        .serializer(serializer)
+                        .writerOptions(options)
+                        .failedMutationHandler(failureHandler);
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
+        return ((DatastoreCommitSink<T>) builder.build()).getConfig();
     }
 
     private static DatastoreMutationSerializationSchema<DatastoreMutation> identity() {

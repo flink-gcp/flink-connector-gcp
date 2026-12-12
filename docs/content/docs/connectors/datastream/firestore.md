@@ -60,6 +60,7 @@ Both sources and both sinks reach the service's global endpoint, `firestore.goog
 The endpoint the builder takes is a production endpoint, which the clients reach over TLS with the job's credentials: a regional or multi-regional endpoint such as `firestore.us-east1.rep.googleapis.com` or `datastore.us-east1.rep.googleapis.com`, or a Private Service Connect endpoint.
 It is written as `host`, `host:port`, `https://host` or `https://host:port`, with an IPv6 address in brackets, and a value without a port takes 443.
 The builder refuses `http://`, any other scheme, a path, user information, a port outside 1..65535, and a host that is not a host name of ASCII letters, digits, hyphens and dots or an IP address when it is given the value; it does not check that the host exists, so whether the endpoint serves the database is the service's answer.
+The service answers a request sent to a regional endpoint that does not serve the database, such as one of another region, with `PERMISSION_DENIED: Not authorized.` in both modes (measured on 2026-12-12); a missing grant gets the same status, so with an endpoint set the Datastore-mode sink names the endpoint beside the grant as a possible cause when the service refuses a commit.
 
 {{< java-snippet file="FirestoreConnectorEndpoint.java" tag="firestore-connector-endpoint" >}}
 
