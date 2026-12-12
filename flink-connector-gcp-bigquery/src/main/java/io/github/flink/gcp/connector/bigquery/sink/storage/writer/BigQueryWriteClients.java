@@ -25,9 +25,11 @@ import com.google.api.gax.rpc.TransportChannelProvider;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.bigquery.storage.v1.BigQueryWriteClient;
 import com.google.cloud.bigquery.storage.v1.BigQueryWriteSettings;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.BigQueryCredentials;
 
 import javax.annotation.Nullable;
@@ -50,29 +52,58 @@ final class BigQueryWriteClients {
     private BigQueryWriteClients() {}
 
     /**
+     * Opens a client against where the endpoint points: the emulator's form for an emulator, the
+     * production form otherwise.
+     *
+     * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
+     * @param endpoint where the client's calls go
+     * @return the client with its lease; the caller owns it and must close it
+     * @throws IOException if the client cannot be created
+     */
+    static GrpcEventLoops.LeasedClient<BigQueryWriteClient> open(
+            @Nullable String serviceAccountKeyFile, ClientEndpoint endpoint) throws IOException {
+        return endpoint.isEmulator()
+                ? forEmulator(endpoint.getEmulatorEndpoint())
+                : forProduction(serviceAccountKeyFile, endpoint.getServiceEndpoint());
+    }
+
+    /**
      * Opens a client against the production service, with its channels on the connector's
      * event-loop group.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
+     * @param endpoint the configured production endpoint, or {@code null} for the API's default
      * @return the client with its lease; the caller owns it and must close it
      * @throws IOException if the client cannot be created
      */
-    static GrpcEventLoops.LeasedClient<BigQueryWriteClient> forProduction(
-            @Nullable String serviceAccountKeyFile) throws IOException {
+    private static GrpcEventLoops.LeasedClient<BigQueryWriteClient> forProduction(
+            @Nullable String serviceAccountKeyFile, @Nullable ServiceEndpoint endpoint)
+            throws IOException {
         return GrpcEventLoops.open(
                 lease ->
                         BigQueryWriteClient.create(
-                                productionSettings(serviceAccountKeyFile, lease)));
+                                productionSettings(serviceAccountKeyFile, endpoint, lease)));
     }
 
     /**
      * Builds the production settings: the configured service-account credentials when a key file is
-     * set, application-default credentials otherwise, and the lease's event-loop group.
+     * set, application-default credentials otherwise, the configured endpoint when one is given,
+     * and the lease's event-loop group.
+     *
+     * <p>The endpoint is set on the settings: the provider the lease configures names none, so gax
+     * gives it the settings' endpoint over the API's TLS channel. A {@code StreamWriter} built on
+     * the client copies these settings, so its connection follows the endpoint too.
      */
     @VisibleForTesting
     static BigQueryWriteSettings productionSettings(
-            @Nullable String serviceAccountKeyFile, GrpcEventLoops.Lease lease) throws IOException {
+            @Nullable String serviceAccountKeyFile,
+            @Nullable ServiceEndpoint endpoint,
+            GrpcEventLoops.Lease lease)
+            throws IOException {
         BigQueryWriteSettings.Builder settings = BigQueryWriteSettings.newBuilder();
+        if (endpoint != null) {
+            settings.setEndpoint(endpoint.getTarget());
+        }
         if (serviceAccountKeyFile != null) {
             GoogleCredentials credentials = BigQueryCredentials.load(serviceAccountKeyFile);
             settings.setCredentialsProvider(FixedCredentialsProvider.create(credentials));

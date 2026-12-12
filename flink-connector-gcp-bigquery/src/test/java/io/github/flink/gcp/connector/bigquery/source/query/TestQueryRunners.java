@@ -16,6 +16,8 @@
 
 package io.github.flink.gcp.connector.bigquery.source.query;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+
 /** Test access to internal properties of production query runners. */
 public final class TestQueryRunners {
 
@@ -23,6 +25,11 @@ public final class TestQueryRunners {
 
     /** Returns the configured emulator endpoint target. */
     public static String emulatorEndpoint(QueryRunner runner) {
-        return ((BigQueryQueryRunner) runner).emulatorEndpoint().getTarget();
+        return ((BigQueryQueryRunner) runner).endpoint().getEmulatorEndpoint().getTarget();
+    }
+
+    /** Returns where a production runner sends its REST calls. */
+    public static ClientEndpoint endpoint(QueryRunner runner) {
+        return ((BigQueryQueryRunner) runner).endpoint();
     }
 }

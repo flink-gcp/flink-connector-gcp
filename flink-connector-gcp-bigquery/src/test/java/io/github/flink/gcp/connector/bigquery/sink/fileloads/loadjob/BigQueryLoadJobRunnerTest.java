@@ -83,18 +83,6 @@ class BigQueryLoadJobRunnerTest {
 
     private static final Schema SCHEMA = Schema.of(Field.of("f1", StandardSQLTypeName.STRING));
 
-    @Test
-    void configuredCredentialsAreLoadedWhenTheLoadJobClientIsFirstUsed() {
-        String missingPath = tempDir.resolve("missing-load-job-secret.json").toString();
-        BigQueryLoadJobRunner runner = new BigQueryLoadJobRunner(LOCATION, FAST, missingPath);
-
-        assertThatThrownBy(() -> runner.submitLoad(JOB_ID, loadSpec(List.of())))
-                .isInstanceOf(IOException.class)
-                .hasMessage("Failed to load the configured BigQuery service-account key file.")
-                .hasNoCause()
-                .hasMessageNotContaining(missingPath);
-    }
-
     /**
      * One millisecond is the fastest a {@link RetrySchedule} may be built (its initial backoff must
      * be positive), and no jitter keeps a polling test deterministic. The attempt cap is never read

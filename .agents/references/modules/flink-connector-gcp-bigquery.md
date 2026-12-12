@@ -571,6 +571,16 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
 - Eviction sweeps at the end of a successful `flush(boolean)`, skipped on `endOfInput` —
   placement is the design. `flushInterval` is a mitigation only; the guarantee still requires
   checkpointing.
+- **Three production endpoints, one per host** (`docs/adr/0213` § BigQuery): `endpoint` (Storage
+  API), `rest-endpoint` (REST, including the FILE_LOADS job client) and
+  `sink.file-loads.staging-endpoint` (Cloud Storage). Each source or sink path requires every host
+  it reaches, refuses a half-moved configuration, and refuses any production endpoint beside an
+  emulator one; never derive one host from another. A new client site takes its API's
+  `ClientEndpoint` (Cloud Storage: a nullable `ServiceEndpoint`, since FILE_LOADS has no emulator). The pooled default-stream writer takes the endpoint on its builder and keeps the
+  pool, which `StreamWriterPoolKeyTest` pins to an endpoint-keyed pool (bigquerystorage 3.40.0);
+  do not switch it to a non-pooled path. With a staging endpoint, `GcsStagingStorage` deletes one
+  object per request, because regional endpoints refuse JSON batches (measured); do not add a
+  batch-then-fall-back path.
 - **Two emulator endpoints, one per transport**; `FILE_LOADS` rejects both; the goccy deviations
   live in exactly one place (`StreamWriterRowAppenderFactory`) and retire piecewise as releases
   carry their upstream fixes — per-deviation status and the canary trigger
@@ -783,9 +793,10 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `listViews` stays empty. Statistics stay `UNKNOWN` until ADR-0169's reopen condition holds.
 - Catalog option keys are `BigQueryCatalogOptions`, spelled as their `BigQueryConnectorOptions`
   counterparts; their `Option` table is the page's `Catalog` section, scoped by `heading` in
-  `option-docs.toml`. The factory reuses `BigQueryDynamicTableFactory.checkCredentials` and
-  `validateEmulatorEndpoints` rather than restating them, and refuses either emulator endpoint
-  without the other.
+  `option-docs.toml`. The factory reuses `BigQueryDynamicTableFactory.checkCredentials`,
+  `checkEndpointsAreExclusive` and `validateEndpoints` rather than restating them, and refuses
+  either emulator endpoint without the other and either production endpoint (`endpoint`,
+  `rest-endpoint`) without the other. The staging endpoint is not carried (`docs/adr/0169`).
 - The emulator's Storage Read serves a view directly, so a view test proves materialization only by
   the query job's result table in a named `scan.query-result-dataset`, never by its rows.
 

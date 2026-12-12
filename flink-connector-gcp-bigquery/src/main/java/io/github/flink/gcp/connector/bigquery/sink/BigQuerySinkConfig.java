@@ -22,7 +22,7 @@ import com.google.cloud.bigquery.storage.v1.TableSchema;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.CdcOptions;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.CdcProtoRowFields;
 import io.github.flink.gcp.connector.bigquery.sink.failure.BigQueryFailure;
@@ -66,8 +66,8 @@ public final class BigQuerySinkConfig<T> implements Serializable {
     private final String location;
     @Nullable private final String parentProject;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
-    @Nullable private final EmulatorEndpoint emulatorRestEndpoint;
+    private final ClientEndpoint endpoint;
+    private final ClientEndpoint restEndpoint;
 
     BigQuerySinkConfig(
             DestinationResolver<? super T> destinationResolver,
@@ -83,8 +83,8 @@ public final class BigQuerySinkConfig<T> implements Serializable {
             String location,
             @Nullable String parentProject,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            @Nullable EmulatorEndpoint emulatorRestEndpoint) {
+            ClientEndpoint endpoint,
+            ClientEndpoint restEndpoint) {
         this.destinationResolver = destinationResolver;
         this.serializer = serializer;
         this.cdcOptions = cdcOptions;
@@ -117,8 +117,8 @@ public final class BigQuerySinkConfig<T> implements Serializable {
         this.location = location;
         this.parentProject = parentProject;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
-        this.emulatorRestEndpoint = emulatorRestEndpoint;
+        this.endpoint = endpoint;
+        this.restEndpoint = restEndpoint;
     }
 
     /** Returns the per-record destination resolver. */
@@ -284,21 +284,20 @@ public final class BigQuerySinkConfig<T> implements Serializable {
     }
 
     /**
-     * Returns the emulator endpoint the Storage Write API connections use, or {@code null} when the
-     * sink talks to the production service.
+     * Returns where the Storage Write API connections go: the default endpoint, a configured
+     * production endpoint, or an emulator.
      */
-    @Nullable
-    public EmulatorEndpoint getEmulatorEndpoint() {
-        return emulatorEndpoint;
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     /**
-     * Returns the emulator endpoint the table metadata (REST) client uses, or {@code null} when it
-     * talks to the production service. Separate from {@link #getEmulatorEndpoint()} because
-     * BigQuery serves gRPC and REST on different ports.
+     * Returns where the BigQuery API (REST) clients go: the table metadata client, the CDC table
+     * service and the FILE_LOADS job client. Separate from {@link #getEndpoint()} because BigQuery
+     * serves the Storage API and the REST API on different hosts, and an emulator on different
+     * ports.
      */
-    @Nullable
-    public EmulatorEndpoint getEmulatorRestEndpoint() {
-        return emulatorRestEndpoint;
+    public ClientEndpoint getRestEndpoint() {
+        return restEndpoint;
     }
 }

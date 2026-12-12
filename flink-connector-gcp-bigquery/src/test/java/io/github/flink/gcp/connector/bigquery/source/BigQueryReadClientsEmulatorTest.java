@@ -26,6 +26,7 @@ import com.google.cloud.bigquery.storage.v1.ReadRowsRequest;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
 import com.google.cloud.bigquery.storage.v1.ReadSession;
 import com.google.rpc.RetryInfo;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigquery.EmulatorConnections;
@@ -83,7 +84,9 @@ class BigQueryReadClientsEmulatorTest {
             EventLoopObserver.LoopStarts starts = EmulatorConnections.loopStartsFromNow();
             try (GrpcEventLoops.LeasedClient<BigQueryReadClient> client =
                     BigQueryReadClients.createForSessions(
-                            null, EmulatorEndpoint.parse(target, "emulatorEndpoint"))) {
+                            null,
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(target, "emulatorEndpoint")))) {
                 BigQueryReadSettings settings = client.client().getSettings();
                 assertThat(settings.getCredentialsProvider())
                         .isInstanceOf(NoCredentialsProvider.class);
@@ -113,7 +116,8 @@ class BigQueryReadClientsEmulatorTest {
             try (GrpcEventLoops.LeasedClient<BigQueryReadClient> client =
                     BigQueryReadClients.createForReads(
                             null,
-                            EmulatorEndpoint.parse(target, "emulatorEndpoint"),
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(target, "emulatorEndpoint")),
                             7,
                             () -> {})) {
                 BigQueryReadSettings settings = client.client().getSettings();
@@ -160,13 +164,15 @@ class BigQueryReadClientsEmulatorTest {
             EmulatorEndpoint endpoint =
                     EmulatorEndpoint.parse("127.0.0.1:" + server.getPort(), "emulatorEndpoint");
             try (GrpcEventLoops.LeasedClient<BigQueryReadClient> client =
-                    BigQueryReadClients.createForSessions(null, endpoint)) {
+                    BigQueryReadClients.createForSessions(
+                            null, ClientEndpoint.emulator(endpoint))) {
                 assertThat(sessionTableLength(client.client()))
                         .as("the session client's response")
                         .isEqualTo(large.length());
             }
             try (GrpcEventLoops.LeasedClient<BigQueryReadClient> client =
-                    BigQueryReadClients.createForReads(null, endpoint, 7, null)) {
+                    BigQueryReadClients.createForReads(
+                            null, ClientEndpoint.emulator(endpoint), 7, null)) {
                 assertThat(sessionTableLength(client.client()))
                         .as("the reading client's response")
                         .isEqualTo(large.length());
@@ -258,8 +264,9 @@ class BigQueryReadClientsEmulatorTest {
             try (GrpcEventLoops.LeasedClient<BigQueryReadClient> client =
                     BigQueryReadClients.createForReads(
                             null,
-                            EmulatorEndpoint.parse(
-                                    "127.0.0.1:" + server.getPort(), "emulatorEndpoint"),
+                            ClientEndpoint.emulator(
+                                    EmulatorEndpoint.parse(
+                                            "127.0.0.1:" + server.getPort(), "emulatorEndpoint")),
                             3,
                             retries::incrementAndGet)) {
                 long rows = 0;

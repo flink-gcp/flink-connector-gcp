@@ -141,6 +141,51 @@ API notes:
   per-destination creation metadata (partitioning, clustering) is supplied through
   `TableCreateOptionsProvider` so destination identity stays stable as a cache/connection key.
 
+## Regional and private endpoints
+
+Every client reaches its API's global endpoint unless a production endpoint names another one.
+BigQuery splits its traffic across three APIs on separate hosts, so the builders take one endpoint per API:
+
+| Setting | API | Clients that follow it |
+|---|---|---|
+| `endpoint(...)` | BigQuery Storage API (gRPC), such as `bigquerystorage.us-central1.rep.googleapis.com` | The source's read session and read streams, and the sink's Storage Write API connections, default and buffered streams alike |
+| `restEndpoint(...)` | BigQuery API (REST), such as `bigquery.us-central1.rep.googleapis.com` | The source's query job and view look-up, and the sink's table creation, schema reconciliation, CDC table contract, and under `FILE_LOADS` its load jobs, location look-ups and temporary tables |
+| `FileLoadsOptions.stagingEndpoint(...)` | Cloud Storage (JSON API), such as `storage.us-central1.rep.googleapis.com` | The `FILE_LOADS` staging uploads and their deletion |
+
+The clients reach each endpoint over TLS with the job's credentials, so the endpoint is a regional endpoint or a Private Service Connect endpoint, never an emulator.
+It is written as `host`, `host:port`, `https://host` or `https://host:port`, with an IPv6 address in brackets, and a value without a port takes 443.
+The setter refuses `http://`, any other scheme, a path, user information, a port outside 1..65535, and a host that is not a host name of ASCII letters, digits, hyphens and dots or an IP address.
+No host suffix is required, because a Private Service Connect endpoint's name is the operator's own, and no endpoint is derived from another for the same reason.
+
+{{< java-snippet file="BigQueryConnectorEndpoint.java" tag="bigquery-connector-endpoint-sink" >}}
+
+A configuration that would move only some of the clients a source or sink opens is refused when it is built, because the clients left on the global endpoint would carry part of the job's data outside the region unnoticed:
+
+- **A `table(...)` source** reads through the Storage Read API alone, so `endpoint(...)` is all it takes. It refuses `restEndpoint(...)`, as it refuses `emulatorRestEndpoint(...)`, because it makes no REST call.
+- **A `query(...)` source, or one with `materializeViews()`**, requires both `endpoint(...)` and `restEndpoint(...)`.
+- **A Storage Write API sink** requires both `endpoint(...)` and `restEndpoint(...)`. It reaches the REST API only for part of its work, such as creating a missing table, reconciling a schema or managing a CDC table, so a sink with one endpoint could pass every test and still send that part to the global endpoint later; one endpoint alone is therefore refused.
+- **A `FILE_LOADS` sink** requires `restEndpoint(...)` and `stagingEndpoint(...)` together. It opens no Storage API client, so `endpoint(...)` has no effect there; it is accepted beside the other two, as a catalog carries it into every table, and refused alone.
+
+{{< java-snippet file="BigQueryConnectorEndpoint.java" tag="bigquery-connector-endpoint-file-loads" >}}
+
+A production endpoint is refused beside either emulator endpoint, and `serviceAccountKeyFile(...)` combines with it as it does with the global endpoints.
+Whoever sets an endpoint therefore chooses where the job's access token is sent: the clients present the configured or application-default credentials to that host, and any host with a valid certificate for its name receives them, even when the request then fails.
+The connector checks the value's form, not who may set it, so an endpoint is a setting for the job's authors, and a SQL deployment that lets untrusted users write `OPTIONS` hints on catalog tables lets them redirect the catalog identity's credentials.
+Flink's `table.dynamic-table-options.enabled = false`, set where those users cannot change it in their session, refuses hints only on the tables a statement reads: measured on Flink 1.20.6 and 2.2.1, a hint on an `INSERT` target still reaches the sink whatever the option's value, so such a deployment has to keep those users' hints from setting an endpoint on the tables they write to by other means, such as by checking their statements before they reach Flink.
+The endpoint moves the API calls only, not the requests the credentials make to obtain an access token, and not the reads BigQuery itself makes of the staged `gs://` files a load job names; a network that admits only the API endpoints must still let the token requests through.
+
+Google documents BigQuery's regional endpoints for a list of single regions, not for the `US` and `EU` multi-regions, and for operations on resources stored in the endpoint's own location; an endpoint does not restrict creating resources elsewhere.
+The connector does not check that the endpoint's region matches the dataset, the query location or the staging bucket, and leaves a mismatch to the service, which refuses reads and writes of resources outside the endpoint's location.
+Cloud Storage's regional endpoints also serve the `US` and `EU` multi-regions.
+
+With a staging endpoint, staged files are deleted one request per object rather than in JSON batch requests.
+Cloud Storage's regional endpoints refuse batch requests: measured on 2026-12-12, a batch delete sent to `storage.us-central1.rep.googleapis.com` was answered `404 Invalid batch request URL path` and deleted nothing, while the same request sent to the global endpoint deleted its object.
+The connector does not tell a regional endpoint from a Private Service Connect one, so every configured staging endpoint takes the one-request-per-object path, and each of the `maxConcurrentStagingDeleteBatches` slots then sends its objects one after another, which takes longer than one batch request.
+An upload opened at a regional endpoint was given a session URL on the same host, so its chunks stay on that endpoint.
+
+The default-stream sink keeps the client library's connection pool with an endpoint set.
+The client library keys the pool by endpoint as well as by location and credentials, so writers sent to different endpoints never share a connection, even within one TaskManager ([ADR-0029]({{< param BookRepo >}}/blob/main/docs/adr/0029-the-builder-takes-two-emulator-endpoints-one-per-transport.md), [ADR-0213]({{< param BookRepo >}}/blob/main/docs/adr/0213-connectors-reach-a-configured-production-endpoint-over-tls.md)).
+
 ## Source
 
 `BigQuerySource` reads a table through the **Storage Read API** — the same gRPC service the
@@ -3398,9 +3443,13 @@ temporary-table cleanup complete normally — best-effort; on destination execut
 cleanup interruption they are deliberately kept so a Flink restart retries deterministically.
 Files the sink could not delete are logged at WARN as `Failed to delete N of M staging objects`,
 with the first file the service refused as the cause, such as a 403 from a missing
-`storage.objects.delete` permission. A batch request that fails as a whole is logged separately as
+`storage.objects.delete` permission. A commit interrupted, as on cancellation, while it waits
+for the previous commit's background deletion (`backgroundStagingDeleteEnabled`, below) deletes
+none of its files and logs them at WARN as `Did not delete N staging objects` instead.
+A batch request that fails as a whole is logged separately as
 `Could not complete a batched delete`, with its own error, and any of its files left without an
-answer are counted in N. A file Cloud Storage reports as not found (404) is not counted and is
+answer are counted in N. With a [staging endpoint](#regional-and-private-endpoints) no batch is
+sent, and the files deleted one request at a time are counted as a batch's files would be. A file Cloud Storage reports as not found (404) is not counted and is
 logged only at DEBUG: a commit restored onto loads an earlier attempt completed may find that
 attempt's files deleted.
 Point `stagingPath` at a
@@ -3431,8 +3480,10 @@ file the writer discards before it starts finalizing that file (on cancellation,
 JVM-fatal failure) leaves no orphan: no object appears, and Cloud Storage expires the unfinalized
 upload within a week.
 
-**Deleting staged files.** A commit deletes its staged files in Cloud Storage batch requests of at
-most 100 files, with `maxConcurrentStagingDeleteBatches` of them in flight at once (8 by default).
+**Deleting staged files.** Without a [staging endpoint](#regional-and-private-endpoints), a commit
+deletes its staged files in Cloud Storage batch requests of at most 100 files, with
+`maxConcurrentStagingDeleteBatches` of them in flight at once (8 by default); with one, each of
+those slots sends its files one request at a time.
 A batch request of 100 files took Cloud Storage 3 to 8 seconds however many were in flight, so
 the time a commit spends deleting follows the number of batches in flight rather than their size.
 The committer therefore splits a commit's files into as many batches as keep every slot busy, down
@@ -3942,7 +3993,7 @@ starting connections. Set it back to 1000 to restore the SDK's behavior.
 
 Caveats — the pool is JVM-global:
 
-- The pool is **static per (location, credentials)** and adopts the settings of whichever stream
+- The pool is **static per (location, credentials, endpoint)** and adopts the settings of whichever stream
   writer is built first in the JVM: the in-flight limits, SDK retry schedule and
   `maxRetryDuration` of later writers are silently ignored by the SDK. All writers of one
   sink carry the same options, so a job is self-consistent — but on a session cluster, or with

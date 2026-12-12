@@ -39,8 +39,10 @@ import com.google.cloud.bigquery.storage.v1.ProtoRows;
 import com.google.cloud.bigquery.storage.v1.ProtoSchemaConverter;
 import com.google.cloud.bigquery.storage.v1.StreamWriter;
 import com.google.protobuf.Descriptors;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.BigQueryCredentials;
 import io.github.flink.gcp.connector.bigquery.sink.MissingValueInterpretation;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
@@ -72,17 +74,23 @@ import java.util.stream.Collectors;
  * destination's default write stream.
  *
  * <p>Connection multiplexing is delegated to the client's connection pool ({@code
- * setEnableConnectionPool(true)}): the pool is JVM-static per (location, credentials), shares
- * connections across destination tables, scales with load, and transparently reconnects on
- * server-side idle disconnects. One lightweight {@code StreamWriter} exists per destination. The
- * SDK-facing tuning — in-stream retry settings, per-connection in-flight limits and the pool's
- * connection bounds — comes from the {@link DefaultStreamOptions} this factory is constructed with;
- * see that class for the JVM-global first-writer-wins caveats.
+ * setEnableConnectionPool(true)}): the pool is JVM-static per (location, credentials, endpoint,
+ * universe domain) in google-cloud-bigquerystorage 3.40.0, shares connections across destination
+ * tables, scales with load, and transparently reconnects on server-side idle disconnects. One
+ * lightweight {@code StreamWriter} exists per destination. The SDK-facing tuning — in-stream retry
+ * settings, per-connection in-flight limits and the pool's connection bounds — comes from the
+ * {@link DefaultStreamOptions} this factory is constructed with; see that class for the JVM-global
+ * first-writer-wins caveats.
+ *
+ * <p>A configured production endpoint ({@link ServiceEndpoint}) keeps the pool: it is set on the
+ * writer, the pool's key includes it, so writers sent to different endpoints never share a
+ * connection, and every connection the pool opens is built from the writer's settings, which carry
+ * it (ADR-0213, ADR-0029). {@code StreamWriterPoolKeyTest} fails the build if an SDK version drops
+ * the endpoint from that key.
  *
  * <p>An {@link EmulatorEndpoint} switches all of that off and opens a per-destination client
- * instead, because the pool speaks to the production service with production credentials and cannot
- * be pointed elsewhere. That branch also carries three deviations the goccy emulator requires; each
- * is tracked upstream separately, and the removal schedule is {@code docs/adr/0029}:
+ * instead. That branch carries three deviations the goccy emulator requires; each is tracked
+ * upstream separately, and the removal schedule is {@code docs/adr/0029}:
  *
  * <ul>
  *   <li>the emulator registers a table's default stream only when {@code GetWriteStream} is called
@@ -135,17 +143,17 @@ public class StreamWriterRowAppenderFactory implements RowAppenderFactory {
 
     private final DefaultStreamOptions options;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private transient CredentialsProvider credentialsProvider;
 
     /**
-     * Creates the factory against the production service.
+     * Creates the factory against the production service's default endpoint.
      *
      * @param options the SDK-facing tuning knobs; the factory is shipped inside the job graph, so
      *     the options travel with it
      */
     public StreamWriterRowAppenderFactory(DefaultStreamOptions options) {
-        this(options, null, null);
+        this(options, null, ClientEndpoint.serviceDefault());
     }
 
     /**
@@ -153,28 +161,28 @@ public class StreamWriterRowAppenderFactory implements RowAppenderFactory {
      *
      * @param options the SDK-facing tuning knobs; the factory is shipped inside the job graph, so
      *     the options travel with it
-     * @param emulatorEndpoint the emulator to append to, or {@code null} for the production service
+     * @param endpoint where the Storage Write API calls go: the default endpoint, a production
+     *     endpoint or an emulator
      */
-    public StreamWriterRowAppenderFactory(
-            DefaultStreamOptions options, @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(options, null, emulatorEndpoint);
+    public StreamWriterRowAppenderFactory(DefaultStreamOptions options, ClientEndpoint endpoint) {
+        this(options, null, endpoint);
     }
 
     /** Creates the factory with optional runtime-loaded production credentials. */
     public StreamWriterRowAppenderFactory(
             DefaultStreamOptions options,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
+            ClientEndpoint endpoint) {
         this.options = Objects.requireNonNull(options, "options must not be null");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Objects.requireNonNull(endpoint, "endpoint must not be null");
     }
 
     @Override
     public RowAppender create(
             TableDestination destination, Descriptors.Descriptor rowDescriptor, String location)
             throws IOException {
-        if (emulatorEndpoint != null) {
+        if (endpoint.isEmulator()) {
             return createAgainstEmulator(destination, rowDescriptor);
         }
         applyPoolBoundsOnce(options);
@@ -193,6 +201,7 @@ public class StreamWriterRowAppenderFactory implements RowAppenderFactory {
                 options.getMissingValueInterpretation(),
                 options.getMissingValueInterpretations());
         configureCredentials(builder::setCredentialsProvider);
+        configureEndpoint(builder);
         if (location != null) {
             builder.setLocation(location);
         }
@@ -233,6 +242,26 @@ public class StreamWriterRowAppenderFactory implements RowAppenderFactory {
                 .build();
     }
 
+    /**
+     * Sends a pooled writer to the configured production endpoint, if there is one. Set on the
+     * writer, it reaches the settings the SDK builds the writer's client from, so the location
+     * look-up that client makes, the pool's key and every connection the pool opens all follow it;
+     * the channel provider names no endpoint, so gax gives it this one.
+     */
+    @VisibleForTesting
+    void configureEndpoint(StreamWriter.Builder builder) {
+        ServiceEndpoint service = endpoint.getServiceEndpoint();
+        if (service != null) {
+            builder.setEndpoint(service.getTarget());
+        }
+    }
+
+    /** Returns where this factory's writers send their Storage Write API calls. */
+    @VisibleForTesting
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
+    }
+
     @VisibleForTesting
     void configureCredentials(Consumer<CredentialsProvider> setter) throws IOException {
         if (serviceAccountKeyFile == null) {
@@ -259,7 +288,7 @@ public class StreamWriterRowAppenderFactory implements RowAppenderFactory {
             TableDestination destination, Descriptors.Descriptor rowDescriptor) throws IOException {
         String streamName = destination.toTablePath() + "/streams/_default";
         GrpcEventLoops.LeasedClient<BigQueryWriteClient> leased =
-                BigQueryWriteClients.forEmulator(emulatorEndpoint);
+                BigQueryWriteClients.forEmulator(endpoint.getEmulatorEndpoint());
         BigQueryWriteClient client = leased.client();
         StreamWriter streamWriter = null;
         try {

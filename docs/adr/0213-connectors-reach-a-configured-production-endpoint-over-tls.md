@@ -17,11 +17,13 @@ limitations under the License.
 # ADR-0213: Connectors reach a configured production endpoint over TLS
 
 - Status: Accepted
-- Date: 2026-12-10
-- Issues: [#1993], [#2430], [#2447]
-- Modules: base (`base.rpc`), firestore (`connector.firestore`, `connector.datastore`), pubsub
-- Current behavior: `docs/content/docs/connectors/datastream/firestore.md` and
-  `docs/content/docs/connectors/datastream/pubsub.md` § Regional and private endpoints
+- Date: 2026-12-10; extended to BigQuery for [#2448] (2026-12-12)
+- Issues: [#1993], [#2430], [#2447], [#2448]
+- Modules: base (`base.rpc`), firestore (`connector.firestore`, `connector.datastore`), pubsub,
+  bigquery
+- Current behavior: `docs/content/docs/connectors/datastream/firestore.md`,
+  `docs/content/docs/connectors/datastream/pubsub.md` and
+  `docs/content/docs/connectors/datastream/bigquery.md` § Regional and private endpoints
 
 ## Context
 
@@ -71,9 +73,10 @@ endpoint (google-cloud-firestore 3.53.0):
   information holding a password; the check is not narrowed to the authority, whose end a
   malformed value does not reliably mark. That holds for the builder and for the connector's own message only: in SQL, Flink's
   `FactoryUtil` wraps a factory's failure in a message listing the table's options with their
-  values, and masks only keys it deems sensitive, which `endpoint` is not (Flink 2.2.1).
-  Every client takes `getTarget()`, the `host:port` gax requires and the authority an HTTPS client
-  addresses.
+  values, and masks only keys it deems sensitive, which `endpoint` is not (Flink 2.2.1); it wraps
+  a catalog factory's failure in `CREATE CATALOG` the same way.
+  Every gRPC client takes `getTarget()`, the `host:port` gax requires, which is also the authority
+  an HTTPS client addresses; a client that takes a root URL takes `getHttpsUrl()` (§ BigQuery).
   This is ADR-0127's second shape, a value the connector parses: no suffix such as
   `googleapis.com` is required and no universe domain is inferred, because a Private Service
   Connect endpoint's name is the operator's own and gax compares the credentials' universe with
@@ -153,6 +156,59 @@ be met by half of the job, is refused rather than defaulted; a further host is n
 the first one, because a Private Service Connect endpoint's names follow no pattern.
 Each connector's names are settled in its own change under this rule.
 
+### BigQuery
+
+Google documents separate regional hosts for the APIs the BigQuery connector calls:
+`bigquery.LOCATION.rep.googleapis.com` for the BigQuery API (REST),
+`bigquerystorage.LOCATION.rep.googleapis.com` for the Storage API (gRPC), and
+`storage.LOCATION.rep.googleapis.com` for Cloud Storage, whose JSON API the FILE_LOADS staging
+client uses. BigQuery's regional endpoints are listed for single regions only, not for the `US` and
+`EU` multi-regions. Google documents them for operations on resources stored in their own location,
+and they do not restrict creating resources elsewhere.
+
+- **Three settings, one per host.** `endpoint` / `endpoint(String)` moves the Storage API clients
+  (the read session, the read streams, and the Storage Write connections of both stream write
+  methods), as `emulator-endpoint` does. `rest-endpoint` / `restEndpoint(String)` moves the REST
+  clients, as `emulator-rest-endpoint` does, and also the FILE_LOADS job client, which the emulator
+  setting never reached because FILE_LOADS refuses an emulator.
+  `sink.file-loads.staging-endpoint` / `FileLoadsOptions.Builder.stagingEndpoint(String)` moves the
+  Cloud Storage client. It sits with the staging path, in the FILE_LOADS family, because the bucket
+  decides the endpoint's region, and a statement over a catalog table names both in its hint. The
+  name avoids `storage-endpoint`, which this module would read as the Storage API.
+- **Half-moved configurations are refused per path**, under the rule above: a `table(...)` source
+  takes `endpoint`; a `query(...)` or `materializeViews()` source takes `endpoint` and
+  `rest-endpoint` together; a Storage Write sink takes `endpoint` and `rest-endpoint` together; a
+  FILE_LOADS sink takes `rest-endpoint` and the staging endpoint together, and accepts `endpoint`
+  beside them, with no client to move, because a catalog carries it into every table, but refuses it
+  alone. This is stricter than the emulator pair, which a Storage Write sink accepts one at a time:
+  such a sink reaches the REST API only to create a table, reconcile a schema or manage a CDC table,
+  so with one production endpoint it could pass every test and still send that traffic to a global
+  endpoint later. A direct table scan in SQL validates every endpoint option before it drops the
+  REST endpoint it leaves unused, so `rest-endpoint` alone is refused there rather than read as an
+  unconfigured scan.
+- **The default-stream sink keeps the SDK's connection pool.** google-cloud-bigquerystorage 3.40.0
+  keys the pool by endpoint and universe domain as well as by location and credentials, and builds
+  every pooled connection from the writer's settings, so the endpoint is set on the pooled writer
+  (ADR-0029). A non-pooled path for configured endpoints was not needed.
+- **The REST and Cloud Storage clients take the endpoint as their host**, `https://host:port`,
+  through `ServiceEndpoint.getHttpsUrl()`, which this change adds (the alternative below). The CDC
+  label update the connector builds from that host follows it too. The FILE_LOADS job client, which
+  built its options three ways, the library's default instance among them, now always goes through
+  `BigQueryTableAdmin.productionOptions`, so that it can carry the host.
+- **With a staging endpoint, staged files are deleted one request per object.** Cloud Storage's
+  regional endpoints refuse JSON batch requests: measured on 2026-12-12, a batch sent to
+  `storage.us-central1.rep.googleapis.com/batch/storage/v1` was answered
+  `404 Invalid batch request URL path` and deleted nothing, where the same request to the global
+  endpoint deleted its object, and single `DELETE` requests to the regional endpoint succeeded;
+  Google's page lists JSON batch operations among those regional endpoints cannot perform. The
+  connector does not tell a regional endpoint from a Private Service Connect one, whose name says
+  nothing about the service behind it (ADR-0127), so every configured staging endpoint takes this
+  path. Trying a batch first and falling back on its 404 was
+  declined: the whole-request 404 can be told from a per-object one, but the switch would rest on
+  the service's current error shape, and a change to it would leave staged files undeleted, where
+  the cost of never batching is only slower clean-up. An upload opened at the regional endpoint was
+  given a session URL on the same host, so its chunks stay there.
+
 ## Alternatives considered
 
 - **`FirestoreOptions.setHost` for Native mode.** It is the library's own setting, but it reaches
@@ -170,10 +226,21 @@ Each connector's names are settled in its own change under this rule.
   About twenty-five classes carry the emulator endpoint, and each would have to re-decide the
   exclusion.
 - **An HTTPS URL accessor on `ServiceEndpoint`.** Its only consumer here, the query splitter, takes
-  an authority; a URL form is added with the first client that needs one.
+  an authority; a URL form is added with the first client that needs one. BigQuery's REST and Cloud
+  Storage clients take a root URL, so `getHttpsUrl()` was added with them ([#2448]).
 
 ## Consequences
 
+- Whoever sets an endpoint chooses where the job's credentials are presented: the clients send the
+  configured or application-default credentials' access token to that host, which any host holding
+  a valid certificate for its name receives, even when the request then fails. The connector checks
+  the value's form, not who may set it, and it cannot hold a list of allowed hosts, because a
+  Private Service Connect endpoint's name is the operator's own. An endpoint is therefore a setting
+  for the job's authors; in SQL, an `OPTIONS` hint on a catalog table can set one under the
+  catalog's identity. Flink's `table.dynamic-table-options.enabled` (on by default) refuses hints
+  only on the tables a statement reads: measured on 2026-12-12 with Flink 1.20.6 and 2.2.1, a hint
+  on an `INSERT` target reached the sink factory with the option off. The Firestore, Datastore,
+  Pub/Sub and BigQuery endpoint documentation says so ([#2448]).
 - The endpoint moves the API calls only. Credentials that obtain an access token still call the
   OAuth token endpoint or the metadata server, so a network that admits only the API endpoint must
   let those through.
@@ -188,3 +255,4 @@ Each connector's names are settled in its own change under this rule.
 [#1993]: https://github.com/flink-gcp/flink-connector-gcp/issues/1993
 [#2430]: https://github.com/flink-gcp/flink-connector-gcp/issues/2430
 [#2447]: https://github.com/flink-gcp/flink-connector-gcp/issues/2447
+[#2448]: https://github.com/flink-gcp/flink-connector-gcp/issues/2448

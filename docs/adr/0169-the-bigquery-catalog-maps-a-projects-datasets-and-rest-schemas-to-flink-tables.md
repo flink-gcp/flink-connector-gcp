@@ -18,8 +18,8 @@ limitations under the License.
 
 - Status: Accepted; refined by [ADR-0193](0193-bigquery-cdc-writes-require-a-change-sequence-number.md) (2026-10-31), under which a CDC
   write needs a sequence column a catalog table cannot carry
-- Date: 2026-09-27; revised by [#2196](https://github.com/flink-gcp/flink-connector-gcp/issues/2196) (2026-11-19)
-- Issues: [#1213](https://github.com/flink-gcp/flink-connector-gcp/issues/1213), [#1212](https://github.com/flink-gcp/flink-connector-gcp/issues/1212), [#2196](https://github.com/flink-gcp/flink-connector-gcp/issues/2196)
+- Date: 2026-09-27; revised by [#2196](https://github.com/flink-gcp/flink-connector-gcp/issues/2196) (2026-11-19) and [#2448](https://github.com/flink-gcp/flink-connector-gcp/issues/2448) (2026-12-12)
+- Issues: [#1213](https://github.com/flink-gcp/flink-connector-gcp/issues/1213), [#1212](https://github.com/flink-gcp/flink-connector-gcp/issues/1212), [#2196](https://github.com/flink-gcp/flink-connector-gcp/issues/2196), [#2448](https://github.com/flink-gcp/flink-connector-gcp/issues/2448)
 - Modules: bigquery
 - Refines: ADR-0087's view opt-in, for catalog tables; ADR-0100's "planning does not fetch the live schema", which now holds for hand-written tables only
 - Current behavior: [BigQuery catalog](../content/docs/connectors/table/bigquery.md#catalog)
@@ -63,6 +63,11 @@ The factory checks both as resource-path components under their keys, with the n
 A FILE_LOADS insert into a catalog table reads the carried value each time the statement is planned.
 A CDC write goes through a table created `LIKE` the catalog table, and Flink's default `LIKE` options copy the value into that table once, when it is created, so a later change to the catalog does not reach it.
 Where each acts, and how a catalog adopts the option, is on the [catalog section](../content/docs/connectors/table/bigquery.md#catalog-options) of the Table page.
+
+A resolved table also carries the catalog's production endpoints, `endpoint` and `rest-endpoint` ([#2448](https://github.com/flink-gcp/flink-connector-gcp/issues/2448), ADR-0213).
+They are not tuning either: they name where the deployment's data may travel, and a catalog that moved its own metadata requests to a regional endpoint while its tables read and wrote through the global one would meet half of a residency requirement.
+So the catalog takes both or neither, as it takes the emulator pair, and a table scan accepts the REST endpoint it leaves unused.
+The Cloud Storage endpoint of a FILE_LOADS sink, `sink.file-loads.staging-endpoint`, is not carried: it belongs with the staging bucket, which a statement names in its hint.
 
 `scan.parent-project` was carried from the first version of the catalog ([#1213](https://github.com/flink-gcp/flink-connector-gcp/issues/1213)) without a recorded reason; this section records it with `sink.parent-project` ([#2196](https://github.com/flink-gcp/flink-connector-gcp/issues/2196)).
 

@@ -151,7 +151,7 @@ public class BigQueryDefaultStreamSink<T> implements CrossVersionSink<T>, BigQue
     @VisibleForTesting
     StreamWriterRowAppenderFactory createRowAppenderFactory() {
         return new StreamWriterRowAppenderFactory(
-                options, config.getServiceAccountKeyFile(), config.getEmulatorEndpoint());
+                options, config.getServiceAccountKeyFile(), config.getEndpoint());
     }
 
     /**
@@ -171,7 +171,7 @@ public class BigQueryDefaultStreamSink<T> implements CrossVersionSink<T>, BigQue
         return new RetryingTableAdmin(
                 new BigQueryTableAdmin(
                         config.getServiceAccountKeyFile(),
-                        config.getEmulatorRestEndpoint(),
+                        config.getRestEndpoint(),
                         config.getLocation(),
                         config.getParentProject()),
                 options.toRecoverySchedule());

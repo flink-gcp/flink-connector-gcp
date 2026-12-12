@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigquery.table.catalog;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.table.api.ValidationException;
@@ -25,7 +26,9 @@ import org.apache.flink.table.factories.CatalogFactory;
 import org.apache.flink.table.factories.FactoryUtil;
 
 import io.github.flink.gcp.connector.base.options.ResourceNames;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
 import io.github.flink.gcp.connector.bigquery.table.BigQueryCatalogOptions;
@@ -65,6 +68,8 @@ public class BigQueryCatalogFactory implements CatalogFactory {
         return new HashSet<>(
                 Arrays.asList(
                         BigQueryCatalogOptions.SERVICE_ACCOUNT_KEY_FILE,
+                        BigQueryCatalogOptions.ENDPOINT,
+                        BigQueryCatalogOptions.REST_ENDPOINT,
                         BigQueryCatalogOptions.EMULATOR_ENDPOINT,
                         BigQueryCatalogOptions.EMULATOR_REST_ENDPOINT,
                         BigQueryCatalogOptions.SCAN_PARENT_PROJECT,
@@ -82,6 +87,8 @@ public class BigQueryCatalogFactory implements CatalogFactory {
         String defaultDatabase = config.get(BigQueryCatalogOptions.DEFAULT_DATABASE);
         String keyFile =
                 config.getOptional(BigQueryCatalogOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null);
+        String endpoint = config.getOptional(BigQueryCatalogOptions.ENDPOINT).orElse(null);
+        String restEndpoint = config.getOptional(BigQueryCatalogOptions.REST_ENDPOINT).orElse(null);
         String emulatorEndpoint =
                 config.getOptional(BigQueryCatalogOptions.EMULATOR_ENDPOINT).orElse(null);
         String emulatorRestEndpoint =
@@ -92,6 +99,19 @@ public class BigQueryCatalogFactory implements CatalogFactory {
                 config.getOptional(BigQueryCatalogOptions.SINK_PARENT_PROJECT).orElse(null);
 
         BigQueryDynamicTableFactory.checkCredentials(config);
+        BigQueryDynamicTableFactory.checkEndpointsAreExclusive(config);
+        if ((endpoint == null) != (restEndpoint == null)) {
+            // The emulator pair's rule, for the same reason: the catalog's metadata requests go to
+            // the REST endpoint and its tables' rows through the Storage API, and a table it
+            // resolves would otherwise carry half a configuration (ADR-0213).
+            throw new ValidationException(
+                    "Options '"
+                            + BigQueryCatalogOptions.ENDPOINT.key()
+                            + "' and '"
+                            + BigQueryCatalogOptions.REST_ENDPOINT.key()
+                            + "' go together in a catalog: its metadata requests use the REST"
+                            + " endpoint and its tables' rows the Storage API one.");
+        }
         if ((emulatorEndpoint == null) != (emulatorRestEndpoint == null)) {
             // Either half alone splits the catalog across two services: its metadata requests use
             // the REST endpoint, and the tables it resolves read and write over gRPC. With one
@@ -116,13 +136,8 @@ public class BigQueryCatalogFactory implements CatalogFactory {
                 BigQueryCatalogOptions.SINK_PARENT_PROJECT, sinkParentProject, "parentProject");
         // Parsed last, after every check that refuses an option outright, as the table factory
         // does: a statement told to remove an option is not helped by an answer about its shape.
-        BigQueryDynamicTableFactory.validateEmulatorEndpoints(config);
-        EmulatorEndpoint restEndpoint =
-                emulatorRestEndpoint == null
-                        ? null
-                        : EmulatorEndpoint.parse(
-                                emulatorRestEndpoint,
-                                BigQueryCatalogOptions.EMULATOR_REST_ENDPOINT.key());
+        BigQueryDynamicTableFactory.validateEndpoints(config);
+        ClientEndpoint metadataEndpoint = metadataEndpoint(restEndpoint, emulatorRestEndpoint);
 
         return new BigQueryCatalog(
                 context.getName(),
@@ -130,11 +145,32 @@ public class BigQueryCatalogFactory implements CatalogFactory {
                 defaultDatabase,
                 BigQueryCatalog.carriedOptions(
                         keyFile,
+                        endpoint,
+                        restEndpoint,
                         emulatorEndpoint,
                         emulatorRestEndpoint,
                         scanParentProject,
                         sinkParentProject),
-                () -> BigQueryTableAdmin.restClient(keyFile, restEndpoint, project));
+                () -> BigQueryTableAdmin.restClient(keyFile, metadataEndpoint, project));
+    }
+
+    /**
+     * Returns where the catalog's own REST client sends its metadata requests: the production REST
+     * endpoint, the emulator's REST endpoint, or the default; the caller has refused both.
+     */
+    @VisibleForTesting
+    static ClientEndpoint metadataEndpoint(
+            @Nullable String restEndpoint, @Nullable String emulatorRestEndpoint) {
+        return ClientEndpoint.of(
+                restEndpoint == null
+                        ? null
+                        : ServiceEndpoint.parse(
+                                restEndpoint, BigQueryCatalogOptions.REST_ENDPOINT.key()),
+                emulatorRestEndpoint == null
+                        ? null
+                        : EmulatorEndpoint.parse(
+                                emulatorRestEndpoint,
+                                BigQueryCatalogOptions.EMULATOR_REST_ENDPOINT.key()));
     }
 
     private static void checkComponent(

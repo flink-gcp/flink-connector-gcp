@@ -17,8 +17,8 @@ limitations under the License.
 # ADR-0029: The BigQuery builder takes two emulator endpoints, one per transport
 
 - Status: Accepted
-- Date: 2026-08-06 (groundwork for [#287], under [#57])
-- Issues: [#57], [#287]
+- Date: 2026-08-06 (groundwork for [#287], under [#57]); revised for [#2448] (2026-12-12)
+- Issues: [#57], [#287], [#2448]
 - Modules: bigquery
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § Testing
 
@@ -70,9 +70,16 @@ exist never touches the REST client at all.
   (`BigQueryEmulatorContainers`), let the canary and the emulator suite report which deviations
   remain, and update this paragraph's upstream status in the same change — the bump work is
   tracked by [#419].
-- The production, no-endpoint path is untouched — it opens no client at all, drawing connections
-  from the SDK's JVM-static pool, which is exactly why an endpoint cannot be applied to it and
-  the emulator branch has to build its own client per destination.
+- The production path opens no client of its own: it draws connections from the SDK's JVM-static
+  pool. Up to google-cloud-bigquerystorage 3.39.0 the pool was keyed by location and credentials
+  alone, so an endpoint could not be applied to it without two jobs in one JVM sharing
+  connections across endpoints. From 3.40.0 (libraries-bom 26.95.0) the key also holds the
+  client's endpoint and universe domain, read from the settings the SDK builds from the writer's
+  builder, and every connection the pool opens is built from those settings. A production
+  endpoint ([#2448], ADR-0213) is therefore set on the pooled writer, which keeps the pool;
+  `StreamWriterPoolKeyTest` pins the key, so an SDK version without it fails on the bump. The
+  emulator branch still builds its own client per destination, for the deviations above, not for
+  the pool key.
 - `BigQueryEmulatorEndpointITCase` is the one test that goes through the production
   `createWriter(WriterInitContext)`: every other emulator test injects through the seam, so all
   of them would pass with the endpoints reaching no client at all. `gax-grpc` moved from test to
@@ -84,3 +91,4 @@ exist never touches the REST client at all.
 [#287]: https://github.com/flink-gcp/flink-connector-gcp/issues/287
 [#326]: https://github.com/flink-gcp/flink-connector-gcp/issues/326
 [#419]: https://github.com/flink-gcp/flink-connector-gcp/issues/419
+[#2448]: https://github.com/flink-gcp/flink-connector-gcp/issues/2448

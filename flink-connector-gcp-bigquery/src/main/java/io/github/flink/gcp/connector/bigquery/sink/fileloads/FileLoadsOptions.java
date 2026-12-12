@@ -23,6 +23,7 @@ import org.apache.flink.util.Preconditions;
 import io.github.flink.gcp.connector.base.options.OptionChecks;
 import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkBuilder;
 import io.github.flink.gcp.connector.bigquery.sink.WriteDisposition;
 import io.github.flink.gcp.connector.bigquery.sink.WriteMethod;
@@ -239,6 +240,7 @@ public final class FileLoadsOptions implements Serializable {
     static final int MAX_ZSTD_LEVEL = 19;
 
     private final String stagingPath;
+    @Nullable private final ServiceEndpoint stagingEndpoint;
     @Nullable private final String tempDataset;
     private final Duration tempTableExpiration;
     private final WriteDisposition writeDisposition;
@@ -274,6 +276,7 @@ public final class FileLoadsOptions implements Serializable {
         this.schemaReconcileMaxBackoff = builder.schemaReconcileMaxBackoff;
         this.schemaReconcileMaxAttempts = builder.schemaReconcileMaxAttempts;
         this.stagingPath = builder.stagingPath;
+        this.stagingEndpoint = builder.stagingEndpoint;
         this.tempDataset = builder.tempDataset;
         this.tempTableExpiration = builder.tempTableExpiration;
         this.writeDisposition = builder.writeDisposition;
@@ -319,6 +322,16 @@ public final class FileLoadsOptions implements Serializable {
     /** Returns the Cloud Storage path staged files are written under, without a trailing slash. */
     public String getStagingPath() {
         return stagingPath;
+    }
+
+    /**
+     * Returns the Cloud Storage endpoint staged files are written to and deleted through, or {@code
+     * null} for the API's default endpoint.
+     */
+    @Internal
+    @Nullable
+    public ServiceEndpoint getStagingEndpoint() {
+        return stagingEndpoint;
     }
 
     /**
@@ -505,6 +518,7 @@ public final class FileLoadsOptions implements Serializable {
         }
         FileLoadsOptions that = (FileLoadsOptions) o;
         return stagingPath.equals(that.stagingPath)
+                && Objects.equals(stagingEndpoint, that.stagingEndpoint)
                 && Objects.equals(tempDataset, that.tempDataset)
                 && tempTableExpiration.equals(that.tempTableExpiration)
                 && writeDisposition == that.writeDisposition
@@ -538,6 +552,7 @@ public final class FileLoadsOptions implements Serializable {
     public int hashCode() {
         return Objects.hash(
                 stagingPath,
+                stagingEndpoint,
                 tempDataset,
                 tempTableExpiration,
                 writeDisposition,
@@ -571,6 +586,8 @@ public final class FileLoadsOptions implements Serializable {
     public String toString() {
         return "FileLoadsOptions{stagingPath="
                 + stagingPath
+                + ", stagingEndpoint="
+                + stagingEndpoint
                 + ", tempDataset="
                 + tempDataset
                 + ", tempTableExpiration="
@@ -633,6 +650,7 @@ public final class FileLoadsOptions implements Serializable {
     public static final class Builder {
 
         private String stagingPath;
+        @Nullable private ServiceEndpoint stagingEndpoint;
         @Nullable private String tempDataset;
         private Duration tempTableExpiration = DEFAULT_TEMP_TABLE_EXPIRATION;
         private WriteDisposition writeDisposition = WriteDisposition.WRITE_APPEND;
@@ -690,6 +708,37 @@ public final class FileLoadsOptions implements Serializable {
                     "stagingPath must be of the form gs://bucket[/prefix]: '%s'",
                     stagingPath);
             this.stagingPath = normalized;
+            return this;
+        }
+
+        /**
+         * Sends the sink's Cloud Storage requests, the uploads of staged files and their deletion,
+         * to a production endpoint in place of the API's default one: a regional endpoint such as
+         * {@code storage.us-central1.rep.googleapis.com}, or a Private Service Connect endpoint.
+         * The requests reach it over TLS with the sink's usual credentials. Optional; when unset
+         * they go to the default endpoint.
+         *
+         * <p>Written as {@code host}, {@code host:port}, {@code https://host} or {@code
+         * https://host:port}, with 443 when no port is given; no host suffix is required. A sink
+         * with this set requires {@link BigQuerySinkBuilder#restEndpoint(String)} beside it, since
+         * the load jobs and the table metadata go to the BigQuery API on a separate host; {@link
+         * BigQuerySinkBuilder#build()} refuses one without the other.
+         *
+         * <p>With an endpoint set, staged files are deleted one request per object instead of in
+         * JSON batch requests, which Cloud Storage's regional endpoints refuse: measured on
+         * 2026-12-12, a batch sent to {@code storage.us-central1.rep.googleapis.com} was answered
+         * {@code 404 Invalid batch request URL path} and deleted nothing, where the same request to
+         * the global endpoint deleted its object. The connector does not tell a regional endpoint
+         * from a Private Service Connect one, so this holds for every configured endpoint. Each of
+         * the {@link #maxConcurrentStagingDeleteBatches(int)} slots then sends its batch's objects
+         * one after another, which takes longer than one batch request.
+         *
+         * @param stagingEndpoint the Cloud Storage endpoint
+         * @return this builder
+         * @throws IllegalArgumentException if the endpoint has none of the accepted forms
+         */
+        public Builder stagingEndpoint(String stagingEndpoint) {
+            this.stagingEndpoint = ServiceEndpoint.parse(stagingEndpoint, "stagingEndpoint");
             return this;
         }
 

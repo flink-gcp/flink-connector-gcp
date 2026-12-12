@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigquery.sink.tables;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
 import com.google.api.gax.rpc.FixedHeaderProvider;
 import com.google.cloud.NoCredentials;
@@ -40,7 +41,9 @@ import com.google.cloud.bigquery.TableInfo;
 import com.google.cloud.bigquery.TimePartitioning;
 import com.google.cloud.bigquery.storage.v1.TableFieldSchema;
 import com.google.cloud.bigquery.storage.v1.TableSchema;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.BigQueryCredentials;
 import io.github.flink.gcp.connector.bigquery.sink.CdcTableOptions;
 import io.github.flink.gcp.connector.bigquery.sink.CdcTableReconciliationPolicy;
@@ -113,7 +116,7 @@ public class BigQueryTableAdmin implements TableAdmin {
     private BigQuery client;
 
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final String location;
     @Nullable private final String jobProject;
     private final BigQueryCdcTableService cdcService;
@@ -121,32 +124,27 @@ public class BigQueryTableAdmin implements TableAdmin {
 
     /** Creates an admin using application-default credentials. */
     public BigQueryTableAdmin() {
-        this(null, null, null, null);
+        this(null, ClientEndpoint.serviceDefault(), null, null);
     }
 
     /**
-     * Creates an admin talking to a BigQuery emulator's REST endpoint with no credentials, or —
-     * when the endpoint is {@code null} — to the production service with application-default
-     * credentials.
-     *
-     * @param emulatorEndpoint the emulator's REST endpoint as {@code host:port}, or {@code null}
-     */
-    public BigQueryTableAdmin(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(null, emulatorEndpoint, null, null);
-    }
-
-    /** Creates an admin with optional runtime-loaded production credentials. */
-    public BigQueryTableAdmin(
-            @Nullable String serviceAccountKeyFile, @Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(serviceAccountKeyFile, emulatorEndpoint, null, null);
-    }
-
-    /**
-     * Creates an admin with optional credentials, emulator endpoint, query-job location, and
-     * query-job project.
+     * Creates an admin with optional runtime-loaded production credentials.
      *
      * @param serviceAccountKeyFile the configured key-file path, or {@code null} for ADC
-     * @param emulatorEndpoint the emulator's REST endpoint, or {@code null} for the service
+     * @param endpoint where the REST calls go: the default endpoint, a production endpoint or an
+     *     emulator
+     */
+    public BigQueryTableAdmin(@Nullable String serviceAccountKeyFile, ClientEndpoint endpoint) {
+        this(serviceAccountKeyFile, endpoint, null, null);
+    }
+
+    /**
+     * Creates an admin with optional credentials, REST endpoint, query-job location, and query-job
+     * project.
+     *
+     * @param serviceAccountKeyFile the configured key-file path, or {@code null} for ADC
+     * @param endpoint where the REST calls go: the default endpoint, a production endpoint or an
+     *     emulator
      * @param location the location the CDC statements run in, or {@code null} to let the service
      *     infer it
      * @param jobProject the project the CDC statements run in and are billed to, or {@code null}
@@ -154,10 +152,10 @@ public class BigQueryTableAdmin implements TableAdmin {
      */
     public BigQueryTableAdmin(
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable String location,
             @Nullable String jobProject) {
-        this(null, serviceAccountKeyFile, emulatorEndpoint, location, jobProject);
+        this(null, serviceAccountKeyFile, endpoint, location, jobProject);
     }
 
     /**
@@ -166,24 +164,24 @@ public class BigQueryTableAdmin implements TableAdmin {
      * @param client the BigQuery REST client
      */
     public BigQueryTableAdmin(BigQuery client) {
-        this(client, null, null, null, null);
+        this(client, null, ClientEndpoint.serviceDefault(), null, null);
     }
 
     /** Creates an admin using the given client whose CDC statements run in {@code jobProject}. */
     @VisibleForTesting
     BigQueryTableAdmin(BigQuery client, @Nullable String jobProject) {
-        this(client, null, null, null, jobProject);
+        this(client, null, ClientEndpoint.serviceDefault(), null, jobProject);
     }
 
     private BigQueryTableAdmin(
             @Nullable BigQuery client,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable String location,
             @Nullable String jobProject) {
         this.client = client;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.location = location;
         this.jobProject = jobProject;
         this.cdcService = new BigQueryCdcTableService(this::client, location, jobProject);
@@ -202,6 +200,12 @@ public class BigQueryTableAdmin implements TableAdmin {
     @Nullable
     public BigQuery getClient() {
         return client;
+    }
+
+    /** Returns where this admin's lazily opened REST client sends its calls. */
+    @VisibleForTesting
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     /** Returns the project the CDC statements run in, or {@code null} for each destination's. */
@@ -790,18 +794,19 @@ public class BigQueryTableAdmin implements TableAdmin {
 
     private BigQuery client(TableDestination destination) throws IOException {
         if (client == null) {
-            client = restClient(serviceAccountKeyFile, emulatorEndpoint, destination.getProject());
+            client = restClient(serviceAccountKeyFile, endpoint, destination.getProject());
         }
         return client;
     }
 
     /**
-     * Builds a BigQuery REST client: the emulator's when an endpoint is given, otherwise one
-     * carrying the key file's credentials, otherwise one on application-default credentials.
+     * Builds a BigQuery REST client: the emulator's when the endpoint is one, otherwise one
+     * carrying the key file's credentials, otherwise one on application-default credentials, either
+     * of the last two sent to a configured production endpoint when one is given.
      *
      * <p>Public because the source's query runner and the catalog open their REST clients the same
-     * way, and one spelling of the three branches is one thing to keep true. It reaches no
-     * published surface: this class is {@code @Internal}.
+     * way, and one spelling of the branches is one thing to keep true. It reaches no published
+     * surface: this class is {@code @Internal}.
      *
      * <p>The project is the client's in every branch, not only the emulator's. Every request made
      * through these clients names its project in full, so it changes no request; what it removes is
@@ -811,24 +816,58 @@ public class BigQueryTableAdmin implements TableAdmin {
      * project to configure one.
      *
      * @param serviceAccountKeyFile the configured key-file path, or {@code null} for ADC
-     * @param emulatorEndpoint the emulator's REST endpoint, or {@code null} for the service
+     * @param endpoint where the client's calls go
      * @param project the project the client's requests name; see {@link #emulatorOptions}
      * @return the client
      * @throws IOException if the configured key file cannot be loaded
      */
     public static BigQuery restClient(
-            @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            String project)
+            @Nullable String serviceAccountKeyFile, ClientEndpoint endpoint, String project)
             throws IOException {
-        if (emulatorEndpoint != null) {
-            return emulatorOptions(emulatorEndpoint, project).getService();
+        if (endpoint.isEmulator()) {
+            return emulatorOptions(endpoint.getEmulatorEndpoint(), project).getService();
         }
-        BigQueryOptions.Builder options = BigQueryOptions.newBuilder().setProjectId(project);
+        return productionOptions(serviceAccountKeyFile, endpoint.getServiceEndpoint(), project)
+                .getService();
+    }
+
+    /**
+     * Builds the options of a production REST client, the non-emulator branch of {@link
+     * #restClient}.
+     *
+     * <p>A configured endpoint is the client's host, {@code https://host:port}, after which the
+     * library puts its {@code bigquery/v2} path; the client reaches it over TLS with the same
+     * credentials it would send to the default endpoint (ADR-0213). Every request the library
+     * builds, and the label update {@link BigQueryCdcTableService} builds itself from the host,
+     * goes there.
+     *
+     * <p>Public for the FILE_LOADS committer, whose job client may leave the project to the
+     * library.
+     *
+     * @param serviceAccountKeyFile the configured key-file path, or {@code null} for ADC
+     * @param endpoint the configured production endpoint, or {@code null} for the API's default
+     * @param project the project the client's requests name, or {@code null} for the one the
+     *     library resolves from the environment and the credentials
+     * @return the options
+     * @throws IOException if the configured key file cannot be loaded
+     * @throws IllegalArgumentException if no project is given and the library resolves none
+     */
+    public static BigQueryOptions productionOptions(
+            @Nullable String serviceAccountKeyFile,
+            @Nullable ServiceEndpoint endpoint,
+            @Nullable String project)
+            throws IOException {
+        BigQueryOptions.Builder options = BigQueryOptions.newBuilder();
+        if (project != null) {
+            options.setProjectId(project);
+        }
+        if (endpoint != null) {
+            options.setHost(endpoint.getHttpsUrl());
+        }
         if (serviceAccountKeyFile != null) {
             options.setCredentials(BigQueryCredentials.load(serviceAccountKeyFile));
         }
-        return options.build().getService();
+        return options.build();
     }
 
     /**

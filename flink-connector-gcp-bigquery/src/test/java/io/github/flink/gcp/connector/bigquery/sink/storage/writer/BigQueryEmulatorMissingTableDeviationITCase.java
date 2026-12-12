@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigquery.sink.storage.writer;
 
 import com.google.cloud.bigquery.storage.v1.BigQueryWriteClient;
 import com.google.cloud.bigquery.storage.v1.GetWriteStreamRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
@@ -61,7 +62,8 @@ class BigQueryEmulatorMissingTableDeviationITCase extends AbstractBigQueryEmulat
                 new WriteClientBufferedStreamService(
                         null,
                         BufferedStreamOptions.builder().build(),
-                        EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint"))) {
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint")))) {
             Throwable failure = catchThrowable(() -> service.createBufferedStream(MISSING));
 
             assertThat(failure).isNotNull();
@@ -128,7 +130,8 @@ class BigQueryEmulatorMissingTableDeviationITCase extends AbstractBigQueryEmulat
                 new WriteClientBufferedStreamService(
                         null,
                         BufferedStreamOptions.builder().build(),
-                        EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint"))) {
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint")))) {
             Throwable failure = catchThrowable(() -> service.createBufferedStream(MISSING));
 
             assertThat(failure).isNotNull();

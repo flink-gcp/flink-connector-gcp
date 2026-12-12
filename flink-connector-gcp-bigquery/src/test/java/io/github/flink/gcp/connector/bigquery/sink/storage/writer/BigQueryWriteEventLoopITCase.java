@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigquery.sink.storage.writer;
 
 import com.google.cloud.bigquery.storage.v1.ProtoRows;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
@@ -105,7 +106,8 @@ class BigQueryWriteEventLoopITCase extends AbstractBigQueryEmulatorITCase {
                 new WriteClientBufferedStreamService(
                         null,
                         BufferedStreamOptions.builder().build(),
-                        EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint"))) {
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint")))) {
             String streamName = service.createBufferedStream(destination);
             try (OffsetRowAppender appender =
                     service.openAppender(streamName, serializer.getDescriptor(destination))) {

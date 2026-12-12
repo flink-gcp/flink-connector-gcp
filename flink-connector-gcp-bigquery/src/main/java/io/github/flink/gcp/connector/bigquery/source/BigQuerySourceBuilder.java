@@ -23,7 +23,9 @@ import org.apache.flink.util.Preconditions;
 import org.apache.flink.util.StringUtils;
 
 import io.github.flink.gcp.connector.base.options.ResourceNames;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.BigQueryReadEnumeratorState;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.DefaultReadSessionCreatorFactory;
@@ -110,6 +112,8 @@ public class BigQuerySourceBuilder<T> {
     private long maxBytesPerFetch = DEFAULT_MAX_BYTES_PER_FETCH;
     private int retryMaxAttempts = DEFAULT_RETRY_MAX_ATTEMPTS;
     @Nullable private String serviceAccountKeyFile;
+    @Nullable private ServiceEndpoint endpoint;
+    @Nullable private ServiceEndpoint restEndpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
     @Nullable private EmulatorEndpoint emulatorRestEndpoint;
     @Nullable private ReadSessionCreatorFactory sessionCreatorFactory;
@@ -566,6 +570,53 @@ public class BigQuerySourceBuilder<T> {
     }
 
     /**
+     * Sends the source's Storage Read API calls, the read session and the streams it is read
+     * through, to a production endpoint in place of the API's default one: a regional endpoint such
+     * as {@code bigquerystorage.us-central1.rep.googleapis.com}, or a Private Service Connect
+     * endpoint. The calls reach it over TLS with the source's usual credentials. Optional; when
+     * unset they go to the default endpoint.
+     *
+     * <p>This is the whole of it for a source reading a {@link #table(TableDestination)} that does
+     * not ask for {@link #materializeViews()}, which makes no REST call. A source reading a {@link
+     * #query(String)}, or one that asked for {@link #materializeViews()}, also calls the BigQuery
+     * API (REST) on a separate host, and requires {@link #restEndpoint(String)} beside this one:
+     * {@link #build()} refuses one without the other, which would send part of the source's traffic
+     * to a default endpoint.
+     *
+     * <p>Written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with 443 when no port is given. No host suffix is required, since a
+     * Private Service Connect endpoint's name is the operator's own. Refused beside {@link
+     * #emulatorEndpoint(String)} or {@link #emulatorRestEndpoint(String)}.
+     *
+     * @param endpoint the Storage API endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of the accepted forms
+     */
+    public BigQuerySourceBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
+     * Sends the source's BigQuery API (REST) calls, its query job and the view look-up {@link
+     * #materializeViews()} makes, to a production endpoint in place of the API's default one: a
+     * regional endpoint such as {@code bigquery.us-central1.rep.googleapis.com}, or a Private
+     * Service Connect endpoint. The calls reach it over TLS with the source's usual credentials.
+     *
+     * <p>This is the REST half of {@link #endpoint(String)}, and applies to {@link #query(String)}
+     * and {@link #materializeViews()} only, as {@link #emulatorRestEndpoint(String)} does; such a
+     * source requires both.
+     *
+     * @param restEndpoint the BigQuery API endpoint, in the forms {@link #endpoint(String)} takes
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of the accepted forms
+     */
+    public BigQuerySourceBuilder<T> restEndpoint(String restEndpoint) {
+        this.restEndpoint = ServiceEndpoint.parse(restEndpoint, "restEndpoint");
+        return this;
+    }
+
+    /**
      * Sends the source's traffic to a BigQuery emulator at {@code host:port}, over plaintext and
      * without credentials.
      *
@@ -682,6 +733,24 @@ public class BigQuerySourceBuilder<T> {
                         + " table source makes no REST call, so there is nothing to point at an"
                         + " emulator.");
         Preconditions.checkState(
+                runsAQuery || restEndpoint == null,
+                "restEndpoint(...) applies to query(...) or materializeViews() only; a table"
+                        + " source makes no REST call. Its Storage Read API calls go to"
+                        + " endpoint(...).");
+        Preconditions.checkState(
+                (endpoint == null && restEndpoint == null)
+                        || (emulatorEndpoint == null && emulatorRestEndpoint == null),
+                "endpoint(...) and restEndpoint(...) cannot be combined with emulatorEndpoint(...)"
+                        + " or emulatorRestEndpoint(...): a production endpoint is reached over"
+                        + " TLS with credentials, an emulator over plaintext without them.");
+        Preconditions.checkState(
+                !runsAQuery || (endpoint == null) == (restEndpoint == null),
+                "query(...) and materializeViews() with a production endpoint require both"
+                        + " endpoint(...) and restEndpoint(...): the query job and the view"
+                        + " look-up go to the BigQuery API and the rows are read through the"
+                        + " Storage Read API, which are separate hosts, and an unset one would"
+                        + " send that traffic to its default endpoint.");
+        Preconditions.checkState(
                 serviceAccountKeyFile == null
                         || (emulatorEndpoint == null && emulatorRestEndpoint == null),
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...) or"
@@ -733,18 +802,20 @@ public class BigQuerySourceBuilder<T> {
         if (runsAQuery) {
             config.queryRunner(
                     queryRunner == null
-                            ? new BigQueryQueryRunner(serviceAccountKeyFile, emulatorRestEndpoint)
+                            ? new BigQueryQueryRunner(
+                                    serviceAccountKeyFile,
+                                    ClientEndpoint.of(restEndpoint, emulatorRestEndpoint))
                             : queryRunner);
         }
+        ClientEndpoint readEndpoint = ClientEndpoint.of(endpoint, emulatorEndpoint);
         config.sessionCreatorFactory(
                 sessionCreatorFactory == null
-                        ? new DefaultReadSessionCreatorFactory(
-                                serviceAccountKeyFile, emulatorEndpoint)
+                        ? new DefaultReadSessionCreatorFactory(serviceAccountKeyFile, readEndpoint)
                         : sessionCreatorFactory);
         config.rowStreamOpener(
                 rowStreamOpener == null
                         ? new ReadClientRowStreamOpener(
-                                serviceAccountKeyFile, emulatorEndpoint, retryMaxAttempts)
+                                serviceAccountKeyFile, readEndpoint, retryMaxAttempts)
                         : rowStreamOpener);
         return new BigQueryStorageReadSource<>(config.build());
     }

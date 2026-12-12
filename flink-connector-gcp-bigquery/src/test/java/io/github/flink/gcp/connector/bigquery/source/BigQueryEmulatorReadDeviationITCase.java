@@ -22,6 +22,7 @@ import com.google.cloud.bigquery.storage.v1.CreateReadSessionRequest;
 import com.google.cloud.bigquery.storage.v1.DataFormat;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
 import com.google.cloud.bigquery.storage.v1.ReadSession;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.ReadClientSessionCreator;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.ReadSessionCreator;
@@ -167,12 +168,13 @@ class BigQueryEmulatorReadDeviationITCase extends AbstractBigQuerySourceEmulator
 
     private static ReadSessionCreator sessionCreator() {
         return new ReadClientSessionCreator(
-                EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint"));
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint")));
     }
 
     private static RowStreamOpener streamOpener() {
         return new ReadClientRowStreamOpener(
-                EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint"),
+                ClientEndpoint.emulator(EmulatorEndpoint.parse(grpcEndpoint(), "emulatorEndpoint")),
                 BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS);
     }
 

@@ -30,7 +30,7 @@ import com.google.cloud.bigquery.storage.v1.StreamWriter;
 import com.google.cloud.bigquery.storage.v1.WriteStream;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.Int64Value;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
@@ -69,7 +69,7 @@ public final class WriteClientBufferedStreamService implements BufferedStreamSer
      */
     public WriteClientBufferedStreamService(
             @Nullable String location, BufferedStreamOptions options) throws IOException {
-        this(location, options, null, null);
+        this(location, options, null, ClientEndpoint.serviceDefault());
     }
 
     /**
@@ -77,15 +77,14 @@ public final class WriteClientBufferedStreamService implements BufferedStreamSer
      *
      * @param location the BigQuery location routing hint for appends, or {@code null}
      * @param options the buffered-stream options
-     * @param emulatorEndpoint the emulator to write to, or {@code null} for the production service
+     * @param endpoint where the Storage Write API calls go: the default endpoint, a production
+     *     endpoint or an emulator
      * @throws IOException if the client cannot be created
      */
     public WriteClientBufferedStreamService(
-            @Nullable String location,
-            BufferedStreamOptions options,
-            @Nullable EmulatorEndpoint emulatorEndpoint)
+            @Nullable String location, BufferedStreamOptions options, ClientEndpoint endpoint)
             throws IOException {
-        this(location, options, null, emulatorEndpoint);
+        this(location, options, null, endpoint);
     }
 
     /** Creates a service with optional runtime-loaded production credentials. */
@@ -93,12 +92,9 @@ public final class WriteClientBufferedStreamService implements BufferedStreamSer
             @Nullable String location,
             BufferedStreamOptions options,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint)
+            ClientEndpoint endpoint)
             throws IOException {
-        this.owned =
-                emulatorEndpoint == null
-                        ? BigQueryWriteClients.forProduction(serviceAccountKeyFile)
-                        : BigQueryWriteClients.forEmulator(emulatorEndpoint);
+        this.owned = BigQueryWriteClients.open(serviceAccountKeyFile, endpoint);
         this.client = owned.client();
         this.location = location;
         this.options = options;

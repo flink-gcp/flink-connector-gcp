@@ -28,6 +28,7 @@ import com.google.cloud.bigquery.storage.v1.CreateReadSessionRequest;
 import com.google.cloud.bigquery.storage.v1.DataFormat;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
 import com.google.cloud.bigquery.storage.v1.ReadSession;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.RealTables;
 import io.github.flink.gcp.connector.bigquery.source.BigQuerySourceBuilder;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.ReadClientSessionCreator;
@@ -282,7 +283,8 @@ class BigQueryTableSourceFidelityITCase {
         assertThat(control.get(1).get(1).isNull()).isTrue();
 
         ReadSession session;
-        try (ReadSessionCreator creator = new ReadClientSessionCreator(null)) {
+        try (ReadSessionCreator creator =
+                new ReadClientSessionCreator(ClientEndpoint.serviceDefault())) {
             session =
                     creator.create(
                             CreateReadSessionRequest.newBuilder()
@@ -336,7 +338,8 @@ class BigQueryTableSourceFidelityITCase {
         BinaryDecoder decoder = null;
         try (RowStreamOpener opener =
                         new ReadClientRowStreamOpener(
-                                null, BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS);
+                                ClientEndpoint.serviceDefault(),
+                                BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS);
                 RowStream stream = opener.open(session.getStreams(0).getName(), 0)) {
             ReadRowsResponse response;
             while ((response = stream.next()) != null) {
@@ -363,7 +366,8 @@ class BigQueryTableSourceFidelityITCase {
         assertThat(control.get(0).get(0).getStringValue()).isEqualTo("12:34:56.123456");
 
         ReadSession session;
-        try (ReadSessionCreator creator = new ReadClientSessionCreator(null)) {
+        try (ReadSessionCreator creator =
+                new ReadClientSessionCreator(ClientEndpoint.serviceDefault())) {
             session =
                     creator.create(
                             CreateReadSessionRequest.newBuilder()

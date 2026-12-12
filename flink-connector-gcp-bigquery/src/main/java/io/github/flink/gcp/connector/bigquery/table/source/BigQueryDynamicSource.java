@@ -95,6 +95,8 @@ public final class BigQueryDynamicSource
     @Nullable private final Long maxBytesPerFetch;
     @Nullable private final Integer retryMaxAttempts;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final String endpoint;
+    @Nullable private final String restEndpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String emulatorRestEndpoint;
     @Nullable private final Integer parallelism;
@@ -127,6 +129,8 @@ public final class BigQueryDynamicSource
         this.maxBytesPerFetch = builder.maxBytesPerFetch;
         this.retryMaxAttempts = builder.retryMaxAttempts;
         this.serviceAccountKeyFile = builder.serviceAccountKeyFile;
+        this.endpoint = builder.endpoint;
+        this.restEndpoint = builder.restEndpoint;
         this.emulatorEndpoint = builder.emulatorEndpoint;
         this.emulatorRestEndpoint = builder.emulatorRestEndpoint;
         this.parallelism = builder.parallelism;
@@ -350,6 +354,12 @@ public final class BigQueryDynamicSource
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
+        if (restEndpoint != null) {
+            builder.restEndpoint(restEndpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -400,6 +410,8 @@ public final class BigQueryDynamicSource
                 .maxBytesPerFetch(maxBytesPerFetch)
                 .retryMaxAttempts(retryMaxAttempts)
                 .serviceAccountKeyFile(serviceAccountKeyFile)
+                .endpoint(endpoint)
+                .restEndpoint(restEndpoint)
                 .emulatorEndpoint(emulatorEndpoint)
                 .emulatorRestEndpoint(emulatorRestEndpoint)
                 .parallelism(parallelism)
@@ -443,6 +455,8 @@ public final class BigQueryDynamicSource
                 && Objects.equals(maxBytesPerFetch, that.maxBytesPerFetch)
                 && Objects.equals(retryMaxAttempts, that.retryMaxAttempts)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
+                && Objects.equals(endpoint, that.endpoint)
+                && Objects.equals(restEndpoint, that.restEndpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(emulatorRestEndpoint, that.emulatorRestEndpoint)
                 && Objects.equals(parallelism, that.parallelism)
@@ -474,6 +488,8 @@ public final class BigQueryDynamicSource
                 maxBytesPerFetch,
                 retryMaxAttempts,
                 serviceAccountKeyFile,
+                endpoint,
+                restEndpoint,
                 emulatorEndpoint,
                 emulatorRestEndpoint,
                 parallelism,
@@ -518,6 +534,8 @@ public final class BigQueryDynamicSource
         @Nullable private Long maxBytesPerFetch;
         @Nullable private Integer retryMaxAttempts;
         @Nullable private String serviceAccountKeyFile;
+        @Nullable private String endpoint;
+        @Nullable private String restEndpoint;
         @Nullable private String emulatorEndpoint;
         @Nullable private String emulatorRestEndpoint;
         @Nullable private Integer parallelism;
@@ -727,6 +745,29 @@ public final class BigQueryDynamicSource
         /** Sets the runtime service-account key-file path, or {@code null} for ADC. */
         public Builder serviceAccountKeyFile(@Nullable String serviceAccountKeyFile) {
             this.serviceAccountKeyFile = serviceAccountKeyFile;
+            return this;
+        }
+
+        /**
+         * Sets the production Storage API endpoint, or {@code null} for the default endpoint.
+         *
+         * @param endpoint the endpoint, or {@code null}
+         * @return this builder
+         */
+        public Builder endpoint(@Nullable String endpoint) {
+            this.endpoint = endpoint;
+            return this;
+        }
+
+        /**
+         * Sets the production BigQuery API (REST) endpoint, or {@code null} for the default
+         * endpoint.
+         *
+         * @param restEndpoint the endpoint, or {@code null}
+         * @return this builder
+         */
+        public Builder restEndpoint(@Nullable String restEndpoint) {
+            this.restEndpoint = restEndpoint;
             return this;
         }
 

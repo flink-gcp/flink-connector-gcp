@@ -1329,7 +1329,8 @@ writing jobs here were not traced.
   A buffered-stream appender holds neither; its service keeps the client, and the writer closes
   the service after every appender.
 - The Storage Write API's connection pool is JVM-static per class loader and keyed by location and
-  credentials, and it builds every connection from the first writer's settings.
+  credentials (and, from google-cloud-bigquerystorage 3.40.0, by endpoint and universe domain,
+  ADR-0029), and it builds every connection from the first writer's settings.
   If a job's own code also writes through that pool in the connector's class loader, its
   connections share the connector's settings and land on the group while a connector lease is
   open; created first, the job's settings leave the connector's connections on gRPC's group

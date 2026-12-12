@@ -40,6 +40,7 @@ import com.google.cloud.http.HttpTransportOptions;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigquery.StubBigQuery;
 import io.github.flink.gcp.connector.bigquery.sink.CdcTableOptions;
@@ -80,7 +81,8 @@ class BigQueryTableAdminTest {
     @Test
     void configuredCredentialsAreLoadedWhenTheRestClientIsFirstUsed() {
         String missingPath = tempDir.resolve("missing-table-admin-secret.json").toString();
-        BigQueryTableAdmin admin = new BigQueryTableAdmin(missingPath, null);
+        BigQueryTableAdmin admin =
+                new BigQueryTableAdmin(missingPath, ClientEndpoint.serviceDefault());
 
         assertThatThrownBy(() -> admin.getSchema(DESTINATION))
                 .isInstanceOf(IOException.class)

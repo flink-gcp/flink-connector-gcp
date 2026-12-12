@@ -76,6 +76,36 @@ public final class BigQueryCatalogOptions {
                                     + " Tables the catalog resolves carry it.");
 
     /**
+     * A production endpoint for the Storage Read and Write API. The catalog does not use it; tables
+     * it resolves carry it. Written as host, host:port, https://host or https://host:port, and
+     * required beside 'rest-endpoint'.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A production endpoint for the Storage Read and Write API. The"
+                                    + " catalog does not use it; tables it resolves carry it. Written as"
+                                    + " host, host:port, https://host or https://host:port, and required"
+                                    + " beside 'rest-endpoint'.");
+
+    /**
+     * A production endpoint for the BigQuery API (REST), reached over TLS with the catalog's
+     * credentials, for the catalog's metadata requests. Tables the catalog resolves carry it.
+     * Written as 'endpoint' is, and required beside it.
+     */
+    public static final ConfigOption<String> REST_ENDPOINT =
+            ConfigOptions.key("rest-endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A production endpoint for the BigQuery API (REST), reached over"
+                                    + " TLS with the catalog's credentials, for the catalog's metadata"
+                                    + " requests. Tables the catalog resolves carry it. Written as"
+                                    + " 'endpoint' is, and required beside it.");
+
+    /**
      * A BigQuery emulator's gRPC endpoint as 'host:port'. The catalog does not use it; tables it
      * resolves carry it for Storage Read or Write API traffic. For testing only.
      */

@@ -22,7 +22,9 @@ import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.options.ResourceNames;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.CdcOptions;
 import io.github.flink.gcp.connector.bigquery.sink.failure.BigQueryFailure;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.BigQueryFileLoadsSink;
@@ -73,6 +75,8 @@ public class BigQuerySinkBuilder<T> {
     private BufferedStreamOptions bufferedStreamOptions;
     private DefaultStreamOptions defaultStreamOptions;
     private String serviceAccountKeyFile;
+    private ServiceEndpoint endpoint;
+    private ServiceEndpoint restEndpoint;
     private EmulatorEndpoint emulatorEndpoint;
     private EmulatorEndpoint emulatorRestEndpoint;
 
@@ -433,6 +437,58 @@ public class BigQuerySinkBuilder<T> {
     }
 
     /**
+     * Sends the sink's Storage Write API connections to a production endpoint in place of the API's
+     * default one: a regional endpoint such as {@code
+     * bigquerystorage.us-central1.rep.googleapis.com}, or a Private Service Connect endpoint. The
+     * connections reach it over TLS with the sink's usual credentials. Optional; when unset they go
+     * to the default endpoint.
+     *
+     * <p>BigQuery serves the Storage Write API and the BigQuery API (REST) on separate hosts, so
+     * this covers the Storage Write half only. A {@link WriteMethod#STORAGE_API_AT_LEAST_ONCE} or
+     * {@link WriteMethod#STORAGE_API_EXACTLY_ONCE} sink requires {@link #restEndpoint(String)}
+     * beside it, and {@link #build()} refuses one without the other: the REST client creates
+     * tables, updates schemas and manages CDC tables, and a sink whose tables exist reaches it only
+     * when one of those is needed, so a missing half would go to the default endpoint unnoticed.
+     * Under {@link WriteMethod#FILE_LOADS}, which opens no Storage Write connection, this setting
+     * has no effect and is accepted, so one configuration serves a catalog's tables whatever the
+     * write method; that write method requires {@link #restEndpoint(String)} and {@link
+     * FileLoadsOptions.Builder#stagingEndpoint(String)} instead.
+     *
+     * <p>Written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with 443 when no port is given. No host suffix is required, since a
+     * Private Service Connect endpoint's name is the operator's own. Refused beside {@link
+     * #emulatorEndpoint(String)} or {@link #emulatorRestEndpoint(String)}.
+     *
+     * @param endpoint the Storage API endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of the accepted forms
+     */
+    public BigQuerySinkBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
+     * Sends the sink's BigQuery API (REST) calls to a production endpoint in place of the API's
+     * default one: a regional endpoint such as {@code bigquery.us-central1.rep.googleapis.com}, or
+     * a Private Service Connect endpoint. The calls reach it over TLS with the sink's usual
+     * credentials. Optional; when unset they go to the default endpoint.
+     *
+     * <p>The REST calls are table creation under {@link CreateDisposition#CREATE_IF_NEEDED}, schema
+     * look-ups and updates, the CDC table contract, and under {@link WriteMethod#FILE_LOADS} the
+     * load jobs, the location look-ups and the temporary tables. This is the REST half of {@link
+     * #endpoint(String)}; see there for which halves each write method requires.
+     *
+     * @param restEndpoint the BigQuery API endpoint, in the forms {@link #endpoint(String)} takes
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of the accepted forms
+     */
+    public BigQuerySinkBuilder<T> restEndpoint(String restEndpoint) {
+        this.restEndpoint = ServiceEndpoint.parse(restEndpoint, "restEndpoint");
+        return this;
+    }
+
+    /**
      * Points the sink's Storage Write API traffic at a BigQuery emulator instead of the production
      * service. The write stream opened for each destination connects to the given {@code host:port}
      * over a plaintext channel with no credentials, so this must only ever be used against an
@@ -486,6 +542,52 @@ public class BigQuerySinkBuilder<T> {
     }
 
     /**
+     * Refuses an endpoint configuration that would move only some of the clients the write method
+     * opens (ADR-0213), and a production endpoint beside an emulator one. Runs before the config is
+     * assembled, which takes each API's choice as one value.
+     *
+     * <p>Under a Storage Write write method the clients reach the Storage API and the REST API, so
+     * {@link #endpoint(String)} and {@link #restEndpoint(String)} go together. Under {@link
+     * WriteMethod#FILE_LOADS} they reach the REST API and Cloud Storage, so {@link
+     * #restEndpoint(String)} and the staging endpoint go together, and {@link #endpoint(String)} is
+     * accepted with them, having nothing to move; it is refused alone, which would leave every
+     * client the sink opens on its default endpoint.
+     */
+    private void checkEndpoints() {
+        ServiceEndpoint stagingEndpoint =
+                fileLoadsOptions == null ? null : fileLoadsOptions.getStagingEndpoint();
+        boolean anyService = endpoint != null || restEndpoint != null || stagingEndpoint != null;
+        Preconditions.checkState(
+                !anyService || (emulatorEndpoint == null && emulatorRestEndpoint == null),
+                "endpoint(...), restEndpoint(...) and fileLoadsOptions' stagingEndpoint(...) cannot"
+                        + " be combined with emulatorEndpoint(...) or emulatorRestEndpoint(...): a"
+                        + " production endpoint is reached over TLS with credentials, an emulator"
+                        + " over plaintext without them.");
+        if (!anyService) {
+            return;
+        }
+        if (writeMethod == WriteMethod.FILE_LOADS) {
+            Preconditions.checkState(
+                    restEndpoint != null && stagingEndpoint != null,
+                    "WriteMethod.FILE_LOADS with a production endpoint requires both"
+                            + " restEndpoint(...) and fileLoadsOptions' stagingEndpoint(...): its"
+                            + " load jobs and table metadata go to the BigQuery API and its staged"
+                            + " files to Cloud Storage, which are separate hosts, and an unset one"
+                            + " would send that traffic to its default endpoint. endpoint(...)"
+                            + " moves no client of this write method.");
+            return;
+        }
+        Preconditions.checkState(
+                endpoint != null && restEndpoint != null,
+                "WriteMethod.%s with a production endpoint requires both endpoint(...) and"
+                        + " restEndpoint(...): its Storage Write API connections go to"
+                        + " endpoint(...) and its table creation, schema and CDC calls to"
+                        + " restEndpoint(...), which are separate hosts, and an unset one would"
+                        + " send that traffic to its default endpoint.",
+                writeMethod.name());
+    }
+
+    /**
      * Builds the sink for the configured {@link WriteMethod}.
      *
      * @return the sink
@@ -495,24 +597,6 @@ public class BigQuerySinkBuilder<T> {
         Preconditions.checkState(
                 destinationResolver != null,
                 "A destination is required: set table(...) or destinationResolver(...).");
-
-        BigQuerySinkConfig<T> config =
-                new BigQuerySinkConfig<>(
-                        destinationResolver,
-                        serializer,
-                        additionalFields,
-                        cdcOptions,
-                        createDisposition,
-                        tableCreateOptionsProvider,
-                        cdcTableOptionsProvider,
-                        cdcTableReconciliationPolicy,
-                        schemaUpdateOptions,
-                        failureHandler,
-                        location,
-                        parentProject,
-                        serviceAccountKeyFile,
-                        emulatorEndpoint,
-                        emulatorRestEndpoint);
         // The required/forbidden pairing for write-method-scoped options; future write-method
         // option objects follow the same two adjacent checks. defaultStreamOptions keeps only the
         // forbidden half: its write method is the default, chosen by not choosing, so there is
@@ -588,6 +672,27 @@ public class BigQuerySinkBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...) or"
                         + " emulatorRestEndpoint(...): emulator connections are deliberately"
                         + " credential-free.");
+        // After the write-method pairing above, which decides whether fileLoadsOptions, and so a
+        // staging endpoint, belongs here at all, and before the config, which takes each API's
+        // choice as one value.
+        checkEndpoints();
+        BigQuerySinkConfig<T> config =
+                new BigQuerySinkConfig<>(
+                        destinationResolver,
+                        serializer,
+                        additionalFields,
+                        cdcOptions,
+                        createDisposition,
+                        tableCreateOptionsProvider,
+                        cdcTableOptionsProvider,
+                        cdcTableReconciliationPolicy,
+                        schemaUpdateOptions,
+                        failureHandler,
+                        location,
+                        parentProject,
+                        serviceAccountKeyFile,
+                        ClientEndpoint.of(endpoint, emulatorEndpoint),
+                        ClientEndpoint.of(restEndpoint, emulatorRestEndpoint));
         switch (writeMethod) {
             case STORAGE_API_AT_LEAST_ONCE:
                 return new BigQueryDefaultStreamSink<>(

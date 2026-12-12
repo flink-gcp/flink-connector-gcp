@@ -209,6 +209,19 @@ class FileLoadsOptionsTest {
         assertThat(base().destinationIdleTimeout(Duration.ofSeconds(30)).build())
                 .isNotEqualTo(defaults);
         assertThat(base().maxSerializedRowBytes(12_000_000).build()).isNotEqualTo(defaults);
+        FileLoadsOptions regional =
+                base().stagingEndpoint("storage.us-central1.rep.googleapis.com").build();
+        assertThat(regional).isNotEqualTo(defaults);
+        // Two spellings of one endpoint are one value, in equals and in hashCode alike.
+        assertThat(regional)
+                .isEqualTo(
+                        base().stagingEndpoint("https://storage.us-central1.rep.googleapis.com:443")
+                                .build())
+                .hasSameHashCodeAs(
+                        base().stagingEndpoint("storage.us-central1.rep.googleapis.com:443")
+                                .build());
+        assertThat(regional.toString())
+                .contains("stagingEndpoint=storage.us-central1.rep.googleapis.com:443");
 
         assertThat(defaults.toString())
                 // The enum renders its DDL spelling here, which is the whole visible cost of

@@ -32,6 +32,7 @@ import com.google.cloud.bigquery.storage.v1.CreateReadSessionRequest;
 import com.google.cloud.bigquery.storage.v1.DataFormat;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
 import com.google.cloud.bigquery.storage.v1.ReadSession;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.RealTables;
 import io.github.flink.gcp.connector.bigquery.source.BigQuerySourceBuilder;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.ReadClientSessionCreator;
@@ -540,7 +541,8 @@ class BigQueryFilterPushDownRealGcpITCase {
             options.setRowRestriction(restriction);
         }
         ReadSession session;
-        try (ReadSessionCreator creator = new ReadClientSessionCreator(null)) {
+        try (ReadSessionCreator creator =
+                new ReadClientSessionCreator(ClientEndpoint.serviceDefault())) {
             session =
                     creator.create(
                             CreateReadSessionRequest.newBuilder()
@@ -560,7 +562,8 @@ class BigQueryFilterPushDownRealGcpITCase {
         List<GenericRecord> records = new ArrayList<>();
         try (RowStreamOpener opener =
                 new ReadClientRowStreamOpener(
-                        null, BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS)) {
+                        ClientEndpoint.serviceDefault(),
+                        BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS)) {
             for (com.google.cloud.bigquery.storage.v1.ReadStream readStream :
                     session.getStreamsList()) {
                 try (RowStream stream = opener.open(readStream.getName(), 0)) {
@@ -618,7 +621,8 @@ class BigQueryFilterPushDownRealGcpITCase {
             options.setRowRestriction(rowRestriction);
         }
         ReadSession session;
-        try (ReadSessionCreator creator = new ReadClientSessionCreator(null)) {
+        try (ReadSessionCreator creator =
+                new ReadClientSessionCreator(ClientEndpoint.serviceDefault())) {
             session =
                     creator.create(
                             CreateReadSessionRequest.newBuilder()
@@ -638,7 +642,8 @@ class BigQueryFilterPushDownRealGcpITCase {
         long bytes = 0;
         try (RowStreamOpener opener =
                         new ReadClientRowStreamOpener(
-                                null, BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS);
+                                ClientEndpoint.serviceDefault(),
+                                BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS);
                 RowStream stream = opener.open(session.getStreams(0).getName(), 0)) {
             ReadRowsResponse response;
             while ((response = stream.next()) != null) {

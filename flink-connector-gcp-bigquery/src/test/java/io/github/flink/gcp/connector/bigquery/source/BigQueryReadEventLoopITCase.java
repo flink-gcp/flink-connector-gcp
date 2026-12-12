@@ -21,6 +21,7 @@ import com.google.cloud.bigquery.StandardSQLTypeName;
 import com.google.cloud.bigquery.storage.v1.CreateReadSessionRequest;
 import com.google.cloud.bigquery.storage.v1.DataFormat;
 import com.google.cloud.bigquery.storage.v1.ReadSession;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.ReadClientSessionCreator;
@@ -78,7 +79,8 @@ class BigQueryReadEventLoopITCase extends AbstractBigQuerySourceEmulatorITCase {
                         "no lease and no %s* thread before the creator opens",
                         GrpcEventLoopThreads.PREFIX)
                 .isTrue();
-        try (ReadClientSessionCreator creator = new ReadClientSessionCreator(endpoint())) {
+        try (ReadClientSessionCreator creator =
+                new ReadClientSessionCreator(ClientEndpoint.emulator(endpoint()))) {
             AtomicBoolean heldAtReturn = new AtomicBoolean();
             assertThat(
                             EventLoopObserver.sawGroupDuring(
@@ -116,7 +118,8 @@ class BigQueryReadEventLoopITCase extends AbstractBigQuerySourceEmulatorITCase {
                         GrpcEventLoopThreads.PREFIX)
                 .isTrue();
         String stream;
-        try (ReadClientSessionCreator creator = new ReadClientSessionCreator(endpoint())) {
+        try (ReadClientSessionCreator creator =
+                new ReadClientSessionCreator(ClientEndpoint.emulator(endpoint()))) {
             stream = creator.create(request()).getStreams(0).getName();
         }
         // The creator's group is released, so a loop that starts from here on is the opener's.
@@ -126,7 +129,8 @@ class BigQueryReadEventLoopITCase extends AbstractBigQuerySourceEmulatorITCase {
 
         try (ReadClientRowStreamOpener opener =
                 new ReadClientRowStreamOpener(
-                        endpoint(), BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS)) {
+                        ClientEndpoint.emulator(endpoint()),
+                        BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS)) {
             try (RowStream rows = opener.open(stream, 0)) {
                 while (rows.next() != null) {
                     // Drained, so the stream is done before the opener closes.

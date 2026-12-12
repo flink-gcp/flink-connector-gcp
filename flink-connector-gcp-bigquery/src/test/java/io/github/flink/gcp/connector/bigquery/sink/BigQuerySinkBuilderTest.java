@@ -27,6 +27,7 @@ import com.google.protobuf.Descriptors;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.Empty;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.CdcChangeType;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.CdcChangeTypeProvider;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.CdcOptions;
@@ -47,6 +48,10 @@ import io.github.flink.gcp.connector.bigquery.sink.storage.writer.BufferedStream
 import io.github.flink.gcp.connector.bigquery.sink.storage.writer.WriteClientBufferedStreamServiceFactory;
 import io.github.flink.gcp.connector.testutils.TestContexts;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import javax.annotation.Nullable;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -998,8 +1003,9 @@ class BigQuerySinkBuilderTest {
                 .isEqualTo(CreateDisposition.CREATE_IF_NEEDED);
         assertThat(defaults.getConfig().getLocation()).isNull();
         assertThat(defaults.getConfig().getFailureHandler()).isEqualTo(FailureHandler.failJob());
-        assertThat(defaults.getConfig().getEmulatorEndpoint()).isNull();
-        assertThat(defaults.getConfig().getEmulatorRestEndpoint()).isNull();
+        assertThat(defaults.getConfig().getEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
+        assertThat(defaults.getConfig().getRestEndpoint())
+                .isEqualTo(ClientEndpoint.serviceDefault());
 
         BigQueryDefaultStreamSink<String> overridden =
                 (BigQueryDefaultStreamSink<String>)
@@ -1064,8 +1070,9 @@ class BigQuerySinkBuilderTest {
         // invisible from outside a running writer, so nothing else would notice one being dropped
         // on the way to the config or failing to travel with the job graph.
         BigQueryDefaultStreamSink<String> copy = InstantiationUtil.clone(sink);
-        assertThat(copy.getConfig().getEmulatorEndpoint().getTarget()).isEqualTo("localhost:9060");
-        assertThat(copy.getConfig().getEmulatorRestEndpoint().getTarget())
+        assertThat(copy.getConfig().getEndpoint().getEmulatorEndpoint().getTarget())
+                .isEqualTo("localhost:9060");
+        assertThat(copy.getConfig().getRestEndpoint().getEmulatorEndpoint().getTarget())
                 .isEqualTo("localhost:9050");
     }
 
@@ -1083,6 +1090,7 @@ class BigQuerySinkBuilderTest {
 
         assertThat(
                         ((WriteClientBufferedStreamServiceFactory) sink.getServiceFactory())
+                                .getEndpoint()
                                 .getEmulatorEndpoint()
                                 .getTarget())
                 .isEqualTo("localhost:9060");
@@ -1114,6 +1122,140 @@ class BigQuerySinkBuilderTest {
         assertThatThrownBy(() -> fileLoadsBuilder().emulatorRestEndpoint("localhost:9050").build())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("emulatorRestEndpoint(...)");
+    }
+
+    private static final String STORAGE_API = "bigquerystorage.us-central1.rep.googleapis.com";
+    private static final String REST = "bigquery.us-central1.rep.googleapis.com";
+    private static final String GCS = "storage.us-central1.rep.googleapis.com";
+
+    @Test
+    void carriesBothProductionEndpointsIntoTheSinkAndThroughSerialization() throws Exception {
+        BigQueryDefaultStreamSink<String> sink =
+                (BigQueryDefaultStreamSink<String>)
+                        BigQuerySink.<String>builder()
+                                .table(DESTINATION)
+                                .serializer(new TestSerializer())
+                                .endpoint(STORAGE_API)
+                                .restEndpoint(REST)
+                                .build();
+
+        BigQueryDefaultStreamSink<String> copy = InstantiationUtil.clone(sink);
+        assertThat(copy.getConfig().getEndpoint().getServiceEndpoint())
+                .hasToString(STORAGE_API + ":443");
+        assertThat(copy.getConfig().getRestEndpoint().getServiceEndpoint())
+                .hasToString(REST + ":443");
+    }
+
+    /**
+     * A Storage Write API sink reaches both APIs, so either production endpoint alone is refused:
+     * the other half of its traffic would go to its default endpoint (ADR-0213).
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = WriteMethod.class,
+            names = {"STORAGE_API_AT_LEAST_ONCE", "STORAGE_API_EXACTLY_ONCE"})
+    void aStorageWriteSinkRefusesOneProductionEndpointWithoutTheOther(WriteMethod writeMethod) {
+        for (boolean storageApiOnly : new boolean[] {true, false}) {
+            BigQuerySinkBuilder<String> builder =
+                    BigQuerySink.<String>builder()
+                            .writeMethod(writeMethod)
+                            .table(DESTINATION)
+                            .serializer(new TestSerializer());
+            if (writeMethod == WriteMethod.STORAGE_API_EXACTLY_ONCE) {
+                builder.bufferedStreamOptions(BufferedStreamOptions.builder().build());
+            }
+            if (storageApiOnly) {
+                builder.endpoint(STORAGE_API);
+            } else {
+                builder.restEndpoint(REST);
+            }
+
+            assertThatThrownBy(builder::build)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith(
+                            "WriteMethod."
+                                    + writeMethod.name()
+                                    + " with a production endpoint requires both endpoint(...)"
+                                    + " and restEndpoint(...)");
+        }
+    }
+
+    /**
+     * FILE_LOADS reaches the REST API and Cloud Storage. It requires their two endpoints together,
+     * accepts the Storage API one beside them without effect, and refuses it alone, which would
+     * leave every client it opens on its default endpoint.
+     */
+    @Test
+    void fileLoadsRequiresTheRestAndStagingEndpointsTogether() {
+        assertThat(fileLoadsWith(null, REST, GCS).build()).isNotNull();
+        assertThat(fileLoadsWith(STORAGE_API, REST, GCS).build()).isNotNull();
+
+        for (String[] partial :
+                new String[][] {
+                    {STORAGE_API, null, null},
+                    {null, REST, null},
+                    {null, null, GCS},
+                    {STORAGE_API, REST, null}
+                }) {
+            assertThatThrownBy(() -> fileLoadsWith(partial[0], partial[1], partial[2]).build())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith(
+                            "WriteMethod.FILE_LOADS with a production endpoint requires both"
+                                    + " restEndpoint(...) and fileLoadsOptions' stagingEndpoint(...)");
+        }
+    }
+
+    @Test
+    void aProductionEndpointCannotBeCombinedWithAnEmulatorEndpoint() {
+        assertThatThrownBy(
+                        () ->
+                                BigQuerySink.<String>builder()
+                                        .table(DESTINATION)
+                                        .serializer(new TestSerializer())
+                                        .endpoint(STORAGE_API)
+                                        .restEndpoint(REST)
+                                        .emulatorRestEndpoint("localhost:9050")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(
+                        "endpoint(...), restEndpoint(...) and fileLoadsOptions' stagingEndpoint(...)"
+                                + " cannot be combined with emulatorEndpoint(...) or"
+                                + " emulatorRestEndpoint(...)");
+    }
+
+    @Test
+    void rejectsAMalformedProductionEndpointWhereItIsWritten() {
+        assertThatThrownBy(() -> BigQuerySink.builder().endpoint("http://" + STORAGE_API))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("endpoint must not be an http:// endpoint");
+        assertThatThrownBy(() -> BigQuerySink.builder().restEndpoint(REST + ":0"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("restEndpoint must be host, host:port");
+        assertThatThrownBy(() -> FileLoadsOptions.builder().stagingEndpoint(GCS + "/path"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("stagingEndpoint must be host, host:port");
+    }
+
+    private static BigQuerySinkBuilder<String> fileLoadsWith(
+            @Nullable String endpoint, @Nullable String restEndpoint, @Nullable String staging) {
+        FileLoadsOptions.Builder options =
+                FileLoadsOptions.builder().stagingPath("gs://bucket/tmp");
+        if (staging != null) {
+            options.stagingEndpoint(staging);
+        }
+        BigQuerySinkBuilder<String> builder =
+                BigQuerySink.<String>builder()
+                        .writeMethod(WriteMethod.FILE_LOADS)
+                        .table(DESTINATION)
+                        .serializer(new TestSerializer())
+                        .fileLoadsOptions(options.build());
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
+        if (restEndpoint != null) {
+            builder.restEndpoint(restEndpoint);
+        }
+        return builder;
     }
 
     private static BigQuerySinkBuilder<String> fileLoadsBuilder() {

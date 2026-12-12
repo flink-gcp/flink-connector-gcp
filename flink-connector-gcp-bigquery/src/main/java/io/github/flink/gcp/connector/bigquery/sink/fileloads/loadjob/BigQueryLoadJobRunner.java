@@ -22,7 +22,6 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.bigquery.BigQuery;
 import com.google.cloud.bigquery.BigQueryException;
-import com.google.cloud.bigquery.BigQueryOptions;
 import com.google.cloud.bigquery.CopyJobConfiguration;
 import com.google.cloud.bigquery.Dataset;
 import com.google.cloud.bigquery.DatasetId;
@@ -37,7 +36,6 @@ import com.google.cloud.bigquery.ParquetOptions;
 import com.google.cloud.bigquery.QueryJobConfiguration;
 import io.github.flink.gcp.connector.base.retry.Retries;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
-import io.github.flink.gcp.connector.bigquery.BigQueryCredentials;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.StagingFormat;
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
@@ -100,7 +98,6 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
 
     private final RetrySchedule pollSchedule;
     @Nullable private final String location;
-    @Nullable private final String serviceAccountKeyFile;
 
     /** Thread-safe submitted-job state shared by every worker of one committer. */
     public static final class SharedJobs {
@@ -112,41 +109,10 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
 
     private final SharedJobs sharedJobs;
     private final Map<DatasetId, String> datasetLocations = new HashMap<>();
-    private BigQuery client;
+    private final BigQuery client;
 
-    /**
-     * Creates a runner.
-     *
-     * @param location the BigQuery location jobs run in, or {@code null} to derive each job's
-     *     location from its destination dataset (see the class javadoc)
-     * @param pollSchedule how completion polling backs off
-     */
-    public BigQueryLoadJobRunner(@Nullable String location, RetrySchedule pollSchedule) {
-        this(location, pollSchedule, null);
-    }
-
-    /** Creates a runner with optional runtime-loaded production credentials. */
-    public BigQueryLoadJobRunner(
-            @Nullable String location,
-            RetrySchedule pollSchedule,
-            @Nullable String serviceAccountKeyFile) {
-        this(location, pollSchedule, serviceAccountKeyFile, new SharedJobs());
-    }
-
-    private BigQueryLoadJobRunner(
-            @Nullable String location,
-            RetrySchedule pollSchedule,
-            @Nullable String serviceAccountKeyFile,
-            SharedJobs sharedJobs) {
-        this.location = location;
-        this.pollSchedule = pollSchedule;
-        this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.sharedJobs = sharedJobs;
-    }
-
-    /** Returns the injected REST client, or {@code null} before a lazily configured one is used. */
+    /** Returns the REST client the runner was created over. */
     @VisibleForTesting
-    @Nullable
     public BigQuery getClient() {
         return client;
     }
@@ -172,7 +138,6 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
         this.client = client;
         this.location = location;
         this.pollSchedule = pollSchedule;
-        this.serviceAccountKeyFile = null;
         this.sharedJobs = sharedJobs;
     }
 
@@ -501,8 +466,8 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
     @Override
     public void deleteTable(TableDestination table) {
         try {
-            client().delete(BigQueryTableAdmin.toTableId(table));
-        } catch (IOException | RuntimeException e) {
+            client.delete(BigQueryTableAdmin.toTableId(table));
+        } catch (RuntimeException e) {
             LOG.warn("Failed to delete temporary table {}", table, e);
         }
     }
@@ -592,7 +557,7 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
     private Job create(JobId jobId, JobConfiguration configuration) throws IOException {
         Job created;
         try {
-            created = client().create(JobInfo.of(jobId, configuration));
+            created = client.create(JobInfo.of(jobId, configuration));
         } catch (BigQueryException e) {
             if (e.getCode() == HttpURLConnection.HTTP_CONFLICT) {
                 // Lost a race against a zombie of a previous attempt; hand its job back for the
@@ -600,7 +565,7 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
                 // probed past.
                 Job existing;
                 try {
-                    existing = client().getJob(jobId);
+                    existing = client.getJob(jobId);
                 } catch (BigQueryException lookupFailure) {
                     // The conflict is why this lookup happens at all, and it names the one thing
                     // the lookup failure does not: that the id is already taken.
@@ -649,7 +614,7 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
     @Nullable
     private Job getJob(JobId jobId, String what) throws IOException {
         try {
-            return client().getJob(jobId);
+            return client.getJob(jobId);
         } catch (BigQueryException e) {
             throw new IOException(
                     "Failed to look up BigQuery job " + jobId.getJob() + " while " + what, e);
@@ -688,10 +653,9 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
             // the access controls, which fine-grained dataset access control guards with
             // bigquery.datasets.getIamPolicy on top of bigquery.datasets.get.
             dataset =
-                    client().getDataset(
-                                    datasetId,
-                                    BigQuery.DatasetOption.datasetView(
-                                            BigQuery.DatasetView.METADATA));
+                    client.getDataset(
+                            datasetId,
+                            BigQuery.DatasetOption.datasetView(BigQuery.DatasetView.METADATA));
         } catch (BigQueryException e) {
             throw new IOException(
                     "Failed to look up dataset "
@@ -716,16 +680,5 @@ public final class BigQueryLoadJobRunner implements LoadJobRunner {
         }
         datasetLocations.put(datasetId, dataset.getLocation());
         return dataset.getLocation();
-    }
-
-    private BigQuery client() throws IOException {
-        if (client == null) {
-            client =
-                    serviceAccountKeyFile == null
-                            ? BigQueryOptions.getDefaultInstance().getService()
-                            : BigQueryCredentials.bigQueryOptions(serviceAccountKeyFile)
-                                    .getService();
-        }
-        return client;
     }
 }

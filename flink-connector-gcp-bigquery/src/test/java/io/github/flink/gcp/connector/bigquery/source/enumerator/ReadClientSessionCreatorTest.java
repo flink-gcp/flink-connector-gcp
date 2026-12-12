@@ -24,6 +24,7 @@ import com.google.api.gax.rpc.ApiExceptionFactory;
 import com.google.cloud.bigquery.storage.v1.BigQueryReadGrpc;
 import com.google.cloud.bigquery.storage.v1.CreateReadSessionRequest;
 import com.google.cloud.bigquery.storage.v1.ReadSession;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.testutils.EventLoopObserver;
@@ -137,7 +138,8 @@ class ReadClientSessionCreatorTest {
         // abort on it, and the wall clock does not move.
         ReadClientSessionCreator creator =
                 new ReadClientSessionCreator(
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
         creator.close();
 
         assertThatThrownBy(() -> creator.create(CreateReadSessionRequest.getDefaultInstance()))
@@ -209,8 +211,9 @@ class ReadClientSessionCreatorTest {
                         .start();
         ReadClientSessionCreator creator =
                 new ReadClientSessionCreator(
-                        EmulatorEndpoint.parse(
-                                "127.0.0.1:" + silent.getPort(), "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(
+                                        "127.0.0.1:" + silent.getPort(), "emulatorEndpoint")));
         AtomicLong failedAt = new AtomicLong();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread worker =
@@ -290,8 +293,9 @@ class ReadClientSessionCreatorTest {
                         .start();
         ReadClientSessionCreator creator =
                 new ReadClientSessionCreator(
-                        EmulatorEndpoint.parse(
-                                "127.0.0.1:" + refusing.getPort(), "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(
+                                        "127.0.0.1:" + refusing.getPort(), "emulatorEndpoint")));
         AtomicLong failedAt = new AtomicLong();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         Thread worker =
@@ -379,8 +383,9 @@ class ReadClientSessionCreatorTest {
                         .start();
         ReadClientSessionCreator creator =
                 new ReadClientSessionCreator(
-                        EmulatorEndpoint.parse(
-                                "127.0.0.1:" + silent.getPort(), "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(
+                                        "127.0.0.1:" + silent.getPort(), "emulatorEndpoint")));
         AtomicReference<Throwable> failure = new AtomicReference<>();
         AtomicBoolean stillInterrupted = new AtomicBoolean();
         Thread worker =
@@ -419,7 +424,8 @@ class ReadClientSessionCreatorTest {
     void aCallRefusedBeforeItStartsReleasesTheClient() {
         ReadClientSessionCreator creator =
                 new ReadClientSessionCreator(
-                        EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
 
         assertThatThrownBy(() -> creator.create(null)).isInstanceOf(NullPointerException.class);
         assertThat(GrpcEventLoops.isRunning()).as("the refused call's lease was kept").isFalse();
@@ -430,7 +436,9 @@ class ReadClientSessionCreatorTest {
     void theFactoryTravelsInTheJobGraphAndTheCreatorDoesNot() throws Exception {
         DefaultReadSessionCreatorFactory factory =
                 new DefaultReadSessionCreatorFactory(
-                        null, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        null,
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
 
         DefaultReadSessionCreatorFactory back =
                 InstantiationUtil.deserializeObject(

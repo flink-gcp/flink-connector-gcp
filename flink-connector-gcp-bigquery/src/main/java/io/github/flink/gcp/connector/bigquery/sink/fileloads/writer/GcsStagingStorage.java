@@ -27,6 +27,7 @@ import com.google.cloud.storage.StorageBatch;
 import com.google.cloud.storage.StorageBatchResult;
 import com.google.cloud.storage.StorageException;
 import com.google.cloud.storage.StorageOptions;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.BigQueryCredentials;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +49,13 @@ import java.util.List;
  *
  * <p>The client is created lazily so instances can be constructed on the client side, serialized
  * into the job graph, and only connect once running.
+ *
+ * <p>A configured endpoint is the client's host, so uploads and deletions go there over TLS with
+ * the configured credentials (ADR-0213). A resumable upload is opened at the endpoint, and its
+ * chunks then go to the session URL the service answers with; measured on 2026-12-12, an upload
+ * opened at {@code storage.us-central1.rep.googleapis.com} was given a session URL on that same
+ * host. With an endpoint, deletions are sent one request per object, because Cloud Storage's
+ * regional endpoints refuse JSON batch requests (see {@link #deleteObjects(List)}).
  */
 @Internal
 public final class GcsStagingStorage implements StagingStorage {
@@ -60,27 +68,43 @@ public final class GcsStagingStorage implements StagingStorage {
      * Objects per submitted batch. The client already splits a batch into requests of 100, the most
      * the GCS batch API accepts, but it stops at the first request that fails as a whole;
      * submitting each 100 separately still attempts the rest. The committer's deleter passes no
-     * more than this to one call, so a call is one request.
+     * more than this to one call, so a call is one request in flight: one batch, or, with an
+     * endpoint, one {@code DELETE} at a time.
      */
     private static final int DELETE_BATCH_SIZE = MAX_OBJECTS_PER_DELETE_CALL;
 
     private transient volatile Storage storage;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final ServiceEndpoint endpoint;
 
     /** Creates staging storage using application-default credentials. */
     public GcsStagingStorage() {
-        this(null);
+        this(null, null);
     }
 
-    /** Creates staging storage with optional runtime-loaded service-account credentials. */
-    public GcsStagingStorage(@Nullable String serviceAccountKeyFile) {
+    /**
+     * Creates staging storage with optional runtime-loaded service-account credentials and an
+     * optional production endpoint.
+     *
+     * @param serviceAccountKeyFile the configured key-file path, or {@code null} for ADC
+     * @param endpoint the configured Cloud Storage endpoint, or {@code null} for the API's default
+     */
+    public GcsStagingStorage(
+            @Nullable String serviceAccountKeyFile, @Nullable ServiceEndpoint endpoint) {
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.endpoint = endpoint;
     }
 
     /** Creates staging storage over an already built client, for tests. */
     @VisibleForTesting
     static GcsStagingStorage withClient(Storage storage) {
-        GcsStagingStorage staging = new GcsStagingStorage();
+        return withClient(storage, null);
+    }
+
+    /** Creates staging storage over an already built client, as if configured with an endpoint. */
+    @VisibleForTesting
+    static GcsStagingStorage withClient(Storage storage, @Nullable ServiceEndpoint endpoint) {
+        GcsStagingStorage staging = new GcsStagingStorage(null, endpoint);
         staging.storage = storage;
         return staging;
     }
@@ -90,6 +114,13 @@ public final class GcsStagingStorage implements StagingStorage {
     @Nullable
     public String getServiceAccountKeyFile() {
         return serviceAccountKeyFile;
+    }
+
+    /** Returns the configured Cloud Storage endpoint, or {@code null} for the API's default. */
+    @VisibleForTesting
+    @Nullable
+    public ServiceEndpoint getEndpoint() {
+        return endpoint;
     }
 
     @Override
@@ -113,9 +144,20 @@ public final class GcsStagingStorage implements StagingStorage {
      * share one client, which the HTTP transport allows; each builds its own batch. A request that
      * fails as a whole is logged here with its cause; the result's first failure is a per-object
      * one, such as a missing {@code storage.objects.delete} permission.
+     *
+     * <p>With a configured endpoint each object is deleted by a request of its own, through {@code
+     * Storage.delete(BlobId)}, which returns {@code false} for a missing object and throws for a
+     * refused one. A JSON batch is not sent there: Cloud Storage's regional endpoints refuse it,
+     * and measured on 2026-12-12 {@code storage.us-central1.rep.googleapis.com} answered a batch
+     * with {@code 404 Invalid batch request URL path} and deleted nothing. The connector does not
+     * tell a regional endpoint from a Private Service Connect one, so every configured endpoint
+     * takes this path.
      */
     @Override
     public DeletionResult deleteObjects(List<String> gcsUris) {
+        if (endpoint != null) {
+            return deleteEachObject(gcsUris);
+        }
         int deleted = 0;
         int failed = 0;
         int notFound = 0;
@@ -164,6 +206,54 @@ public final class GcsStagingStorage implements StagingStorage {
     }
 
     /**
+     * Deletes the objects one request each, in order. A refusal is counted and the next object is
+     * still tried. An interrupt, which the committer's deleter sends to a running batch when it
+     * closes, stops the loop before the next request, and the objects not tried are counted as not
+     * deleted; the interrupt status is left set.
+     */
+    private DeletionResult deleteEachObject(List<String> gcsUris) {
+        Storage client;
+        try {
+            client = storage();
+        } catch (IOException | RuntimeException e) {
+            // Once for the call, as the batch path logs a request that fails as a whole, rather
+            // than once per object for the same cause.
+            LOG.warn("Could not open the client to delete {} staging objects", gcsUris.size(), e);
+            return new DeletionResult(0, 0, gcsUris.size(), null);
+        }
+        int deleted = 0;
+        int failed = 0;
+        int notFound = 0;
+        StorageException firstFailure = null;
+        for (int i = 0; i < gcsUris.size(); i++) {
+            if (Thread.currentThread().isInterrupted()) {
+                failed += gcsUris.size() - i;
+                LOG.warn(
+                        "Interrupted while deleting staging objects one at a time; {} were not"
+                                + " tried",
+                        gcsUris.size() - i);
+                break;
+            }
+            try {
+                if (client.delete(BlobId.fromGsUtilUri(gcsUris.get(i)))) {
+                    deleted++;
+                } else {
+                    notFound++;
+                }
+            } catch (StorageException e) {
+                failed++;
+                if (firstFailure == null) {
+                    firstFailure = e;
+                }
+            } catch (RuntimeException e) {
+                failed++;
+                LOG.warn("Could not delete a staging object", e);
+            }
+        }
+        return new DeletionResult(deleted, notFound, failed, firstFailure);
+    }
+
+    /**
      * Closes the client, if this instance ever built one. A client is built on the first {@link
      * #createObject} or {@link #deleteObjects}, so an instance that only ever crossed the job graph
      * has nothing to release.
@@ -192,7 +282,8 @@ public final class GcsStagingStorage implements StagingStorage {
      * {@link #close()} does not take that lock, so a build stalled reading a key file cannot hold
      * teardown past the deleter's bound.
      */
-    private Storage storage() throws IOException {
+    @VisibleForTesting
+    Storage storage() throws IOException {
         Storage built = storage;
         if (built != null) {
             return built;
@@ -200,19 +291,31 @@ public final class GcsStagingStorage implements StagingStorage {
         synchronized (this) {
             if (storage == null) {
                 storage =
-                        serviceAccountKeyFile == null
+                        serviceAccountKeyFile == null && endpoint == null
                                 ? StorageOptions.getDefaultInstance().getService()
-                                : productionOptions(serviceAccountKeyFile).getService();
+                                : productionOptions(serviceAccountKeyFile, endpoint).getService();
             }
             return storage;
         }
     }
 
-    /** Builds production options carrying the configured service-account credentials. */
+    /**
+     * Builds production options carrying the configured service-account credentials and sent to the
+     * configured endpoint, either of which may be absent. An endpoint is the client's host, {@code
+     * https://host:port}, after which the client puts the JSON API's {@code storage/v1}, {@code
+     * upload/storage/v1} and {@code batch/storage/v1} paths.
+     */
     @VisibleForTesting
-    static StorageOptions productionOptions(String serviceAccountKeyFile) throws IOException {
-        return StorageOptions.newBuilder()
-                .setCredentials(BigQueryCredentials.load(serviceAccountKeyFile))
-                .build();
+    static StorageOptions productionOptions(
+            @Nullable String serviceAccountKeyFile, @Nullable ServiceEndpoint endpoint)
+            throws IOException {
+        StorageOptions.Builder options = StorageOptions.newBuilder();
+        if (serviceAccountKeyFile != null) {
+            options.setCredentials(BigQueryCredentials.load(serviceAccountKeyFile));
+        }
+        if (endpoint != null) {
+            options.setHost(endpoint.getHttpsUrl());
+        }
+        return options.build();
     }
 }

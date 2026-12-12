@@ -19,13 +19,14 @@ package io.github.flink.gcp.connector.bigquery.source.enumerator;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.util.ExceptionUtils;
+import org.apache.flink.util.Preconditions;
 
 import com.google.api.gax.rpc.ApiException;
 import com.google.api.gax.rpc.StatusCode;
 import com.google.cloud.bigquery.storage.v1.BigQueryReadClient;
 import com.google.cloud.bigquery.storage.v1.CreateReadSessionRequest;
 import com.google.cloud.bigquery.storage.v1.ReadSession;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 import io.github.flink.gcp.connector.base.rpc.StatusCodes;
 import io.github.flink.gcp.connector.bigquery.source.BigQueryReadClients;
@@ -77,7 +78,7 @@ import java.util.Locale;
 public final class ReadClientSessionCreator implements ReadSessionCreator {
 
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     /** Runs each {@code CreateReadSession} call on a client of its own. */
     private final PerCallClientRunner runner =
@@ -86,31 +87,31 @@ public final class ReadClientSessionCreator implements ReadSessionCreator {
     /**
      * Creates the session creator.
      *
-     * @param emulatorEndpoint the emulator's gRPC endpoint, or {@code null} for BigQuery itself
+     * @param endpoint where the Storage Read API calls go: the default endpoint, a production
+     *     endpoint or an emulator
      */
-    public ReadClientSessionCreator(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(null, emulatorEndpoint);
+    public ReadClientSessionCreator(ClientEndpoint endpoint) {
+        this(null, endpoint);
     }
 
     /**
      * Creates the session creator.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
-     * @param emulatorEndpoint the emulator's gRPC endpoint, or {@code null} for BigQuery itself
+     * @param endpoint where the Storage Read API calls go: the default endpoint, a production
+     *     endpoint or an emulator
      */
     public ReadClientSessionCreator(
-            @Nullable String serviceAccountKeyFile, @Nullable EmulatorEndpoint emulatorEndpoint) {
+            @Nullable String serviceAccountKeyFile, ClientEndpoint endpoint) {
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
     }
 
     @Override
     public ReadSession create(CreateReadSessionRequest request) throws IOException {
         try {
             return runner.call(
-                    () ->
-                            BigQueryReadClients.createForSessions(
-                                    serviceAccountKeyFile, emulatorEndpoint),
+                    () -> BigQueryReadClients.createForSessions(serviceAccountKeyFile, endpoint),
                     client -> client.createReadSessionCallable().futureCall(request));
         } catch (ApiException e) {
             String hint = viewHint(e);

@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob;
 
 import org.apache.flink.metrics.SimpleCounter;
 
+import com.google.cloud.bigquery.BigQueryOptions;
 import com.google.cloud.bigquery.Field;
 import com.google.cloud.bigquery.Schema;
 import com.google.cloud.bigquery.StandardSQLTypeName;
@@ -279,7 +280,9 @@ class BigQueryFileLoadsEncryptionRealGcpITCase {
      */
     private static final class RecordingRunner implements LoadJobRunner {
 
-        private final BigQueryLoadJobRunner delegate = new BigQueryLoadJobRunner(null, POLL);
+        private final BigQueryLoadJobRunner delegate =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         private final BigQueryTableAdmin admin = new BigQueryTableAdmin();
         final Map<String, String> deletedTableKeys = new LinkedHashMap<>();
 

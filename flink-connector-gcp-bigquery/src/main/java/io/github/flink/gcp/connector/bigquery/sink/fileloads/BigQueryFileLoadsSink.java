@@ -112,7 +112,11 @@ public class BigQueryFileLoadsSink<T>
      * @param options the FILE_LOADS options
      */
     public BigQueryFileLoadsSink(BigQuerySinkConfig<T> config, FileLoadsOptions options) {
-        this(config, options, new GcsStagingStorage(config.getServiceAccountKeyFile()));
+        this(
+                config,
+                options,
+                new GcsStagingStorage(
+                        config.getServiceAccountKeyFile(), options.getStagingEndpoint()));
     }
 
     @VisibleForTesting

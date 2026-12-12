@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob;
 
 import com.google.cloud.bigquery.BigQuery;
+import com.google.cloud.bigquery.BigQueryOptions;
 import com.google.cloud.bigquery.Field;
 import com.google.cloud.bigquery.JobInfo;
 import com.google.cloud.bigquery.PrimaryKey;
@@ -25,6 +26,7 @@ import com.google.cloud.bigquery.StandardSQLTypeName;
 import com.google.cloud.bigquery.TableConstraints;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.RealTables;
 import io.github.flink.gcp.connector.bigquery.sink.TableCreateOptions;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
@@ -121,12 +123,16 @@ class BigQueryLoadJobRunnerRealGcpITCase {
         // that builds location-less ids is exactly the stuck configuration under test — the first
         // submission would succeed (the server infers the location) and the second would miss the
         // probe and collide. Do not "fix" these constructors by supplying one.
-        BigQueryLoadJobRunner first = new BigQueryLoadJobRunner(null, POLL);
+        BigQueryLoadJobRunner first =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         first.submitLoad(jobId, spec);
         first.awaitJob(jobId);
 
         // A fresh runner, as a failed-over or retrying committer would build one.
-        BigQueryLoadJobRunner second = new BigQueryLoadJobRunner(null, POLL);
+        BigQueryLoadJobRunner second =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         second.submitLoad(jobId, spec);
         second.awaitJob(jobId);
 
@@ -174,7 +180,9 @@ class BigQueryLoadJobRunnerRealGcpITCase {
 
     /** A client on application-default credentials whose own project does not exist. */
     private static BigQuery clientOfAnAbsentProject() throws IOException {
-        BigQuery client = BigQueryTableAdmin.restClient(null, null, "flink-gcp-absent-2178");
+        BigQuery client =
+                BigQueryTableAdmin.restClient(
+                        null, ClientEndpoint.serviceDefault(), "flink-gcp-absent-2178");
         // What makes the case discriminate: were the client on the environment's project, which is
         // the destination's here, it would pass without any job id naming one.
         assertThat(client.getOptions().getProjectId()).isEqualTo("flink-gcp-absent-2178");
@@ -208,7 +216,9 @@ class BigQueryLoadJobRunnerRealGcpITCase {
                         RealTables.destination(QUERY_DESTINATION),
                         List.of());
 
-        BigQueryLoadJobRunner runner = new BigQueryLoadJobRunner(null, POLL);
+        BigQueryLoadJobRunner runner =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         runner.submitQuery(jobId, spec);
         runner.awaitJob(jobId);
 
@@ -281,7 +291,9 @@ class BigQueryLoadJobRunnerRealGcpITCase {
                         JobInfo.CreateDisposition.CREATE_NEVER,
                         JobInfo.WriteDisposition.WRITE_TRUNCATE);
 
-        BigQueryLoadJobRunner runner = new BigQueryLoadJobRunner(null, POLL);
+        BigQueryLoadJobRunner runner =
+                new BigQueryLoadJobRunner(
+                        BigQueryOptions.getDefaultInstance().getService(), null, POLL);
         runner.submitCopy(jobId, spec);
         runner.awaitJob(jobId);
 

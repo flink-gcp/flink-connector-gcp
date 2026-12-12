@@ -110,6 +110,65 @@ public final class BigQueryConnectorOptions {
                                     + " the DataStream API.");
 
     /**
+     * A production endpoint for the Storage Read and Write API, reached over TLS with the table's
+     * credentials in place of the default endpoint: a regional endpoint such as
+     * 'bigquerystorage.us-central1.rep.googleapis.com', or a Private Service Connect endpoint.
+     * Written as host, host:port, https://host or https://host:port, with 443 when no port is
+     * given. A source query, view materialization and a Storage Write API sink also require
+     * 'rest-endpoint'. A 'file-loads' sink opens no Storage API client: it accepts this option
+     * without effect beside 'rest-endpoint' and 'sink.file-loads.staging-endpoint', and refuses it
+     * alone. Rejected beside 'emulator-endpoint' or 'emulator-rest-endpoint'.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A production endpoint for the Storage Read and Write API,"
+                                    + " reached over TLS with the table's credentials in place of"
+                                    + " the default endpoint: a regional endpoint such as"
+                                    + " 'bigquerystorage.us-central1.rep.googleapis.com', or a"
+                                    + " Private Service Connect endpoint. Written as host,"
+                                    + " host:port, https://host or https://host:port, with 443"
+                                    + " when no port is given. A source query, view"
+                                    + " materialization and a Storage Write API sink also require"
+                                    + " 'rest-endpoint'. A 'file-loads' sink opens no Storage API"
+                                    + " client: it accepts this option without effect beside"
+                                    + " 'rest-endpoint' and 'sink.file-loads.staging-endpoint',"
+                                    + " and refuses it alone. Rejected beside 'emulator-endpoint'"
+                                    + " or 'emulator-rest-endpoint'.");
+
+    /**
+     * A production endpoint for the BigQuery API (REST), reached over TLS with the table's
+     * credentials in place of the default endpoint: a regional endpoint such as
+     * 'bigquery.us-central1.rep.googleapis.com', or a Private Service Connect endpoint. It serves
+     * source queries and view materialization, and sink table metadata, CDC tables and 'file-loads'
+     * jobs. Written as 'endpoint' is. A source query, view materialization and a Storage Write API
+     * sink require 'endpoint' beside it, and a 'file-loads' sink requires
+     * 'sink.file-loads.staging-endpoint'. A direct table scan makes no REST call and leaves it
+     * unused, but refuses it without 'endpoint'. Rejected beside 'emulator-endpoint' or
+     * 'emulator-rest-endpoint'.
+     */
+    public static final ConfigOption<String> REST_ENDPOINT =
+            ConfigOptions.key("rest-endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A production endpoint for the BigQuery API (REST), reached"
+                                    + " over TLS with the table's credentials in place of the"
+                                    + " default endpoint: a regional endpoint such as"
+                                    + " 'bigquery.us-central1.rep.googleapis.com', or a Private"
+                                    + " Service Connect endpoint. It serves source queries and"
+                                    + " view materialization, and sink table metadata, CDC tables"
+                                    + " and 'file-loads' jobs. Written as 'endpoint' is. A source"
+                                    + " query, view materialization and a Storage Write API sink"
+                                    + " require 'endpoint' beside it, and a 'file-loads' sink"
+                                    + " requires 'sink.file-loads.staging-endpoint'. A direct"
+                                    + " table scan makes no REST call and leaves it unused, but"
+                                    + " refuses it without 'endpoint'. Rejected beside"
+                                    + " 'emulator-endpoint' or 'emulator-rest-endpoint'.");
+
+    /**
      * A BigQuery emulator's gRPC endpoint as 'host:port', for Storage Read or Write API traffic.
      * Connects over plaintext without credentials, so it is for testing only.
      */
@@ -994,6 +1053,28 @@ public final class BigQueryConnectorOptions {
                             "The Cloud Storage path staged files are written under, of the form"
                                     + " gs://bucket or gs://bucket/prefix. Required under the"
                                     + " 'file-loads' write method and rejected under the others.");
+
+    /**
+     * A production endpoint for Cloud Storage, reached over TLS with the table's credentials in
+     * place of the default endpoint for uploading and deleting staged files: a regional endpoint
+     * such as 'storage.us-central1.rep.googleapis.com', or a Private Service Connect endpoint.
+     * Written as 'endpoint' is, and requires 'rest-endpoint'. With it set, staged files are deleted
+     * one request per object, since regional endpoints refuse batch requests. Rejected under write
+     * methods other than 'file-loads'.
+     */
+    public static final ConfigOption<String> SINK_FILE_LOADS_STAGING_ENDPOINT =
+            ConfigOptions.key("sink.file-loads.staging-endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A production endpoint for Cloud Storage, reached over TLS with the"
+                                    + " table's credentials in place of the default endpoint for uploading"
+                                    + " and deleting staged files: a regional endpoint such as"
+                                    + " 'storage.us-central1.rep.googleapis.com', or a Private Service"
+                                    + " Connect endpoint. Written as 'endpoint' is, and requires"
+                                    + " 'rest-endpoint'. With it set, staged files are deleted one request"
+                                    + " per object, since regional endpoints refuse batch requests."
+                                    + " Rejected under write methods other than 'file-loads'.");
 
     /**
      * The dataset holding temporary tables when a load is too large for one job or replacement rows

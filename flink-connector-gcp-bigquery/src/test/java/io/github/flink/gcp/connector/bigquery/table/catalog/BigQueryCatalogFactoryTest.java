@@ -24,6 +24,7 @@ import org.apache.flink.table.factories.FactoryUtil;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.CollectionUtil;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -159,5 +160,82 @@ class BigQueryCatalogFactoryTest {
         assertThatThrownBy(() -> create(options("emulator-rest-endpoint", "localhost:9050")))
                 .hasStackTraceContaining(
                         "Options 'emulator-endpoint' and 'emulator-rest-endpoint' go together");
+    }
+
+    @Test
+    void refusesEitherProductionEndpointWithoutTheOther() {
+        // The emulator pair's rule: the metadata requests use the REST endpoint and the tables'
+        // rows the Storage API one, so either alone would send half the catalog to a default.
+        assertThatThrownBy(
+                        () ->
+                                create(
+                                        options(
+                                                "endpoint",
+                                                "bigquerystorage.us-central1.rep.googleapis.com")))
+                .hasStackTraceContaining("Options 'endpoint' and 'rest-endpoint' go together");
+        assertThatThrownBy(
+                        () ->
+                                create(
+                                        options(
+                                                "rest-endpoint",
+                                                "bigquery.us-central1.rep.googleapis.com")))
+                .hasStackTraceContaining("Options 'endpoint' and 'rest-endpoint' go together");
+    }
+
+    @Test
+    void refusesAProductionEndpointBesideAnEmulatorEndpoint() {
+        assertThatThrownBy(
+                        () ->
+                                create(
+                                        options(
+                                                "endpoint", "bigquerystorage.example",
+                                                "rest-endpoint", "bigquery.example",
+                                                "emulator-endpoint", "localhost:9060",
+                                                "emulator-rest-endpoint", "localhost:9050")))
+                .hasStackTraceContaining(
+                        "Options 'endpoint', 'rest-endpoint' cannot be combined with"
+                                + " 'emulator-endpoint', 'emulator-rest-endpoint'");
+    }
+
+    @Test
+    void namesTheKeyWhenAProductionEndpointIsMalformed() {
+        assertThatThrownBy(
+                        () ->
+                                create(
+                                        options(
+                                                "endpoint", "bigquerystorage.example",
+                                                "rest-endpoint", "http://bigquery.example")))
+                .hasStackTraceContaining("rest-endpoint must not be an http:// endpoint");
+    }
+
+    /** The REST endpoint is the catalog's own client's, and both travel into resolved tables. */
+    @Test
+    void theProductionEndpointsReachTheClientAndTheResolvedTables() {
+        BigQueryCatalog catalog =
+                (BigQueryCatalog)
+                        create(
+                                options(
+                                        "endpoint",
+                                        "bigquerystorage.us-central1.rep.googleapis.com",
+                                        "rest-endpoint",
+                                        "bigquery.us-central1.rep.googleapis.com"));
+
+        assertThat(catalog.getCarriedOptions())
+                .containsEntry("endpoint", "bigquerystorage.us-central1.rep.googleapis.com")
+                .containsEntry("rest-endpoint", "bigquery.us-central1.rep.googleapis.com");
+    }
+
+    /** The catalog's own REST client takes the REST endpoint, never the Storage API one. */
+    @Test
+    void theCatalogsClientTakesTheRestEndpoint() {
+        assertThat(
+                        BigQueryCatalogFactory.metadataEndpoint(
+                                        "bigquery.us-central1.rep.googleapis.com", null)
+                                .getServiceEndpoint())
+                .hasToString("bigquery.us-central1.rep.googleapis.com:443");
+        assertThat(BigQueryCatalogFactory.metadataEndpoint(null, "localhost:9050").isEmulator())
+                .isTrue();
+        assertThat(BigQueryCatalogFactory.metadataEndpoint(null, null))
+                .isEqualTo(ClientEndpoint.serviceDefault());
     }
 }

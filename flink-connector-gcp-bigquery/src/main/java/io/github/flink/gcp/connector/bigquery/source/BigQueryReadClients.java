@@ -28,9 +28,10 @@ import com.google.cloud.bigquery.storage.v1.BigQueryReadClient;
 import com.google.cloud.bigquery.storage.v1.BigQueryReadSettings;
 import com.google.cloud.bigquery.storage.v1.ReadRowsRequest;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.BigQueryCredentials;
 
 import javax.annotation.Nullable;
@@ -45,6 +46,11 @@ import java.io.IOException;
  * the {@code ReadRows} retry budget is inert on a client that only creates sessions, and a caller
  * that had to pass it would be inventing a value. Naming them after the call each serves is what
  * keeps the wrong one from being picked.
+ *
+ * <p>Both take the source's Storage API endpoint as one {@link ClientEndpoint}: the API's default
+ * endpoint, a configured production endpoint the client reaches over TLS with the connector's
+ * credentials, or an emulator (ADR-0213). A read session and the {@code ReadRows} streams it is
+ * read through are served by the same host, so both follow the one value.
  *
  * <p>Either way the client's channels run on the connector's own event-loop group. The production
  * clients are opened with {@link GrpcEventLoops#open(GrpcEventLoops.ClientFactory)}; an emulator
@@ -70,22 +76,26 @@ public final class BigQueryReadClients {
      * read, so a failure there surfaces before the first fetch rather than inside one.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
-     * @param emulatorEndpoint the emulator's gRPC endpoint, or {@code null} for BigQuery itself
+     * @param endpoint where the client sends its calls
      * @return the client with the event-loop lease covering it, and on an emulator also the channel
      *     it runs on; the caller owns it and must close it
      * @throws IOException if the client cannot be created
      */
     public static GrpcEventLoops.LeasedClient<BigQueryReadClient> createForSessions(
-            @Nullable String serviceAccountKeyFile, @Nullable EmulatorEndpoint emulatorEndpoint)
-            throws IOException {
-        if (emulatorEndpoint != null) {
+            @Nullable String serviceAccountKeyFile, ClientEndpoint endpoint) throws IOException {
+        if (endpoint.isEmulator()) {
             return EmulatorChannels.openLeasedClient(
                     BigQueryReadSettings.defaultGrpcTransportProviderBuilder(),
-                    emulatorEndpoint,
+                    endpoint.getEmulatorEndpoint(),
                     channel -> BigQueryReadClient.create(emulatorSettingsBuilder(channel).build()));
         }
         return GrpcEventLoops.open(
-                lease -> BigQueryReadClient.create(sessionSettings(serviceAccountKeyFile, lease)));
+                lease ->
+                        BigQueryReadClient.create(
+                                sessionSettings(
+                                        serviceAccountKeyFile,
+                                        endpoint.getServiceEndpoint(),
+                                        lease)));
     }
 
     /**
@@ -94,15 +104,18 @@ public final class BigQueryReadClients {
      */
     @VisibleForTesting
     static BigQueryReadSettings sessionSettings(
-            @Nullable String serviceAccountKeyFile, GrpcEventLoops.Lease lease) throws IOException {
-        return lease.applyTo(productionSettingsBuilder(serviceAccountKeyFile)).build();
+            @Nullable String serviceAccountKeyFile,
+            @Nullable ServiceEndpoint endpoint,
+            GrpcEventLoops.Lease lease)
+            throws IOException {
+        return lease.applyTo(productionSettingsBuilder(serviceAccountKeyFile, endpoint)).build();
     }
 
     /**
      * Creates the client a reader opens its assigned streams with.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
-     * @param emulatorEndpoint the emulator's gRPC endpoint, or {@code null} for BigQuery itself
+     * @param endpoint where the client sends its calls
      * @param retryMaxAttempts the bound put on the client's own {@code ReadRows} retry
      * @param onRetry run once per attempt the client re-issues, or {@code null} to observe none
      * @return the client with the event-loop lease covering it, and on an emulator also the channel
@@ -111,14 +124,14 @@ public final class BigQueryReadClients {
      */
     public static GrpcEventLoops.LeasedClient<BigQueryReadClient> createForReads(
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             int retryMaxAttempts,
             @Nullable Runnable onRetry)
             throws IOException {
-        if (emulatorEndpoint != null) {
+        if (endpoint.isEmulator()) {
             return EmulatorChannels.openLeasedClient(
                     BigQueryReadSettings.defaultGrpcTransportProviderBuilder(),
-                    emulatorEndpoint,
+                    endpoint.getEmulatorEndpoint(),
                     channel ->
                             BigQueryReadClient.create(
                                     boundReadRetry(
@@ -130,7 +143,11 @@ public final class BigQueryReadClients {
                 lease ->
                         BigQueryReadClient.create(
                                 readSettings(
-                                        serviceAccountKeyFile, retryMaxAttempts, onRetry, lease)));
+                                        serviceAccountKeyFile,
+                                        endpoint.getServiceEndpoint(),
+                                        retryMaxAttempts,
+                                        onRetry,
+                                        lease)));
     }
 
     /**
@@ -143,6 +160,7 @@ public final class BigQueryReadClients {
      * lazy until client creation.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
+     * @param endpoint the configured production endpoint, or {@code null} for the API's default
      * @param retryMaxAttempts the bound put on the client's own {@code ReadRows} retry
      * @param onRetry run once per attempt the client re-issues, or {@code null} to observe none
      * @param lease the event-loop lease the client's channels run under
@@ -152,12 +170,13 @@ public final class BigQueryReadClients {
     @VisibleForTesting
     static BigQueryReadSettings readSettings(
             @Nullable String serviceAccountKeyFile,
+            @Nullable ServiceEndpoint endpoint,
             int retryMaxAttempts,
             @Nullable Runnable onRetry,
             GrpcEventLoops.Lease lease)
             throws IOException {
         return boundReadRetry(
-                lease.applyTo(productionSettingsBuilder(serviceAccountKeyFile)),
+                lease.applyTo(productionSettingsBuilder(serviceAccountKeyFile, endpoint)),
                 retryMaxAttempts,
                 onRetry);
     }
@@ -270,15 +289,25 @@ public final class BigQueryReadClients {
 
     /**
      * Builds production settings: the configured service-account form when a key file is set, and
-     * the SDK's own application-default-credentials form otherwise.
+     * the SDK's own application-default-credentials form otherwise, sent to a configured endpoint
+     * when one is given.
+     *
+     * <p>The endpoint is set on the settings, not on a channel provider: the provider the lease
+     * configures names none, so gax gives it the settings' endpoint, and the client's TLS channel
+     * and credentials stay as the API's defaults build them.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
+     * @param endpoint the configured production endpoint, or {@code null} for the API's default
      * @return the settings builder
      * @throws IOException if the key file cannot be read
      */
     private static BigQueryReadSettings.Builder productionSettingsBuilder(
-            @Nullable String serviceAccountKeyFile) throws IOException {
+            @Nullable String serviceAccountKeyFile, @Nullable ServiceEndpoint endpoint)
+            throws IOException {
         BigQueryReadSettings.Builder settings = BigQueryReadSettings.newBuilder();
+        if (endpoint != null) {
+            settings.setEndpoint(endpoint.getTarget());
+        }
         if (serviceAccountKeyFile != null) {
             settings.setCredentialsProvider(
                     FixedCredentialsProvider.create(

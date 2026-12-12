@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigquery.table.catalog;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.table.catalog.Catalog;
 import org.apache.flink.table.catalog.CatalogBaseTable;
 import org.apache.flink.table.catalog.CatalogDatabase;
@@ -113,10 +114,18 @@ final class BigQueryCatalog extends AbstractReadOnlyCatalog<BigQuery> {
         this.carriedOptions = Collections.unmodifiableMap(new LinkedHashMap<>(carriedOptions));
     }
 
+    /** Returns the options every table this catalog resolves carries; visible for its tests. */
+    @VisibleForTesting
+    Map<String, String> getCarriedOptions() {
+        return carriedOptions;
+    }
+
     /**
      * The options every resolved table carries besides its identity, in the connector's keys.
      *
      * @param serviceAccountKeyFile the key-file path, or {@code null}
+     * @param endpoint the production Storage API endpoint, or {@code null}
+     * @param restEndpoint the production BigQuery API (REST) endpoint, or {@code null}
      * @param emulatorEndpoint the emulator's gRPC endpoint, or {@code null}
      * @param emulatorRestEndpoint the emulator's REST endpoint, or {@code null}
      * @param scanParentProject the Storage Read billing project, or {@code null}
@@ -125,6 +134,8 @@ final class BigQueryCatalog extends AbstractReadOnlyCatalog<BigQuery> {
      */
     static Map<String, String> carriedOptions(
             @Nullable String serviceAccountKeyFile,
+            @Nullable String endpoint,
+            @Nullable String restEndpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String emulatorRestEndpoint,
             @Nullable String scanParentProject,
@@ -134,6 +145,8 @@ final class BigQueryCatalog extends AbstractReadOnlyCatalog<BigQuery> {
                 options,
                 BigQueryConnectorOptions.SERVICE_ACCOUNT_KEY_FILE.key(),
                 serviceAccountKeyFile);
+        putIfPresent(options, BigQueryConnectorOptions.ENDPOINT.key(), endpoint);
+        putIfPresent(options, BigQueryConnectorOptions.REST_ENDPOINT.key(), restEndpoint);
         putIfPresent(options, BigQueryConnectorOptions.EMULATOR_ENDPOINT.key(), emulatorEndpoint);
         putIfPresent(
                 options,

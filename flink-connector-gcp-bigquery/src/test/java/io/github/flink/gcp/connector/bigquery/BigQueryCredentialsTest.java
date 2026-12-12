@@ -18,7 +18,6 @@ package io.github.flink.gcp.connector.bigquery;
 
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.auth.oauth2.ServiceAccountCredentials;
-import com.google.cloud.bigquery.BigQueryOptions;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,17 +48,6 @@ class BigQueryCredentialsTest {
         assertThat(credentials).isInstanceOf(ServiceAccountCredentials.class);
         assertThat(((ServiceAccountCredentials) credentials).getScopes())
                 .containsExactly(CLOUD_PLATFORM_SCOPE);
-    }
-
-    @Test
-    void bigQueryOptionsCarryTheConfiguredCredentials() throws Exception {
-        BigQueryOptions options =
-                BigQueryCredentials.bigQueryOptions(
-                        ServiceAccountKeyFiles.create(tempDir).toString());
-
-        assertThat(options.getCredentials() instanceof ServiceAccountCredentials).isTrue();
-        assertThat(((ServiceAccountCredentials) options.getCredentials()).getClientEmail())
-                .isEqualTo(ServiceAccountKeyFiles.CLIENT_EMAIL);
     }
 
     @Test

@@ -58,6 +58,7 @@ class ServiceEndpointTest {
         ServiceEndpoint parsed = ServiceEndpoint.parse(endpoint, "endpoint");
 
         assertThat(parsed.getTarget()).isEqualTo(host + ":" + port);
+        assertThat(parsed.getHttpsUrl()).isEqualTo("https://" + host + ":" + port);
         assertThat(parsed).hasToString(host + ":" + port);
     }
 

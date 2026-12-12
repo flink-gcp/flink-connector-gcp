@@ -61,8 +61,8 @@ import java.util.Objects;
  *   <li><b>{@code maxInflight*} and {@code *ConnectionsPerRegion}</b> — the SDK's connection pool.
  * </ul>
  *
- * <p><b>The SDK connection pool is JVM-static per (location, credentials).</b> The first stream
- * writer built for a pool key bakes its in-flight limits, SDK retry settings and {@code
+ * <p><b>The SDK connection pool is JVM-static per (location, credentials, endpoint).</b> The first
+ * stream writer built for a pool key bakes its in-flight limits, SDK retry settings and {@code
  * maxRetryDuration} into that pool permanently; later writers' values are silently dropped by the
  * SDK. All writers of one sink carry the same options, so within a job the pool is consistent — but
  * on a session cluster, or with another BigQuery Storage Write API client in the same JVM,
@@ -261,12 +261,15 @@ public final class DefaultStreamOptions implements Serializable {
         return maxInflightBytes;
     }
 
-    /** Returns the connection pool's starting connection count per (location, credentials). */
+    /**
+     * Returns the connection pool's starting connection count per (location, credentials,
+     * endpoint).
+     */
     public int getMinConnectionsPerRegion() {
         return minConnectionsPerRegion;
     }
 
-    /** Returns the connection pool's connection ceiling per (location, credentials). */
+    /** Returns the connection pool's connection ceiling per (location, credentials, endpoint). */
     public int getMaxConnectionsPerRegion() {
         return maxConnectionsPerRegion;
     }
@@ -620,9 +623,9 @@ public final class DefaultStreamOptions implements Serializable {
         }
 
         /**
-         * Sets the connection pool's starting connection count per (location, credentials). Latched
-         * by the SDK when the pool is constructed, so it only takes effect if this sink builds the
-         * JVM's first pooled writer for the key. Defaults to {@link
+         * Sets the connection pool's starting connection count per (location, credentials,
+         * endpoint). Latched by the SDK when the pool is constructed, so it only takes effect if
+         * this sink builds the JVM's first pooled writer for the key. Defaults to {@link
          * #DEFAULT_MIN_CONNECTIONS_PER_REGION}, the SDK's own default.
          *
          * @param minConnectionsPerRegion the starting connection count
@@ -638,8 +641,8 @@ public final class DefaultStreamOptions implements Serializable {
         }
 
         /**
-         * Sets the connection pool's connection ceiling per (location, credentials). Must be at
-         * least {@code minConnectionsPerRegion}. Defaults to {@link
+         * Sets the connection pool's connection ceiling per (location, credentials, endpoint). Must
+         * be at least {@code minConnectionsPerRegion}. Defaults to {@link
          * #DEFAULT_MAX_CONNECTIONS_PER_REGION}, the SDK's own default.
          *
          * @param maxConnectionsPerRegion the connection ceiling

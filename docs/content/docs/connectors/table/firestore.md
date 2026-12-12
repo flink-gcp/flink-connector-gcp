@@ -56,6 +56,8 @@ See the [DataStream credentials]({{< relref "docs/connectors/datastream/firestor
 
 `endpoint` sends the scan, the lookup and the sink to a regional, multi-regional or Private Service Connect endpoint, such as `firestore.us-east1.rep.googleapis.com`, over TLS with the table's credentials.
 It is checked when a statement over the table is planned, refused with `emulator-endpoint`, and makes a client fail to start where `FIRESTORE_EMULATOR_HOST` is set; [Regional and private endpoints]({{< relref "docs/connectors/datastream/firestore" >}}#regional-and-private-endpoints) covers the forms it takes and what it moves.
+An endpoint decides where the table's credentials are presented, so an `OPTIONS` hint that sets one, on a table that carries a key file or under application-default credentials, sends that identity's access token to the host it names.
+`table.dynamic-table-options.enabled = false`, set where users cannot change it in their session, refuses such hints on the tables a statement reads, but Flink 1.20.6 and 2.2.1 apply a hint on an `INSERT` target whatever the option's value, so a deployment that accepts statements from users it does not trust with that identity has to keep their hints from setting an endpoint on the tables they write to by other means, such as by checking their statements before they reach Flink.
 
 ## Schema and type mapping
 

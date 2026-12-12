@@ -27,6 +27,7 @@ import com.google.cloud.bigquery.storage.v1.CreateReadSessionRequest;
 import com.google.cloud.bigquery.storage.v1.DataFormat;
 import com.google.cloud.bigquery.storage.v1.ReadRowsResponse;
 import com.google.cloud.bigquery.storage.v1.ReadSession;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.RealTables;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.ReadClientSessionCreator;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.ReadSessionCreator;
@@ -138,7 +139,8 @@ class BigQuerySourceRealGcpITCase {
 
         try (RowStreamOpener opener =
                 new ReadClientRowStreamOpener(
-                        null, BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS)) {
+                        ClientEndpoint.serviceDefault(),
+                        BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS)) {
             List<Long> whole = read(opener, session, 0);
             assertThat(whole).hasSize(ROWS);
 
@@ -160,14 +162,16 @@ class BigQuerySourceRealGcpITCase {
 
         try (RowStreamOpener opener =
                 new ReadClientRowStreamOpener(
-                        null, BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS)) {
+                        ClientEndpoint.serviceDefault(),
+                        BigQuerySourceBuilder.DEFAULT_RETRY_MAX_ATTEMPTS)) {
             assertThat(read(opener, session, 0)).hasSize(ROWS);
             assertThat(read(opener, session, ROWS)).isEmpty();
         }
     }
 
     private static ReadSession createSession() throws Exception {
-        try (ReadSessionCreator creator = new ReadClientSessionCreator(null)) {
+        try (ReadSessionCreator creator =
+                new ReadClientSessionCreator(ClientEndpoint.serviceDefault())) {
             return creator.create(
                     CreateReadSessionRequest.newBuilder()
                             .setParent("projects/" + RealBigQuery.project())

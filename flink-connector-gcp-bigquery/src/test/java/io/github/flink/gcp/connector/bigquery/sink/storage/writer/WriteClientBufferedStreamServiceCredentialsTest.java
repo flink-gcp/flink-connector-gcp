@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.bigquery.sink.storage.writer;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,7 +40,7 @@ class WriteClientBufferedStreamServiceCredentialsTest {
                                         null,
                                         BufferedStreamOptions.builder().build(),
                                         missingPath,
-                                        null))
+                                        ClientEndpoint.serviceDefault()))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessage("Failed to load the configured BigQuery service-account key file.")
                 .hasNoCause()

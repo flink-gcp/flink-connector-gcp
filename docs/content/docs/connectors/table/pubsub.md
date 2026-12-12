@@ -454,6 +454,8 @@ Service-account keys are long-lived secrets, so prefer an attached service accou
 Raw JSON, Base64-encoded JSON, access tokens, and custom credential-provider classes are not accepted by this option.
 `service-account-key-file` and `emulator-endpoint` are mutually exclusive because the emulator channel deliberately uses no credentials.
 `endpoint` and `emulator-endpoint` are mutually exclusive too, and the statement is refused before either value is parsed.
+An endpoint decides where the table's credentials are presented, so an `OPTIONS` hint that sets one, on a table that carries a key file or under application-default credentials, sends that identity's access token to the host it names.
+`table.dynamic-table-options.enabled = false`, set where users cannot change it in their session, refuses such hints on the tables a statement reads, but Flink 1.20.6 and 2.2.1 apply a hint on an `INSERT` target whatever the option's value, so a deployment that accepts statements from users it does not trust with that identity has to keep their hints from setting an endpoint on the tables they write to by other means, such as by checking their statements before they reach Flink.
 
 `opentelemetry-tracing.enabled` makes the Pub/Sub client record OpenTelemetry spans into the global OpenTelemetry instance of each TaskManager, which an OpenTelemetry Java agent attached to the TaskManagers provides.
 A writer or reader whose global instance cannot record spans, because no agent is attached and nothing registered one, fails to start rather than running without them.

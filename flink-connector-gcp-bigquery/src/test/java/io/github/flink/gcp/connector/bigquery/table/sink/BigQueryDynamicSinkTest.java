@@ -295,6 +295,8 @@ class BigQueryDynamicSinkTest {
         varied.put(
                 "serviceAccountKeyFile",
                 a -> a.serviceAccountKeyFile("/var/run/secrets/bigquery-key.json"));
+        varied.put("endpoint", a -> a.endpoint("bigquerystorage.us-central1.rep.googleapis.com"));
+        varied.put("restEndpoint", a -> a.restEndpoint("bigquery.us-central1.rep.googleapis.com"));
         varied.put("emulatorEndpoint", a -> a.emulatorEndpoint("localhost:9060"));
         varied.put("emulatorRestEndpoint", a -> a.emulatorRestEndpoint("localhost:9050"));
         varied.put("parallelism", a -> a.parallelism(3));

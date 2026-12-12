@@ -59,6 +59,7 @@ public final class FileLoadsOptionsMapper {
     private static final List<ConfigOption<?>> FAMILY =
             Arrays.asList(
                     BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_PATH,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_TEMP_DATASET,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_TEMP_TABLE_EXPIRATION,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_WRITE_DISPOSITION,
@@ -127,6 +128,10 @@ public final class FileLoadsOptionsMapper {
                 BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_PATH.key(),
                 stagingPath.get(),
                 builder::stagingPath);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT,
+                builder::stagingEndpoint);
 
         OptionSetters.apply(
                 config,

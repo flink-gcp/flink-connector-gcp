@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.bigquery.sink.fileloads.committer;
 import org.apache.flink.api.connector.sink2.Committer.CommitRequest;
 
 import com.google.auth.oauth2.ServiceAccountCredentials;
+import com.google.cloud.bigquery.BigQuery;
 import com.google.cloud.bigquery.BigQueryOptions;
 import com.google.cloud.bigquery.JobInfo;
 import com.google.cloud.bigquery.storage.v1.TableFieldSchema;
@@ -58,6 +59,8 @@ import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import io.github.flink.gcp.connector.testutils.TestSinkCommitterMetricGroup;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -415,6 +418,42 @@ class FileLoadsCommitterTest {
 
         assertThat(admin).isInstanceOf(RetryingTableAdmin.class);
         assertThat(((RetryingTableAdmin) admin).getSchedule().maxAttempts()).isEqualTo(6);
+    }
+
+    /**
+     * The job client, the one every worker's runner and table admin share, goes to the configured
+     * REST endpoint with the key file's credentials, with a parent project and without one: the
+     * second branch used to take the library's default instance, which carries no host.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theJobClientTakesTheConfiguredRestEndpoint(boolean withParentProject) throws Exception {
+        String keyFile = ServiceAccountKeyFiles.create(tempDir).toString();
+        FileLoadsOptions options =
+                FileLoadsOptions.builder()
+                        .stagingPath("gs://bucket/prefix")
+                        .stagingEndpoint("storage.us-central1.rep.googleapis.com")
+                        .build();
+        BigQuerySinkBuilder<Object> builder =
+                BigQuerySink.builder()
+                        .writeMethod(WriteMethod.FILE_LOADS)
+                        .table(T1)
+                        .serializer(new SchemaOnlySerializer())
+                        .serviceAccountKeyFile(keyFile)
+                        .restEndpoint("bigquery.us-central1.rep.googleapis.com")
+                        .fileLoadsOptions(options);
+        if (withParentProject) {
+            builder.parentProject("jobs");
+        }
+        BigQuerySinkConfig<Object> config =
+                ((BigQueryFileLoadsSink<Object>) builder.build()).getConfig();
+
+        BigQuery client = FileLoadsCommitter.jobClient(config);
+
+        assertThat(client.getOptions().getHost())
+                .isEqualTo("https://bigquery.us-central1.rep.googleapis.com:443");
+        assertThat(client.getOptions().getCredentials())
+                .isInstanceOf(ServiceAccountCredentials.class);
     }
 
     @Test

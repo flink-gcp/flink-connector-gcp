@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigquery.source.query;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.bigquery.BigQuery;
 import com.google.cloud.bigquery.BigQueryException;
@@ -31,7 +32,7 @@ import com.google.cloud.bigquery.TableDefinition;
 import com.google.cloud.bigquery.TableId;
 import io.github.flink.gcp.connector.base.retry.Retries;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
 import org.slf4j.Logger;
@@ -115,42 +116,42 @@ public final class BigQueryQueryRunner implements QueryRunner {
             new RetrySchedule(500, 10_000, Integer.MAX_VALUE, RetrySchedule.DEFAULT_JITTER_RATIO);
 
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     private transient BigQuery client;
 
     /**
      * Creates the runner.
      *
-     * @param emulatorEndpoint the emulator's REST endpoint, or {@code null} for BigQuery itself
+     * @param endpoint where the REST calls go: the default endpoint, a production endpoint or an
+     *     emulator
      */
-    public BigQueryQueryRunner(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(null, emulatorEndpoint);
+    public BigQueryQueryRunner(ClientEndpoint endpoint) {
+        this(null, endpoint);
     }
 
     /**
      * Creates the runner.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
-     * @param emulatorEndpoint the emulator's REST endpoint, or {@code null} for BigQuery itself
+     * @param endpoint where the REST calls go: the default endpoint, a production endpoint or an
+     *     emulator
      */
-    public BigQueryQueryRunner(
-            @Nullable String serviceAccountKeyFile, @Nullable EmulatorEndpoint emulatorEndpoint) {
+    public BigQueryQueryRunner(@Nullable String serviceAccountKeyFile, ClientEndpoint endpoint) {
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
     }
 
     @VisibleForTesting
     BigQueryQueryRunner(BigQuery client) {
         this.serviceAccountKeyFile = null;
-        this.emulatorEndpoint = null;
+        this.endpoint = ClientEndpoint.serviceDefault();
         this.client = client;
     }
 
     @VisibleForTesting
-    @Nullable
-    EmulatorEndpoint emulatorEndpoint() {
-        return emulatorEndpoint;
+    ClientEndpoint endpoint() {
+        return endpoint;
     }
 
     @Override
@@ -500,8 +501,7 @@ public final class BigQueryQueryRunner implements QueryRunner {
      */
     private synchronized BigQuery client(String project) throws IOException {
         if (client == null) {
-            client =
-                    BigQueryTableAdmin.restClient(serviceAccountKeyFile, emulatorEndpoint, project);
+            client = BigQueryTableAdmin.restClient(serviceAccountKeyFile, endpoint, project);
         }
         return client;
     }
