@@ -803,9 +803,9 @@ public final class SpannerChangeStreamSplitEnumerator
             }
             // Flink logs it and fails the job with it, a request a coordinator being reset ignores,
             // unless its coordinator context closes before Flink's handler of a throwing callback
-            // checks it: that handler then returns without a trace
-            // (SourceCoordinatorContext.handleUncaughtExceptionFromAsyncCall, Flink 1.20.5 and
-            // 2.2.1), and nothing here can observe it.
+            // checks it: that handler then suppresses it without a trace, on purpose though
+            // undocumented (SourceCoordinatorContext.handleUncaughtExceptionFromAsyncCall,
+            // ADR-0208), and nothing here can observe it.
             throw new FlinkRuntimeException(
                     "Failed to initialize Spanner Change Streams partition state.", error);
         }
