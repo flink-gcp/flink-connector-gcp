@@ -36,6 +36,7 @@ public final class DefaultRowKeySamplerFactory implements RowKeySamplerFactory {
 
     private static final long serialVersionUID = 1L;
 
+    @Nullable private final String authorizedViewId;
     @Nullable private final String appProfileId;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
 
@@ -44,17 +45,22 @@ public final class DefaultRowKeySamplerFactory implements RowKeySamplerFactory {
      *
      * @param appProfileId the application profile to route through, or {@code null} for the
      *     instance's default
+     * @param authorizedViewId the authorized view to sample through, or {@code null} to sample the
+     *     table itself
      * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
      *     for production Bigtable
      */
     public DefaultRowKeySamplerFactory(
-            @Nullable String appProfileId, @Nullable EmulatorEndpoint emulatorEndpoint) {
+            @Nullable String appProfileId,
+            @Nullable String authorizedViewId,
+            @Nullable EmulatorEndpoint emulatorEndpoint) {
+        this.authorizedViewId = authorizedViewId;
         this.appProfileId = appProfileId;
         this.emulatorEndpoint = emulatorEndpoint;
     }
 
     @Override
     public RowKeySampler create() {
-        return new DataClientRowKeySampler(appProfileId, emulatorEndpoint);
+        return new DataClientRowKeySampler(appProfileId, authorizedViewId, emulatorEndpoint);
     }
 }

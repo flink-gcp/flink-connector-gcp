@@ -20,11 +20,14 @@ import com.google.api.gax.retrying.RetrySettings;
 import com.google.api.gax.rpc.ApiExceptions;
 import com.google.api.gax.rpc.NotFoundException;
 import com.google.bigtable.admin.v2.AppProfile;
+import com.google.bigtable.admin.v2.AuthorizedView;
+import com.google.bigtable.admin.v2.AuthorizedViewName;
 import com.google.bigtable.admin.v2.ChangeStreamConfig;
 import com.google.bigtable.admin.v2.Cluster;
 import com.google.bigtable.admin.v2.ClusterName;
 import com.google.bigtable.admin.v2.ColumnFamily;
 import com.google.bigtable.admin.v2.CreateAppProfileRequest;
+import com.google.bigtable.admin.v2.CreateAuthorizedViewRequest;
 import com.google.bigtable.admin.v2.CreateInstanceRequest;
 import com.google.bigtable.admin.v2.CreateTableRequest;
 import com.google.bigtable.admin.v2.GetTableRequest;
@@ -51,6 +54,9 @@ import com.google.cloud.bigtable.data.v2.models.ReadChangeStreamQuery;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowMutation;
 import com.google.cloud.bigtable.data.v2.models.TableId;
+import com.google.iam.v1.Binding;
+import com.google.iam.v1.Policy;
+import com.google.iam.v1.SetIamPolicyRequest;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.FieldMask;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
@@ -498,6 +504,51 @@ public abstract class AbstractBigtableRealGcpITCase {
                 tableId,
                 Table.newBuilder().putColumnFamilies(FAMILY, BigtableAdminProtos.rawFamily()),
                 splitKeys);
+    }
+
+    /**
+     * Creates an authorized view of the table in the ephemeral instance and waits for the
+     * operation, so a test can read and write through it.
+     *
+     * @param table the parent table
+     * @param viewId the view id
+     * @param subset the rows, families and qualifiers the view exposes
+     */
+    protected static void createAuthorizedView(
+            TableDestination table, String viewId, AuthorizedView.SubsetView subset)
+            throws Exception {
+        tableAdmin
+                .createAuthorizedViewAsync(
+                        CreateAuthorizedViewRequest.newBuilder()
+                                .setParent(
+                                        TableName.of(PROJECT, instanceId, table.getTable())
+                                                .toString())
+                                .setAuthorizedViewId(viewId)
+                                .setAuthorizedView(
+                                        AuthorizedView.newBuilder().setSubsetView(subset))
+                                .build())
+                .get();
+    }
+
+    /**
+     * Grants a role on one authorized view to a member, through the view's own IAM policy. The
+     * grant goes with the ephemeral instance; nothing outside it is changed.
+     */
+    protected static void grantOnAuthorizedView(
+            TableDestination table, String viewId, String role, String member) {
+        String resource =
+                AuthorizedViewName.of(PROJECT, instanceId, table.getTable(), viewId).toString();
+        Policy policy = tableAdmin.getIamPolicy(resource);
+        tableAdmin.setIamPolicy(
+                SetIamPolicyRequest.newBuilder()
+                        .setResource(resource)
+                        .setPolicy(
+                                policy.toBuilder()
+                                        .addBindings(
+                                                Binding.newBuilder()
+                                                        .setRole(role)
+                                                        .addMembers(member)))
+                        .build());
     }
 
     /** Writes one cell per given row key, so a read test has something to find. */

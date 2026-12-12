@@ -99,7 +99,7 @@ public final class BigtableChangeStreamSource<T>
 
     @Override
     public SourceLineageVertex getLineageVertex() {
-        return BigtableLineage.source(config.getTable(), getBoundedness(), lineage);
+        return BigtableLineage.source(config.getTable(), null, getBoundedness(), lineage);
     }
 
     /**

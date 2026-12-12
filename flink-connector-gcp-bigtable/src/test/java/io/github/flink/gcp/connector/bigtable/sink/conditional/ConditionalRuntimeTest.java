@@ -130,6 +130,7 @@ class ConditionalRuntimeTest {
                             return request(value);
                         },
                         null,
+                        null,
                         BigtableRequestOptions.builder().build(),
                         EmptyBranchPolicy.IGNORE,
                         null,
@@ -196,7 +197,8 @@ class ConditionalRuntimeTest {
                 new SingleRowRequestConfig<>(
                         config.destinationResolver,
                         config.sinkSerializer(),
-                        null,
+                        config.appProfileId,
+                        config.authorizedViewId,
                         config.requestOptions,
                         FailureHandler.logAndDrop(),
                         null,
@@ -235,6 +237,7 @@ class ConditionalRuntimeTest {
         return new ConditionalConfig<>(
                 (input, context) -> TABLE,
                 (input, context) -> request(input),
+                null,
                 null,
                 BigtableRequestOptions.builder().build(),
                 policy,

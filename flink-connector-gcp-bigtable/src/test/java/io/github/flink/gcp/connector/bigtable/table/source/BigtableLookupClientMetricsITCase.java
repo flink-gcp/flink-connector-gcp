@@ -49,6 +49,7 @@ class BigtableLookupClientMetricsITCase extends AbstractBigtableEmulatorITCase {
         BigtableDataClientRowLookup lookup =
                 new BigtableDataClientRowLookup(
                         table,
+                        null,
                         Filters.FILTERS.pass(),
                         Collections.singletonList(ByteStringRange.unbounded()),
                         null,

@@ -23,8 +23,8 @@ import com.google.bigtable.v2.Mutation;
 import com.google.bigtable.v2.TimestampRange;
 import com.google.bigtable.v2.Value;
 import com.google.cloud.bigtable.data.v2.models.Filters;
+import com.google.cloud.bigtable.data.v2.models.TargetId;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.CheckAndMutateRowRequest;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.RowRequest;
@@ -59,7 +59,7 @@ final class ConditionalRowRequest implements RowRequest<Boolean> {
     }
 
     @Override
-    public ApiFuture<Boolean> start(SingleRowClient client, TableDestination destination) {
+    public ApiFuture<Boolean> start(SingleRowClient client, TargetId target) {
         return new CheckAndMutateRowRequest(
                         rowKey(),
                         request.getPredicate().kind == ConditionalFilter.Kind.ROW_EXISTS
@@ -67,7 +67,7 @@ final class ConditionalRowRequest implements RowRequest<Boolean> {
                                 : filter(request.getPredicate()),
                         mutations(request.getThenMutations()),
                         mutations(request.getOtherwiseMutations()))
-                .start(client, destination);
+                .start(client, target);
     }
 
     @Override

@@ -89,6 +89,68 @@ class BigtableSinkBuilderTest {
     }
 
     @Test
+    void carriesTheAuthorizedViewIntoTheSinkConfig() {
+        BigtableSinkConfig<String> config =
+                config(
+                        BigtableSink.<String>builder()
+                                .table(TABLE)
+                                .serializer(SERIALIZER)
+                                .authorizedViewId("orders-view")
+                                .build());
+
+        assertThat(config.getAuthorizedViewId()).isEqualTo("orders-view");
+        assertThat(
+                        config(
+                                        BigtableSink.<String>builder()
+                                                .table(TABLE)
+                                                .serializer(SERIALIZER)
+                                                .build())
+                                .getAuthorizedViewId())
+                .isNull();
+    }
+
+    @Test
+    void rejectsAnAuthorizedViewIdThatIsNotAPathComponent() {
+        assertThatThrownBy(() -> BigtableSink.<String>builder().authorizedViewId("a/b"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("authorizedViewId must not contain '/': 'a/b'");
+        assertThatThrownBy(() -> BigtableSink.<String>builder().authorizedViewId(" "))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("authorizedViewId must not be blank");
+    }
+
+    @Test
+    void refusesAnAuthorizedViewWithTableCreationBeforeAskingForCreationOptions() {
+        assertThatThrownBy(
+                        () ->
+                                BigtableSink.<String>builder()
+                                        .table(TABLE)
+                                        .serializer(SERIALIZER)
+                                        .authorizedViewId("orders-view")
+                                        .createDisposition(CreateDisposition.CREATE_IF_NEEDED)
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(
+                        "authorizedViewId(...) cannot be combined with"
+                                + " createDisposition(CREATE_IF_NEEDED)");
+    }
+
+    @Test
+    void refusesAnAuthorizedViewWithExactlyOnceBeforeAskingForStagedOptions() {
+        assertThatThrownBy(
+                        () ->
+                                BigtableSink.<String>builder()
+                                        .table(TABLE)
+                                        .serializer(SERIALIZER)
+                                        .authorizedViewId("orders-view")
+                                        .deliveryGuarantee(BigtableDeliveryGuarantee.EXACTLY_ONCE)
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(
+                        "authorizedViewId(...) cannot be combined with EXACTLY_ONCE delivery");
+    }
+
+    @Test
     void carriesTheClientMetricsChoices() {
         BigtableSinkConfig<String> config =
                 config(

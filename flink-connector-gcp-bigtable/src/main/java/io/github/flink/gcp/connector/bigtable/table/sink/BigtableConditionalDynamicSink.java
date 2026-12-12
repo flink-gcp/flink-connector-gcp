@@ -90,6 +90,8 @@ public final class BigtableConditionalDynamicSink implements DynamicTableSink {
         OptionSetters.apply(
                 config, BigtableConnectorOptions.SINK_APP_PROFILE_ID, builder::appProfileId);
         OptionSetters.apply(
+                config, BigtableConnectorOptions.AUTHORIZED_VIEW_ID, builder::authorizedViewId);
+        OptionSetters.apply(
                 config,
                 BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                 builder::serviceAccountKeyFile);

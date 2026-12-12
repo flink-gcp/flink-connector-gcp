@@ -60,6 +60,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Timeout(30)
 class BigtableWriterAutoCreationTest {
 
+    /** The authorized view the writer is built with; none unless a test says otherwise. */
+    private String authorizedViewId;
+
     private static final TableDestination TABLE = TableDestination.of("p", "i", "orders");
     private static final TableDestination OTHER_TABLE = TableDestination.of("p", "i", "events");
 
@@ -497,6 +500,32 @@ class BigtableWriterAutoCreationTest {
         assertThat(writer.getParkedEntries()).isZero();
     }
 
+    @Test
+    void aMissingTargetThroughAViewFailsNamingTheViewAndRepairsNothing() throws Exception {
+        authorizedViewId = "v";
+        RecordingHandler handler = new RecordingHandler();
+        BigtableWriter<String> writer =
+                writer(
+                        BigtableWriterOptions.defaults(),
+                        handler,
+                        CreateDisposition.CREATE_NEVER,
+                        null);
+        batcher.tableMissing = true;
+
+        writer.write("row-1", TestContexts.NO_OP);
+
+        assertThatThrownBy(() -> writer.flush(false))
+                .isInstanceOf(IOException.class)
+                .hasMessage(
+                        "A mutation of Bigtable table "
+                                + TABLE
+                                + " through authorized view v failed because the table, the"
+                                + " authorized view or one of its column families does not exist,"
+                                + " and a sink writing through a view creates none of them.");
+        assertThat(admin.ensured).isEmpty();
+        assertThat(writer.getParkedEntries()).isZero();
+    }
+
     @ParameterizedTest
     @EnumSource(CreateDisposition.class)
     void aMissingApplicationProfileFailsUnderEitherDispositionWithoutARepair(
@@ -786,6 +815,9 @@ class BigtableWriterAutoCreationTest {
                         .createDisposition(disposition);
         if (createOptions != null) {
             builder.tableCreateOptions(createOptions);
+        }
+        if (authorizedViewId != null) {
+            builder.authorizedViewId(authorizedViewId);
         }
         BigtableMutateRowsSink<String> sink = (BigtableMutateRowsSink<String>) builder.build();
         return new BigtableWriter<>(

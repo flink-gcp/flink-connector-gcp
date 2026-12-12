@@ -38,6 +38,7 @@ final class ReadModifyWriteConfig<T> implements Serializable {
     final DestinationResolver<? super T> destinationResolver;
     final ReadModifyWriteSerializationSchema<? super T> serializer;
     final String appProfileId;
+    final String authorizedViewId;
     final BigtableRequestOptions requestOptions;
     final String serviceAccountKeyFile;
     final EmulatorEndpoint emulatorEndpoint;
@@ -48,6 +49,7 @@ final class ReadModifyWriteConfig<T> implements Serializable {
             DestinationResolver<? super T> resolver,
             ReadModifyWriteSerializationSchema<? super T> serializer,
             String appProfileId,
+            String authorizedViewId,
             BigtableRequestOptions requestOptions,
             String serviceAccountKeyFile,
             EmulatorEndpoint emulatorEndpoint,
@@ -64,6 +66,7 @@ final class ReadModifyWriteConfig<T> implements Serializable {
                         "A destination is required: set table(...) or destinationResolver(...).");
         this.serializer = Preconditions.checkNotNull(serializer, "serializer must not be null");
         this.appProfileId = appProfileId;
+        this.authorizedViewId = authorizedViewId;
         this.requestOptions = requestOptions;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.emulatorEndpoint = emulatorEndpoint;

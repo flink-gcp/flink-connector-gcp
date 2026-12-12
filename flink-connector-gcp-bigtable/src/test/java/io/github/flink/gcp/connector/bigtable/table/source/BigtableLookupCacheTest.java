@@ -190,6 +190,7 @@ class BigtableLookupCacheTest {
         BigtableFullCacheInputFormat inputFormat =
                 new BigtableFullCacheInputFormat(
                         TableDestination.of("project", "instance", "table"),
+                        null,
                         SCHEMA,
                         null,
                         "null",
@@ -226,6 +227,7 @@ class BigtableLookupCacheTest {
         BigtableFullCacheInputFormat inputFormat =
                 new BigtableFullCacheInputFormat(
                         TableDestination.of("project", "instance", "table"),
+                        null,
                         SCHEMA,
                         null,
                         "null",

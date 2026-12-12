@@ -26,9 +26,9 @@ import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
-import com.google.cloud.bigtable.data.v2.models.TableId;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.LazyBigtableDataClient;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 
@@ -70,11 +70,16 @@ public final class DataClientRowStreamOpener implements RowStreamOpener {
      */
     private final LazyBigtableDataClient client;
 
+    /** The authorized view every stream reads through, or {@code null} to read the table. */
+    @Nullable private final String authorizedViewId;
+
     /**
      * Creates the opener.
      *
      * @param appProfileId the application profile to route through, or {@code null} for the
      *     instance's default
+     * @param authorizedViewId the authorized view of the opened table every stream reads through,
+     *     or {@code null} to read the table itself
      * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
      *     for production Bigtable
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
@@ -82,8 +87,10 @@ public final class DataClientRowStreamOpener implements RowStreamOpener {
      */
     public DataClientRowStreamOpener(
             @Nullable String appProfileId,
+            @Nullable String authorizedViewId,
             @Nullable EmulatorEndpoint emulatorEndpoint,
             boolean exportClientMetricsToCloudMonitoring) {
+        this.authorizedViewId = authorizedViewId;
         this.client =
                 new LazyBigtableDataClient(
                         "row stream opener",
@@ -96,7 +103,7 @@ public final class DataClientRowStreamOpener implements RowStreamOpener {
     public RowStream open(
             TableDestination table, ByteStringRange range, @Nullable Filters.Filter filter)
             throws IOException {
-        Query query = Query.create(TableId.of(table.getTable())).range(range);
+        Query query = Query.create(BigtableTargets.of(table, authorizedViewId)).range(range);
         if (filter != null) {
             query = query.filter(filter);
         }

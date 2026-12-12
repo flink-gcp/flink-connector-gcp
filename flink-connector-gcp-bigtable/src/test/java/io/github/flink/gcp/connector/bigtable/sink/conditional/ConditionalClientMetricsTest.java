@@ -111,6 +111,7 @@ class ConditionalClientMetricsTest {
                                                 List.of(),
                                                 List.of(ConditionalMutation.deleteRow())),
                                 null,
+                                null,
                                 BigtableRequestOptions.builder().build(),
                                 EmptyBranchPolicy.IGNORE,
                                 null,

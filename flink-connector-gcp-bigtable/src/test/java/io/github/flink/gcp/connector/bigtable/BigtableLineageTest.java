@@ -177,6 +177,61 @@ class BigtableLineageTest {
     }
 
     @Test
+    void aScanThroughAnAuthorizedViewReportsTheTableAndRecordsTheView() throws Exception {
+        Source<String, ?, ?> original =
+                BigtableSource.<String>builder()
+                        .table(TABLE)
+                        .authorizedViewId("events-view")
+                        .deserializer(new FakeSourceSchema())
+                        .build();
+        for (Source<String, ?, ?> candidate : List.of(original, roundTrip(original))) {
+            LineageDataset dataset = lineage(candidate).datasets().get(0);
+            assertThat(dataset.name()).isEqualTo("events");
+            assertThat(dataset.namespace()).isEqualTo(NAMESPACE);
+            assertThat(facet(dataset).resources())
+                    .singleElement()
+                    .satisfies(
+                            resource ->
+                                    assertThat(resource.identity())
+                                            .containsEntry("table", "events")
+                                            .containsEntry("authorizedView", "events-view"));
+        }
+    }
+
+    @Test
+    void everySinkFamilyThroughAnAuthorizedViewRecordsTheView() throws Exception {
+        List<Sink<String>> sinks =
+                List.of(
+                        BigtableSink.<String>builder()
+                                .table(TABLE)
+                                .authorizedViewId("events-view")
+                                .serializer(new FakeMutations())
+                                .build(),
+                        BigtableConditionalSink.<String>builder()
+                                .table(TABLE)
+                                .authorizedViewId("events-view")
+                                .serializer(new FakeConditional())
+                                .build(),
+                        BigtableReadModifyWriteSink.<String>builder()
+                                .table(TABLE)
+                                .authorizedViewId("events-view")
+                                .serializer(new FakeReadModifyWrite())
+                                .build());
+        for (Sink<String> original : sinks) {
+            for (Sink<String> candidate : List.of(original, roundTrip(original))) {
+                LineageDataset dataset = lineage(candidate).datasets().get(0);
+                assertThat(dataset.name()).isEqualTo("events");
+                assertThat(facet(dataset).resources())
+                        .singleElement()
+                        .satisfies(
+                                resource ->
+                                        assertThat(resource.identity())
+                                                .containsEntry("authorizedView", "events-view"));
+            }
+        }
+    }
+
+    @Test
     void extractionIsRepeatableAndSnapshotsAreImmutable() {
         var candidate =
                 sink(

@@ -89,6 +89,7 @@ Project, instance and table are fixed for each function call site, as are its fa
 |---|---|---|
 | `project`, `instance`, `table` | **required** | Bigtable destination; each is one resource-path component. |
 | `app-profile-id` | *unset ⇒ service default profile* | Application profile used by the data client; it must support single-row transactions. |
+| `authorized-view-id` | *unset ⇒ the table is addressed directly* | An [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of `table` that every request goes through, as a bare id, so the data requests need permissions on the view alone; the default Cloud Monitoring export of client metrics also needs `monitoring.timeSeries.create` on the project unless `client-metrics.export-to-cloud-monitoring` is `false`. |
 | `service-account-key-file` | *unset ⇒ application-default credentials* | Key file available on task managers. |
 | `emulator-endpoint` | *unset ⇒ real service* | Emulator `host:port`; cannot be combined with a key file. |
 | `request-timeout` | `20 s` | Positive SDK deadline, expressible as signed 64-bit nanoseconds; must be shorter than the Flink async timeout after millisecond conversion. |
@@ -130,7 +131,7 @@ A predicate matches when its filter leaves at least one cell.
 
 | Type | Attributes | Meaning |
 |---|---|---|
-| `row-exists` | None | Tests the entire stored row, including undeclared families. |
+| `row-exists` | None | Tests the entire stored row, including undeclared families; through `authorized-view-id`, only the cells the view exposes. |
 | `cell-exists` | Cell target | Tests whether that cell has a version. |
 | `latest-cell-value-equals` | Cell target and value | Selects the latest version first, then compares bytes. |
 | `family-equals` | `family` | Selects an exact family. |

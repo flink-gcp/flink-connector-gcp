@@ -39,6 +39,7 @@ final class ConditionalFunction<T>
     ConditionalFunction(ConditionalConfig<T> config) {
         super(
                 config.appProfileId,
+                config.authorizedViewId,
                 config.requestOptions,
                 config.serviceAccountKeyFile,
                 config.emulatorEndpoint,
@@ -49,7 +50,7 @@ final class ConditionalFunction<T>
     }
 
     ConditionalFunction(ConditionalConfig<T> config, SingleRowClientFactory factory) {
-        super(factory, config.requestOptions);
+        super(factory, config.authorizedViewId, config.requestOptions);
         this.config = config;
     }
 

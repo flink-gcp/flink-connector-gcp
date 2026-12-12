@@ -97,6 +97,11 @@ public final class BigtableStagedSink<T>
         Preconditions.checkArgument(
                 config.getCreateDisposition() == CreateDisposition.CREATE_NEVER,
                 "Bigtable EXACTLY_ONCE requires CREATE_NEVER and a pre-provisioned marker family");
+        // Re-stated from the builder for a configuration that skipped it: the staged envelopes
+        // name the table, so they would write past the view (docs/adr/0217).
+        Preconditions.checkArgument(
+                config.getAuthorizedViewId() == null,
+                "Bigtable EXACTLY_ONCE cannot write through an authorized view");
         Preconditions.checkArgument(
                 config.getFailedMutationHandler() == FailureHandler.failJob(),
                 "Bigtable EXACTLY_ONCE requires FailureHandler.failJob()");
@@ -123,7 +128,8 @@ public final class BigtableStagedSink<T>
 
     @Override
     public LineageVertex getLineageVertex() {
-        return BigtableLineage.sink(config.getDestinationResolver(), lineage);
+        return BigtableLineage.sink(
+                config.getDestinationResolver(), config.getAuthorizedViewId(), lineage);
     }
 
     @Override

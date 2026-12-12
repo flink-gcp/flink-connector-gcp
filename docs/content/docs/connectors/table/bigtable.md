@@ -128,6 +128,7 @@ The physical table name can differ from the SQL catalog name.
 The `upsert`, `keep-latest` and `aggregate` modes report their MutateRows destination; `insert-if-absent` and `conditional` report their Conditional destination; `append` and `increment` report their ReadModifyWrite destination.
 Metadata inspection does not start aggregate family validation, evaluate a conditional predicate or infer whether an RPC changed a row.
 Projection, filtering, row ranges, app profiles and column families retain the same table identity.
+With `authorized-view-id`, the dataset is still the table's, and the facet's identity adds the view as `authorizedView`.
 Change Streams names only the configured data table, and its lineage boundedness follows the configured end timestamp.
 
 Lookup joins and the result-emitting Async SQL functions do not contribute Bigtable Source/Sink lineage through FLIP-314.
@@ -349,6 +350,11 @@ A table with a column family named `_key` fails the lookup, naming the table, be
 
 Contributions to an aggregate family go through an aggregate input table, as [Aggregate contributions](#aggregate-contributions) describes; the catalog table reads the state they leave.
 
+The catalog lists tables and no authorized views, and it derives a table's schema from the table's own column families, which takes `bigtable.tables.get`.
+An `OPTIONS('authorized-view-id' = ...)` hint on a catalog table makes that statement read or write through the view, but the schema is still the table's, every family included.
+A read projects every column it selects onto a family filter, so a `SELECT *` through a view that excludes any family is refused with `PERMISSION_DENIED`; select only the exposed families.
+A principal granted only the view cannot look the table up at all, so it declares the table by hand with the families the view exposes.
+
 ### Choosing the key type
 
 With the default `'key-type' = 'bytes'`, `_key` and every qualifier keep their stored bytes, which suits any key, including hashed or binary ones.
@@ -405,7 +411,7 @@ value stripped, since Bigtable has no row without a cell. The projection is by w
 retained family always arrives as its full declared `ROW`.
 
 The filter is applied whether or not the query projects, naming exactly the declared families.
-Two consequences:
+Three consequences:
 
 - A family the physical table has but the DDL does not declare is never read.
 - **A family the DDL declares but the table lacks fails the scan** with the service's `NOT_FOUND`
@@ -413,6 +419,10 @@ Two consequences:
   pre-validate the DDL against the table — that would cost every scan a metadata read to soften an
   error the service already reports precisely, naming the table it read. A row-key-only query still
   answers, its keys-only filter naming no family.
+- **Through an `authorized-view-id`, a declared family the view excludes fails the scan or lookup
+  the same way**, with `PERMISSION_DENIED` ("Family name … is not present in this Authorized View")
+  in place of `NOT_FOUND`, because the projection filter names it. Declare only the families the
+  view exposes.
 
 **Which rows a query sees follows from the storage model.** A Bigtable row exists while it has a
 cell, so a query that reads families returns the rows with at least one cell in a family it reads
@@ -559,6 +569,11 @@ whole table.
 
 ## Sink
 
+With `authorized-view-id` set, every write goes through the view, and the view refuses a whole-row delete.
+A `DELETE` change, which the upsert modes write as `DeleteFromRow`, therefore fails the job, as does a conditional command's row delete; feed such a table insert-only or upsert-without-delete input.
+`insert-if-absent` checks absence through the view as well, so a row in the view's range holding only cells the view hides counts as absent.
+See [Authorized views]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) for what else a view refuses.
+
 ### Aggregate contributions
 
 Set `sink.write-mode = aggregate` to contribute integer inputs to Bigtable aggregate cells.
@@ -600,6 +615,7 @@ In the default eager mode, neither batching retries nor a completed checkpoint e
 
 Set `sink.write-mode` to `insert-if-absent` to atomically insert cells only when the stored row has no cell anywhere.
 A cell in an undeclared family also makes the row exist.
+With `authorized-view-id`, "anywhere" means anywhere in the view: a row in the view's row range holding only cells the view hides counts as absent, so the insert goes ahead as long as its own cells are ones the view exposes; a row key outside the view is refused with `PERMISSION_DENIED`.
 The existing row-key and family/qualifier schema, cell codec, nullable cells and writable timestamp metadata still apply.
 A null family writes no cells; a row whose every family is null is rejected.
 
@@ -647,7 +663,7 @@ The table is write-only: declare a separate ordinary table to scan or look up st
 
 | Predicate | Required attributes under `sink.conditional.predicate.` | Meaning |
 |---|---|---|
-| `row-exists` | None | Checks for any stored cell, including undeclared families, using the RPC's unset predicate |
+| `row-exists` | None | Checks for any stored cell, including undeclared families, using the RPC's unset predicate; through `authorized-view-id`, any cell the view exposes |
 | `cell-exists` | `family` and one qualifier representation | Checks whether the fixed cell has any version |
 | `latest-cell-value-equals` | `family`, one qualifier representation and one value binding | Selects the cell, keeps its latest version, then compares exact bytes; a matching historical value cannot make a different latest value match |
 
@@ -942,7 +958,7 @@ may reorder the lookup table's output. A join without row-key equality is reject
 By default each input row performs a synchronous Bigtable point read. Set `lookup.async = true`
 for asynchronous point reads. A missing Bigtable row produces no lookup result, so a left join
 keeps the input row with null lookup columns and an inner join drops it. Both forms apply the same
-family projection filter as a scan and use `scan.app-profile-id`. A Data Boost application profile
+family projection filter as a scan and use `scan.app-profile-id`. With `authorized-view-id` set, the point reads and a FULL cache's load go through the view. A Data Boost application profile
 serves the point reads as well, but Google's
 [Data Boost limitations](https://docs.cloud.google.com/bigtable/docs/data-boost-overview)
 list point-read-heavy traffic and more than 1,000 reads per second per cluster as unsupported, and
@@ -1124,8 +1140,9 @@ use the lossless `envelope` mode instead.
 
 The application profile is required and must route to one cluster, as on the DataStream source.
 The emulator is rejected because it does not implement Change Streams.
-Row ranges, the HBase-compatible cell codec, lookup options, projection pushdown, and filter
-pushdown belong to the bounded source and are not Change Streams settings.
+Row ranges, the HBase-compatible cell codec, lookup options, projection pushdown, filter
+pushdown and `authorized-view-id`, which neither Change Streams request can name, belong to the
+bounded source and are not Change Streams settings.
 The factory rejects those options in Change Streams mode and rejects Change Streams options in
 bounded mode.
 A sink is held to the same rule: a table written to may carry the scan and lookup options it also
@@ -1272,6 +1289,7 @@ DataStream builder.
 | `project` | String | The project part of `table(...)`; a bare project id |
 | `instance` | String | The instance part of `table(...)` |
 | `table` | String | The table part of `table(...)`. One SQL table writes to one Bigtable table: per-record routing has no SQL surface and stays on the DataStream API |
+| `authorized-view-id` | String | `authorizedViewId(...)` on the source and sink builders: an [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of `table` that every scan, lookup and write goes through, as a bare id, so the data requests need permissions on the view alone; the default Cloud Monitoring export of client metrics also needs `monitoring.timeSeries.create` on the project unless `client-metrics.export-to-cloud-monitoring` is `false`. Rejected with `scan.mode` = `change-stream`, `sink.create-disposition` = `create-if-needed`, `sink.write-mode` = `aggregate` and `sink.delivery-guarantee` = `exactly-once`, each of which reads or changes the table itself |
 | `service-account-key-file` | String | Shared credential path mapped to `serviceAccountKeyFile(...)` for the sink, the scan and change-stream sources, and every lookup cache mode. Unset keeps ADC. Every eligible TaskManager must see the path; either source also needs it on the JobManager. The option is rejected beside `emulator-endpoint`; see the [deployment note]({{< relref "docs/connectors/datastream/bigtable" >}}#credential-file-deployment) |
 | `client-metrics.export-to-flink` | Boolean | `exportClientMetricsToFlink(...)`: reports the client's own per-method RPC metrics on the metric group of the component that owns the client: the writer (the committer under `sink.delivery-guarantee = 'exactly-once'`), the scan and change-stream readers and enumerators, or a lookup function. Every write mode, scan mode and lookup cache mode takes it, but a `FULL` lookup cache reports nothing to Flink, which gives the cache's loader no metric group. See [Client-library metrics]({{< relref "docs/connectors/datastream/bigtable" >}}#client-library-metrics) |
 | `client-metrics.export-to-cloud-monitoring` | Boolean | `exportClientMetricsToCloudMonitoring(...)`: whether the client keeps its built-in export to Cloud Monitoring. Applies to every client the table's sink, sources and lookups build, the `FULL` lookup cache's included, except the source enumerators' clients, which never export |

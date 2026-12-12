@@ -78,6 +78,7 @@ class BigtableRequestFunctionClientMetricsTest {
         private Function(boolean exportToFlink, boolean exportToCloudMonitoring) {
             super(
                     null,
+                    null,
                     BigtableRequestOptions.builder().build(),
                     null,
                     // Production settings, which these tests read; no client is built.

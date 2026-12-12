@@ -52,6 +52,7 @@ class BigtableSourceReaderTest {
                 () ->
                         new BigtableSplitReader(
                                 TestSources.TABLE,
+                                null,
                                 opener,
                                 null,
                                 10,

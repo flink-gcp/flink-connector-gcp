@@ -58,6 +58,7 @@ public final class BigtableSourceConfig<T> implements Serializable {
     private static final long serialVersionUID = 1L;
 
     private final TableDestination table;
+    @Nullable private final String authorizedViewId;
     private final BigtableRowDeserializationSchema<T> deserializer;
     private final List<ByteStringRange> ranges;
     @Nullable private final Filters.Filter filter;
@@ -71,6 +72,7 @@ public final class BigtableSourceConfig<T> implements Serializable {
 
     BigtableSourceConfig(
             TableDestination table,
+            @Nullable String authorizedViewId,
             BigtableRowDeserializationSchema<T> deserializer,
             List<ByteStringRange> ranges,
             @Nullable Filters.Filter filter,
@@ -82,6 +84,7 @@ public final class BigtableSourceConfig<T> implements Serializable {
             long maxBytesPerFetch,
             boolean exportClientMetricsToFlink) {
         this.table = Preconditions.checkNotNull(table, "table must not be null");
+        this.authorizedViewId = authorizedViewId;
         this.deserializer =
                 Preconditions.checkNotNull(deserializer, "deserializer must not be null");
         Preconditions.checkNotNull(ranges, "ranges must not be null");
@@ -108,6 +111,15 @@ public final class BigtableSourceConfig<T> implements Serializable {
     /** Returns the table being read. */
     public TableDestination getTable() {
         return table;
+    }
+
+    /**
+     * Returns the authorized view of {@link #getTable()} every read addresses, or {@code null} when
+     * the table itself is read.
+     */
+    @Nullable
+    public String getAuthorizedViewId() {
+        return authorizedViewId;
     }
 
     /** Returns the deserializer turning rows into records. */

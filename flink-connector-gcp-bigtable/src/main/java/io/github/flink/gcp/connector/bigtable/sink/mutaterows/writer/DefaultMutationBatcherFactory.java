@@ -28,7 +28,6 @@ import com.google.api.gax.core.CredentialsProvider;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
-import com.google.cloud.bigtable.data.v2.models.TableId;
 import com.google.cloud.bigtable.data.v2.stub.BigtableBatchingCallSettings;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
@@ -37,6 +36,7 @@ import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClientReaper;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableWriterOptions;
 import org.slf4j.Logger;
@@ -103,6 +103,7 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
     private static final long serialVersionUID = 1L;
 
     @Nullable private final String appProfileId;
+    @Nullable private final String authorizedViewId;
     private final BigtableWriterOptions writerOptions;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
@@ -149,7 +150,7 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
             BigtableWriterOptions writerOptions,
             @Nullable EmulatorEndpoint emulatorEndpoint,
             @Nullable CredentialsProvider credentialsOverride) {
-        this(appProfileId, writerOptions, emulatorEndpoint, credentialsOverride, true, null);
+        this(appProfileId, null, writerOptions, emulatorEndpoint, credentialsOverride, true, null);
     }
 
     /**
@@ -157,6 +158,8 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
      *
      * @param appProfileId the application profile to route through, or {@code null} for the
      *     instance's default
+     * @param authorizedViewId the authorized view of each destination table every batcher writes
+     *     through, or {@code null} to write the tables directly
      * @param writerOptions the writer tuning options, whose batch thresholds are applied to the
      *     client
      * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
@@ -170,12 +173,14 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
      */
     public DefaultMutationBatcherFactory(
             @Nullable String appProfileId,
+            @Nullable String authorizedViewId,
             BigtableWriterOptions writerOptions,
             @Nullable EmulatorEndpoint emulatorEndpoint,
             @Nullable CredentialsProvider credentialsOverride,
             boolean exportClientMetricsToCloudMonitoring,
             @Nullable ClientMetrics clientMetrics) {
         this.appProfileId = appProfileId;
+        this.authorizedViewId = authorizedViewId;
         this.writerOptions = writerOptions;
         this.emulatorEndpoint = emulatorEndpoint;
         this.credentialsOverride = credentialsOverride;
@@ -313,14 +318,15 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
      */
     @VisibleForTesting
     MutationBatcher create(TableDestination destination, BigtableDataClient client) {
-        // The TargetId overload, not the String one: that one is deprecated. TableId is the
-        // TargetId a table has; authorized views are the other one and are out of scope here.
+        // The TargetId overload, not the String one: that one is deprecated. The target is the
+        // table's authorized view when one is configured, so every entry of the batch addresses it.
         //
         // No guard closes the client here, unlike the shape this method had while it built a client
         // of its own: the caller preserves a client shared by sibling batchers, or removes and
         // closes it when this was the first batcher and creation failed.
         return new BigtableBatcherAdapter(
-                destination, client.newBulkMutationBatcher(TableId.of(destination.getTable())));
+                destination,
+                client.newBulkMutationBatcher(BigtableTargets.of(destination, authorizedViewId)));
     }
 
     /**

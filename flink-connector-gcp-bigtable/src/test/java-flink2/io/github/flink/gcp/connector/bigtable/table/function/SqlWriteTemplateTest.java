@@ -30,6 +30,7 @@ import com.google.cloud.bigtable.data.v2.internal.RequestContext;
 import com.google.cloud.bigtable.data.v2.models.ConditionalRowMutation;
 import com.google.cloud.bigtable.data.v2.models.ReadModifyWriteRow;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRow;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
@@ -108,7 +109,7 @@ class SqlWriteTemplateTest {
         var request = template.request(input(value));
         value[0] = 42;
         FakeClients client = new FakeClients();
-        request.start(client, template.destination);
+        request.start(client, BigtableTargets.of(template.destination, null));
         var proto =
                 client.rmw.get(0).toProto(RequestContext.create("project", "instance", "profile"));
         assertThat(proto.getTableName()).endsWith("/tables/table");
@@ -187,7 +188,7 @@ class SqlWriteTemplateTest {
         SqlWriteTemplate template = compile(config, true, DataTypes.STRING(), DataTypes.BIGINT());
         FakeClients client = new FakeClients();
         template.request(input(StringData.fromString("v"), 2000L))
-                .start(client, template.destination);
+                .start(client, BigtableTargets.of(template.destination, null));
         var proto =
                 client.conditional
                         .get(0)
@@ -237,7 +238,8 @@ class SqlWriteTemplateTest {
                         "delete-row");
         SqlWriteTemplate template = compile(config, true, DataTypes.BIGINT());
         FakeClients client = new FakeClients();
-        template.request(input(2000L)).start(client, template.destination);
+        template.request(input(2000L))
+                .start(client, BigtableTargets.of(template.destination, null));
         var filters =
                 client.conditional
                         .get(0)
@@ -307,6 +309,22 @@ class SqlWriteTemplateTest {
         setting(config, key, value);
         assertThatThrownBy(() -> compile(config, false, DataTypes.BIGINT()))
                 .hasMessageContaining("bigtable.functions.test." + key);
+    }
+
+    @Test
+    void readsTheAuthorizedViewAndNamesItsKeyWhenTheValueIsNotAPathComponent() {
+        assertThat(compile(increment(), false, DataTypes.BIGINT()).authorizedViewId).isNull();
+
+        Configuration config = increment();
+        setting(config, "authorized-view-id", "counters-view");
+        assertThat(compile(config, false, DataTypes.BIGINT()).authorizedViewId)
+                .isEqualTo("counters-view");
+
+        setting(config, "authorized-view-id", "a/b");
+        assertThatThrownBy(() -> compile(config, false, DataTypes.BIGINT()))
+                .hasMessageContaining(
+                        "Option 'bigtable.functions.test.authorized-view-id' is invalid")
+                .hasStackTraceContaining("authorized-view-id must not contain '/': 'a/b'");
     }
 
     @Test

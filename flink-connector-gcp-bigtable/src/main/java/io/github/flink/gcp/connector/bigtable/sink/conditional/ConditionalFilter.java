@@ -72,6 +72,8 @@ public final class ConditionalFilter implements Serializable {
 
     /**
      * Tests whether any cell exists anywhere in the stored row, including undeclared families.
+     * Through an authorized view only the cells the view exposes are seen, so a row holding only
+     * hidden cells does not match.
      *
      * @return the predicate
      */

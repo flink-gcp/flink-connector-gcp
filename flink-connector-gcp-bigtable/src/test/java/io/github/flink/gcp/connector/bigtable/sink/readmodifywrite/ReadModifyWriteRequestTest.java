@@ -20,6 +20,7 @@ import org.apache.flink.util.InstantiationUtil;
 
 import com.google.cloud.bigtable.data.v2.internal.RequestContext;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import org.junit.jupiter.api.Test;
 
@@ -57,7 +58,8 @@ class ReadModifyWriteRequestTest {
         ReadModifyWriteRequest restored =
                 InstantiationUtil.clone(request, getClass().getClassLoader());
         FakeReadModifyWriteClients client = new FakeReadModifyWriteClients();
-        restored.toRequest().start(client, TableDestination.of("p", "i", "resolved"));
+        restored.toRequest()
+                .start(client, BigtableTargets.of(TableDestination.of("p", "i", "resolved"), null));
         com.google.bigtable.v2.ReadModifyWriteRowRequest sent = client.sent.get(0).toProto(CONTEXT);
         assertThat(sent.getTableName()).isEqualTo("projects/p/instances/i/tables/resolved");
         assertThat(sent.getAppProfileId()).isEqualTo("profile");

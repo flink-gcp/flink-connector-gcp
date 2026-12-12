@@ -23,9 +23,8 @@ import com.google.api.core.ApiFuture;
 import com.google.cloud.bigtable.data.v2.models.ConditionalRowMutation;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Mutation;
-import com.google.cloud.bigtable.data.v2.models.TableId;
+import com.google.cloud.bigtable.data.v2.models.TargetId;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
 
 import javax.annotation.Nullable;
@@ -84,11 +83,10 @@ public final class CheckAndMutateRowRequest implements RowRequest<Boolean> {
     }
 
     @Override
-    public ApiFuture<Boolean> start(SingleRowClient client, TableDestination destination) {
-        // The TargetId overload: the String one is deprecated, and TableId is the TargetId a table
-        // has. Built per start, since the client's object is a mutable builder.
-        ConditionalRowMutation mutation =
-                ConditionalRowMutation.create(TableId.of(destination.getTable()), rowKey);
+    public ApiFuture<Boolean> start(SingleRowClient client, TargetId target) {
+        // The TargetId overload: the String one is deprecated. Built per start, since the client's
+        // object is a mutable builder.
+        ConditionalRowMutation mutation = ConditionalRowMutation.create(target, rowKey);
         if (condition != null) {
             mutation.condition(condition);
         }

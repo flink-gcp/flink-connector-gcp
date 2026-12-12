@@ -19,8 +19,8 @@ package io.github.flink.gcp.connector.bigtable.sink.singlerow.writer;
 import org.apache.flink.annotation.Internal;
 
 import com.google.api.core.ApiFuture;
+import com.google.cloud.bigtable.data.v2.models.TargetId;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
 
 import java.io.IOException;
@@ -63,11 +63,11 @@ public interface RowRequest<R> {
      * service was never asked, and is reported as such.
      *
      * @param client the leased client of the table's instance
-     * @param destination the table
+     * @param target the table, or the authorized view of it the request goes through
      * @return the answer, once the service responds; already transformed into connector-owned
      *     types, so no client type reaches a stream
      */
-    ApiFuture<R> start(SingleRowClient client, TableDestination destination);
+    ApiFuture<R> start(SingleRowClient client, TargetId target);
 
     /**
      * Interprets a successful answer after the runtime counts completion. The async surface calls

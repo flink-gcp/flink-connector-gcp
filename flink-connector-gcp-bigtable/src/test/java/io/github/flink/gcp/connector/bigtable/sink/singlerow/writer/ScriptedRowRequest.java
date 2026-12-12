@@ -21,8 +21,8 @@ import com.google.api.core.SettableApiFuture;
 import com.google.api.gax.grpc.GrpcStatusCode;
 import com.google.api.gax.rpc.ApiExceptionFactory;
 import com.google.api.gax.rpc.StatusCode;
+import com.google.cloud.bigtable.data.v2.models.TargetId;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
 import io.grpc.Status;
 
@@ -58,7 +58,7 @@ final class ScriptedRowRequest implements RowRequest<String> {
     volatile int starts;
 
     @Nullable SingleRowClient startedOn;
-    @Nullable TableDestination startedFor;
+    @Nullable TargetId startedFor;
 
     ScriptedRowRequest(String rowKey) {
         this(RowOperation.CHECK_AND_MUTATE_ROW, rowKey);
@@ -80,13 +80,13 @@ final class ScriptedRowRequest implements RowRequest<String> {
     }
 
     @Override
-    public ApiFuture<String> start(SingleRowClient client, TableDestination destination) {
+    public ApiFuture<String> start(SingleRowClient client, TargetId target) {
         starts++;
         if (startFailure != null) {
             throw startFailure;
         }
         startedOn = client;
-        startedFor = destination;
+        startedFor = target;
         return ignoresCancellation ? uncancellable(future) : future;
     }
 

@@ -24,6 +24,7 @@ import io.github.flink.gcp.connector.base.source.EnumeratorCounters;
 import io.github.flink.gcp.connector.base.source.EnumeratorMetrics;
 import io.github.flink.gcp.connector.base.source.PullAssignmentSplitEnumerator;
 import io.github.flink.gcp.connector.bigtable.BigtableMetricNames;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.source.BigtableSourceConfig;
 import io.github.flink.gcp.connector.bigtable.source.readrows.BigtableScanEnumeratorState;
@@ -103,8 +104,12 @@ public class BigtableScanSplitEnumerator
 
     private static String samplingFailureMessage(BigtableSourceConfig<?> config) {
         return "Failed to sample the row keys of "
-                + config.getTable()
+                + describeTarget(config)
                 + "; the scan cannot be planned.";
+    }
+
+    private static String describeTarget(BigtableSourceConfig<?> config) {
+        return BigtableTargets.describe(config.getTable(), config.getAuthorizedViewId());
     }
 
     @Override
@@ -117,7 +122,7 @@ public class BigtableScanSplitEnumerator
                 "Restored the Bigtable scan plan for {} with {} unassigned split(s); the table"
                         + " is not sampled again, so the split ids the readers hold keep their"
                         + " meaning.",
-                config.getTable(),
+                describeTarget(config),
                 pendingSplitCount());
         return true;
     }
@@ -126,7 +131,7 @@ public class BigtableScanSplitEnumerator
     protected void onPlanningStarted() {
         LOG.info(
                 "Sampling row keys of {} to plan the scan (ranges={}, parallelism={}).",
-                config.getTable(),
+                describeTarget(config),
                 describeRanges(),
                 context.currentParallelism());
     }
@@ -166,7 +171,7 @@ public class BigtableScanSplitEnumerator
             LOG.info(
                     "Bigtable offered no row key samples for {}; the scan runs as {} split(s), one"
                             + " per configured range, at parallelism {}.",
-                    config.getTable(),
+                    describeTarget(config),
                     plan.size(),
                     context.currentParallelism());
         } else if (plan.size() < context.currentParallelism()) {
@@ -175,17 +180,17 @@ public class BigtableScanSplitEnumerator
                             + " finish immediately. The boundaries are the service's: a table"
                             + " stored in few tablets is read by few subtasks.",
                     plan.size(),
-                    config.getTable(),
+                    describeTarget(config),
                     context.currentParallelism());
         } else {
             LOG.info(
                     "Planned {} split(s) for {} from {} row key sample(s) at parallelism {}.",
                     plan.size(),
-                    config.getTable(),
+                    describeTarget(config),
                     samples.size(),
                     context.currentParallelism());
         }
-        LOG.info("Bigtable scan plan for {}: {}.", config.getTable(), describeSizes(plan));
+        LOG.info("Bigtable scan plan for {}: {}.", describeTarget(config), describeSizes(plan));
     }
 
     /**

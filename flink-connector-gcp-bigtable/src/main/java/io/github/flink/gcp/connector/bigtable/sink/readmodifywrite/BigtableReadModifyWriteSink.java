@@ -66,6 +66,7 @@ public final class BigtableReadModifyWriteSink<T>
                         config.destinationResolver,
                         config.sinkSerializer(),
                         config.appProfileId,
+                        config.authorizedViewId,
                         config.requestOptions,
                         handler,
                         config.serviceAccountKeyFile,
@@ -100,7 +101,8 @@ public final class BigtableReadModifyWriteSink<T>
 
     @Override
     public LineageVertex getLineageVertex() {
-        return BigtableLineage.sink(config.getDestinationResolver(), lineage);
+        return BigtableLineage.sink(
+                config.getDestinationResolver(), config.getAuthorizedViewId(), lineage);
     }
 
     /**

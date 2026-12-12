@@ -61,13 +61,29 @@ public final class LineageIdentifiers {
                 Map.of("project", project, "subscription", subscription));
     }
 
-    /** Names a configured Bigtable table. */
-    public static ResourceIdentifier bigtableTable(String project, String instance, String table) {
+    /**
+     * Names a configured Bigtable table. A read or write through one of the table's authorized
+     * views keeps the table's dataset name, so it joins the table's other readers and writers, and
+     * records the view in the identity, so two views of one table stay distinct.
+     *
+     * @param project the project id
+     * @param instance the instance id
+     * @param table the table id
+     * @param authorizedView the authorized view the table is read or written through, or {@code
+     *     null}
+     * @return the identifier
+     */
+    public static ResourceIdentifier bigtableTable(
+            String project, String instance, String table, @Nullable String authorizedView) {
+        Map<String, String> identity = new HashMap<>();
+        identity.put("project", project);
+        identity.put("instance", instance);
+        identity.put("table", table);
+        if (authorizedView != null) {
+            identity.put("authorizedView", authorizedView);
+        }
         return new ResourceIdentifier(
-                "bigtable-table",
-                "bigtable://" + project + "/" + instance,
-                table,
-                Map.of("project", project, "instance", instance, "table", table));
+                "bigtable-table", "bigtable://" + project + "/" + instance, table, identity);
     }
 
     /**

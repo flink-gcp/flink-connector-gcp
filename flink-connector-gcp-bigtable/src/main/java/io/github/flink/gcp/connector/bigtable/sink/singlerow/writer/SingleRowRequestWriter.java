@@ -164,6 +164,7 @@ public class SingleRowRequestWriter<T> implements SinkWriter<T> {
     private static final long RAN_A_MAIL = -1L;
 
     private final DestinationResolver<? super T> destinationResolver;
+
     private final RowRequestSerializer<? super T> serializer;
     private final SingleRowClientFactory clientFactory;
     private final MailboxExecutor mailboxExecutor;
@@ -296,7 +297,9 @@ public class SingleRowRequestWriter<T> implements SinkWriter<T> {
                         : null;
         this.metrics =
                 SingleRowRequestMetrics.forSink(metricGroup, options.isPerDestinationMetrics());
-        this.clients = new DestinationClients(clientFactory, metrics, nanoClock);
+        this.clients =
+                new DestinationClients(
+                        clientFactory, metrics, nanoClock, config.getAuthorizedViewId());
         this.metrics.bindState(this::getInFlight, clients::activeClients);
         this.metrics.bindBufferedRequests(this::getBufferedRequests);
     }
@@ -390,7 +393,7 @@ public class SingleRowRequestWriter<T> implements SinkWriter<T> {
     private void submit(DestinationState state, RowRequest<?> request) throws IOException {
         ApiFuture<?> future;
         try {
-            future = request.start(state.client, state.destination);
+            future = request.start(state.client, state.target);
         } catch (IllegalArgumentException | IllegalStateException e) {
             // Task thread, like a serialization failure: a handler that fails the job throws at
             // the caller directly, and the count says "routed".
@@ -412,7 +415,7 @@ public class SingleRowRequestWriter<T> implements SinkWriter<T> {
                     "Failed to start a "
                             + request.operation().getRpcName()
                             + " request to Bigtable table "
-                            + state.destination
+                            + state.description
                             + ".",
                     e);
         }
@@ -701,7 +704,11 @@ public class SingleRowRequestWriter<T> implements SinkWriter<T> {
         } else if (asyncError == null) {
             asyncError =
                     RequestFailures.jobFailure(
-                            kind, handle.operation, handle.state.destination, throwable);
+                            kind,
+                            handle.operation,
+                            handle.state.destination,
+                            handle.state.authorizedViewId,
+                            throwable);
         }
     }
 

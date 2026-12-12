@@ -317,6 +317,7 @@ class SingleRowRequestWriterStallTest {
                         (element, context) -> TABLE,
                         (element, context) -> request(element),
                         null,
+                        null,
                         BigtableRequestOptions.builder().build(),
                         handler,
                         null,

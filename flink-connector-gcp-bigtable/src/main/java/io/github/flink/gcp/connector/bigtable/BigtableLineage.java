@@ -27,6 +27,8 @@ import io.github.flink.gcp.connector.base.lineage.internal.LineageMetadata;
 import io.github.flink.gcp.connector.bigtable.sink.DestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.FixedDestinationResolver;
 
+import javax.annotation.Nullable;
+
 import java.util.List;
 
 /** Configured table identities shared by the Bigtable sources and sink families. */
@@ -34,25 +36,41 @@ import java.util.List;
 public final class BigtableLineage {
     private BigtableLineage() {}
 
-    /** Reports the configured table with the source's actual boundedness. */
+    /**
+     * Reports the configured table, and the authorized view it is read through if any, with the
+     * source's actual boundedness.
+     */
     public static SourceLineageVertex source(
-            TableDestination table, Boundedness boundedness, LineageMetadata lineage) {
-        ResourceIdentifier resource = resource(table);
+            TableDestination table,
+            @Nullable String authorizedViewId,
+            Boundedness boundedness,
+            LineageMetadata lineage) {
+        ResourceIdentifier resource = resource(table, authorizedViewId);
         return lineage.source(boundedness, resource.namespace(), List.of(resource));
     }
 
-    /** Inspects a fixed resolver without evaluating a destination against a record. */
-    public static LineageVertex sink(DestinationResolver<?> resolver, LineageMetadata lineage) {
+    /**
+     * Inspects a fixed resolver without evaluating a destination against a record, and records the
+     * authorized view the sink writes through, if any.
+     */
+    public static LineageVertex sink(
+            DestinationResolver<?> resolver,
+            @Nullable String authorizedViewId,
+            LineageMetadata lineage) {
         List<ResourceIdentifier> resources =
                 resolver instanceof FixedDestinationResolver
-                        ? List.of(resource(((FixedDestinationResolver) resolver).getDestination()))
+                        ? List.of(
+                                resource(
+                                        ((FixedDestinationResolver) resolver).getDestination(),
+                                        authorizedViewId))
                         : List.of();
         return lineage.sink(
                 resources.isEmpty() ? "bigtable" : resources.get(0).namespace(), resources);
     }
 
-    private static ResourceIdentifier resource(TableDestination table) {
+    private static ResourceIdentifier resource(
+            TableDestination table, @Nullable String authorizedViewId) {
         return LineageIdentifiers.bigtableTable(
-                table.getProject(), table.getInstance(), table.getTable());
+                table.getProject(), table.getInstance(), table.getTable(), authorizedViewId);
     }
 }

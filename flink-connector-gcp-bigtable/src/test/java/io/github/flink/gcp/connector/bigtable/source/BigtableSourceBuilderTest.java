@@ -202,6 +202,25 @@ class BigtableSourceBuilderTest {
     }
 
     @Test
+    void carriesTheAuthorizedViewIntoTheConfig() {
+        BigtableSourceConfig<String> config =
+                TestSources.config(builder -> builder.authorizedViewId("orders-view"));
+
+        assertThat(config.getAuthorizedViewId()).isEqualTo("orders-view");
+        assertThat(TestSources.config().getAuthorizedViewId()).isNull();
+    }
+
+    @Test
+    void rejectsAnAuthorizedViewIdThatIsNotAPathComponent() {
+        assertThatThrownBy(() -> minimal().authorizedViewId("a/b"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("authorizedViewId must not contain '/': 'a/b'");
+        assertThatThrownBy(() -> minimal().authorizedViewId(".."))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("authorizedViewId must not be '.' or '..': '..'");
+    }
+
+    @Test
     void usesMeasuredFetchDefaults() {
         BigtableSourceConfig<String> config = TestSources.config();
 

@@ -64,6 +64,7 @@ class BigtableSplitReaderTest {
             @Nullable Filters.Filter filter) {
         return new BigtableSplitReader(
                 TestSources.TABLE,
+                null,
                 opener,
                 filter,
                 maxRowsPerFetch,

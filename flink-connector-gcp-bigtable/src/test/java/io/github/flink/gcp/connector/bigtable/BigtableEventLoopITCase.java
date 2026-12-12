@@ -150,7 +150,7 @@ class BigtableEventLoopITCase extends AbstractBigtableEmulatorITCase {
     void theSamplersClientClosesWhenTheSampleReturns() throws Exception {
         TableDestination destination = createTable("event-loop-sampler");
         seedRows(destination, "k1", "k2");
-        DataClientRowKeySampler sampler = new DataClientRowKeySampler(null, endpoint());
+        DataClientRowKeySampler sampler = new DataClientRowKeySampler(null, null, endpoint());
         try {
             AtomicBoolean heldAtReturn = new AtomicBoolean();
             assertThat(

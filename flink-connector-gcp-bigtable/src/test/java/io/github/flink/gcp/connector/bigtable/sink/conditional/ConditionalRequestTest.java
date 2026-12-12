@@ -21,6 +21,7 @@ import org.apache.flink.util.InstantiationUtil;
 import com.google.bigtable.v2.CheckAndMutateRowRequest;
 import com.google.cloud.bigtable.data.v2.internal.RequestContext;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import org.junit.jupiter.api.Test;
 
@@ -188,7 +189,8 @@ class ConditionalRequestTest {
 
     private static CheckAndMutateRowRequest sent(ConditionalRequest request) {
         ConditionalTestClients client = new ConditionalTestClients();
-        new ConditionalRowRequest(request, EmptyBranchPolicy.IGNORE).start(client, TABLE);
+        new ConditionalRowRequest(request, EmptyBranchPolicy.IGNORE)
+                .start(client, BigtableTargets.of(TABLE, null));
         return client.sent.get(0).toProto(RequestContext.create("p", "i", "profile"));
     }
 }

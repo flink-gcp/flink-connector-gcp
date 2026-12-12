@@ -103,6 +103,7 @@ class BigtableLookupClientMetricsTest {
         BigtableFullCacheInputFormat format =
                 new BigtableFullCacheInputFormat(
                         TABLE,
+                        null,
                         SCHEMA,
                         null,
                         "null",
@@ -128,6 +129,7 @@ class BigtableLookupClientMetricsTest {
             @Nullable String endpoint, boolean exportToFlink, boolean exportToCloudMonitoring) {
         return new BigtableDataClientRowLookup(
                 TABLE,
+                null,
                 FILTER,
                 Collections.singletonList(ByteStringRange.unbounded()),
                 null,
@@ -140,6 +142,7 @@ class BigtableLookupClientMetricsTest {
     private static BigtableFullCacheInputFormat fullCache(boolean exportToCloudMonitoring) {
         return new BigtableFullCacheInputFormat(
                 TABLE,
+                null,
                 SCHEMA,
                 null,
                 "null",

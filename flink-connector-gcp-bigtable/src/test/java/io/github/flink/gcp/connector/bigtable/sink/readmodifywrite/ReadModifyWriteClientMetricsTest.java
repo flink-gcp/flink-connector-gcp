@@ -111,6 +111,7 @@ class ReadModifyWriteClientMetricsTest {
                                                         ReadModifyWriteRule.increment(
                                                                 "cf", ByteString.EMPTY, 1))),
                                 null,
+                                null,
                                 BigtableRequestOptions.builder().build(),
                                 null,
                                 ENDPOINT,

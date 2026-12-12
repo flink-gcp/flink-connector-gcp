@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0163: Bigtable checkpointed writes stage immutable mutations and retain row markers
 
 - Status: Accepted
-- Date: 2026-09-07
+- Date: 2026-09-07; authorized views added by ADR-0217 (2026-12-12)
 - Issue: [#1211](https://github.com/flink-gcp/flink-connector-gcp/issues/1211)
 - Supersedes: only ADR-0104's unsettled Bigtable staged-mode decision and event-identity requirement for that mode
 - Modules: bigtable
@@ -152,6 +152,8 @@ Support streaming execution with exactly-once checkpointing and checkpoints afte
 Reject batch/automatic execution, disabled checkpointing and at-least-once checkpoints at graph construction, using the existing pre-commit topology validation pattern.
 An end-of-input committable has the next checkpoint ID, not a sentinel that can enforce this restriction.
 Expose staged entry/byte gauges and deduplicated request counts when the runtime ships; use Flink's pending-committable metric for collector backlog.
+
+**Authorized views ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)).** `EXACTLY_ONCE` is refused with an authorized view: its startup and commit checks read the app profile and the table's marker family through `GetAppProfile` and `GetTable`, which a view-only principal cannot call. [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474) carries the question.
 
 ## Evidence and acceptance
 

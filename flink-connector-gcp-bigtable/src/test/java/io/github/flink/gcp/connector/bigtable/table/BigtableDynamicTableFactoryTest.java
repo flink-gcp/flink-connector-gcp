@@ -941,6 +941,120 @@ class BigtableDynamicTableFactoryTest {
                 .isEqualTo("writer-profile");
     }
 
+    @Test
+    void theSinkWritesThroughTheConfiguredAuthorizedView() {
+        Map<String, String> options = minimalOptions();
+        options.put("authorized-view-id", "orders-view");
+
+        assertThat(built(SCHEMA, options).getConfig().getAuthorizedViewId())
+                .isEqualTo("orders-view");
+        assertThat(built(SCHEMA, minimalOptions()).getConfig().getAuthorizedViewId()).isNull();
+        assertThat(sink(options)).isNotEqualTo(sink(minimalOptions()));
+        assertThat(sink(options).copy()).isEqualTo(sink(options));
+    }
+
+    @Test
+    void theSingleRowWriteModesWriteThroughTheConfiguredAuthorizedView() {
+        ResolvedSchema counters =
+                ResolvedSchema.of(
+                        Column.physical("rowkey", DataTypes.STRING()),
+                        Column.physical(
+                                "cf1", DataTypes.ROW(DataTypes.FIELD("n", DataTypes.BIGINT()))));
+        // Append shares increment's read-modify-write branch, so the two branches cover all three.
+        for (String mode : List.of("increment", "insert-if-absent")) {
+            Map<String, String> requests = minimalOptions();
+            requests.put("sink.write-mode", mode);
+            requests.put("authorized-view-id", "orders-view");
+            ResolvedSchema schema = mode.equals("increment") ? counters : SCHEMA;
+            Sink<?> runtime =
+                    ((SinkV2Provider)
+                                    sink(schema, requests)
+                                            .getSinkRuntimeProvider(
+                                                    new SinkRuntimeProviderContext(false)))
+                            .createSink();
+            SingleRowRequestConfig<?> requestConfig =
+                    runtime instanceof BigtableReadModifyWriteSink
+                            ? ((BigtableReadModifyWriteSink<?>) runtime).getConfig()
+                            : ((BigtableConditionalSink<?>) runtime).getConfig();
+            assertThat(requestConfig.getAuthorizedViewId()).as(mode).isEqualTo("orders-view");
+        }
+    }
+
+    @Test
+    void refusesAnAuthorizedViewWithTableCreation() {
+        Map<String, String> options = minimalOptions();
+        options.put("authorized-view-id", "orders-view");
+        options.put("sink.create-disposition", "create-if-needed");
+
+        assertThatThrownBy(() -> sink(options))
+                .hasStackTraceContaining(
+                        "Option 'authorized-view-id' cannot be used with"
+                                + " 'sink.create-disposition' = 'create-if-needed'");
+    }
+
+    @Test
+    void refusesAnAuthorizedViewWithExactlyOnceBeforeAskingForStagedSettings() {
+        // No app profile and no marker family: the view refusal comes first, not a request for
+        // settings of a mode the view cannot serve.
+        Map<String, String> options = minimalOptions();
+        options.put("sink.delivery-guarantee", "exactly-once");
+        options.put("authorized-view-id", "orders-view");
+
+        assertThatThrownBy(() -> sink(options))
+                .hasStackTraceContaining(
+                        "Option 'authorized-view-id' cannot be used with"
+                                + " 'sink.delivery-guarantee' = 'exactly-once'");
+    }
+
+    @Test
+    void refusesAnAuthorizedViewWithAggregateWrites() {
+        Map<String, String> options = minimalOptions();
+        options.put("authorized-view-id", "orders-view");
+        options.put("sink.write-mode", "aggregate");
+
+        assertThatThrownBy(() -> sink(options))
+                .hasStackTraceContaining(
+                        "Option 'authorized-view-id' cannot be used with 'sink.write-mode' ="
+                                + " 'aggregate'");
+    }
+
+    @Test
+    void namesTheAuthorizedViewOptionWhenItsValueIsNotAPathComponent() {
+        Map<String, String> options = minimalOptions();
+        options.put("authorized-view-id", "a/b");
+
+        assertThatThrownBy(() -> sink(options))
+                .hasStackTraceContaining("Option 'authorized-view-id' is invalid:")
+                .hasStackTraceContaining("authorizedViewId must not contain '/': 'a/b'");
+        assertThatThrownBy(() -> source(options))
+                .hasStackTraceContaining("Option 'authorized-view-id' is invalid:")
+                .hasStackTraceContaining("authorizedViewId must not contain '/': 'a/b'");
+    }
+
+    @Test
+    void theScanReadsThroughTheConfiguredAuthorizedView() {
+        Map<String, String> withView = minimalOptions();
+        withView.put("authorized-view-id", "orders-view");
+
+        // Compared on two maps that differ only in the view, before builtSource adds its own
+        // emulator endpoint to the map it is given.
+        assertThat(source(withView)).isNotEqualTo(source(minimalOptions()));
+        assertThat(source(withView).copy()).isEqualTo(source(withView));
+        assertThat(builtSource(SCHEMA, withView).getAuthorizedViewId()).isEqualTo("orders-view");
+        assertThat(builtSource(SCHEMA, minimalOptions()).getAuthorizedViewId()).isNull();
+    }
+
+    @Test
+    void refusesAnAuthorizedViewOnAChangeStreamTable() {
+        Map<String, String> options = minimalChangeStreamOptions();
+        options.put("authorized-view-id", "orders-view");
+
+        assertThatThrownBy(() -> source(options))
+                .hasStackTraceContaining(
+                        "Options 'authorized-view-id' are not valid when 'scan.mode' ="
+                                + " 'change-stream'");
+    }
+
     // ------------------------------------------------------------------------
     //  The source half
     // ------------------------------------------------------------------------

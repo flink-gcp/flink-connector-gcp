@@ -40,11 +40,13 @@ import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableDeliveryGuarantee;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableStagedOptions;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableWriterOptions;
 import io.github.flink.gcp.connector.bigtable.sink.ColumnFamilyType;
+import io.github.flink.gcp.connector.bigtable.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.bigtable.source.PartitionHandoff;
 import io.github.flink.gcp.connector.bigtable.table.sink.AggregateOptionsMapper;
@@ -125,6 +127,7 @@ public class BigtableDynamicTableFactory
     public Set<ConfigOption<?>> optionalOptions() {
         return new HashSet<>(
                 Arrays.asList(
+                        BigtableConnectorOptions.AUTHORIZED_VIEW_ID,
                         BigtableConnectorOptions.EMULATOR_ENDPOINT,
                         BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK,
@@ -227,6 +230,9 @@ public class BigtableDynamicTableFactory
                 config.getOptional(BigtableConnectorOptions.SINK_DELIVERY_GUARANTEE)
                         .orElse(BigtableDeliveryGuarantee.AT_LEAST_ONCE);
         boolean staged = guarantee == BigtableDeliveryGuarantee.EXACTLY_ONCE;
+        // Before the per-mode checks, which would otherwise ask for settings (a staged app profile
+        // and marker family, aggregate family types) of a mode a view cannot serve at all.
+        checkAuthorizedViewWrite(config, writeMode, staged);
         WriteModeOptionChecks.validate(context.getCatalogTable().getOptions(), writeMode, staged);
         BigtableStagedOptions stagedOptions = StagedOptionsMapper.map(config, staged);
         // After the check that refuses an option outright; see validateEmulatorEndpoint.
@@ -272,6 +278,7 @@ public class BigtableDynamicTableFactory
                 .nullStringLiteral(config.get(BigtableConnectorOptions.NULL_STRING_LITERAL))
                 .appProfileId(
                         optionalNonBlank(config, BigtableConnectorOptions.SINK_APP_PROFILE_ID))
+                .authorizedViewId(authorizedViewId(config))
                 .serviceAccountKeyFile(
                         config.getOptional(BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE)
                                 .orElse(null))
@@ -709,6 +716,8 @@ public class BigtableDynamicTableFactory
 
     private static List<ConfigOption<?>> boundedSourceOptions() {
         return Arrays.asList(
+                // A change stream reads the table: neither of its requests can name a view.
+                BigtableConnectorOptions.AUTHORIZED_VIEW_ID,
                 BigtableConnectorOptions.EMULATOR_ENDPOINT,
                 BigtableConnectorOptions.NULL_STRING_LITERAL,
                 BigtableConnectorOptions.SCAN_ROW_KEY_ENCODING,
@@ -811,6 +820,7 @@ public class BigtableDynamicTableFactory
                                 config.get(BigtableConnectorOptions.TABLE)))
                 .nullStringLiteral(config.get(BigtableConnectorOptions.NULL_STRING_LITERAL))
                 .trailingBytes(config.get(BigtableConnectorOptions.DECODE_TRAILING_BYTES))
+                .authorizedViewId(authorizedViewId(config))
                 .appProfileId(
                         optionalNonBlank(config, BigtableConnectorOptions.SCAN_APP_PROFILE_ID))
                 .maxRowsPerFetch(
@@ -841,6 +851,65 @@ public class BigtableDynamicTableFactory
                 .lookupOptions(BigtableLookupConfig.from(config))
                 .producedDataType(physicalDataType)
                 .build();
+    }
+
+    /**
+     * Refuses the write configurations an authorized view cannot serve. A view is written through,
+     * never provisioned or inspected: creating a missing table cannot bring a view into being, and
+     * the aggregate and staged writes rest on checks of the table's own metadata, which a view does
+     * not expose. The DataStream builders refuse the first and the third too, in their own
+     * vocabulary; these name the options a {@code WITH} clause carries.
+     */
+    private static void checkAuthorizedViewWrite(
+            ReadableConfig config, WriteMode writeMode, boolean staged) {
+        if (!config.getOptional(BigtableConnectorOptions.AUTHORIZED_VIEW_ID).isPresent()) {
+            return;
+        }
+        String view = BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key();
+        if (writeMode == WriteMode.AGGREGATE) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' cannot be used with '%s' = '%s': an aggregate write checks"
+                                    + " the column families' aggregate types in the table's"
+                                    + " metadata, which an authorized view does not expose.",
+                            view, BigtableConnectorOptions.SINK_WRITE_MODE.key(), writeMode));
+        }
+        if (staged) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' cannot be used with '%s' = '%s': the staged sink checks"
+                                    + " the app profile and the table's marker family in metadata"
+                                    + " that an authorized view does not expose.",
+                            view,
+                            BigtableConnectorOptions.SINK_DELIVERY_GUARANTEE.key(),
+                            BigtableDeliveryGuarantee.EXACTLY_ONCE));
+        }
+        if (config.getOptional(BigtableConnectorOptions.SINK_CREATE_DISPOSITION).orElse(null)
+                == CreateDisposition.CREATE_IF_NEEDED) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' cannot be used with '%s' = '%s': the sink writes through"
+                                    + " a view but cannot create a table or a view.",
+                            view,
+                            BigtableConnectorOptions.SINK_CREATE_DISPOSITION.key(),
+                            CreateDisposition.CREATE_IF_NEEDED));
+        }
+    }
+
+    /**
+     * Returns the configured authorized view, checked as the resource-path component it becomes and
+     * named by its option key when refused, or {@code null} when none is configured.
+     */
+    @Nullable
+    private static String authorizedViewId(ReadableConfig config) {
+        return config.getOptional(BigtableConnectorOptions.AUTHORIZED_VIEW_ID)
+                .map(
+                        value ->
+                                OptionSetters.convert(
+                                        BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key(),
+                                        value,
+                                        BigtableTargets::checkAuthorizedViewId))
+                .orElse(null);
     }
 
     /**

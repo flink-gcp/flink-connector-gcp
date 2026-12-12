@@ -60,6 +60,7 @@ final class DestinationClients {
     private final SingleRowClientFactory factory;
     private final SingleRowRequestMetrics metrics;
     private final LongSupplier nanoClock;
+    @Nullable private final String authorizedViewId;
 
     /**
      * Insertion-ordered so a teardown reports the first failure of a deterministic sequence, and so
@@ -75,10 +76,12 @@ final class DestinationClients {
     DestinationClients(
             SingleRowClientFactory factory,
             SingleRowRequestMetrics metrics,
-            LongSupplier nanoClock) {
+            LongSupplier nanoClock,
+            @Nullable String authorizedViewId) {
         this.factory = factory;
         this.metrics = metrics;
         this.nanoClock = nanoClock;
+        this.authorizedViewId = authorizedViewId;
     }
 
     /**
@@ -132,6 +135,7 @@ final class DestinationClients {
         DestinationState state =
                 new DestinationState(
                         destination,
+                        authorizedViewId,
                         instanceKey,
                         client,
                         metrics.forTable(destination),

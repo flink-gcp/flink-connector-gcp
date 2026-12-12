@@ -53,6 +53,7 @@ class DataClientRowKeySamplerTest {
         BigtableDataSettings settings =
                 new DataClientRowKeySampler(
                                 "boost-profile",
+                                null,
                                 EmulatorEndpoint.parse("bigtable.example:9035", "emulatorEndpoint"))
                         .settings(TABLE);
 
@@ -65,7 +66,8 @@ class DataClientRowKeySamplerTest {
     @Test
     void theFactoryCarriesTheClientMetricsChoicesToEverySamplersClient() throws Exception {
         DataClientRowKeySampler sampler =
-                (DataClientRowKeySampler) new DefaultRowKeySamplerFactory(null, null).create();
+                (DataClientRowKeySampler)
+                        new DefaultRowKeySamplerFactory(null, null, null).create();
         ClientMetrics metrics = ClientMetrics.create("method");
 
         ClientMetricsSettings.assertExportsNothing(sampler.settings(TABLE));
@@ -86,6 +88,7 @@ class DataClientRowKeySamplerTest {
         DefaultRowKeySamplerFactory factory =
                 new DefaultRowKeySamplerFactory(
                         "boost-profile",
+                        null,
                         EmulatorEndpoint.parse("bigtable.example:9035", "emulatorEndpoint"));
 
         DefaultRowKeySamplerFactory back =
@@ -137,7 +140,7 @@ class DataClientRowKeySamplerTest {
 
     @Test
     void injectsTheRuntimeCredentialProvider() throws Exception {
-        DataClientRowKeySampler sampler = new DataClientRowKeySampler(null, null);
+        DataClientRowKeySampler sampler = new DataClientRowKeySampler(null, null, null);
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         sampler.useCredentials(provider);
 
@@ -147,7 +150,7 @@ class DataClientRowKeySamplerTest {
 
     @Test
     void closingWithoutHavingSampledReleasesNothingAndFailsNothing() {
-        assertThatCode(() -> new DataClientRowKeySampler(null, null).close())
+        assertThatCode(() -> new DataClientRowKeySampler(null, null, null).close())
                 .doesNotThrowAnyException();
     }
 
@@ -155,7 +158,7 @@ class DataClientRowKeySamplerTest {
     void refusesToBuildAClientAfterItHasBeenClosed() throws IOException {
         DataClientRowKeySampler sampler =
                 new DataClientRowKeySampler(
-                        null, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        null, null, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
         sampler.close();
 
         assertThatThrownBy(() -> sampler.sample(TABLE))

@@ -23,12 +23,12 @@ import com.google.api.gax.core.CredentialsProvider;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.KeyOffset;
-import com.google.cloud.bigtable.data.v2.models.TableId;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 
 import javax.annotation.Nullable;
@@ -71,6 +71,7 @@ import java.util.List;
 @Internal
 public final class DataClientRowKeySampler implements RowKeySampler {
 
+    @Nullable private final String authorizedViewId;
     @Nullable private final String appProfileId;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
 
@@ -93,24 +94,32 @@ public final class DataClientRowKeySampler implements RowKeySampler {
      *
      * @param appProfileId the application profile to route through, or {@code null} for the
      *     instance's default
+     * @param authorizedViewId the authorized view of the sampled table to sample through, or {@code
+     *     null} to sample the table itself
      * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
      *     for production Bigtable
      */
     public DataClientRowKeySampler(
-            @Nullable String appProfileId, @Nullable EmulatorEndpoint emulatorEndpoint) {
+            @Nullable String appProfileId,
+            @Nullable String authorizedViewId,
+            @Nullable EmulatorEndpoint emulatorEndpoint) {
+        this.authorizedViewId = authorizedViewId;
         this.appProfileId = appProfileId;
         this.emulatorEndpoint = emulatorEndpoint;
     }
 
     @Override
     public List<RowKeySample> sample(TableDestination table) throws IOException {
-        // The TargetId overload, not the String one: that one is deprecated. TableId is the
-        // TargetId a table has; authorized views are the other one and are out of scope here.
+        // The TargetId overload, not the String one: that one is deprecated. The target is the
+        // authorized view the readers read when one is configured: a principal granted only the
+        // view cannot sample the table, and the split boundaries need not match the view's rows.
         List<KeyOffset> keyOffsets =
                 runner.call(
                         () -> settingsBuilder(table),
                         BigtableClients::openData,
-                        client -> client.sampleRowKeysAsync(TableId.of(table.getTable())));
+                        client ->
+                                client.sampleRowKeysAsync(
+                                        BigtableTargets.of(table, authorizedViewId)));
         List<RowKeySample> samples = new ArrayList<>(keyOffsets.size());
         for (KeyOffset keyOffset : keyOffsets) {
             samples.add(RowKeySample.of(keyOffset.getKey(), keyOffset.getOffsetBytes()));

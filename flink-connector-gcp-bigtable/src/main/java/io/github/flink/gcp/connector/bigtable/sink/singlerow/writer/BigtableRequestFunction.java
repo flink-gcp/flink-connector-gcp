@@ -119,6 +119,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
     private static final Logger LOG = LoggerFactory.getLogger(BigtableRequestFunction.class);
 
     @Nullable private final String appProfileId;
+    @Nullable private final String authorizedViewId;
     private final BigtableRequestOptions options;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final EmulatorEndpoint emulatorEndpoint;
@@ -166,6 +167,8 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
      * Creates the function for a job.
      *
      * @param appProfileId the app profile, or {@code null} for the instance's default
+     * @param authorizedViewId the authorized view of each destination table every request goes
+     *     through, or {@code null} to address the tables directly
      * @param options the runtime options
      * @param serviceAccountKeyFile the service-account key file, or {@code null} for
      *     application-default credentials
@@ -178,6 +181,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
      */
     protected BigtableRequestFunction(
             @Nullable String appProfileId,
+            @Nullable String authorizedViewId,
             BigtableRequestOptions options,
             @Nullable String serviceAccountKeyFile,
             @Nullable EmulatorEndpoint emulatorEndpoint,
@@ -186,6 +190,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
             RowOperation operation) {
         this(
                 appProfileId,
+                authorizedViewId,
                 options,
                 serviceAccountKeyFile,
                 emulatorEndpoint,
@@ -199,13 +204,18 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
      * Creates the function over an injected client factory, so tests need no client.
      *
      * @param clientFactory the factory
+     * @param authorizedViewId the authorized view of each destination table every request goes
+     *     through, or {@code null} to address the tables directly
      * @param options the runtime options
      */
     @VisibleForTesting
     protected BigtableRequestFunction(
-            SingleRowClientFactory clientFactory, BigtableRequestOptions options) {
+            SingleRowClientFactory clientFactory,
+            @Nullable String authorizedViewId,
+            BigtableRequestOptions options) {
         this(
                 null,
+                authorizedViewId,
                 options,
                 null,
                 null,
@@ -220,20 +230,24 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
      * the idle timeout.
      *
      * @param clientFactory the factory
+     * @param authorizedViewId the authorized view of each destination table every request goes
+     *     through, or {@code null} to address the tables directly
      * @param options the runtime options
      * @param nanoClock the clock, in the units of {@link System#nanoTime()}
      */
     @VisibleForTesting
     protected BigtableRequestFunction(
             SingleRowClientFactory clientFactory,
+            @Nullable String authorizedViewId,
             BigtableRequestOptions options,
             LongSupplier nanoClock) {
-        this(clientFactory, options);
+        this(clientFactory, authorizedViewId, options);
         this.injectedNanoClock = Preconditions.checkNotNull(nanoClock);
     }
 
     private BigtableRequestFunction(
             @Nullable String appProfileId,
+            @Nullable String authorizedViewId,
             BigtableRequestOptions options,
             @Nullable String serviceAccountKeyFile,
             @Nullable EmulatorEndpoint emulatorEndpoint,
@@ -242,6 +256,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
             @Nullable RowOperation operation,
             @Nullable SingleRowClientFactory injectedFactory) {
         this.appProfileId = appProfileId;
+        this.authorizedViewId = authorizedViewId;
         this.options = Preconditions.checkNotNull(options, "options must not be null");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.emulatorEndpoint = emulatorEndpoint;
@@ -309,7 +324,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
                         options.isPerDestinationMetrics(),
                         ThreadSafeSimpleCounter::new);
         nanoClock = injectedNanoClock != null ? injectedNanoClock : System::nanoTime;
-        clients = new DestinationClients(clientFactory, metrics, nanoClock);
+        clients = new DestinationClients(clientFactory, metrics, nanoClock, authorizedViewId);
         inFlight = new AtomicInteger();
         outstanding = Collections.synchronizedMap(new IdentityHashMap<>());
         lastIdleSweepNanos = nanoClock.getAsLong();
@@ -372,14 +387,14 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
         state.lastAccessNanos = now;
         ApiFuture<R> future;
         try {
-            future = request.start(state.client, destination);
+            future = request.start(state.client, state.target);
         } catch (RuntimeException e) {
             resultFuture.completeExceptionally(
                     new IOException(
                             "Failed to start a "
                                     + request.operation().getRpcName()
                                     + " request to Bigtable table "
-                                    + destination
+                                    + state.description
                                     + ".",
                             e));
             return;
@@ -681,7 +696,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
                                     "A "
                                             + handle.operation.getRpcName()
                                             + " request to Bigtable table "
-                                            + handle.state.destination
+                                            + handle.state.description
                                             + " was rejected because "
                                             + RequestFailures.ROW_LEVEL_REASON
                                             + "."
@@ -690,7 +705,11 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
                 } else {
                     failure =
                             RequestFailures.jobFailure(
-                                    kind, handle.operation, handle.state.destination, throwable);
+                                    kind,
+                                    handle.operation,
+                                    handle.state.destination,
+                                    handle.state.authorizedViewId,
+                                    throwable);
                 }
                 completeExceptionally(failure);
             } finally {

@@ -137,6 +137,26 @@ public final class BigtableConnectorOptions {
                                     + " API.");
 
     /**
+     * An authorized view of 'table' to read and write through, as a bare view id. Every scan,
+     * lookup and write then addresses the view, so its data requests need permissions on the view
+     * alone. Not valid with 'scan.mode' = 'change-stream', with 'sink.create-disposition' =
+     * 'create-if-needed', with 'sink.write-mode' = 'aggregate', or with 'sink.delivery-guarantee' =
+     * 'exactly-once'.
+     */
+    public static final ConfigOption<String> AUTHORIZED_VIEW_ID =
+            ConfigOptions.key("authorized-view-id")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "An authorized view of 'table' to read and write through, as a bare"
+                                    + " view id. Every scan, lookup and write then addresses the"
+                                    + " view, so its data requests need permissions on the view"
+                                    + " alone. Not valid with 'scan.mode' = 'change-stream', with"
+                                    + " 'sink.create-disposition' = 'create-if-needed', with"
+                                    + " 'sink.write-mode' = 'aggregate', or with"
+                                    + " 'sink.delivery-guarantee' = 'exactly-once'.");
+
+    /**
      * A Bigtable emulator's endpoint as 'host:port'. Connects over plaintext without credentials,
      * so it is for testing only.
      */

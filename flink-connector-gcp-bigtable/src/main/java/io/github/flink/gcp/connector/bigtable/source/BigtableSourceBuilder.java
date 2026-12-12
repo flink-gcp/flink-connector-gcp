@@ -24,10 +24,10 @@ import org.apache.flink.util.Preconditions;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
-import com.google.cloud.bigtable.data.v2.models.TableId;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.readrows.BigtableScanEnumeratorState;
@@ -64,6 +64,7 @@ public class BigtableSourceBuilder<T> {
     public static final long DEFAULT_MAX_BYTES_PER_FETCH = 8L * 1024 * 1024;
 
     private @Nullable TableDestination table;
+    private @Nullable String authorizedViewId;
     private @Nullable BigtableRowDeserializationSchema<T> deserializer;
     private final List<ByteStringRange> ranges = new ArrayList<>();
     private @Nullable Filters.Filter filter;
@@ -89,6 +90,32 @@ public class BigtableSourceBuilder<T> {
      */
     public BigtableSourceBuilder<T> table(TableDestination table) {
         this.table = Preconditions.checkNotNull(table, "table must not be null");
+        return this;
+    }
+
+    /**
+     * Reads the table through one of its authorized views. Optional; the table itself is read when
+     * this is not set.
+     *
+     * <p>An authorized view exposes a subset of a table's rows, column families and qualifiers to
+     * principals who need not be able to read the table. Every read this source makes then
+     * addresses the view: the row-key sample the enumerator plans its splits from, and each split's
+     * {@code ReadRows}. The credentials therefore need {@code
+     * bigtable.authorizedViews.sampleRowKeys} and {@code bigtable.authorizedViews.readRows} on the
+     * view, and nothing on the table. What the view excludes is not returned: the configured ranges
+     * and the filter narrow what the view exposes, never widen it, and a filter naming a column
+     * family the view excludes is refused with {@code PERMISSION_DENIED}.
+     *
+     * <p>The view belongs to the table set by {@link #table(TableDestination)}, which stays
+     * required.
+     *
+     * @param authorizedViewId the authorized view id, a bare id rather than a resource path
+     * @return this builder
+     * @throws IllegalArgumentException if the id is null or blank, has leading or trailing
+     *     whitespace, contains {@code '/'}, or is exactly {@code .} or {@code ..}
+     */
+    public BigtableSourceBuilder<T> authorizedViewId(String authorizedViewId) {
+        this.authorizedViewId = BigtableTargets.checkAuthorizedViewId(authorizedViewId);
         return this;
     }
 
@@ -391,6 +418,7 @@ public class BigtableSourceBuilder<T> {
         return new BigtableScanSource<>(
                 new BigtableSourceConfig<>(
                         table,
+                        authorizedViewId,
                         deserializer,
                         rangesToRead(),
                         filter,
@@ -398,11 +426,13 @@ public class BigtableSourceBuilder<T> {
                         serviceAccountKeyFile,
                         samplerFactory != null
                                 ? samplerFactory
-                                : new DefaultRowKeySamplerFactory(appProfileId, emulatorEndpoint),
+                                : new DefaultRowKeySamplerFactory(
+                                        appProfileId, authorizedViewId, emulatorEndpoint),
                         opener != null
                                 ? opener
                                 : new DataClientRowStreamOpener(
                                         appProfileId,
+                                        authorizedViewId,
                                         emulatorEndpoint,
                                         exportClientMetricsToCloudMonitoring),
                         maxRowsPerFetch,
@@ -442,6 +472,6 @@ public class BigtableSourceBuilder<T> {
         if (filter == null) {
             return;
         }
-        Query.create(TableId.of(table.getTable())).filter(filter);
+        Query.create(BigtableTargets.of(table, authorizedViewId)).filter(filter);
     }
 }

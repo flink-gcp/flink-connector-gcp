@@ -242,6 +242,7 @@ class DefaultMutationBatcherFactoryTest {
             ClientMetrics metrics) {
         return new DefaultMutationBatcherFactory(
                 null,
+                null,
                 BigtableWriterOptions.defaults(),
                 emulatorEndpoint,
                 null,

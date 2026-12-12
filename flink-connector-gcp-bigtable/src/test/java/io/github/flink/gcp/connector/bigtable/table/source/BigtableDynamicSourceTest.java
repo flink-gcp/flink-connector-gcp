@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigtable.table.source;
 
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.core.io.GenericInputSplit;
+import org.apache.flink.metrics.groups.UnregisteredMetricsGroup;
 import org.apache.flink.metrics.testutils.MetricListener;
 import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.ValidationException;
@@ -45,6 +46,7 @@ import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContex
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
 
+import com.google.bigtable.v2.ReadRowsRequest;
 import com.google.bigtable.v2.RowFilter;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
@@ -52,6 +54,7 @@ import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
+import io.github.flink.gcp.connector.bigtable.RecordingBigtableService;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.BigtableSourceConfig;
@@ -67,6 +70,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static com.google.cloud.bigtable.data.v2.models.Filters.FILTERS;
@@ -769,6 +773,76 @@ class BigtableDynamicSourceTest {
                                 ((InputFormatProvider) full.getScanRuntimeProvider())
                                         .createInputFormat())
                         .settings());
+    }
+
+    @Test
+    void everyLookupPathReadsThroughTheConfiguredAuthorizedView() throws Exception {
+        try (RecordingBigtableService service = new RecordingBigtableService()) {
+            BigtableDynamicSource.Builder viewed =
+                    minimal().emulatorEndpoint(service.endpointText()).authorizedViewId("v");
+
+            BigtableDataClientRowLookup sync =
+                    pointLookupOf(
+                            ((BigtableRowDataLookupFunction)
+                                            ((LookupFunctionProvider)
+                                                            lookupProvider(viewed.build(), 0))
+                                                    .createLookupFunction())
+                                    .support());
+            sync.open(new UnregisteredMetricsGroup());
+            try {
+                sync.read(ByteString.copyFromUtf8("k"));
+            } finally {
+                sync.close();
+            }
+            BigtableDataClientRowLookup async =
+                    pointLookupOf(
+                            ((BigtableRowDataAsyncLookupFunction)
+                                            ((AsyncLookupFunctionProvider)
+                                                            lookupProvider(
+                                                                    viewed.lookupOptions(
+                                                                                    lookupOptions(
+                                                                                            "lookup.async",
+                                                                                            "true"))
+                                                                            .build(),
+                                                                    0))
+                                                    .createAsyncLookupFunction())
+                                    .support());
+            async.open(new UnregisteredMetricsGroup());
+            try {
+                async.readAsync(ByteString.copyFromUtf8("k")).get(30, TimeUnit.SECONDS);
+            } finally {
+                async.close();
+            }
+            BigtableFullCacheInputFormat full =
+                    (BigtableFullCacheInputFormat)
+                            ((InputFormatProvider)
+                                            ((FullCachingLookupProvider)
+                                                            lookupProvider(
+                                                                    viewed.lookupOptions(
+                                                                                    lookupOptions(
+                                                                                            "lookup.cache",
+                                                                                            "full",
+                                                                                            "lookup.full-cache.periodic-reload.interval",
+                                                                                            "1 min"))
+                                                                            .build(),
+                                                                    0))
+                                                    .getScanRuntimeProvider())
+                                    .createInputFormat();
+            full.open(new GenericInputSplit(0, 1));
+            try {
+                full.reachedEnd();
+            } finally {
+                full.close();
+            }
+
+            assertThat(service.requests(ReadRowsRequest.class))
+                    .hasSize(3)
+                    .allSatisfy(
+                            request ->
+                                    assertThat(request.getAuthorizedViewName())
+                                            .isEqualTo(
+                                                    "projects/p/instances/i/tables/t/authorizedViews/v"));
+        }
     }
 
     @Test

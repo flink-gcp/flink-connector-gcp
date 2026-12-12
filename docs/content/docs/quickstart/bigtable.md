@@ -72,7 +72,9 @@ table be read and joined against an unbounded stream.
 {{< java-snippet file="BigtableQuickstartRead.java" tag="bigtable-quickstart-read" >}}
 
 The job needs `bigtable.tables.readRows` and `bigtable.tables.sampleRowKeys` — `roles/bigtable.reader`
-covers both — and creates nothing.
+covers both — and creates nothing. A job that reads through an [authorized
+view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) needs
+`roles/bigtable.reader` on the view instead, and nothing on the table.
 
 **How many subtasks read is Bigtable's decision, not the job's.** Splits come from where the service
 says the table's sections begin, so a small table is read by one subtask however high the parallelism

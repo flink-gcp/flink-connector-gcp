@@ -33,6 +33,7 @@ final class SqlWriteRuntime extends BigtableRequestFunction<GenericRowData, Obje
     SqlWriteRuntime(SqlWriteTemplate template) {
         super(
                 template.appProfileId,
+                template.authorizedViewId,
                 template.options,
                 template.keyFile,
                 template.emulator,
@@ -43,7 +44,7 @@ final class SqlWriteRuntime extends BigtableRequestFunction<GenericRowData, Obje
     }
 
     SqlWriteRuntime(SqlWriteTemplate template, SingleRowClientFactory factory) {
-        super(factory, template.options);
+        super(factory, template.authorizedViewId, template.options);
         this.template = template;
     }
 
