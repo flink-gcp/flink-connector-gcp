@@ -56,6 +56,7 @@ public final class BigtableRowDataLookupFunction extends LookupFunction {
             List<ByteStringRange> ranges,
             @Nullable String appProfileId,
             @Nullable String serviceAccountKeyFile,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring,
@@ -72,6 +73,7 @@ public final class BigtableRowDataLookupFunction extends LookupFunction {
                         ranges,
                         appProfileId,
                         serviceAccountKeyFile,
+                        endpoint,
                         emulatorEndpoint,
                         exportClientMetricsToFlink,
                         exportClientMetricsToCloudMonitoring);

@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.bigtable.sink;
 import com.google.bigtable.v2.MutateRowsRequest;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.RecordingBigtableService;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.BigtableWriter;
@@ -147,7 +148,8 @@ class AuthorizedViewSinkTest {
                 BigtableWriterOptions.defaults(),
                 FailureHandler.failJob(),
                 null,
-                null,
+                ClientEndpoint.serviceDefault(),
+                ClientEndpoint.serviceDefault(),
                 disposition,
                 createOptions,
                 false,

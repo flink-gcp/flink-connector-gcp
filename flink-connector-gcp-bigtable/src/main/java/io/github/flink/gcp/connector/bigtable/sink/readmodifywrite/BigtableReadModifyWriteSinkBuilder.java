@@ -21,7 +21,9 @@ import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.DestinationResolver;
@@ -42,6 +44,7 @@ public final class BigtableReadModifyWriteSinkBuilder<T> {
     private String authorizedViewId;
     private BigtableRequestOptions requestOptions = BigtableRequestOptions.builder().build();
     private String serviceAccountKeyFile;
+    private ServiceEndpoint endpoint;
     private EmulatorEndpoint emulatorEndpoint;
     private boolean exportClientMetricsToFlink =
             BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_FLINK;
@@ -154,7 +157,28 @@ public final class BigtableReadModifyWriteSinkBuilder<T> {
     }
 
     /**
-     * Routes requests to an emulator.
+     * Sends the sink's requests to the given Bigtable Data API endpoint instead of the default
+     * {@code bigtable.googleapis.com}, over TLS with the sink's credentials: a regional endpoint
+     * such as {@code bigtable.us-central1.rep.googleapis.com}, or a Private Service Connect
+     * endpoint. Optional. The sink opens no Admin API client, so it takes no admin endpoint.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(EmulatorEndpoint)}.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public BigtableReadModifyWriteSinkBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
+     * Routes requests to an emulator. This setting cannot be combined with {@link
+     * #endpoint(String)}.
      *
      * @param emulatorEndpoint the endpoint
      * @return this builder
@@ -234,7 +258,7 @@ public final class BigtableReadModifyWriteSinkBuilder<T> {
                         authorizedViewId,
                         requestOptions,
                         serviceAccountKeyFile,
-                        emulatorEndpoint,
+                        BigtableEndpoints.dataOnly(endpoint, emulatorEndpoint),
                         exportClientMetricsToFlink,
                         exportClientMetricsToCloudMonitoring),
                 failedRequestHandler);

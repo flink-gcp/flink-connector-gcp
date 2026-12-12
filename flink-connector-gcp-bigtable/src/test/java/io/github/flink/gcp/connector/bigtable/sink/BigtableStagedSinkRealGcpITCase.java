@@ -24,6 +24,7 @@ import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.cloud.bigtable.data.v2.models.TableId;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableRealGcpITCase;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
@@ -147,9 +148,10 @@ class BigtableStagedSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
         TableDestination table = tableApi ? tableApiTable : datastreamTable;
         try (var run = ProductionRecoveryJob.newRun(table, CONTROL_TIMEOUT_MILLIS)) {
             var sink = ProductionRecoveryJob.sink(run, null, tableApi, LocalStagedHarness.PROFILE);
-            assertThat(sink.config().getEmulatorEndpoint())
+            assertThat(sink.config().getDataEndpoint())
                     .as("the native branch is selected by the absence of an emulator endpoint")
-                    .isNull();
+                    .isEqualTo(ClientEndpoint.serviceDefault());
+            assertThat(sink.config().getAdminEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
             assertThat(sink.config().getServiceAccountKeyFile())
                     .as("application-default credentials are selected by the absence of a key file")
                     .isNull();
@@ -219,7 +221,7 @@ class BigtableStagedSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
     @Test
     void metadataValidationRejectsIncompatibleProfilesAndMarkerFamiliesBeforeAnyWrite()
             throws Exception {
-        var admin = new BigtableStagedTableAdmin(null, null);
+        var admin = new BigtableStagedTableAdmin(ClientEndpoint.serviceDefault(), null);
         Map<String, ColumnFamilyType> aggregate = Map.of("agg", ColumnFamilyType.INT64_SUM);
         // The accepted shape, so a later rejection is the profile's or the family's, not the
         // transport's.
@@ -308,7 +310,7 @@ class BigtableStagedSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
                 new DefaultSingleRowClientFactory(
                         LocalStagedHarness.PROFILE,
                         BigtableRequestOptions.builder().build(),
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         null,
                         true,
                         null)) {

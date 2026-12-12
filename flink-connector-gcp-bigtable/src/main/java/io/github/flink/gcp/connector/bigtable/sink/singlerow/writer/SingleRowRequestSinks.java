@@ -88,7 +88,7 @@ public final class SingleRowRequestSinks {
         return new DefaultSingleRowClientFactory(
                 config.getAppProfileId(),
                 config.getRequestOptions(),
-                config.getEmulatorEndpoint(),
+                config.getEndpoint(),
                 credentials,
                 config.isExportClientMetricsToCloudMonitoring(),
                 clientMetrics);

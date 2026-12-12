@@ -22,6 +22,7 @@ import com.google.bigtable.admin.v2.GetAppProfileRequest;
 import com.google.cloud.bigtable.admin.v2.BigtableInstanceAdminClientV2;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import com.google.cloud.bigtable.data.v2.models.TableId;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableWriterOptions;
@@ -86,7 +87,10 @@ class BigtableEventLoopITCase extends AbstractBigtableEmulatorITCase {
                         GrpcEventLoops::isRunning, GrpcEventLoops::loopsStartedWhileRunning);
         DefaultMutationBatcherFactory factory =
                 new DefaultMutationBatcherFactory(
-                        null, BigtableWriterOptions.builder().build(), endpoint(), null);
+                        null,
+                        BigtableWriterOptions.builder().build(),
+                        ClientEndpoint.emulator(endpoint()),
+                        null);
         try {
             MutationBatcher batcher = factory.create(destination);
             try {
@@ -122,7 +126,8 @@ class BigtableEventLoopITCase extends AbstractBigtableEmulatorITCase {
                 EventLoopObserver.loopStartsFromNow(
                         GrpcEventLoops::isRunning, GrpcEventLoops::loopsStartedWhileRunning);
         LazyBigtableDataClient holder =
-                new LazyBigtableDataClient("event-loop reader", null, endpoint(), true);
+                new LazyBigtableDataClient(
+                        "event-loop reader", null, ClientEndpoint.emulator(endpoint()), true);
         try {
             assertThat(holder.get(destination).readRow(TableId.of(destination.getTable()), "k1"))
                     .isNotNull();
@@ -150,7 +155,8 @@ class BigtableEventLoopITCase extends AbstractBigtableEmulatorITCase {
     void theSamplersClientClosesWhenTheSampleReturns() throws Exception {
         TableDestination destination = createTable("event-loop-sampler");
         seedRows(destination, "k1", "k2");
-        DataClientRowKeySampler sampler = new DataClientRowKeySampler(null, null, endpoint());
+        DataClientRowKeySampler sampler =
+                new DataClientRowKeySampler(null, null, ClientEndpoint.emulator(endpoint()));
         try {
             AtomicBoolean heldAtReturn = new AtomicBoolean();
             assertThat(
@@ -184,7 +190,7 @@ class BigtableEventLoopITCase extends AbstractBigtableEmulatorITCase {
     @Test
     void theTableAdminsClientRunsOnTheGroupAndClosesWithTheCall() throws Exception {
         TableDestination destination = createTable("event-loop-table-admin");
-        BigtableTableAdmin admin = new BigtableTableAdmin(endpoint());
+        BigtableTableAdmin admin = new BigtableTableAdmin(ClientEndpoint.emulator(endpoint()));
 
         AtomicBoolean heldAtReturn = new AtomicBoolean();
         assertThat(
@@ -223,8 +229,10 @@ class BigtableEventLoopITCase extends AbstractBigtableEmulatorITCase {
                                             client =
                                                     BigtableClients.openInstanceAdmin(
                                                             BigtableClients.instanceAdminSettings(
-                                                                    endpoint(), null),
-                                                            endpoint())) {
+                                                                    ClientEndpoint.emulator(
+                                                                            endpoint()),
+                                                                    null),
+                                                            ClientEndpoint.emulator(endpoint()))) {
                                         try {
                                             client.client()
                                                     .getAppProfile(

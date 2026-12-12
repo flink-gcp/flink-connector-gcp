@@ -28,7 +28,9 @@ import org.apache.flink.types.Row;
 
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.options.ResourceNames;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -62,7 +64,7 @@ final class SqlWriteTemplate implements Serializable {
     final String appProfileId;
     final String authorizedViewId;
     final String keyFile;
-    final EmulatorEndpoint emulator;
+    final ClientEndpoint endpoint;
     final BigtableRequestOptions options;
     final boolean exportClientMetricsToFlink;
     final boolean exportClientMetricsToCloudMonitoring;
@@ -79,7 +81,7 @@ final class SqlWriteTemplate implements Serializable {
             String appProfileId,
             String authorizedViewId,
             String keyFile,
-            EmulatorEndpoint emulator,
+            ClientEndpoint endpoint,
             BigtableRequestOptions options,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring,
@@ -93,7 +95,7 @@ final class SqlWriteTemplate implements Serializable {
         this.appProfileId = appProfileId;
         this.authorizedViewId = authorizedViewId;
         this.keyFile = keyFile;
-        this.emulator = emulator;
+        this.endpoint = endpoint;
         this.options = options;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
@@ -141,18 +143,29 @@ final class SqlWriteTemplate implements Serializable {
         }
         String authorizedView = optionalComponent(settings, "authorized-view-id");
         String keyFile = settings.optional("service-account-key-file");
-        String endpoint = settings.optional("emulator-endpoint");
+        String serviceEndpoint = settings.optional("endpoint");
+        String emulatorEndpoint = settings.optional("emulator-endpoint");
         if (keyFile != null && keyFile.isBlank()) {
             throw settings.error("service-account-key-file", "must not be blank");
         }
-        if (keyFile != null && endpoint != null) {
+        if (keyFile != null && emulatorEndpoint != null) {
             throw settings.error(
                     "service-account-key-file", "cannot be combined with emulator-endpoint");
         }
-        EmulatorEndpoint emulator =
-                endpoint == null
-                        ? null
-                        : EmulatorEndpoint.parse(endpoint, settings.key("emulator-endpoint"));
+        // Refused before either value is parsed. A function opens Data API clients only, so it
+        // takes no admin endpoint (ADR-0213).
+        if (serviceEndpoint != null && emulatorEndpoint != null) {
+            throw settings.error("endpoint", "cannot be combined with emulator-endpoint");
+        }
+        ClientEndpoint endpoint =
+                ClientEndpoint.of(
+                        serviceEndpoint == null
+                                ? null
+                                : ServiceEndpoint.parse(serviceEndpoint, settings.key("endpoint")),
+                        emulatorEndpoint == null
+                                ? null
+                                : EmulatorEndpoint.parse(
+                                        emulatorEndpoint, settings.key("emulator-endpoint")));
         BigtableRequestOptions.Builder builder =
                 BigtableRequestOptions.builder().maxActiveInstances(1);
         String timeout = settings.optional("request-timeout");
@@ -224,7 +237,7 @@ final class SqlWriteTemplate implements Serializable {
                 appProfile,
                 authorizedView,
                 keyFile,
-                emulator,
+                endpoint,
                 options,
                 exportClientMetricsToFlink,
                 exportClientMetricsToCloudMonitoring,

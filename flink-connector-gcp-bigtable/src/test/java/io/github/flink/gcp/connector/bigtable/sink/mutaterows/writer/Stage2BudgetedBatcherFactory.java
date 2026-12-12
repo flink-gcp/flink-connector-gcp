@@ -41,7 +41,7 @@ public final class Stage2BudgetedBatcherFactory extends DefaultMutationBatcherFa
         super(
                 profile,
                 BigtableWriterOptions.builder().maxInFlightEntries(inFlight).build(),
-                null,
+                io.github.flink.gcp.connector.base.rpc.ClientEndpoint.serviceDefault(),
                 null);
         this.budget = budget;
     }

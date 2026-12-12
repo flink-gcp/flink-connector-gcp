@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigtable;
 
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -41,7 +42,8 @@ class BigtableDataClientsTest {
     @Test
     void carriesTheProjectAndInstanceButNotTheTable() {
         BigtableDataSettings settings =
-                BigtableDataClients.settings(TABLE, null, null, null).build();
+                BigtableDataClients.settings(TABLE, null, ClientEndpoint.serviceDefault(), null)
+                        .build();
 
         assertThat(settings.getProjectId()).isEqualTo("p");
         assertThat(settings.getInstanceId()).isEqualTo("i");
@@ -50,7 +52,9 @@ class BigtableDataClientsTest {
     @Test
     void carriesTheApplicationProfileWhenOneIsSet() {
         BigtableDataSettings settings =
-                BigtableDataClients.settings(TABLE, "batch-profile", null, null).build();
+                BigtableDataClients.settings(
+                                TABLE, "batch-profile", ClientEndpoint.serviceDefault(), null)
+                        .build();
 
         assertThat(settings.getAppProfileId()).isEqualTo("batch-profile");
     }
@@ -58,7 +62,8 @@ class BigtableDataClientsTest {
     @Test
     void leavesTheInstancesDefaultProfileInPlaceWhenNoneIsSet() {
         BigtableDataSettings settings =
-                BigtableDataClients.settings(TABLE, null, null, null).build();
+                BigtableDataClients.settings(TABLE, null, ClientEndpoint.serviceDefault(), null)
+                        .build();
 
         // The client spells "the instance's own default" as an empty profile id.
         assertThat(settings.getAppProfileId()).isEmpty();
@@ -70,7 +75,8 @@ class BigtableDataClientsTest {
         // client is created, not when the settings are built, which is what lets a job graph be
         // assembled anywhere.
         BigtableDataSettings settings =
-                BigtableDataClients.settings(TABLE, null, null, null).build();
+                BigtableDataClients.settings(TABLE, null, ClientEndpoint.serviceDefault(), null)
+                        .build();
 
         assertThat(settings.getStubSettings().getEndpoint())
                 .isEqualTo("bigtable.googleapis.com:443");
@@ -82,7 +88,9 @@ class BigtableDataClientsTest {
                 BigtableDataClients.settings(
                                 TABLE,
                                 null,
-                                EmulatorEndpoint.parse("bigtable.example:9035", "emulatorEndpoint"),
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                "bigtable.example:9035", "emulatorEndpoint")),
                                 null)
                         .build();
 
@@ -97,7 +105,9 @@ class BigtableDataClientsTest {
                 BigtableDataClients.settings(
                                 TABLE,
                                 "batch-profile",
-                                EmulatorEndpoint.parse("bigtable.example:9035", "emulatorEndpoint"),
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                "bigtable.example:9035", "emulatorEndpoint")),
                                 null)
                         .build();
 
@@ -109,7 +119,8 @@ class BigtableDataClientsTest {
         NoCredentialsProvider provider = NoCredentialsProvider.create();
 
         BigtableDataSettings settings =
-                BigtableDataClients.settings(TABLE, null, null, provider).build();
+                BigtableDataClients.settings(TABLE, null, ClientEndpoint.serviceDefault(), provider)
+                        .build();
 
         assertThat(settings.getStubSettings().getCredentialsProvider()).isSameAs(provider);
     }
@@ -121,8 +132,9 @@ class BigtableDataClientsTest {
                                 BigtableDataClients.settings(
                                         TABLE,
                                         null,
-                                        EmulatorEndpoint.parse(
-                                                "localhost:9035", "emulatorEndpoint"),
+                                        ClientEndpoint.emulator(
+                                                EmulatorEndpoint.parse(
+                                                        "localhost:9035", "emulatorEndpoint")),
                                         NoCredentialsProvider.create()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("credentialsOverride cannot be combined with an emulator endpoint");

@@ -24,7 +24,7 @@ import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.KeyOffset;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
@@ -73,7 +73,7 @@ public final class DataClientRowKeySampler implements RowKeySampler {
 
     @Nullable private final String authorizedViewId;
     @Nullable private final String appProfileId;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
 
     /**
      * Runs each sample on a client of its own: {@link #sample(TableDestination)} runs on the
@@ -96,16 +96,15 @@ public final class DataClientRowKeySampler implements RowKeySampler {
      *     instance's default
      * @param authorizedViewId the authorized view of the sampled table to sample through, or {@code
      *     null} to sample the table itself
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Bigtable
+     * @param endpoint the Data API endpoint
      */
     public DataClientRowKeySampler(
             @Nullable String appProfileId,
             @Nullable String authorizedViewId,
-            @Nullable EmulatorEndpoint emulatorEndpoint) {
+            ClientEndpoint endpoint) {
         this.authorizedViewId = authorizedViewId;
         this.appProfileId = appProfileId;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
     }
 
     @Override
@@ -149,7 +148,7 @@ public final class DataClientRowKeySampler implements RowKeySampler {
 
     private BigtableDataSettings.Builder settingsBuilder(TableDestination table) {
         BigtableDataSettings.Builder settings =
-                BigtableDataClients.settings(table, appProfileId, emulatorEndpoint, credentials);
+                BigtableDataClients.settings(table, appProfileId, endpoint, credentials);
         BigtableDataClients.applyClientMetrics(settings, clientMetrics, false);
         return settings;
     }

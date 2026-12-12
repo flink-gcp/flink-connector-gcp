@@ -102,6 +102,8 @@ class BigtableOptionParityTest {
         map.put("appProfileId", BigtableConnectorOptions.SINK_APP_PROFILE_ID);
         map.put("authorizedViewId", BigtableConnectorOptions.AUTHORIZED_VIEW_ID);
         map.put("serviceAccountKeyFile", BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE);
+        map.put("endpoint", BigtableConnectorOptions.ENDPOINT);
+        map.put("adminEndpoint", BigtableConnectorOptions.ADMIN_ENDPOINT);
         map.put("emulatorEndpoint", BigtableConnectorOptions.EMULATOR_ENDPOINT);
         map.put("createDisposition", BigtableConnectorOptions.SINK_CREATE_DISPOSITION);
         map.put("deliveryGuarantee", BigtableConnectorOptions.SINK_DELIVERY_GUARANTEE);
@@ -161,6 +163,7 @@ class BigtableOptionParityTest {
         map.put("maxRowsPerFetch", BigtableConnectorOptions.SCAN_MAX_ROWS_PER_FETCH);
         map.put("maxBytesPerFetch", BigtableConnectorOptions.SCAN_MAX_BYTES_PER_FETCH);
         map.put("serviceAccountKeyFile", BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE);
+        map.put("endpoint", BigtableConnectorOptions.ENDPOINT);
         map.put("emulatorEndpoint", BigtableConnectorOptions.EMULATOR_ENDPOINT);
         map.put(
                 "exportClientMetricsToFlink",
@@ -199,6 +202,8 @@ class BigtableOptionParityTest {
         map.put("table", BigtableConnectorOptions.TABLE);
         map.put("appProfileId", BigtableConnectorOptions.SCAN_APP_PROFILE_ID);
         map.put("serviceAccountKeyFile", BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE);
+        map.put("endpoint", BigtableConnectorOptions.ENDPOINT);
+        map.put("adminEndpoint", BigtableConnectorOptions.ADMIN_ENDPOINT);
         map.put("startPosition", BigtableConnectorOptions.SCAN_STARTUP_MODE);
         map.put("resumeFallback", BigtableConnectorOptions.SCAN_RESUME_FALLBACK_MODE);
         map.put("boundedTimestamp", BigtableConnectorOptions.SCAN_BOUNDED_TIMESTAMP_MILLIS);
@@ -511,7 +516,7 @@ class BigtableOptionParityTest {
     }
 
     @Test
-    void sourceModesShareExactlyTableProfileCredentialsAndClientMetrics() {
+    void sourceModesShareExactlyTableProfileCredentialsEndpointAndClientMetrics() {
         Set<String> bounded =
                 SOURCE_BUILDER.values().stream().map(ConfigOption::key).collect(Collectors.toSet());
         Set<String> shared =
@@ -525,6 +530,7 @@ class BigtableOptionParityTest {
                         BigtableConnectorOptions.TABLE.key(),
                         BigtableConnectorOptions.SCAN_APP_PROFILE_ID.key(),
                         BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE.key(),
+                        BigtableConnectorOptions.ENDPOINT.key(),
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK.key(),
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING.key());
     }
@@ -547,6 +553,7 @@ class BigtableOptionParityTest {
                         BigtableConnectorOptions.TABLE.key(),
                         BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key(),
                         BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE.key(),
+                        BigtableConnectorOptions.ENDPOINT.key(),
                         BigtableConnectorOptions.EMULATOR_ENDPOINT.key(),
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK.key(),
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING.key());

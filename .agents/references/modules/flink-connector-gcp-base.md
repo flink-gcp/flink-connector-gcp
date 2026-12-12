@@ -324,11 +324,10 @@ record — context, evidence, declined alternatives — is the named ADR under `
   which opens no REST client, now fails planning when written `http://:port`.
 - **The check runs where the value is configured**, which for SQL is the factory — not the runtime,
   and not a builder setter (#1009, #1013, #1019, `docs/adr/0127`). **All seven table factories
-  parse**: Bigtable through a private
-  `validateEmulatorEndpoint(ReadableConfig)` passing `EMULATOR_ENDPOINT.key()`, Firestore, Datastore,
-  Pub/Sub, Cloud Tasks and Spanner through a private `validateEndpoints`, which covers `endpoint` too,
-  and BigQuery
-  through a public `validateEndpoints`, which `BigQueryCatalogFactory` also calls and which covers
+  parse**: Firestore, Datastore, Pub/Sub, Cloud Tasks and Spanner through a private
+  `validateEndpoints`, which covers `endpoint` too, Bigtable through a public `validateEndpoints`,
+  which `BigtableCatalogFactory` also calls and which covers `endpoint` and `admin-endpoint`, and
+  BigQuery through a public `validateEndpoints`, which `BigQueryCatalogFactory` also calls and which covers
   `emulator-rest-endpoint` under its own key and the production endpoint options — in every
   direction the factory serves, even on a direct-table source that leaves the value unused (measured:
   before this nothing parsed it there at all). Being on the client is not enough on its own:

@@ -42,6 +42,7 @@ import org.apache.flink.table.types.DataType;
 
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
@@ -357,7 +358,8 @@ class BigtableDynamicTableFactoryTest {
         assertThat(sink.getConfig().getWriterOptions()).isEqualTo(BigtableWriterOptions.defaults());
         assertThat(sink.getConfig().getAppProfileId()).isNull();
         assertThat(sink.getConfig().getServiceAccountKeyFile()).isNull();
-        assertThat(sink.getConfig().getEmulatorEndpoint()).isNull();
+        assertThat(sink.getConfig().getDataEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
+        assertThat(sink.getConfig().getAdminEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
         assertThat(sink.getConfig().getTableCreateOptions()).isNull();
     }
 
@@ -384,8 +386,11 @@ class BigtableDynamicTableFactoryTest {
         // The value, not merely its presence: an endpoint dropped on the way to the builder is
         // caught here in half a second, where the emulator ITCase would only notice it after three
         // minutes of retrying against the wrong host and would blame a hung job.
-        assertThat(sink.getConfig().getEmulatorEndpoint())
-                .isEqualTo(EmulatorEndpoint.parse("localhost:8086", "emulatorEndpoint"));
+        ClientEndpoint emulator =
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse("localhost:8086", "emulatorEndpoint"));
+        assertThat(sink.getConfig().getDataEndpoint()).isEqualTo(emulator);
+        assertThat(sink.getConfig().getAdminEndpoint()).isEqualTo(emulator);
     }
 
     @Test
@@ -780,7 +785,7 @@ class BigtableDynamicTableFactoryTest {
     /**
      * Pins the endpoint parse behind every check that refuses an option outright, in both
      * directions. A DDL told to remove an option is not helped by an answer about its shape, and
-     * moving {@code validateEmulatorEndpoint} above either check is what this fails on.
+     * moving {@code validateEndpoints} above either check is what this fails on.
      *
      * <p>Both arms assert on the root cause rather than the stack trace, and on a phrase rather
      * than the whole sentence: those messages join every offending key they found, so pinning them
@@ -2180,5 +2185,210 @@ class BigtableDynamicTableFactoryTest {
                             "'scan.row-prefix' contains a value that decodes to an empty row key")
                     .hasStackTraceContaining("Remove the empty value");
         }
+    }
+
+    // ------------------------------------------------------------------------
+    //  Production endpoints (ADR-0213)
+    // ------------------------------------------------------------------------
+
+    private static final String DATA_ENDPOINT = "bigtable.us-central1.rep.googleapis.com";
+    private static final String ADMIN_ENDPOINT = "bigtableadmin.googleapis.com";
+
+    private static ClientEndpoint serviceEndpoint(String value) {
+        return ClientEndpoint.service(
+                io.github.flink.gcp.connector.base.rpc.ServiceEndpoint.parse(value, "endpoint"));
+    }
+
+    @Test
+    void aBatchSinkCarriesBothEndpointsToItsBuilder() {
+        Map<String, String> options = minimalOptions();
+        options.put("endpoint", DATA_ENDPOINT);
+        options.put("admin-endpoint", ADMIN_ENDPOINT);
+
+        BigtableSinkConfig<?> config = built(SCHEMA, options).getConfig();
+
+        assertThat(config.getDataEndpoint()).isEqualTo(serviceEndpoint(DATA_ENDPOINT));
+        assertThat(config.getAdminEndpoint()).isEqualTo(serviceEndpoint(ADMIN_ENDPOINT));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"endpoint", "admin-endpoint"})
+    void aBatchSinkRefusesHalfThePair(String only) {
+        Map<String, String> options = minimalOptions();
+        options.put(only, only.equals("endpoint") ? DATA_ENDPOINT : ADMIN_ENDPOINT);
+
+        assertThatThrownBy(() -> sink(options))
+                .rootCause()
+                .isInstanceOf(ValidationException.class)
+                .hasMessageStartingWith(
+                        "Options 'endpoint' and 'admin-endpoint' go together for a sink with"
+                                + " 'sink.write-mode' 'upsert', 'keep-latest' or 'aggregate'")
+                .hasMessageContaining(
+                        "Set '" + (only.equals("endpoint") ? "admin-endpoint" : "endpoint") + "'")
+                .hasMessageEndingWith("set 'admin-endpoint' = 'bigtableadmin.googleapis.com'.");
+    }
+
+    @Test
+    void aSingleRowSinkTakesTheDataEndpointAloneAndIgnoresTheAdminOne() {
+        ResolvedSchema counters =
+                ResolvedSchema.of(
+                        Column.physical("rowkey", DataTypes.STRING()),
+                        Column.physical(
+                                "cf1", DataTypes.ROW(DataTypes.FIELD("n", DataTypes.BIGINT()))));
+        for (String mode : List.of("increment", "insert-if-absent")) {
+            for (boolean withAdmin : new boolean[] {false, true}) {
+                Map<String, String> options = minimalOptions();
+                options.put("sink.write-mode", mode);
+                options.put("endpoint", DATA_ENDPOINT);
+                if (withAdmin) {
+                    options.put("admin-endpoint", ADMIN_ENDPOINT);
+                }
+                Sink<?> runtime =
+                        ((SinkV2Provider)
+                                        sink(mode.equals("increment") ? counters : SCHEMA, options)
+                                                .getSinkRuntimeProvider(
+                                                        new SinkRuntimeProviderContext(false)))
+                                .createSink();
+                SingleRowRequestConfig<?> config =
+                        runtime instanceof BigtableReadModifyWriteSink
+                                ? ((BigtableReadModifyWriteSink<?>) runtime).getConfig()
+                                : ((BigtableConditionalSink<?>) runtime).getConfig();
+                assertThat(config.getEndpoint())
+                        .as("%s, admin endpoint %s", mode, withAdmin)
+                        .isEqualTo(serviceEndpoint(DATA_ENDPOINT));
+            }
+        }
+    }
+
+    @Test
+    void aDataOnlyTableRefusesTheAdminEndpointAlone() {
+        Map<String, String> sinkOptions = minimalOptions();
+        sinkOptions.put("sink.write-mode", "insert-if-absent");
+        sinkOptions.put("admin-endpoint", ADMIN_ENDPOINT);
+        Map<String, String> sourceOptions = minimalOptions();
+        sourceOptions.put("admin-endpoint", ADMIN_ENDPOINT);
+
+        for (Runnable create :
+                List.<Runnable>of(() -> sink(sinkOptions), () -> source(sourceOptions))) {
+            assertThatThrownBy(create::run)
+                    .rootCause()
+                    .isInstanceOf(ValidationException.class)
+                    .hasMessageStartingWith("Option 'admin-endpoint' is set but 'endpoint' is not");
+        }
+    }
+
+    @Test
+    void aBoundedScanCarriesTheDataEndpointToItsSamplerAndReaders() throws Exception {
+        Map<String, String> options = minimalOptions();
+        options.put("endpoint", DATA_ENDPOINT);
+        options.put("admin-endpoint", ADMIN_ENDPOINT);
+        SourceProvider provider =
+                (SourceProvider)
+                        ((ScanTableSource) FactoryMocks.createTableSource(SCHEMA, options))
+                                .getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE);
+        BigtableSourceConfig<?> config =
+                ((BigtableScanSource<?>) provider.createSource()).getConfig();
+
+        assertThat(
+                        ((io.github.flink.gcp.connector.bigtable.source.readrows.reader
+                                                .DataClientRowStreamOpener)
+                                        config.getOpener())
+                                .settings(DESTINATION)
+                                .getStubSettings()
+                                .getEndpoint())
+                .isEqualTo(DATA_ENDPOINT + ":443");
+    }
+
+    @Test
+    void aChangeStreamsSourceCarriesBothEndpointsAndRefusesHalfThePair() throws Exception {
+        Map<String, String> options = minimalChangeStreamOptions();
+        options.put("endpoint", DATA_ENDPOINT);
+        options.put("admin-endpoint", ADMIN_ENDPOINT);
+        BigtableChangeStreamSource<?> source = changeStreamSource(CHANGE_STREAM_SCHEMA, options);
+        try (io.github.flink.gcp.connector.bigtable.source.changestream.enumerator
+                        .DefaultChangeStreamCoordinatorClient
+                coordinator =
+                        (io.github.flink.gcp.connector.bigtable.source.changestream.enumerator
+                                        .DefaultChangeStreamCoordinatorClient)
+                                source.getConfig().getCoordinatorClientFactory().create()) {
+            assertThat(coordinator.dataSettings().getStubSettings().getEndpoint())
+                    .isEqualTo(DATA_ENDPOINT + ":443");
+            assertThat(coordinator.tableAdminSettings().getEndpoint())
+                    .isEqualTo(ADMIN_ENDPOINT + ":443");
+        }
+
+        Map<String, String> half = minimalChangeStreamOptions();
+        half.put("endpoint", DATA_ENDPOINT);
+        assertThatThrownBy(() -> source(CHANGE_STREAM_SCHEMA, half))
+                .rootCause()
+                .isInstanceOf(ValidationException.class)
+                .hasMessageStartingWith(
+                        "Options 'endpoint' and 'admin-endpoint' go together for a Change Streams"
+                                + " source");
+    }
+
+    /**
+     * The pair is refused before either value is parsed, so a statement told to remove one of them
+     * is not answered about a value's shape first; each value is then parsed under its option key.
+     */
+    @Test
+    void refusesAnEndpointBesideTheEmulatorBeforeParsingAndParsesEachUnderItsKey() {
+        Map<String, String> both = minimalOptions();
+        both.put("endpoint", "http://malformed");
+        both.put("emulator-endpoint", "no-port");
+        assertThatThrownBy(() -> source(both))
+                .rootCause()
+                .isInstanceOf(ValidationException.class)
+                .hasMessageStartingWith(
+                        "Options 'endpoint' and 'admin-endpoint' cannot be combined with"
+                                + " 'emulator-endpoint'");
+
+        Map<String, String> malformedData = minimalOptions();
+        malformedData.put("endpoint", "http://" + DATA_ENDPOINT);
+        assertThatThrownBy(() -> source(malformedData))
+                .hasStackTraceContaining("endpoint must not be an http:// endpoint");
+
+        Map<String, String> malformedAdmin = minimalOptions();
+        malformedAdmin.put("endpoint", DATA_ENDPOINT);
+        malformedAdmin.put("admin-endpoint", ADMIN_ENDPOINT + "/v2");
+        assertThatThrownBy(() -> sink(malformedAdmin))
+                .hasStackTraceContaining("admin-endpoint must be host, host:port");
+    }
+
+    @Test
+    void refusesAnOptionOutrightBeforeReportingAnEndpointShape() {
+        Map<String, String> changeStreamSource = minimalChangeStreamOptions();
+        changeStreamSource.put("emulator-endpoint", "localhost:1");
+        changeStreamSource.put("endpoint", "http://malformed");
+        assertThatThrownBy(() -> source(CHANGE_STREAM_SCHEMA, changeStreamSource))
+                .rootCause()
+                .hasMessageContaining(
+                        "Options 'emulator-endpoint' are not valid when 'scan.mode' = 'change-stream'")
+                .hasMessageNotContaining("http://");
+    }
+
+    @Test
+    void aKeyFileCombinesWithTheEndpoints() {
+        Map<String, String> options = minimalOptions();
+        options.put("service-account-key-file", "/key.json");
+        options.put("endpoint", DATA_ENDPOINT);
+        options.put("admin-endpoint", ADMIN_ENDPOINT);
+
+        assertThat(built(SCHEMA, options).getConfig().getDataEndpoint())
+                .isEqualTo(serviceEndpoint(DATA_ENDPOINT));
+    }
+
+    @Test
+    void theEndpointsSurviveACopyAndTakePartInEquality() {
+        Map<String, String> options = minimalOptions();
+        options.put("endpoint", DATA_ENDPOINT);
+        options.put("admin-endpoint", ADMIN_ENDPOINT);
+        DynamicTableSink sink = sink(options);
+        DynamicTableSource source = source(options);
+
+        assertThat(sink.copy()).isEqualTo(sink);
+        assertThat(source.copy()).isEqualTo(source);
+        assertThat(sink).isNotEqualTo(sink(minimalOptions()));
+        assertThat(source).isNotEqualTo(source(minimalOptions()));
     }
 }

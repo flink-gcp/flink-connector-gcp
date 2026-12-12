@@ -24,6 +24,7 @@ import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.failure.FailureHandlerContext;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -91,7 +92,7 @@ class SingleRowRequestSinksTest {
                         corrupted(BigtableRequestOptions.builder().build()),
                         handler,
                         null,
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         false,
                         true);
 
@@ -191,7 +192,7 @@ class SingleRowRequestSinksTest {
                         BigtableRequestOptions.builder().build(),
                         handler,
                         "/missing/mounted-bigtable-key.json",
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         false,
                         true);
 
@@ -265,7 +266,7 @@ class SingleRowRequestSinksTest {
                 config.getRequestOptions(),
                 config.getFailedRequestHandler(),
                 null,
-                null,
+                ClientEndpoint.serviceDefault(),
                 config.isExportClientMetricsToFlink(),
                 config.isExportClientMetricsToCloudMonitoring());
     }
@@ -280,7 +281,7 @@ class SingleRowRequestSinksTest {
                 BigtableRequestOptions.builder().build(),
                 new LifecycleRecordingHandler(),
                 null,
-                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"),
+                ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")),
                 exportToFlink,
                 exportToCloudMonitoring);
     }
@@ -296,7 +297,7 @@ class SingleRowRequestSinksTest {
                 BigtableRequestOptions.builder().build(),
                 handler,
                 null,
-                null,
+                ClientEndpoint.serviceDefault(),
                 false,
                 true);
     }

@@ -22,6 +22,7 @@ import com.google.bigtable.admin.v2.ColumnFamily;
 import com.google.bigtable.admin.v2.GcRule;
 import com.google.bigtable.admin.v2.Table;
 import com.google.bigtable.admin.v2.Type;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.ColumnFamilyType;
@@ -156,7 +157,7 @@ class BigtableStagedTableAdminTest {
     @Test
     void metadataClientsShareRuntimeCredentials() throws Exception {
         NoCredentialsProvider credentials = NoCredentialsProvider.create();
-        var tableAdmin = new BigtableStagedTableAdmin(null, credentials);
+        var tableAdmin = new BigtableStagedTableAdmin(ClientEndpoint.serviceDefault(), credentials);
         assertThat(tableAdmin.instanceSettings().getCredentialsProvider()).isSameAs(credentials);
         assertThat(tableAdmin.tableSettings().getCredentialsProvider()).isSameAs(credentials);
     }
@@ -165,7 +166,8 @@ class BigtableStagedTableAdminTest {
     void metadataClientsOnAnEmulatorCarryNoCredentials() throws Exception {
         var tableAdmin =
                 new BigtableStagedTableAdmin(
-                        EmulatorEndpoint.parse("localhost:1234", "test"), null);
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1234", "test")),
+                        null);
         assertThat(tableAdmin.instanceSettings().getCredentialsProvider())
                 .isInstanceOf(NoCredentialsProvider.class);
         assertThat(tableAdmin.tableSettings().getCredentialsProvider())

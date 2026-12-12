@@ -20,6 +20,7 @@ import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.models.TableId;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import org.junit.jupiter.api.Test;
@@ -198,7 +199,9 @@ class LazyBigtableDataClientTest {
 
     @Test
     void closeClearsCredentialsAndRefusesAWaitingInjection() throws Exception {
-        LazyBigtableDataClient holder = new LazyBigtableDataClient("test holder", null, null, true);
+        LazyBigtableDataClient holder =
+                new LazyBigtableDataClient(
+                        "test holder", null, ClientEndpoint.serviceDefault(), true);
         NoCredentialsProvider credentials = NoCredentialsProvider.create();
         holder.useCredentials(credentials);
         assertThat(holder.settings(TABLE).getStubSettings().getCredentialsProvider())
@@ -279,14 +282,15 @@ class LazyBigtableDataClientTest {
      * emulator builder installs its own metrics choices first. Only its settings are built.
      */
     private static LazyBigtableDataClient productionHolder(boolean exportToCloudMonitoring) {
-        return new LazyBigtableDataClient("test holder", null, null, exportToCloudMonitoring);
+        return new LazyBigtableDataClient(
+                "test holder", null, ClientEndpoint.serviceDefault(), exportToCloudMonitoring);
     }
 
     private static LazyBigtableDataClient holder() {
         return new LazyBigtableDataClient(
                 "test holder",
                 null,
-                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"),
+                ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")),
                 true);
     }
 

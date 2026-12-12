@@ -41,6 +41,7 @@ import com.google.cloud.bigtable.data.v2.internal.RequestContext;
 import com.google.cloud.bigtable.data.v2.models.ConditionalRowMutation;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.DefaultMutationBatcherFactory;
@@ -236,7 +237,7 @@ class LocalStagedHarness implements AutoCloseable {
         return new DefaultSingleRowClientFactory(
                 PROFILE,
                 BigtableRequestOptions.builder().build(),
-                EmulatorEndpoint.parse(endpoint, "endpoint"),
+                ClientEndpoint.emulator(EmulatorEndpoint.parse(endpoint, "endpoint")),
                 null,
                 true,
                 null);
@@ -246,7 +247,7 @@ class LocalStagedHarness implements AutoCloseable {
         return new DefaultMutationBatcherFactory(
                 PROFILE,
                 BigtableWriterOptions.builder().maxInFlightEntries(inFlight).build(),
-                EmulatorEndpoint.parse(endpoint, "endpoint"),
+                ClientEndpoint.emulator(EmulatorEndpoint.parse(endpoint, "endpoint")),
                 null);
     }
 

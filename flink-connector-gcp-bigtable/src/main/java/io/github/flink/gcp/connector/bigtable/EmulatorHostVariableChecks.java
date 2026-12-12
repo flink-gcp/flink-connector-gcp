@@ -19,7 +19,7 @@ package io.github.flink.gcp.connector.bigtable;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 
 import javax.annotation.Nullable;
 
@@ -34,7 +34,9 @@ import javax.annotation.Nullable;
  * that host, with nothing but an INFO line from the library to say so; one it cannot parse fails in
  * its parser. The admin clients' settings never read it. Rather than let the two families diverge,
  * the connector fails before either is built. A configured emulator endpoint takes precedence, and
- * the variable is not consulted then.
+ * the variable is not consulted then. A configured production endpoint does not: the library would
+ * still build the data client for an emulator, over a plaintext channel, so the variable is refused
+ * beside it as beside the default endpoint (ADR-0213).
  */
 @Internal
 final class EmulatorHostVariableChecks {
@@ -47,30 +49,28 @@ final class EmulatorHostVariableChecks {
     /**
      * Checks the process environment.
      *
-     * @param emulatorEndpoint the configured emulator endpoint, or {@code null} for production
-     * @throws IllegalStateException if the variable is set to a non-empty value and no emulator
-     *     endpoint is configured
+     * @param endpoint where the client sends its calls
+     * @throws IllegalStateException if the variable is set to a non-empty value and the client does
+     *     not reach an emulator
      */
-    static void checkUnsetFor(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        // Not read at all beside an endpoint, which a security policy denying it then cannot fail.
-        if (emulatorEndpoint == null) {
-            check(System.getenv(NAME), null);
+    static void checkUnsetFor(ClientEndpoint endpoint) {
+        // Not read at all beside an emulator, which a security policy denying it then cannot fail.
+        if (!endpoint.isEmulator()) {
+            check(System.getenv(NAME));
         }
     }
 
     /**
-     * Checks a value of the variable; the seam {@link #checkUnsetFor(EmulatorEndpoint)} reads the
-     * process environment through.
+     * Checks a value of the variable, the seam {@link #checkUnsetFor(ClientEndpoint)} reads the
+     * process environment through, for a client that does not reach an emulator.
      *
      * @param value the variable's value, or {@code null} if it is unset
-     * @param emulatorEndpoint the configured emulator endpoint, or {@code null} for production
-     * @throws IllegalStateException if {@code value} is non-empty and no emulator endpoint is
-     *     configured
+     * @throws IllegalStateException if {@code value} is non-empty
      */
     @VisibleForTesting
-    static void check(@Nullable String value, @Nullable EmulatorEndpoint emulatorEndpoint) {
+    static void check(@Nullable String value) {
         // An empty value is unset to the client library too.
-        if (emulatorEndpoint != null || value == null || value.isEmpty()) {
+        if (value == null || value.isEmpty()) {
             return;
         }
         throw new IllegalStateException(

@@ -74,6 +74,8 @@ public final class BigtableChangeStreamDynamicSource
     @Nullable private final String lineageTableName;
     private final String appProfileId;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final String endpoint;
+    @Nullable private final String adminEndpoint;
 
     /**
      * The two client-metrics options as the DDL set them, {@code null} where it did not: an unset
@@ -111,6 +113,8 @@ public final class BigtableChangeStreamDynamicSource
         this.appProfileId =
                 Preconditions.checkNotNull(builder.appProfileId, "appProfileId must not be null");
         this.serviceAccountKeyFile = builder.serviceAccountKeyFile;
+        this.endpoint = builder.endpoint;
+        this.adminEndpoint = builder.adminEndpoint;
         this.exportClientMetricsToFlink = builder.exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = builder.exportClientMetricsToCloudMonitoring;
         this.startPosition = builder.startPosition;
@@ -249,6 +253,12 @@ public final class BigtableChangeStreamDynamicSource
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
+        if (adminEndpoint != null) {
+            builder.adminEndpoint(adminEndpoint);
+        }
         OptionSetters.accept(
                 BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK.key(),
                 exportClientMetricsToFlink,
@@ -293,6 +303,8 @@ public final class BigtableChangeStreamDynamicSource
                         .lineageTableName(lineageTableName)
                         .appProfileId(appProfileId)
                         .serviceAccountKeyFile(serviceAccountKeyFile)
+                        .endpoint(endpoint)
+                        .adminEndpoint(adminEndpoint)
                         .exportClientMetricsToFlink(exportClientMetricsToFlink)
                         .exportClientMetricsToCloudMonitoring(exportClientMetricsToCloudMonitoring)
                         .startPosition(startPosition)
@@ -338,6 +350,8 @@ public final class BigtableChangeStreamDynamicSource
                 && Objects.equals(lineageTableName, that.lineageTableName)
                 && appProfileId.equals(that.appProfileId)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
+                && Objects.equals(endpoint, that.endpoint)
+                && Objects.equals(adminEndpoint, that.adminEndpoint)
                 && Objects.equals(exportClientMetricsToFlink, that.exportClientMetricsToFlink)
                 && Objects.equals(
                         exportClientMetricsToCloudMonitoring,
@@ -369,6 +383,8 @@ public final class BigtableChangeStreamDynamicSource
                 lineageTableName,
                 appProfileId,
                 serviceAccountKeyFile,
+                endpoint,
+                adminEndpoint,
                 exportClientMetricsToFlink,
                 exportClientMetricsToCloudMonitoring,
                 startPosition,
@@ -402,6 +418,8 @@ public final class BigtableChangeStreamDynamicSource
         @Nullable private TableDestination destination;
         @Nullable private String appProfileId;
         @Nullable private String serviceAccountKeyFile;
+        @Nullable private String endpoint;
+        @Nullable private String adminEndpoint;
         @Nullable private Boolean exportClientMetricsToFlink;
         @Nullable private Boolean exportClientMetricsToCloudMonitoring;
         @Nullable private StartPosition startPosition;
@@ -451,6 +469,25 @@ public final class BigtableChangeStreamDynamicSource
          */
         public Builder appProfileId(String appProfileId) {
             this.appProfileId = appProfileId;
+            return this;
+        }
+
+        /**
+         * @param endpoint the 'endpoint' option's value, or {@code null} for the default endpoint
+         * @return this builder
+         */
+        public Builder endpoint(@Nullable String endpoint) {
+            this.endpoint = endpoint;
+            return this;
+        }
+
+        /**
+         * @param adminEndpoint the 'admin-endpoint' option's value, or {@code null} for the default
+         *     endpoint
+         * @return this builder
+         */
+        public Builder adminEndpoint(@Nullable String adminEndpoint) {
+            this.adminEndpoint = adminEndpoint;
             return this;
         }
 

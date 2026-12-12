@@ -33,7 +33,7 @@ import com.google.bigtable.admin.v2.TableName;
 import com.google.bigtable.admin.v2.Type;
 import com.google.cloud.bigtable.admin.v2.BaseBigtableTableAdminSettings;
 import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClientV2;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -88,31 +88,36 @@ public class BigtableTableAdmin implements TableAdmin {
 
     private static final Logger LOG = LoggerFactory.getLogger(BigtableTableAdmin.class);
 
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     @Nullable private final CredentialsProvider credentialsOverride;
 
-    /** Creates an admin using application-default credentials. */
+    /** Creates an admin at the default endpoint, using application-default credentials. */
     public BigtableTableAdmin() {
-        this(null, null);
+        this(ClientEndpoint.serviceDefault(), null);
+    }
+
+    /**
+     * Creates an admin using application-default credentials, or none on an emulator.
+     *
+     * @param endpoint the Admin API endpoint
+     */
+    public BigtableTableAdmin(ClientEndpoint endpoint) {
+        this(endpoint, null);
     }
 
     /**
      * Creates the admin.
      *
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Bigtable with application-default credentials
+     * @param endpoint the Admin API endpoint
+     * @param credentialsOverride the runtime-loaded service-account provider, or {@code null} to
+     *     preserve application-default credentials
      */
-    public BigtableTableAdmin(@Nullable EmulatorEndpoint emulatorEndpoint) {
-        this(emulatorEndpoint, null);
-    }
-
     public BigtableTableAdmin(
-            @Nullable EmulatorEndpoint emulatorEndpoint,
-            @Nullable CredentialsProvider credentialsOverride) {
+            ClientEndpoint endpoint, @Nullable CredentialsProvider credentialsOverride) {
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         Preconditions.checkArgument(
-                emulatorEndpoint == null || credentialsOverride == null,
+                !endpoint.isEmulator() || credentialsOverride == null,
                 "credentialsOverride cannot be combined with an emulator endpoint");
-        this.emulatorEndpoint = emulatorEndpoint;
         this.credentialsOverride = credentialsOverride;
     }
 
@@ -424,8 +429,7 @@ public class BigtableTableAdmin implements TableAdmin {
     private GrpcEventLoops.LeasedClient<BigtableTableAdminClientV2> newClient() throws IOException {
         try {
             return BigtableClients.openTableAdmin(
-                    BigtableClients.tableAdminSettings(emulatorEndpoint, credentialsOverride),
-                    emulatorEndpoint);
+                    BigtableClients.tableAdminSettings(endpoint, credentialsOverride), endpoint);
         } catch (IOException | RuntimeException e) {
             throw new IOException("Failed to create the Bigtable admin client", e);
         }
@@ -433,7 +437,7 @@ public class BigtableTableAdmin implements TableAdmin {
 
     /** Builds the admin settings, exposed so tests can verify credential injection. */
     @VisibleForTesting
-    BaseBigtableTableAdminSettings settings() throws IOException {
-        return BigtableClients.tableAdminSettings(emulatorEndpoint, credentialsOverride).build();
+    public BaseBigtableTableAdminSettings settings() throws IOException {
+        return BigtableClients.tableAdminSettings(endpoint, credentialsOverride).build();
     }
 }

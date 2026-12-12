@@ -29,7 +29,7 @@ import com.google.bigtable.admin.v2.TableName;
 import com.google.bigtable.admin.v2.Type;
 import com.google.cloud.bigtable.admin.v2.BaseBigtableTableAdminSettings;
 import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClientV2;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 
@@ -83,7 +83,7 @@ final class BigtableServiceCatalogClient implements BigtableCatalogClient {
      *
      * @param project the project that owns the instance
      * @param instance the instance
-     * @param emulatorEndpoint the emulator's endpoint, or {@code null}
+     * @param endpoint the Admin API endpoint
      * @param credentials the credentials, or {@code null} for ADC
      * @return the catalog client
      * @throws IOException if the client cannot be created
@@ -91,22 +91,20 @@ final class BigtableServiceCatalogClient implements BigtableCatalogClient {
     static BigtableServiceCatalogClient open(
             String project,
             String instance,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentials)
             throws IOException {
         return new BigtableServiceCatalogClient(
                 BigtableClients.openTableAdmin(
-                        BigtableClients.tableAdminSettings(emulatorEndpoint, credentials),
-                        emulatorEndpoint),
+                        BigtableClients.tableAdminSettings(endpoint, credentials), endpoint),
                 project,
                 instance);
     }
 
     @VisibleForTesting
     static BaseBigtableTableAdminSettings settings(
-            @Nullable EmulatorEndpoint emulatorEndpoint, @Nullable CredentialsProvider credentials)
-            throws IOException {
-        return BigtableClients.tableAdminSettings(emulatorEndpoint, credentials).build();
+            ClientEndpoint endpoint, @Nullable CredentialsProvider credentials) throws IOException {
+        return BigtableClients.tableAdminSettings(endpoint, credentials).build();
     }
 
     @Override

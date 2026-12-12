@@ -24,6 +24,9 @@ import org.apache.flink.table.factories.FactoryUtil;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.CollectionUtil;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -159,5 +162,69 @@ class BigtableCatalogFactoryTest {
     void namesTheEndpointKeyWhenTheEndpointIsMalformed() {
         assertThatThrownBy(() -> create(options("emulator-endpoint", "no-port")))
                 .hasStackTraceContaining("emulator-endpoint must be host:port");
+    }
+
+    @Test
+    void takesBothEndpointsTogether() {
+        assertThat(
+                        create(
+                                options(
+                                        "endpoint", "bigtable.us-central1.rep.googleapis.com",
+                                        "admin-endpoint", "bigtableadmin.googleapis.com")))
+                .isInstanceOf(BigtableCatalog.class);
+        for (String only : new String[] {"endpoint", "admin-endpoint"}) {
+            assertThatThrownBy(() -> create(options(only, "bigtable.example.com")))
+                    .as(only)
+                    .hasStackTraceContaining(
+                            "Options 'endpoint' and 'admin-endpoint' go together for a catalog");
+        }
+    }
+
+    @Test
+    void refusesTheEndpointsBesideAnEmulatorAndParsesEachUnderItsKey() {
+        assertThatThrownBy(
+                        () ->
+                                create(
+                                        options(
+                                                "endpoint", "http://malformed",
+                                                "admin-endpoint", "bigtableadmin.googleapis.com",
+                                                "emulator-endpoint", "localhost:8086")))
+                .rootCause()
+                .hasMessageStartingWith(
+                        "Options 'endpoint' and 'admin-endpoint' cannot be combined with"
+                                + " 'emulator-endpoint'");
+        assertThatThrownBy(
+                        () ->
+                                create(
+                                        options(
+                                                "endpoint",
+                                                        "bigtable.us-central1.rep.googleapis.com",
+                                                "admin-endpoint",
+                                                        "http://bigtableadmin.googleapis.com")))
+                .hasStackTraceContaining("admin-endpoint must not be an http:// endpoint");
+    }
+
+    /** The catalog's own metadata client follows {@code admin-endpoint}, not {@code endpoint}. */
+    @Test
+    void theCatalogsClientTakesTheAdminEndpoint() {
+        assertThat(
+                        BigtableCatalogFactory.catalogClientEndpoint(
+                                org.apache.flink.configuration.Configuration.fromMap(
+                                        options(
+                                                "endpoint",
+                                                "bigtable.us-central1.rep.googleapis.com",
+                                                "admin-endpoint",
+                                                "bigtableadmin-psc.p.googleapis.com"))))
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "bigtableadmin-psc.p.googleapis.com", "admin-endpoint")));
+        assertThat(
+                        BigtableCatalogFactory.catalogClientEndpoint(
+                                org.apache.flink.configuration.Configuration.fromMap(
+                                        options("emulator-endpoint", "localhost:8086"))))
+                .isEqualTo(
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:8086", "emulator-endpoint")));
     }
 }

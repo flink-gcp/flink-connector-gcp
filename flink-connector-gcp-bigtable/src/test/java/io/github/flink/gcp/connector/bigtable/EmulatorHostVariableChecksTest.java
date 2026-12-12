@@ -16,7 +16,6 @@
 
 package io.github.flink.gcp.connector.bigtable;
 
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -34,28 +33,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Timeout(60)
 class EmulatorHostVariableChecksTest {
 
-    private static final EmulatorEndpoint ENDPOINT =
-            EmulatorEndpoint.parse("localhost:8086", "emulatorEndpoint");
-
     @Test
     void anUnsetOrEmptyVariableIsAccepted() {
-        assertThatCode(() -> EmulatorHostVariableChecks.check(null, null))
-                .doesNotThrowAnyException();
-        assertThatCode(() -> EmulatorHostVariableChecks.check("", null)).doesNotThrowAnyException();
-    }
-
-    @Test
-    void aConfiguredEndpointTakesPrecedence() {
-        assertThatCode(() -> EmulatorHostVariableChecks.check("elsewhere:9000", ENDPOINT))
-                .doesNotThrowAnyException();
-        // Not parsed when an endpoint is configured, as the client library never reads it then.
-        assertThatCode(() -> EmulatorHostVariableChecks.check("not a host", ENDPOINT))
-                .doesNotThrowAnyException();
+        assertThatCode(() -> EmulatorHostVariableChecks.check(null)).doesNotThrowAnyException();
+        assertThatCode(() -> EmulatorHostVariableChecks.check("")).doesNotThrowAnyException();
     }
 
     @Test
     void aSetVariableWithoutAnEndpointIsRefusedByName() {
-        assertThatThrownBy(() -> EmulatorHostVariableChecks.check("localhost:8086", null))
+        assertThatThrownBy(() -> EmulatorHostVariableChecks.check("localhost:8086"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(EmulatorHostVariableChecks.NAME)
                 .hasMessageContaining("'localhost:8086'")
@@ -64,9 +50,11 @@ class EmulatorHostVariableChecksTest {
 
     /**
      * The wiring, in a child JVM whose environment carries the variable, since a test cannot set
-     * its own: every settings path of both client families refuses it, and none fails earlier on
-     * loading credentials (see {@link EmulatorHostVariableChecksProbe}). The variable is named here
-     * literally, and the probe checks that the client library reads the same one.
+     * its own: every settings path of both client families refuses it, at the default endpoint and
+     * at a configured production endpoint alike, none fails earlier on loading credentials, and a
+     * configured emulator endpoint takes precedence over it (see {@link
+     * EmulatorHostVariableChecksProbe}). The variable is named here literally, and the probe checks
+     * that the client library reads the same one.
      */
     @Test
     void everyClientFamilyRefusesTheVariableInAProcessThatSetsIt() throws Exception {

@@ -114,6 +114,7 @@ public final class BigtableDynamicSource
     @Nullable private final ByteString rangeStartClosed;
     @Nullable private final ByteString rangeEndOpen;
     private final List<ByteStringRange> rowRanges;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
 
     /**
@@ -150,6 +151,7 @@ public final class BigtableDynamicSource
         this.rangeStartClosed = builder.rangeStartClosed;
         this.rangeEndOpen = builder.rangeEndOpen;
         this.rowRanges = builder.rowRanges;
+        this.endpoint = builder.endpoint;
         this.emulatorEndpoint = builder.emulatorEndpoint;
         this.exportClientMetricsToFlink = builder.exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = builder.exportClientMetricsToCloudMonitoring;
@@ -246,6 +248,9 @@ public final class BigtableDynamicSource
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -287,6 +292,7 @@ public final class BigtableDynamicSource
                                     ranges,
                                     appProfileId,
                                     serviceAccountKeyFile,
+                                    endpoint,
                                     emulatorEndpoint,
                                     null,
                                     lookupExportsToCloudMonitoring()),
@@ -307,6 +313,7 @@ public final class BigtableDynamicSource
                                     ranges,
                                     appProfileId,
                                     serviceAccountKeyFile,
+                                    endpoint,
                                     emulatorEndpoint,
                                     lookupExportsToFlink(),
                                     lookupExportsToCloudMonitoring(),
@@ -329,6 +336,7 @@ public final class BigtableDynamicSource
                                 ranges,
                                 appProfileId,
                                 serviceAccountKeyFile,
+                                endpoint,
                                 emulatorEndpoint,
                                 lookupExportsToFlink(),
                                 lookupExportsToCloudMonitoring(),
@@ -468,6 +476,7 @@ public final class BigtableDynamicSource
                 .rangeStartClosed(rangeStartClosed)
                 .rangeEndOpen(rangeEndOpen)
                 .rowRanges(rowRanges)
+                .endpoint(endpoint)
                 .emulatorEndpoint(emulatorEndpoint)
                 .exportClientMetricsToFlink(exportClientMetricsToFlink)
                 .exportClientMetricsToCloudMonitoring(exportClientMetricsToCloudMonitoring)
@@ -507,6 +516,7 @@ public final class BigtableDynamicSource
                 && Objects.equals(rangeStartClosed, that.rangeStartClosed)
                 && Objects.equals(rangeEndOpen, that.rangeEndOpen)
                 && rowRanges.equals(that.rowRanges)
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(exportClientMetricsToFlink, that.exportClientMetricsToFlink)
                 && Objects.equals(
@@ -536,6 +546,7 @@ public final class BigtableDynamicSource
                 rangeStartClosed,
                 rangeEndOpen,
                 rowRanges,
+                endpoint,
                 emulatorEndpoint,
                 exportClientMetricsToFlink,
                 exportClientMetricsToCloudMonitoring,
@@ -562,6 +573,7 @@ public final class BigtableDynamicSource
         @Nullable private ByteString rangeStartClosed;
         @Nullable private ByteString rangeEndOpen;
         private List<ByteStringRange> rowRanges = Collections.emptyList();
+        @Nullable private String endpoint;
         @Nullable private String emulatorEndpoint;
         @Nullable private Boolean exportClientMetricsToFlink;
         @Nullable private Boolean exportClientMetricsToCloudMonitoring;
@@ -701,6 +713,15 @@ public final class BigtableDynamicSource
          */
         public Builder rowRanges(List<ByteStringRange> rowRanges) {
             this.rowRanges = RowRanges.copyAll(rowRanges);
+            return this;
+        }
+
+        /**
+         * @param endpoint the 'endpoint' option's value, or {@code null} for the default endpoint
+         * @return this builder
+         */
+        public Builder endpoint(@Nullable String endpoint) {
+            this.endpoint = endpoint;
             return this;
         }
 

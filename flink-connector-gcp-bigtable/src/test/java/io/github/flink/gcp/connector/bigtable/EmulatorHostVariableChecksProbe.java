@@ -18,7 +18,9 @@ package io.github.flink.gcp.connector.bigtable;
 
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -54,15 +56,29 @@ final class EmulatorHostVariableChecksProbe {
         BigtableCredentials.loadTableAdmin(null);
         BigtableCredentials.loadData(null);
 
+        ClientEndpoint byDefault = ClientEndpoint.serviceDefault();
+        // A configured production endpoint does not lift the refusal: the library would still
+        // build the data client for an emulator, over a plaintext channel (ADR-0213).
+        ClientEndpoint configured =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse(
+                                "bigtable.us-central1.rep.googleapis.com", "endpoint"));
         Map<String, Callable<?>> production =
                 Map.of(
-                        "data", () -> BigtableDataClients.settings(TABLE, null, null, null),
-                        "table admin", () -> BigtableClients.tableAdminSettings(null, null),
-                        "instance admin", () -> BigtableClients.instanceAdminSettings(null, null),
+                        "data", () -> BigtableDataClients.settings(TABLE, null, byDefault, null),
+                        "table admin", () -> BigtableClients.tableAdminSettings(byDefault, null),
+                        "instance admin",
+                                () -> BigtableClients.instanceAdminSettings(byDefault, null),
                         "table admin with credentials",
                                 () ->
                                         BigtableClients.tableAdminSettings(
-                                                null, NoCredentialsProvider.create()));
+                                                byDefault, NoCredentialsProvider.create()),
+                        "data at an endpoint",
+                                () -> BigtableDataClients.settings(TABLE, null, configured, null),
+                        "table admin at an endpoint",
+                                () -> BigtableClients.tableAdminSettings(configured, null),
+                        "instance admin at an endpoint",
+                                () -> BigtableClients.instanceAdminSettings(configured, null));
         for (Map.Entry<String, Callable<?>> path : production.entrySet()) {
             try {
                 path.getValue().call();
@@ -75,9 +91,9 @@ final class EmulatorHostVariableChecksProbe {
         }
 
         EmulatorEndpoint endpoint = EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint");
-        BigtableDataClients.settings(TABLE, null, endpoint, null);
-        BigtableClients.tableAdminSettings(endpoint, null);
-        BigtableClients.instanceAdminSettings(endpoint, null);
+        BigtableDataClients.settings(TABLE, null, ClientEndpoint.emulator(endpoint), null);
+        BigtableClients.tableAdminSettings(ClientEndpoint.emulator(endpoint), null);
+        BigtableClients.instanceAdminSettings(ClientEndpoint.emulator(endpoint), null);
 
         System.out.println(OK);
     }

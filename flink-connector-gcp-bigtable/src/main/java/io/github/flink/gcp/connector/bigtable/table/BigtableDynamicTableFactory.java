@@ -38,8 +38,10 @@ import org.apache.flink.table.types.logical.RowType;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
+import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableDeliveryGuarantee;
@@ -128,6 +130,8 @@ public class BigtableDynamicTableFactory
         return new HashSet<>(
                 Arrays.asList(
                         BigtableConnectorOptions.AUTHORIZED_VIEW_ID,
+                        BigtableConnectorOptions.ENDPOINT,
+                        BigtableConnectorOptions.ADMIN_ENDPOINT,
                         BigtableConnectorOptions.EMULATOR_ENDPOINT,
                         BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK,
@@ -236,8 +240,12 @@ public class BigtableDynamicTableFactory
         checkAuthorizedViewWrite(config, writeMode, staged);
         WriteModeOptionChecks.validate(context.getCatalogTable().getOptions(), writeMode, staged);
         BigtableStagedOptions stagedOptions = StagedOptionsMapper.map(config, staged);
-        // After the check that refuses an option outright; see validateEmulatorEndpoint.
-        validateEmulatorEndpoint(config);
+        // After the check that refuses an option outright; see validateEndpoints.
+        validateEndpoints(
+                config,
+                WriteModeOptionChecks.usesBatchWriter(writeMode),
+                "a sink with 'sink.write-mode' 'upsert', 'keep-latest' or 'aggregate', which"
+                        + " may create or check its table through the Admin API");
         if (writeMode == WriteMode.CONDITIONAL) {
             return BigtableConditionalDynamicSink.create(context, config);
         }
@@ -308,6 +316,9 @@ public class BigtableDynamicTableFactory
                 .mapFamilyUpdateMode(
                         config.get(BigtableConnectorOptions.SINK_MAP_FAMILY_UPDATE_MODE))
                 .tableCreateOptions(TableCreateOptionsMapper.map(config, schema, aggregateTypes))
+                .endpoint(config.getOptional(BigtableConnectorOptions.ENDPOINT).orElse(null))
+                .adminEndpoint(
+                        config.getOptional(BigtableConnectorOptions.ADMIN_ENDPOINT).orElse(null))
                 .emulatorEndpoint(
                         config.getOptional(BigtableConnectorOptions.EMULATOR_ENDPOINT).orElse(null))
                 .parallelism(config.getOptional(FactoryUtil.SINK_PARALLELISM).orElse(null))
@@ -409,6 +420,10 @@ public class BigtableDynamicTableFactory
                     .destination(destination)
                     .appProfileId(appProfileId)
                     .serviceAccountKeyFile(serviceAccountKeyFile)
+                    .endpoint(config.getOptional(BigtableConnectorOptions.ENDPOINT).orElse(null))
+                    .adminEndpoint(
+                            config.getOptional(BigtableConnectorOptions.ADMIN_ENDPOINT)
+                                    .orElse(null))
                     .exportClientMetricsToFlink(
                             config.getOptional(
                                             BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK)
@@ -465,6 +480,9 @@ public class BigtableDynamicTableFactory
                 .destination(destination)
                 .appProfileId(appProfileId)
                 .serviceAccountKeyFile(serviceAccountKeyFile)
+                .endpoint(config.getOptional(BigtableConnectorOptions.ENDPOINT).orElse(null))
+                .adminEndpoint(
+                        config.getOptional(BigtableConnectorOptions.ADMIN_ENDPOINT).orElse(null))
                 .exportClientMetricsToFlink(
                         config.getOptional(BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK)
                                 .orElse(null))
@@ -775,8 +793,12 @@ public class BigtableDynamicTableFactory
         validateCredentialsMode(config);
         DataType physicalDataType = context.getPhysicalRowDataType();
         validateSourceModeOptions(context, scanMode);
-        // After the check that refuses an option outright; see validateEmulatorEndpoint.
-        validateEmulatorEndpoint(config);
+        // After the check that refuses an option outright; see validateEndpoints.
+        validateEndpoints(
+                config,
+                scanMode == ScanMode.CHANGE_STREAM,
+                "a Change Streams source, which checks its application profile and reads the"
+                        + " stream's retention through the Admin API");
         if (scanMode == ScanMode.CHANGE_STREAM) {
             return createChangeStreamSource(context, config, physicalDataType, decodingFormat);
         }
@@ -838,6 +860,7 @@ public class BigtableDynamicTableFactory
                 .rangeStartClosed(rangeStartClosed)
                 .rangeEndOpen(rangeEndOpen)
                 .rowRanges(rowRanges)
+                .endpoint(config.getOptional(BigtableConnectorOptions.ENDPOINT).orElse(null))
                 .emulatorEndpoint(
                         config.getOptional(BigtableConnectorOptions.EMULATOR_ENDPOINT).orElse(null))
                 .exportClientMetricsToFlink(
@@ -939,17 +962,84 @@ public class BigtableDynamicTableFactory
     }
 
     /**
-     * Reaches the lookup path, which {@link BigtableDynamicSource}'s runtimes left until they
-     * opened on a TaskManager (issue #1009, {@code docs/adr/0127}).
+     * Refuses an endpoint configuration the table's clients cannot follow whole, then parses each
+     * endpoint (ADR-0213).
      *
-     * <p>Call it after every check that refuses an option outright, never before one: a DDL told to
-     * remove {@code emulator-endpoint} is not helped by an answer about its shape.
+     * <p>A production endpoint is refused beside {@code emulator-endpoint}, before either value is
+     * parsed: a DDL told to remove one of them is not helped by an answer about a value's shape.
+     * The Data API and the Admin API have separate hosts. A component that opens clients of both
+     * takes {@code endpoint} and {@code admin-endpoint} together, since an unset one would send
+     * that API's traffic to its default endpoint. A component that opens data clients only needs
+     * {@code endpoint} and accepts {@code admin-endpoint} beside it unused, as a catalog carries
+     * both into every table; {@code admin-endpoint} alone would leave every client it opens on the
+     * default endpoint, and is refused.
      *
-     * <p>The rejection is left as the {@code IllegalArgumentException} the parse throws, which
-     * {@code FactoryUtil} wraps, matching {@code TableDestination.of} above rather than the {@code
-     * ValidationException} the option-shape checks in this class raise directly.
+     * <p>The parse reaches the lookup path, which {@link BigtableDynamicSource}'s runtimes left
+     * until they opened on a TaskManager (issue #1009, {@code docs/adr/0127}). Call this after
+     * every check that refuses an option outright, never before one. A parse failure is left as the
+     * {@code IllegalArgumentException} the parse throws, which {@code FactoryUtil} wraps, matching
+     * {@code TableDestination.of} rather than the {@code ValidationException} the option-shape
+     * checks in this class raise directly.
+     *
+     * @param config the options
+     * @param usesAdminApi whether the component opens Admin API clients
+     * @param adminComponent the component that does, named in the refusal of half the pair
      */
-    private static void validateEmulatorEndpoint(ReadableConfig config) {
+    public static void validateEndpoints(
+            ReadableConfig config, boolean usesAdminApi, String adminComponent) {
+        boolean endpoint = config.getOptional(BigtableConnectorOptions.ENDPOINT).isPresent();
+        boolean adminEndpoint =
+                config.getOptional(BigtableConnectorOptions.ADMIN_ENDPOINT).isPresent();
+        if ((endpoint || adminEndpoint)
+                && config.getOptional(BigtableConnectorOptions.EMULATOR_ENDPOINT).isPresent()) {
+            throw new ValidationException(
+                    String.format(
+                            "Options '%s' and '%s' cannot be combined with '%s': a production"
+                                    + " endpoint is reached over TLS with credentials, an emulator"
+                                    + " over plaintext without them. Remove one of the two kinds.",
+                            BigtableConnectorOptions.ENDPOINT.key(),
+                            BigtableConnectorOptions.ADMIN_ENDPOINT.key(),
+                            BigtableConnectorOptions.EMULATOR_ENDPOINT.key()));
+        }
+        if (usesAdminApi && endpoint != adminEndpoint) {
+            throw new ValidationException(
+                    String.format(
+                            "Options '%s' and '%s' go together for %s: the Data API and the"
+                                    + " Admin API are separate hosts, and an unset one would send"
+                                    + " that API's traffic to its default endpoint. Set '%s'."
+                                    + " Bigtable has no regional Admin API endpoint, so beside a"
+                                    + " regional '%s' set '%s' = '%s'.",
+                            BigtableConnectorOptions.ENDPOINT.key(),
+                            BigtableConnectorOptions.ADMIN_ENDPOINT.key(),
+                            adminComponent,
+                            (endpoint
+                                            ? BigtableConnectorOptions.ADMIN_ENDPOINT
+                                            : BigtableConnectorOptions.ENDPOINT)
+                                    .key(),
+                            BigtableConnectorOptions.ENDPOINT.key(),
+                            BigtableConnectorOptions.ADMIN_ENDPOINT.key(),
+                            BigtableEndpoints.GLOBAL_ADMIN_HOST));
+        }
+        if (!usesAdminApi && adminEndpoint && !endpoint) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' is set but '%s' is not: this table's reads and its"
+                                    + " writes in this mode open Data API clients only, which '%s'"
+                                    + " points at, so they would reach the default endpoint.",
+                            BigtableConnectorOptions.ADMIN_ENDPOINT.key(),
+                            BigtableConnectorOptions.ENDPOINT.key(),
+                            BigtableConnectorOptions.ENDPOINT.key()));
+        }
+        config.getOptional(BigtableConnectorOptions.ENDPOINT)
+                .ifPresent(
+                        value ->
+                                ServiceEndpoint.parse(
+                                        value, BigtableConnectorOptions.ENDPOINT.key()));
+        config.getOptional(BigtableConnectorOptions.ADMIN_ENDPOINT)
+                .ifPresent(
+                        value ->
+                                ServiceEndpoint.parse(
+                                        value, BigtableConnectorOptions.ADMIN_ENDPOINT.key()));
         config.getOptional(BigtableConnectorOptions.EMULATOR_ENDPOINT)
                 .ifPresent(
                         value ->

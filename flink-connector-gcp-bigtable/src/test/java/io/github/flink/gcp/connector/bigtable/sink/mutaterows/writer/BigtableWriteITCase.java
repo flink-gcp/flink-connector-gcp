@@ -22,6 +22,7 @@ import org.apache.flink.api.connector.sink2.SinkWriter;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableEmulatorITCase;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -249,12 +250,15 @@ class BigtableWriteITCase extends AbstractBigtableEmulatorITCase {
                 new DefaultMutationBatcherFactory(
                         null,
                         options,
-                        EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")));
         return ((BigtableMutateRowsSink<String>) sink)
                 .createWriter(
                         factory,
                         new BigtableTableAdmin(
-                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")),
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                emulatorEndpoint(), "emulatorEndpoint"))),
                         new FakeMailboxExecutor(),
                         TestSinkWriterMetricGroup.create());
     }

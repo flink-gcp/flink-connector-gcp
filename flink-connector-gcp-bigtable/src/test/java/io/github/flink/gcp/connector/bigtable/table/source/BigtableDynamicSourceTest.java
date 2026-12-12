@@ -775,6 +775,62 @@ class BigtableDynamicSourceTest {
                         .settings());
     }
 
+    /**
+     * The 'endpoint' option string reaches every lookup path's client, which makes the choice when
+     * it opens (ADR-0213): the synchronous and asynchronous point lookups and the full cache.
+     */
+    @Test
+    void everyLookupPathReachesTheConfiguredEndpoint() throws Exception {
+        String endpoint = "bigtable.us-central1.rep.googleapis.com";
+        BigtableDynamicSource.Builder configured =
+                minimal().emulatorEndpoint(null).endpoint(endpoint);
+
+        LookupFunction sync =
+                ((LookupFunctionProvider) lookupProvider(configured.build(), 0))
+                        .createLookupFunction();
+        assertThat(
+                        pointLookupOf(((BigtableRowDataLookupFunction) sync).support())
+                                .settings(null)
+                                .getStubSettings()
+                                .getEndpoint())
+                .isEqualTo(endpoint + ":443");
+        AsyncLookupFunction async =
+                ((AsyncLookupFunctionProvider)
+                                lookupProvider(
+                                        configured
+                                                .lookupOptions(
+                                                        lookupOptions("lookup.async", "true"))
+                                                .build(),
+                                        0))
+                        .createAsyncLookupFunction();
+        assertThat(
+                        pointLookupOf(((BigtableRowDataAsyncLookupFunction) async).support())
+                                .settings(null)
+                                .getStubSettings()
+                                .getEndpoint())
+                .isEqualTo(endpoint + ":443");
+        FullCachingLookupProvider full =
+                (FullCachingLookupProvider)
+                        lookupProvider(
+                                configured
+                                        .lookupOptions(
+                                                lookupOptions(
+                                                        "lookup.cache",
+                                                        "full",
+                                                        "lookup.full-cache.periodic-reload.interval",
+                                                        "1 min"))
+                                        .build(),
+                                0);
+        assertThat(
+                        ((BigtableFullCacheInputFormat)
+                                        ((InputFormatProvider) full.getScanRuntimeProvider())
+                                                .createInputFormat())
+                                .settings()
+                                .getStubSettings()
+                                .getEndpoint())
+                .isEqualTo(endpoint + ":443");
+    }
+
     @Test
     void everyLookupPathReadsThroughTheConfiguredAuthorizedView() throws Exception {
         try (RecordingBigtableService service = new RecordingBigtableService()) {

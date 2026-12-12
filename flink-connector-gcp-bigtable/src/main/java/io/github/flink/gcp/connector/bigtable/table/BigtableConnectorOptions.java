@@ -158,6 +158,59 @@ public final class BigtableConnectorOptions {
                                     + " 'sink.delivery-guarantee' = 'exactly-once'.");
 
     /**
+     * A production endpoint for the Bigtable Data API, reached over TLS with the table's
+     * credentials in place of the default endpoint: a regional endpoint such as
+     * 'bigtable.us-central1.rep.googleapis.com', or a Private Service Connect endpoint. Written as
+     * host, host:port, https://host or https://host:port, with 443 when no port is given. A Change
+     * Streams source and a sink with 'sink.write-mode' 'upsert', 'keep-latest' or 'aggregate' also
+     * require 'admin-endpoint'. Rejected beside 'emulator-endpoint'.
+     */
+    public static final ConfigOption<String> ENDPOINT =
+            ConfigOptions.key("endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A production endpoint for the Bigtable Data API, reached over"
+                                    + " TLS with the table's credentials in place of the default"
+                                    + " endpoint: a regional endpoint such as"
+                                    + " 'bigtable.us-central1.rep.googleapis.com', or a Private"
+                                    + " Service Connect endpoint. Written as host, host:port,"
+                                    + " https://host or https://host:port, with 443 when no port is"
+                                    + " given. A Change Streams source and a sink with"
+                                    + " 'sink.write-mode' 'upsert', 'keep-latest' or 'aggregate' also"
+                                    + " require 'admin-endpoint'. Rejected beside"
+                                    + " 'emulator-endpoint'.");
+
+    /**
+     * A production endpoint for the Bigtable Admin API, reached over TLS with the table's
+     * credentials in place of the default endpoint: a Private Service Connect endpoint, or
+     * 'bigtableadmin.googleapis.com' beside a regional 'endpoint', since the Admin API has no
+     * regional endpoint. Written in the forms 'endpoint' takes. Required with 'endpoint' by a
+     * Change Streams source, which checks its application profile and reads the stream's retention,
+     * and by a sink with 'sink.write-mode' 'upsert', 'keep-latest' or 'aggregate', which may create
+     * or check its table. Other reads and writes open no Admin API client and accept it beside
+     * 'endpoint' without effect. Rejected without 'endpoint', and beside 'emulator-endpoint'.
+     */
+    public static final ConfigOption<String> ADMIN_ENDPOINT =
+            ConfigOptions.key("admin-endpoint")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A production endpoint for the Bigtable Admin API, reached over"
+                                    + " TLS with the table's credentials in place of the default"
+                                    + " endpoint: a Private Service Connect endpoint, or"
+                                    + " 'bigtableadmin.googleapis.com' beside a regional 'endpoint',"
+                                    + " since the Admin API has no regional endpoint. Written in the"
+                                    + " forms 'endpoint' takes. Required with 'endpoint' by a Change"
+                                    + " Streams source, which checks its application profile and"
+                                    + " reads the stream's retention, and by a sink with"
+                                    + " 'sink.write-mode' 'upsert', 'keep-latest' or 'aggregate',"
+                                    + " which may create or check its table. Other reads and writes"
+                                    + " open no Admin API client and accept it beside 'endpoint'"
+                                    + " without effect. Rejected without 'endpoint', and beside"
+                                    + " 'emulator-endpoint'.");
+
+    /**
      * A Bigtable emulator's endpoint as 'host:port'. Connects over plaintext without credentials,
      * so it is for testing only.
      */

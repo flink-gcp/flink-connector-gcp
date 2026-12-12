@@ -21,6 +21,7 @@ import org.apache.flink.util.InstantiationUtil;
 
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.serializer.BigtableSerializationSchema;
@@ -63,8 +64,11 @@ class BigtableSinkBuilderTest {
         assertThat(config.getServiceAccountKeyFile()).isNull();
         assertThat(config.getWriterOptions()).isSameAs(writerOptions);
         assertThat(config.getFailedMutationHandler()).isSameAs(handler);
-        assertThat(config.getEmulatorEndpoint())
-                .isEqualTo(EmulatorEndpoint.parse("localhost:8086", "emulatorEndpoint"));
+        ClientEndpoint emulator =
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse("localhost:8086", "emulatorEndpoint"));
+        assertThat(config.getDataEndpoint()).isEqualTo(emulator);
+        assertThat(config.getAdminEndpoint()).isEqualTo(emulator);
     }
 
     @Test
@@ -74,7 +78,8 @@ class BigtableSinkBuilderTest {
 
         assertThat(config.getAppProfileId()).isNull();
         assertThat(config.getServiceAccountKeyFile()).isNull();
-        assertThat(config.getEmulatorEndpoint()).isNull();
+        assertThat(config.getDataEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
+        assertThat(config.getAdminEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
         assertThat(config.getWriterOptions()).isEqualTo(BigtableWriterOptions.defaults());
         // Fail the job, so a mutation is never dropped by a sink nobody configured.
         assertThat(config.getFailedMutationHandler()).isSameAs(FailureHandler.failJob());

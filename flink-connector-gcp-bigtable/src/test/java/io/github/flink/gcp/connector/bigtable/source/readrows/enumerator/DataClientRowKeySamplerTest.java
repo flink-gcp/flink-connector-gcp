@@ -21,6 +21,7 @@ import org.apache.flink.util.InstantiationUtil;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
@@ -54,7 +55,9 @@ class DataClientRowKeySamplerTest {
                 new DataClientRowKeySampler(
                                 "boost-profile",
                                 null,
-                                EmulatorEndpoint.parse("bigtable.example:9035", "emulatorEndpoint"))
+                                ClientEndpoint.emulator(
+                                        EmulatorEndpoint.parse(
+                                                "bigtable.example:9035", "emulatorEndpoint")))
                         .settings(TABLE);
 
         assertThat(settings.getProjectId()).isEqualTo("p");
@@ -67,7 +70,8 @@ class DataClientRowKeySamplerTest {
     void theFactoryCarriesTheClientMetricsChoicesToEverySamplersClient() throws Exception {
         DataClientRowKeySampler sampler =
                 (DataClientRowKeySampler)
-                        new DefaultRowKeySamplerFactory(null, null, null).create();
+                        new DefaultRowKeySamplerFactory(null, null, ClientEndpoint.serviceDefault())
+                                .create();
         ClientMetrics metrics = ClientMetrics.create("method");
 
         ClientMetricsSettings.assertExportsNothing(sampler.settings(TABLE));
@@ -89,7 +93,9 @@ class DataClientRowKeySamplerTest {
                 new DefaultRowKeySamplerFactory(
                         "boost-profile",
                         null,
-                        EmulatorEndpoint.parse("bigtable.example:9035", "emulatorEndpoint"));
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(
+                                        "bigtable.example:9035", "emulatorEndpoint")));
 
         DefaultRowKeySamplerFactory back =
                 InstantiationUtil.deserializeObject(
@@ -140,7 +146,8 @@ class DataClientRowKeySamplerTest {
 
     @Test
     void injectsTheRuntimeCredentialProvider() throws Exception {
-        DataClientRowKeySampler sampler = new DataClientRowKeySampler(null, null, null);
+        DataClientRowKeySampler sampler =
+                new DataClientRowKeySampler(null, null, ClientEndpoint.serviceDefault());
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         sampler.useCredentials(provider);
 
@@ -150,7 +157,11 @@ class DataClientRowKeySamplerTest {
 
     @Test
     void closingWithoutHavingSampledReleasesNothingAndFailsNothing() {
-        assertThatCode(() -> new DataClientRowKeySampler(null, null, null).close())
+        assertThatCode(
+                        () ->
+                                new DataClientRowKeySampler(
+                                                null, null, ClientEndpoint.serviceDefault())
+                                        .close())
                 .doesNotThrowAnyException();
     }
 
@@ -158,7 +169,10 @@ class DataClientRowKeySamplerTest {
     void refusesToBuildAClientAfterItHasBeenClosed() throws IOException {
         DataClientRowKeySampler sampler =
                 new DataClientRowKeySampler(
-                        null, null, EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint"));
+                        null,
+                        null,
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
         sampler.close();
 
         assertThatThrownBy(() -> sampler.sample(TABLE))

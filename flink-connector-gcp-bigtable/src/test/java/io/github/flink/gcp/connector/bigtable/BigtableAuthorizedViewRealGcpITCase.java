@@ -30,6 +30,7 @@ import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableWriterOptions;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.DefaultMutationBatcherFactory;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.MutationBatcher;
@@ -361,7 +362,8 @@ class BigtableAuthorizedViewRealGcpITCase extends AbstractBigtableRealGcpITCase 
 
     private static List<RowKeySample> sample(TableDestination table, @Nullable String view)
             throws Exception {
-        DataClientRowKeySampler sampler = new DataClientRowKeySampler(null, view, null);
+        DataClientRowKeySampler sampler =
+                new DataClientRowKeySampler(null, view, ClientEndpoint.serviceDefault());
         try {
             sampler.useCredentials(viewOnly);
             return sampler.sample(table);
@@ -373,7 +375,8 @@ class BigtableAuthorizedViewRealGcpITCase extends AbstractBigtableRealGcpITCase 
     private static List<Row> scan(
             TableDestination table, @Nullable String view, @Nullable Filters.Filter filter)
             throws Exception {
-        DataClientRowStreamOpener opener = new DataClientRowStreamOpener(null, view, null, false);
+        DataClientRowStreamOpener opener =
+                new DataClientRowStreamOpener(null, view, ClientEndpoint.serviceDefault(), false);
         List<Row> rows = new ArrayList<>();
         try {
             opener.useCredentials(viewOnly);
@@ -399,7 +402,13 @@ class BigtableAuthorizedViewRealGcpITCase extends AbstractBigtableRealGcpITCase 
             throws Exception {
         DefaultMutationBatcherFactory factory =
                 new DefaultMutationBatcherFactory(
-                        null, view, BigtableWriterOptions.defaults(), null, viewOnly, false, null);
+                        null,
+                        view,
+                        BigtableWriterOptions.defaults(),
+                        ClientEndpoint.serviceDefault(),
+                        viewOnly,
+                        false,
+                        null);
         try {
             MutationBatcher batcher = factory.create(writeTable);
             try {
@@ -453,7 +462,7 @@ class BigtableAuthorizedViewRealGcpITCase extends AbstractBigtableRealGcpITCase 
                 new DefaultSingleRowClientFactory(
                         null,
                         BigtableRequestOptions.builder().build(),
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         viewOnly,
                         false,
                         null);

@@ -21,6 +21,7 @@ import com.google.cloud.bigtable.data.v2.models.AuthorizedViewId;
 import com.google.cloud.bigtable.data.v2.models.TableId;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.DestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
@@ -799,7 +800,7 @@ class SingleRowRequestWriterTest {
                         options,
                         handler,
                         null,
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         false,
                         true),
                 factory,

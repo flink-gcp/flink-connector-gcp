@@ -29,6 +29,7 @@ import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Duration;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -69,7 +70,11 @@ class DefaultChangeStreamCoordinatorClientTest {
     void refusesToBuildAClientAfterItHasBeenClosed() throws Exception {
         DefaultChangeStreamCoordinatorClient client =
                 new DefaultChangeStreamCoordinatorClient(
-                        DESTINATION, "single-cluster", NoCredentialsProvider.create());
+                        DESTINATION,
+                        "single-cluster",
+                        ClientEndpoint.serviceDefault(),
+                        ClientEndpoint.serviceDefault(),
+                        NoCredentialsProvider.create());
 
         client.close();
 
@@ -88,7 +93,11 @@ class DefaultChangeStreamCoordinatorClientTest {
         DefaultChangeStreamCoordinatorClient client =
                 (DefaultChangeStreamCoordinatorClient)
                         new DefaultChangeStreamCoordinatorClientFactory(
-                                        DESTINATION, "single-cluster", null)
+                                        DESTINATION,
+                                        "single-cluster",
+                                        ClientEndpoint.serviceDefault(),
+                                        ClientEndpoint.serviceDefault(),
+                                        null)
                                 .create();
         ClientMetrics metrics = ClientMetrics.create("method");
 
@@ -262,7 +271,12 @@ class DefaultChangeStreamCoordinatorClientTest {
     void injectsOneRuntimeProviderIntoEveryCoordinatorClientFamily() throws Exception {
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         DefaultChangeStreamCoordinatorClient client =
-                new DefaultChangeStreamCoordinatorClient(DESTINATION, "profile", provider);
+                new DefaultChangeStreamCoordinatorClient(
+                        DESTINATION,
+                        "profile",
+                        ClientEndpoint.serviceDefault(),
+                        ClientEndpoint.serviceDefault(),
+                        provider);
 
         assertThat(client.dataSettings().getStubSettings().getCredentialsProvider())
                 .isSameAs(provider);

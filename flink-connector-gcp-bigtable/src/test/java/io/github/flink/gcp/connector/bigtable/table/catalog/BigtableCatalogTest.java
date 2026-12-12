@@ -136,11 +136,11 @@ class BigtableCatalogTest {
         Map<String, String> emulator = new LinkedHashMap<>();
         emulator.put("emulator-endpoint", "localhost:8086");
 
-        assertThat(BigtableCatalog.carriedOptions("/key.json", null))
+        assertThat(BigtableCatalog.carriedOptions("/key.json", null, null, null))
                 .containsExactlyEntriesOf(keyFile);
-        assertThat(BigtableCatalog.carriedOptions(null, "localhost:8086"))
+        assertThat(BigtableCatalog.carriedOptions(null, null, null, "localhost:8086"))
                 .containsExactlyEntriesOf(emulator);
-        assertThat(BigtableCatalog.carriedOptions(null, null)).isEmpty();
+        assertThat(BigtableCatalog.carriedOptions(null, null, null, null)).isEmpty();
     }
 
     /** A client that cannot open fails with the open failure, not wrapped in the request's. */
@@ -291,5 +291,20 @@ class BigtableCatalogTest {
             builder.append(c);
         }
         return builder.toString();
+    }
+
+    @Test
+    void theTablesCarryBothEndpointsUnderTheConnectorsKeys() {
+        Map<String, String> endpoints = new LinkedHashMap<>();
+        endpoints.put("endpoint", "bigtable.us-central1.rep.googleapis.com");
+        endpoints.put("admin-endpoint", "bigtableadmin.googleapis.com");
+
+        assertThat(
+                        BigtableCatalog.carriedOptions(
+                                null,
+                                "bigtable.us-central1.rep.googleapis.com",
+                                "bigtableadmin.googleapis.com",
+                                null))
+                .containsExactlyEntriesOf(endpoints);
     }
 }

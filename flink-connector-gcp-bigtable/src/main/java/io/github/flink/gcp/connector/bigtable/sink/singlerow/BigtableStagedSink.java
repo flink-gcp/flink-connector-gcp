@@ -148,9 +148,7 @@ public final class BigtableStagedSink<T>
             Preconditions.checkState(
                     config.getDestinationResolver() instanceof FixedDestinationResolver,
                     "Table family validation requires a fixed destination");
-            new BigtableStagedTableAdmin(
-                            config.getEmulatorEndpoint(),
-                            BigtableCredentials.loadAll(config.getServiceAccountKeyFile()))
+            tableAdmin(BigtableCredentials.loadAll(config.getServiceAccountKeyFile()))
                     .validate(
                             ((FixedDestinationResolver) config.getDestinationResolver())
                                     .getDestination(),
@@ -178,9 +176,16 @@ public final class BigtableStagedSink<T>
                                 RowOperation.CHECK_AND_MUTATE_ROW.getRpcName())
                         : null;
         return createCommitter(
-                context,
-                new BigtableStagedTableAdmin(config.getEmulatorEndpoint(), credentials),
-                clientFactories(credentials, clientMetrics));
+                context, tableAdmin(credentials), clientFactories(credentials, clientMetrics));
+    }
+
+    /**
+     * The metadata clients the writer's family validation and the committer use, at the sink's
+     * Admin API endpoint. Separate so that a test can see that endpoint reach them.
+     */
+    @VisibleForTesting
+    BigtableStagedTableAdmin tableAdmin(@Nullable CredentialsProvider credentials) {
+        return new BigtableStagedTableAdmin(config.getAdminEndpoint(), credentials);
     }
 
     /**
@@ -195,7 +200,7 @@ public final class BigtableStagedSink<T>
                 new DefaultSingleRowClientFactory(
                         profile,
                         options.getRequestOptions(),
-                        config.getEmulatorEndpoint(),
+                        config.getDataEndpoint(),
                         credentials,
                         config.isExportClientMetricsToCloudMonitoring(),
                         clientMetrics);

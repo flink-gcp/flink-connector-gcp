@@ -20,7 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.sink.DestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.FailedRequest;
@@ -47,7 +47,7 @@ public final class SingleRowRequestConfig<T> implements Serializable {
     private final BigtableRequestOptions requestOptions;
     private final FailureHandler<? super FailedRequest> failedRequestHandler;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToFlink;
     private final boolean exportClientMetricsToCloudMonitoring;
 
@@ -63,7 +63,7 @@ public final class SingleRowRequestConfig<T> implements Serializable {
      * @param failedRequestHandler receives the requests that fail at the row level
      * @param serviceAccountKeyFile the service-account key file, or {@code null} for
      *     application-default credentials
-     * @param emulatorEndpoint the emulator endpoint, or {@code null} for production Bigtable
+     * @param endpoint the Data API endpoint
      * @param exportClientMetricsToFlink whether the writer exports its client's own metrics through
      *     Flink's metric system
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
@@ -77,7 +77,7 @@ public final class SingleRowRequestConfig<T> implements Serializable {
             BigtableRequestOptions requestOptions,
             FailureHandler<? super FailedRequest> failedRequestHandler,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring) {
         this.destinationResolver =
@@ -92,7 +92,7 @@ public final class SingleRowRequestConfig<T> implements Serializable {
                 Preconditions.checkNotNull(
                         failedRequestHandler, "failedRequestHandler must not be null");
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
     }
@@ -140,10 +140,9 @@ public final class SingleRowRequestConfig<T> implements Serializable {
         return serviceAccountKeyFile;
     }
 
-    /** Returns the emulator endpoint, or {@code null} for production Bigtable. */
-    @Nullable
-    public EmulatorEndpoint getEmulatorEndpoint() {
-        return emulatorEndpoint;
+    /** Returns the Data API endpoint. */
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     /** Returns whether the client's own metrics are exported through Flink's metric system. */

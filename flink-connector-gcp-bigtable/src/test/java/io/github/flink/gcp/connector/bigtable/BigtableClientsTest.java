@@ -33,6 +33,7 @@ import com.google.cloud.bigtable.admin.v2.BigtableInstanceAdminClientV2;
 import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClientV2;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.stub.EnhancedBigtableStubSettings;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.testutils.EventLoopObserver;
@@ -151,11 +152,12 @@ class BigtableClientsTest {
         try (ServerSocket server = new ServerSocket(0)) {
             String local = "127.0.0.1:" + server.getLocalPort();
             BaseBigtableTableAdminSettings.Builder tables =
-                    BigtableClients.tableAdminSettings(null, NoCredentialsProvider.create());
+                    BigtableClients.tableAdminSettings(
+                            ClientEndpoint.serviceDefault(), NoCredentialsProvider.create());
             tables.setEndpoint(local);
             EventLoopObserver.LoopStarts tableStarts = loopStartsFromNow();
             try (GrpcEventLoops.LeasedClient<BigtableTableAdminClientV2> client =
-                    BigtableClients.openTableAdmin(tables, null)) {
+                    BigtableClients.openTableAdmin(tables, ClientEndpoint.serviceDefault())) {
                 ApiFuture<?> call =
                         client.client()
                                 .getTableCallable()
@@ -174,11 +176,12 @@ class BigtableClientsTest {
             assertThat(GrpcEventLoopThreads.awaitNone()).isTrue();
 
             BaseBigtableInstanceAdminSettings.Builder instances =
-                    BigtableClients.instanceAdminSettings(null, NoCredentialsProvider.create());
+                    BigtableClients.instanceAdminSettings(
+                            ClientEndpoint.serviceDefault(), NoCredentialsProvider.create());
             instances.setEndpoint(local);
             EventLoopObserver.LoopStarts instanceStarts = loopStartsFromNow();
             try (GrpcEventLoops.LeasedClient<BigtableInstanceAdminClientV2> client =
-                    BigtableClients.openInstanceAdmin(instances, null)) {
+                    BigtableClients.openInstanceAdmin(instances, ClientEndpoint.serviceDefault())) {
                 ApiFuture<?> call =
                         client.client()
                                 .getAppProfileCallable()
@@ -205,11 +208,14 @@ class BigtableClientsTest {
     void theAdminClientsAreHeldAsGaxClients() throws Exception {
         GrpcEventLoops.LeasedClient<BigtableTableAdminClientV2> tables =
                 BigtableClients.openTableAdmin(
-                        BigtableClients.tableAdminSettings(EMULATOR, null), EMULATOR);
+                        BigtableClients.tableAdminSettings(ClientEndpoint.emulator(EMULATOR), null),
+                        ClientEndpoint.emulator(EMULATOR));
         tables.close();
         GrpcEventLoops.LeasedClient<BigtableInstanceAdminClientV2> instances =
                 BigtableClients.openInstanceAdmin(
-                        BigtableClients.instanceAdminSettings(EMULATOR, null), EMULATOR);
+                        BigtableClients.instanceAdminSettings(
+                                ClientEndpoint.emulator(EMULATOR), null),
+                        ClientEndpoint.emulator(EMULATOR));
         instances.close();
 
         assertThat(tables.client().isTerminated()).isTrue();
@@ -220,22 +226,37 @@ class BigtableClientsTest {
     void theAdminSettingsCarryTheGivenCredentials() {
         CredentialsProvider provider = NoCredentialsProvider.create();
 
-        assertThat(BigtableClients.tableAdminSettings(null, provider).getCredentialsProvider())
+        assertThat(
+                        BigtableClients.tableAdminSettings(
+                                        ClientEndpoint.serviceDefault(), provider)
+                                .getCredentialsProvider())
                 .isSameAs(provider);
-        assertThat(BigtableClients.instanceAdminSettings(null, provider).getCredentialsProvider())
+        assertThat(
+                        BigtableClients.instanceAdminSettings(
+                                        ClientEndpoint.serviceDefault(), provider)
+                                .getCredentialsProvider())
                 .isSameAs(provider);
         // Unset, they keep the client library's application-default credentials.
-        assertThat(BigtableClients.tableAdminSettings(null, null).getCredentialsProvider())
+        assertThat(
+                        BigtableClients.tableAdminSettings(ClientEndpoint.serviceDefault(), null)
+                                .getCredentialsProvider())
                 .isInstanceOf(GoogleCredentialsProvider.class);
-        assertThat(BigtableClients.instanceAdminSettings(null, null).getCredentialsProvider())
+        assertThat(
+                        BigtableClients.instanceAdminSettings(ClientEndpoint.serviceDefault(), null)
+                                .getCredentialsProvider())
                 .isInstanceOf(GoogleCredentialsProvider.class);
     }
 
     @Test
     void theEmulatorAdminSettingsCarryNoCredentials() {
-        assertThat(BigtableClients.tableAdminSettings(EMULATOR, null).getCredentialsProvider())
+        assertThat(
+                        BigtableClients.tableAdminSettings(ClientEndpoint.emulator(EMULATOR), null)
+                                .getCredentialsProvider())
                 .isInstanceOf(NoCredentialsProvider.class);
-        assertThat(BigtableClients.instanceAdminSettings(EMULATOR, null).getCredentialsProvider())
+        assertThat(
+                        BigtableClients.instanceAdminSettings(
+                                        ClientEndpoint.emulator(EMULATOR), null)
+                                .getCredentialsProvider())
                 .isInstanceOf(NoCredentialsProvider.class);
     }
 
@@ -243,10 +264,16 @@ class BigtableClientsTest {
     void refusesCredentialsWithAnEmulator() {
         CredentialsProvider provider = NoCredentialsProvider.create();
 
-        assertThatThrownBy(() -> BigtableClients.tableAdminSettings(EMULATOR, provider))
+        assertThatThrownBy(
+                        () ->
+                                BigtableClients.tableAdminSettings(
+                                        ClientEndpoint.emulator(EMULATOR), provider))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("emulator endpoint");
-        assertThatThrownBy(() -> BigtableClients.instanceAdminSettings(EMULATOR, provider))
+        assertThatThrownBy(
+                        () ->
+                                BigtableClients.instanceAdminSettings(
+                                        ClientEndpoint.emulator(EMULATOR), provider))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("emulator endpoint");
     }

@@ -24,7 +24,7 @@ import com.google.api.gax.core.CredentialsProvider;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 
@@ -76,7 +76,7 @@ public final class LazyBigtableDataClient implements Serializable {
 
     private final String owner;
     @Nullable private final String appProfileId;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToCloudMonitoring;
 
     /** The client with the event-loop lease covering its channels (ADR-0208). */
@@ -103,19 +103,18 @@ public final class LazyBigtableDataClient implements Serializable {
      *     {@code "row stream opener"}
      * @param appProfileId the application profile to route through, or {@code null} for the
      *     instance's default
-     * @param emulatorEndpoint the emulator endpoint (plaintext, no credentials), or {@code null}
-     *     for production Bigtable
+     * @param endpoint the Data API endpoint
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
      */
     public LazyBigtableDataClient(
             String owner,
             @Nullable String appProfileId,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToCloudMonitoring) {
         this.owner = Preconditions.checkNotNull(owner, "owner must not be null");
         this.appProfileId = appProfileId;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
     }
 
@@ -168,7 +167,7 @@ public final class LazyBigtableDataClient implements Serializable {
 
     private BigtableDataSettings.Builder settingsBuilder(TableDestination table) {
         BigtableDataSettings.Builder settings =
-                BigtableDataClients.settings(table, appProfileId, emulatorEndpoint, credentials);
+                BigtableDataClients.settings(table, appProfileId, endpoint, credentials);
         BigtableDataClients.applyClientMetrics(
                 settings, clientMetrics, exportClientMetricsToCloudMonitoring);
         return settings;

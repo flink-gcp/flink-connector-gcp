@@ -70,6 +70,7 @@ class BigtableRuntimeCredentialsTest {
                         null,
                         MISSING_KEY,
                         null,
+                        null,
                         false,
                         true,
                         0);
@@ -92,6 +93,7 @@ class BigtableRuntimeCredentialsTest {
                         null,
                         MISSING_KEY,
                         null,
+                        null,
                         false,
                         true,
                         0);
@@ -113,6 +115,7 @@ class BigtableRuntimeCredentialsTest {
                         Collections.singletonList(ByteStringRange.unbounded()),
                         null,
                         MISSING_KEY,
+                        null,
                         null,
                         null,
                         true);
@@ -138,6 +141,7 @@ class BigtableRuntimeCredentialsTest {
                         Collections.singletonList(ByteStringRange.unbounded()),
                         null,
                         null,
+                        null,
                         "localhost",
                         false,
                         true,
@@ -160,6 +164,7 @@ class BigtableRuntimeCredentialsTest {
                         TrailingBytes.IGNORE,
                         FILTER,
                         Collections.singletonList(ByteStringRange.unbounded()),
+                        null,
                         null,
                         null,
                         "localhost",

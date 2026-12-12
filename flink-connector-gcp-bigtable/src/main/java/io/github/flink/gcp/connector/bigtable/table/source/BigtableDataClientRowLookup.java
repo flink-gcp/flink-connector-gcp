@@ -29,7 +29,6 @@ import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
@@ -38,7 +37,7 @@ import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
-import io.github.flink.gcp.connector.bigtable.table.BigtableConnectorOptions;
+import io.github.flink.gcp.connector.bigtable.table.TableEndpoints;
 
 import javax.annotation.Nullable;
 
@@ -66,6 +65,7 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
     private final List<ByteStringRange> ranges;
     @Nullable private final String appProfileId;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     private final boolean exportClientMetricsToFlink;
     private final boolean exportClientMetricsToCloudMonitoring;
@@ -80,6 +80,7 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
             List<ByteStringRange> ranges,
             @Nullable String appProfileId,
             @Nullable String serviceAccountKeyFile,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring) {
@@ -89,6 +90,7 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
         this.ranges = ranges;
         this.appProfileId = appProfileId;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
@@ -114,16 +116,11 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
 
     private BigtableDataSettings.Builder settingsBuilder(@Nullable ClientMetrics clientMetrics)
             throws IOException {
-        EmulatorEndpoint endpoint =
-                emulatorEndpoint == null
-                        ? null
-                        : EmulatorEndpoint.parse(
-                                emulatorEndpoint, BigtableConnectorOptions.EMULATOR_ENDPOINT.key());
         BigtableDataSettings.Builder settings =
                 BigtableDataClients.settings(
                         destination,
                         appProfileId,
-                        endpoint,
+                        TableEndpoints.data(endpoint, emulatorEndpoint),
                         BigtableCredentials.loadData(serviceAccountKeyFile));
         BigtableDataClients.applyClientMetrics(
                 settings, clientMetrics, exportClientMetricsToCloudMonitoring);

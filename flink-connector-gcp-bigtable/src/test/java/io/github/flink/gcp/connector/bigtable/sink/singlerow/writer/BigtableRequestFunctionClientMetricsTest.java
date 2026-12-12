@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigtable.sink.singlerow.writer;
 
 import org.apache.flink.metrics.testutils.MetricListener;
 
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
@@ -82,7 +83,7 @@ class BigtableRequestFunctionClientMetricsTest {
                     BigtableRequestOptions.builder().build(),
                     null,
                     // Production settings, which these tests read; no client is built.
-                    null,
+                    ClientEndpoint.serviceDefault(),
                     exportToFlink,
                     exportToCloudMonitoring,
                     RowOperation.READ_MODIFY_WRITE_ROW);

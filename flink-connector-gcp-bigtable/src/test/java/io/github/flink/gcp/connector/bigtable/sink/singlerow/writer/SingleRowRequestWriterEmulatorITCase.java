@@ -23,6 +23,7 @@ import com.google.cloud.bigtable.data.v2.models.Mutation;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableEmulatorITCase;
 import io.github.flink.gcp.connector.bigtable.BigtableMetricNames;
@@ -298,13 +299,14 @@ class SingleRowRequestWriterEmulatorITCase extends AbstractBigtableEmulatorITCas
                         options,
                         handler,
                         null,
-                        null,
+                        ClientEndpoint.serviceDefault(),
                         false,
                         true),
                 new DefaultSingleRowClientFactory(
                         null,
                         options,
-                        EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint"),
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")),
                         null,
                         true,
                         null),

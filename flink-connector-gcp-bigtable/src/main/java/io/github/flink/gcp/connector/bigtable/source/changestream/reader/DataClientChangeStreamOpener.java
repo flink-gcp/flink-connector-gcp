@@ -25,6 +25,7 @@ import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.ChangeStreamRecord;
 import com.google.cloud.bigtable.data.v2.models.ReadChangeStreamQuery;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.LazyBigtableDataClient;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.ChangeStreamPartitionSplit;
@@ -64,17 +65,19 @@ public final class DataClientChangeStreamOpener implements ChangeStreamOpener {
      * Creates the opener.
      *
      * @param appProfileId the single-cluster application profile the change stream is read through
+     * @param endpoint the Data API endpoint; never an emulator, which has no change streams
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
      */
     public DataClientChangeStreamOpener(
-            String appProfileId, boolean exportClientMetricsToCloudMonitoring) {
-        // The change-stream source has no emulator option, so no endpoint ever reaches this seam.
+            String appProfileId,
+            ClientEndpoint endpoint,
+            boolean exportClientMetricsToCloudMonitoring) {
         this.client =
                 new LazyBigtableDataClient(
                         "change-stream opener",
                         appProfileId,
-                        null,
+                        endpoint,
                         exportClientMetricsToCloudMonitoring);
     }
 

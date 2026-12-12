@@ -18,14 +18,15 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-12-10; extended to BigQuery for [#2448] (2026-12-12), to Cloud Tasks for [#2489]
-  (2026-12-12) and to Spanner for [#2490] (2026-12-12)
-- Issues: [#1993], [#2430], [#2447], [#2448], [#2489], [#2490]
+  (2026-12-12), to Spanner for [#2490] (2026-12-12) and to Bigtable for [#2491] (2026-12-12)
+- Issues: [#1993], [#2430], [#2447], [#2448], [#2489], [#2490], [#2491]
 - Modules: base (`base.rpc`), firestore (`connector.firestore`, `connector.datastore`), pubsub,
-  bigquery, cloudtasks, spanner
+  bigquery, cloudtasks, spanner, bigtable
 - Current behavior: `docs/content/docs/connectors/datastream/firestore.md`,
   `docs/content/docs/connectors/datastream/pubsub.md`,
-  `docs/content/docs/connectors/datastream/bigquery.md` and
-  `docs/content/docs/connectors/datastream/spanner.md` § Regional and private endpoints;
+  `docs/content/docs/connectors/datastream/bigquery.md`,
+  `docs/content/docs/connectors/datastream/spanner.md` and
+  `docs/content/docs/connectors/datastream/bigtable.md` § Regional and private endpoints;
   `docs/content/docs/connectors/datastream/cloudtasks.md` § Private endpoints
 
 ## Context
@@ -150,7 +151,9 @@ endpoint for that reason, which a user's sink could not do until this change.
 
 ### Rule for the connectors that follow
 
-`endpoint` moves exactly the clients `emulator-endpoint` moves.
+`endpoint` moves exactly the clients `emulator-endpoint` moves, and also a client the emulator
+setting never reached because no emulator serves it, such as BigQuery's FILE_LOADS job client and
+Bigtable's Change Streams clients.
 A connector whose production API spans more than one host the emulator setting does not
 distinguish, such as Bigtable's data and admin APIs or BigQuery's Storage, REST and Cloud Storage
 clients, gives each further host a qualified setting, as ADR-0029 qualified `emulatorRestEndpoint`.
@@ -298,6 +301,71 @@ neither form as a preview or deprecated.
   `spanner.mtls.googleapis.com` instead (gax 2.92.0 `EndpointContext.shouldUseS2A`); a name the
   default does not contain, such as a regional endpoint's, is not.
 
+### Bigtable
+
+Google's page on Bigtable endpoints (checked 2026-12-12, page updated 2026-12-10) lists the global
+Data API endpoint `bigtable.googleapis.com` and regional Data API endpoints
+`bigtable.REGION.rep.googleapis.com`, which serve a request only from the instance's clusters in
+that region; they do not stop replication to a cluster elsewhere, which the instance's cluster
+locations decide. It offers no regional endpoint for the Admin API (`bigtableadmin.googleapis.com`),
+and a regional endpoint serves no Data Boost profile. A regional endpoint serves only clusters in
+its region: a request whose application profile routes elsewhere fails with `FAILED_PRECONDITION`,
+and a multi-cluster profile is confined to the region. Neither kind is marked as a preview. The
+`cbt` tool takes the two hosts as `data-endpoint` and `admin-endpoint`.
+
+- **Two settings, one per API.** `endpoint` / `endpoint(String)` moves the Data API clients, as the
+  rule above names; `admin-endpoint` / `adminEndpoint(String)` moves both Admin API clients, the
+  table admin and the instance admin. `emulator-endpoint` keeps moving both, since one emulator
+  serves both APIs on one port.
+- **Half-moved configurations are refused per component.** A component that opens clients of both
+  APIs takes the two together: the MutateRows sink, whose writer creates a missing table under
+  `CREATE_IF_NEEDED` and checks an aggregate SQL table's families through the table admin, the
+  staged exactly-once sink, which reads the application profile and the table, the Change Streams
+  source, whose coordinator checks the profile and reads the stream's retention and whose readers
+  read the retention again on restore, and the catalog. A MutateRows sink takes the pair whatever
+  its create disposition, as a BigQuery Storage Write sink does: whether it calls the Admin API
+  follows from options that a hint on a catalog table can change, and a rule that followed them
+  would let a configuration pass every test and send its first admin call to the global host later.
+  The scan source, the conditional and read-modify-write sinks and Async I/O functions, the Async
+  SQL functions, the lookups and the full cache open Data API clients only. Their builders take
+  `endpoint` alone and have no admin setting; a table declared with both options accepts
+  `admin-endpoint` there without effect, because a catalog carries both into every table, and
+  refuses it alone. Beside a regional data endpoint the admin endpoint is the global host, written
+  out: the connector does not default it, which would leave a deployment that reaches Bigtable only
+  through Private Service Connect one unset option away from sending its admin calls to the global
+  host, nor derive it from the data host.
+- **The Change Streams source takes both** although it has no emulator setting (the emulator has no
+  change streams), under the refined rule above. It is the source a regional deployment reads with:
+  it already requires a single-cluster profile, which is what a regional endpoint serves.
+- **The endpoint is set on the settings, not on the channel provider:** on the data client's stub
+  settings in `BigtableDataClients.settings` and on each `Base*AdminSettings` in `BigtableClients`.
+  gax turns off its switch to the API's mTLS host for an endpoint set on the settings (gax 2.92.0
+  `StubSettings.Builder.setEndpoint`), where the generated admin settings would otherwise allow it;
+  an admin endpoint that is the default target `bigtableadmin.googleapis.com:443`, such as the
+  global admin host written out beside a regional data endpoint, stays eligible for S2A under the
+  experimental `EXPERIMENTAL_GOOGLE_API_USE_S2A_JAVA`, as at the default endpoint
+  (`EndpointContext.shouldUseS2A`; the data client's provider does not take S2A), and the provider
+  keeps the library's defaults and the event-loop lease (ADR-0208), as at the default endpoint. The
+  data client's session channels take the stub settings' endpoint (google-cloud-bigtable 2.90.0
+  `ShimImpl`), so they follow it too. The library's JWT audience for self-signed credentials stays
+  the service's `https://bigtable.googleapis.com/` whatever the endpoint.
+- **`BIGTABLE_EMULATOR_HOST` is refused beside a configured endpoint**, as it already is beside the
+  default one (`EmulatorHostVariableChecks`, #2322): `BigtableDataSettings.newBuilder()` reads the
+  variable and would build the data client for an emulator, over a plaintext channel. The check
+  keys on whether the client reaches an emulator, not on whether an endpoint is configured.
+- **Two paths the endpoint does not move are documented, not changed.** The client's built-in export
+  of its metrics to Cloud Monitoring has an endpoint of its own, and the existing
+  `exportClientMetricsToCloudMonitoring(false)` turns it off. The library attempts DirectPath, and
+  may use it, for an endpoint whose name contains `googleapis.com` when its own eligibility checks
+  pass (on Compute Engine, or over Interconnect when that is enabled), as it does for the default
+  endpoint (gax-grpc 2.92.0 `InstantiatingGrpcChannelProvider.canUseDirectPath`); its session path
+  attempts DirectPath with a fallback as well. A Private Service Connect name under
+  `p.googleapis.com` is eligible too, and a DirectPath channel does not dial the endpoint as written
+  (`createChannelBuilder`), so an endpoint that must be reached as written, such as a proxy's, needs
+  DirectPath off. The connector has no public setting that turns either off, and the process-wide
+  `GOOGLE_CLOUD_DISABLE_DIRECT_PATH=true` does. Whether DirectPath resolves a regional host is part
+  of the real-service check below.
+
 ## Alternatives considered
 
 - **`FirestoreOptions.setHost` for Native mode.** It is the library's own setting, but it reaches
@@ -322,6 +390,15 @@ neither form as a preview or deprecated.
   removed the library's `WARNING`. It would override `SPANNER_MONITORING_HOST`, with which an
   operator keeps the export beside a regional endpoint, and turn the export off for the default
   host written out explicitly ([#2490]).
+- **One Bigtable `endpoint` for both APIs, or an admin host derived from it.** Bigtable's two APIs
+  have separate hosts, and a Private Service Connect endpoint's names follow no pattern, so neither
+  one value nor a derivation can name both ([#2491]).
+- **Defaulting Bigtable's admin endpoint to the global host beside a regional data endpoint.** It
+  would spare a regional deployment one option, but a deployment that reaches Bigtable only through
+  Private Service Connect and forgets the option would send its admin calls to the global host,
+  which a sink makes only when it creates or checks a table, long after its first test passed.
+- **Requiring Bigtable's admin endpoint on every component.** The scan source, the single-row
+  writes and the lookups open no Admin API client, so the setting would move nothing there.
 
 ## Consequences
 
@@ -334,8 +411,8 @@ neither form as a preview or deprecated.
   catalog's identity. Flink's `table.dynamic-table-options.enabled` (on by default) refuses hints
   only on the tables a statement reads: measured on 2026-12-12 with Flink 1.20.6 and 2.2.1, a hint
   on an `INSERT` target reached the sink factory with the option off. The Firestore, Datastore,
-  Pub/Sub, BigQuery, Cloud Tasks and Spanner endpoint documentation says so ([#2448], [#2489],
-  [#2490]).
+  Pub/Sub, BigQuery, Cloud Tasks, Spanner and Bigtable endpoint documentation says so ([#2448],
+  [#2489], [#2490], [#2491]).
 - The endpoint moves the API calls only. Credentials that obtain an access token still call the
   OAuth token endpoint or the metadata server, so a network that admits only the API endpoint must
   let those through.
@@ -345,10 +422,10 @@ neither form as a preview or deprecated.
   Datastore-mode gRPC client and the query splitter, a TLS handshake reaching a loopback server, the
   Native-mode client dialling it as `localhost`, for Pub/Sub's publisher, subscriber and both admin
   clients, for Cloud Tasks' creation client, with and without a channel pool, and its retention
-  readback, and for a Spanner client under both `localhost` and `127.0.0.1` and the Spanner
-  catalog's metadata requests. No emulator can exercise a regional endpoint or TLS; the real-service
-  check runs
-  once, after every connector's part of #1993 is in.
+  readback, for a Spanner client under both `localhost` and `127.0.0.1` and the Spanner catalog's
+  metadata requests, and for Bigtable's data client and both admin clients. No emulator can exercise
+  a regional endpoint or TLS; the real-service check runs once, after every connector's part of #1993
+  is in.
 
 [#1993]: https://github.com/flink-gcp/flink-connector-gcp/issues/1993
 [#2430]: https://github.com/flink-gcp/flink-connector-gcp/issues/2430
@@ -356,3 +433,4 @@ neither form as a preview or deprecated.
 [#2448]: https://github.com/flink-gcp/flink-connector-gcp/issues/2448
 [#2489]: https://github.com/flink-gcp/flink-connector-gcp/issues/2489
 [#2490]: https://github.com/flink-gcp/flink-connector-gcp/issues/2490
+[#2491]: https://github.com/flink-gcp/flink-connector-gcp/issues/2491

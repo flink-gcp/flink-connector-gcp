@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.bigtable.sink.conditional;
 import org.apache.flink.metrics.testutils.MetricListener;
 
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -115,7 +116,7 @@ class ConditionalClientMetricsTest {
                                 BigtableRequestOptions.builder().build(),
                                 EmptyBranchPolicy.IGNORE,
                                 null,
-                                ENDPOINT,
+                                ClientEndpoint.emulator(ENDPOINT),
                                 exportToFlink,
                                 exportToCloudMonitoring));
         function.openWithMetrics(listener.getMetricGroup());
