@@ -222,7 +222,7 @@ Three features read or change the table itself, so they cannot go through a view
 
 - **Change Streams**: neither of its requests can name a view, and `BigtableChangeStreamSource.builder()` has no such setter.
 - **`createDisposition(CREATE_IF_NEEDED)`**: a view is written through and never created, so a missing table or view cannot be repaired.
-- **`EXACTLY_ONCE`**: the staged sink checks the app profile and the marker family's policy through `GetAppProfile` and `GetTable`, which a view-only principal cannot call ([#2474]({{< param BookRepo >}}/issues/2474)).
+- **`EXACTLY_ONCE`**: the staged sink checks the app profile and the marker family's policy through `GetAppProfile` and `GetTable`, which a principal granted only the view cannot call.
 
 A `NOT_FOUND` through a view fails the job with a message naming the view, because the status does not say whether the table, the view or a column family is missing.
 The emulator does not model authorized views (see [Where the emulator differs from the service](#where-the-emulator-differs-from-the-service)).

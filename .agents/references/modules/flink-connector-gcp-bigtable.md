@@ -427,7 +427,9 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
 - **Refused with a view, each where its surface assembles**: Change Streams (the protos carry no view
   name), `CREATE_IF_NEEDED` (the writer re-checks it, so a view's `NOT_FOUND` never enters the table
   repair), `sink.write-mode = aggregate` (its family-type check reads table metadata) and
-  `EXACTLY_ONCE` (#2474). Admin calls and the catalog stay table-only.
+  `EXACTLY_ONCE` (its profile and marker-family checks need metadata no view grant reaches; a view
+  path was declined under #2474, ADR-0217 § Alternatives declined, with its reopening conditions).
+  Admin calls and the catalog stay table-only.
 - **The emulator implements no view RPC** (`BigtableEmulatorReadDeviationITCase` pins it). Target
   tests run against `RecordingBigtableService`, a loopback gRPC fake on the emulator-endpoint path,
   asserting both `table_name` and `authorized_view_name`; service behaviour is in

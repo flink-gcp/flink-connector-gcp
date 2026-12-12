@@ -153,7 +153,7 @@ Reject batch/automatic execution, disabled checkpointing and at-least-once check
 An end-of-input committable has the next checkpoint ID, not a sentinel that can enforce this restriction.
 Expose staged entry/byte gauges and deduplicated request counts when the runtime ships; use Flink's pending-committable metric for collector backlog.
 
-**Authorized views ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)).** `EXACTLY_ONCE` is refused with an authorized view: its startup and commit checks read the app profile and the table's marker family through `GetAppProfile` and `GetTable`, which a view-only principal cannot call. [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474) carries the question.
+**Authorized views ([ADR-0217](0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md)).** `EXACTLY_ONCE` is refused with an authorized view: its startup and commit checks read the app profile and the table's marker family through `GetAppProfile` and `GetTable`, which a principal granted only the view cannot call. ADR-0217 records why a view path for this mode is declined rather than built.
 
 ## Evidence and acceptance
 
