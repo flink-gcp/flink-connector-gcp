@@ -532,8 +532,10 @@ between "configured" and "default". `topic` is required.
 The `sink.auto-create.*` options configure the topic that `sink.create-disposition` =
 `create-if-needed` (the default) creates — they are additive settings, not an authorization, and
 setting any of them alongside an explicit `create-never` is rejected.
-`sink.auto-create.storage-policy.enforce-in-transit` requires
-`sink.auto-create.storage-policy.allowed-regions`.
+`sink.auto-create.storage-policy.enforce-in-transit` = `true` requires
+`sink.auto-create.storage-policy.allowed-regions`, and makes the created topic refuse publishes and
+pulls received outside them, so the jobs that use it may need an `endpoint` in an allowed region
+([Regional and private endpoints]({{< relref "docs/connectors/datastream/pubsub" >}}#regional-and-private-endpoints)).
 
 | Option | Type | Maps to |
 |---|---|---|

@@ -72,9 +72,14 @@ Dynamic resource discovery and manual lineage declarations are not supported.
 ## Regional and private endpoints
 
 When neither `endpoint(...)` nor `emulatorEndpoint(...)` is set, the source, the sink and the dead-letter queue leave the endpoint to the client library, whose default is Pub/Sub's global endpoint `pubsub.googleapis.com` in Google's default universe.
-Google routes a request sent to the global endpoint to a region it picks, the sender's own from inside Google Cloud and a nearby one from outside, and recommends a regional or locational endpoint when publishing with ordering, when subscribing with exactly-once delivery, and when a topic's message storage policy enforces its regions in transit ([Pub/Sub endpoints](https://cloud.google.com/pubsub/docs/reference/service_apis_overview#pubsub_endpoints)).
+Google routes a request sent to the global endpoint to a region it picks, the sender's own from inside Google Cloud and a nearby one from outside, and recommends a regional or locational endpoint when publishing with ordering and when subscribing with exactly-once delivery ([Pub/Sub endpoints](https://cloud.google.com/pubsub/docs/reference/service_apis_overview#pubsub_endpoints)).
+A topic whose message storage policy enforces its regions in transit refuses every publish, pull and streaming pull request received in a region the policy does not allow, with `FAILED_PRECONDITION`; a client inside Google Cloud in an allowed region can still use the global endpoint for it, while a client inside Google Cloud in another region, or outside Google Cloud, has to use a regional or locational endpoint in an allowed region ([message storage policies](https://cloud.google.com/pubsub/docs/resource-location-restriction)).
+Measured on 2026-12-12 from outside Google Cloud, a publish through the global endpoint to a topic enforced to `us-central1` was refused with `FAILED_PRECONDITION`.
 The endpoint the builder takes is a production endpoint, which the clients reach over TLS with the job's credentials: a regional endpoint such as `pubsub.us-central1.rep.googleapis.com`, a locational one such as `us-central1-pubsub.googleapis.com`, or a Private Service Connect endpoint.
-A regional endpoint keeps every request in its region, so a publish through it succeeds only for a topic whose message storage policy enforces its regions in transit and allows that region; a locational endpoint almost always routes a request to its region, but does not guarantee that the request stays there.
+A regional endpoint keeps every request in its region, so a publish through it succeeds only for a topic whose message storage policy enforces its regions in transit and allows that region.
+A subscriber through a regional endpoint outside the allowed regions of an enforcing topic is refused too: measured on 2026-12-12, a source subscribing through `pubsub.us-east1.rep.googleapis.com` to a topic enforced to `us-central1` was refused with `FAILED_PRECONDITION`.
+Creating a topic or a subscription was not held to the policy in the same measurement: the sink's topic auto-creation and the source's subscription auto-creation both succeeded through that `us-east1` endpoint, so an endpoint in the wrong region shows only when a message is published to the topic or a pull is sent to the subscription, which a source does as it starts, before any message exists.
+A locational endpoint almost always routes a request to its region, but does not guarantee that the request stays there.
 The value is written as `host`, `host:port`, `https://host` or `https://host:port`, with an IPv6 address in brackets, and a value without a port takes 443.
 The setter refuses `http://`, any other scheme, a path, user information, a port outside 1..65535, and a value that does not parse as a host; whether the endpoint serves the project's topics and subscriptions is the service's answer.
 
@@ -1373,8 +1378,11 @@ Knobs: `messageRetention` (topic-level retention, acknowledged or not — what l
 created *later*, or a backwards seek, reach messages published before it existed),
 `kmsKeyName` (customer-managed encryption; the key must exist and the Pub/Sub service account
 needs encrypt/decrypt on it, or publishes to the created topic fail) and the message storage
-policy — `allowedPersistenceRegions` plus `enforceInTransit`, which requires the regions. Every
-knob is optional, and unset leaves Pub/Sub's own default. **One options object applies to every
+policy — `allowedPersistenceRegions` plus `enforceInTransit`, which, set to `true`, requires the
+regions and makes the topic refuse publishes and pulls received elsewhere, so the jobs that publish to it or
+subscribe to it may need an endpoint in an allowed region
+([Regional and private endpoints](#regional-and-private-endpoints)). Every knob is optional,
+and unset leaves Pub/Sub's own default. **One options object applies to every
 topic the sink creates**: with dynamic destinations each missing topic is created with the same
 settings, because unlike a subscription's topic binding, nothing in them ties them to one topic.
 As on the source side, creation is not an update — an existing topic keeps its own settings, and
