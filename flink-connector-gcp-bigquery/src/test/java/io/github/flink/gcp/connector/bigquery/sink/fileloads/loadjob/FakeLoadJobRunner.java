@@ -20,6 +20,7 @@ import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,13 +28,24 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
-/** Recording {@link LoadJobRunner} fake with scriptable await failures. */
+/**
+ * Recording {@link LoadJobRunner} fake with scriptable await failures.
+ *
+ * <p>Every method records under this instance's lock: a test that hands one instance to every
+ * worker of a {@link DestinationCommitExecutor} has it called from several commit threads at once.
+ * {@link #awaitJob(String)} sleeps its scripted delay outside the lock, so concurrent awaits still
+ * overlap. A test reads the public fields after the commit returns, which orders those reads after
+ * the workers' writes.
+ */
 public final class FakeLoadJobRunner implements LoadJobRunner {
 
     public final Map<String, LoadJobSpec> loads = new LinkedHashMap<>();
     public final Map<String, CopyJobSpec> copies = new LinkedHashMap<>();
     public final Map<String, QueryJobSpec> queries = new LinkedHashMap<>();
-    public final List<String> events = new ArrayList<>();
+
+    /** Every call, in order; synchronized itself for {@link FakeTableAdmin#events}. */
+    public final List<String> events = Collections.synchronizedList(new ArrayList<>());
+
     public final List<String> awaited = new ArrayList<>();
     public final List<TableDestination> deletedTables = new ArrayList<>();
     public final Set<String> failOnAwait = new HashSet<>();
@@ -42,34 +54,42 @@ public final class FakeLoadJobRunner implements LoadJobRunner {
     public long awaitDelayMillis;
 
     @Override
-    public void submitLoad(String jobId, LoadJobSpec spec) {
+    public synchronized void submitLoad(String jobId, LoadJobSpec spec) {
         events.add("submit-load:" + jobId);
         loads.put(jobId, spec);
     }
 
     @Override
-    public void submitCopy(String jobId, CopyJobSpec spec) {
+    public synchronized void submitCopy(String jobId, CopyJobSpec spec) {
         events.add("submit-copy:" + jobId);
         copies.put(jobId, spec);
     }
 
     @Override
-    public void submitQuery(String jobId, QueryJobSpec spec) {
+    public synchronized void submitQuery(String jobId, QueryJobSpec spec) {
         events.add("submit-query:" + jobId);
         queries.put(jobId, spec);
     }
 
     @Override
     public void awaitJob(String jobId) throws IOException {
-        events.add("await:" + jobId);
-        awaited.add(jobId);
+        long delayMillis;
+        Throwable scripted;
+        boolean failScripted;
+        synchronized (this) {
+            events.add("await:" + jobId);
+            awaited.add(jobId);
+            delayMillis = awaitDelayMillis;
+            scripted = failOnAwaitWith.get(jobId);
+            failScripted = failAllAwaits || failOnAwait.contains(jobId);
+        }
+        // Slept outside the lock, so concurrent awaits overlap as real jobs would.
         try {
-            TimeUnit.MILLISECONDS.sleep(awaitDelayMillis);
+            TimeUnit.MILLISECONDS.sleep(delayMillis);
         } catch (InterruptedException failure) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted during scripted job delay", failure);
         }
-        Throwable scripted = failOnAwaitWith.get(jobId);
         if (scripted instanceof IOException) {
             throw (IOException) scripted;
         }
@@ -79,7 +99,7 @@ public final class FakeLoadJobRunner implements LoadJobRunner {
         if (scripted instanceof Error) {
             throw (Error) scripted;
         }
-        if (failAllAwaits || failOnAwait.contains(jobId)) {
+        if (failScripted) {
             throw new IOException("Job " + jobId + " failed (scripted)");
         }
     }
@@ -94,7 +114,7 @@ public final class FakeLoadJobRunner implements LoadJobRunner {
     public final List<CopyJobSpec> copySucceededQueries = new ArrayList<>();
 
     @Override
-    public boolean copySucceeded(String jobId, CopyJobSpec spec) {
+    public synchronized boolean copySucceeded(String jobId, CopyJobSpec spec) {
         events.add("copy-succeeded?:" + jobId);
         copySucceededQueries.add(spec);
         return copiesThatSucceeded.contains(jobId)
@@ -112,14 +132,14 @@ public final class FakeLoadJobRunner implements LoadJobRunner {
     public final List<QueryJobSpec> querySucceededQueries = new ArrayList<>();
 
     @Override
-    public boolean querySucceeded(String jobId, QueryJobSpec spec) {
+    public synchronized boolean querySucceeded(String jobId, QueryJobSpec spec) {
         events.add("query-succeeded?:" + jobId);
         querySucceededQueries.add(spec);
         return queriesThatSucceeded.contains(jobId);
     }
 
     @Override
-    public void deleteTable(TableDestination table) {
+    public synchronized void deleteTable(TableDestination table) {
         events.add("delete:" + table.toTablePath());
         deletedTables.add(table);
     }
