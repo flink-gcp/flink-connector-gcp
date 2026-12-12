@@ -25,8 +25,10 @@ import com.google.cloud.tasks.v2.HttpMethod;
 import com.google.cloud.tasks.v2.HttpRequest;
 import com.google.cloud.tasks.v2.OAuthToken;
 import com.google.cloud.tasks.v2.OidcToken;
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.cloudtasks.sink.TaskRetryConfigChecks;
 
 import javax.annotation.Nullable;
 
@@ -81,6 +83,7 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
     @Nullable private final String oidcAudience;
     @Nullable private final String oauthServiceAccount;
     @Nullable private final String oauthScope;
+    @Nullable private final RetryConfig retryConfig;
 
     /**
      * Whether the method allows a request body. Cloud Tasks accepts one only on {@code POST},
@@ -104,7 +107,8 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
             @Nullable String oidcServiceAccount,
             @Nullable String oidcAudience,
             @Nullable String oauthServiceAccount,
-            @Nullable String oauthScope) {
+            @Nullable String oauthScope,
+            @Nullable RetryConfig retryConfig) {
         this.url = url;
         this.method = method;
         this.body = body;
@@ -114,6 +118,7 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
         this.oidcAudience = oidcAudience;
         this.oauthServiceAccount = oauthServiceAccount;
         this.oauthScope = oauthScope;
+        this.retryConfig = retryConfig;
         this.carriesBody =
                 method == HttpMethod.POST || method == HttpMethod.PUT || method == HttpMethod.PATCH;
     }
@@ -121,7 +126,7 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
     static <T> HttpTargetSerializationSchema<T> of(String url, SerializationSchema<T> body) {
         Preconditions.checkNotNull(body, "body must not be null");
         return new HttpTargetSerializationSchema<>(
-                url, HttpMethod.POST, body, null, null, null, null, null, null);
+                url, HttpMethod.POST, body, null, null, null, null, null, null, null);
     }
 
     /**
@@ -150,7 +155,8 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
                 oidcServiceAccount,
                 oidcAudience,
                 oauthServiceAccount,
-                oauthScope);
+                oauthScope,
+                retryConfig);
     }
 
     /**
@@ -176,7 +182,8 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
                 oidcServiceAccount,
                 oidcAudience,
                 oauthServiceAccount,
-                oauthScope);
+                oauthScope,
+                retryConfig);
     }
 
     /**
@@ -196,7 +203,8 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
                 oidcServiceAccount,
                 oidcAudience,
                 oauthServiceAccount,
-                oauthScope);
+                oauthScope,
+                retryConfig);
     }
 
     /**
@@ -232,7 +240,8 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
                 serviceAccountEmail,
                 audience,
                 null,
-                null);
+                null,
+                retryConfig);
     }
 
     /**
@@ -270,7 +279,41 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
                 null,
                 null,
                 serviceAccountEmail,
-                scope);
+                scope,
+                retryConfig);
+    }
+
+    /**
+     * Returns a schema giving every task it produces the given retry configuration, which Cloud
+     * Tasks applies to that task's dispatch attempts in place of the queue's.
+     *
+     * <p>The task's configuration replaces the queue's as a whole. A field left unset takes Cloud
+     * Tasks' default for that field, not the queue's value, so an empty configuration gives the
+     * task the service defaults rather than the queue's policy. Cloud Tasks reads a zero {@code
+     * max_attempts}, {@code max_doublings}, {@code min_backoff} or {@code max_backoff} as unset;
+     * the two counts have no unset state distinct from zero in the proto.
+     *
+     * <p>This governs dispatches after a task is created. Retries of the create call itself belong
+     * to the sink's recovery settings.
+     *
+     * @param retryConfig the task-level retry configuration; {@code max_attempts} at least -1,
+     *     {@code max_doublings} and every duration non-negative, and {@code min_backoff} no greater
+     *     than {@code max_backoff}, an unset or zero bound counting as Cloud Tasks' default
+     * @return the new schema
+     */
+    public HttpTargetSerializationSchema<T> withRetryConfig(RetryConfig retryConfig) {
+        TaskRetryConfigChecks.checkRetryConfig(retryConfig, "retryConfig");
+        return new HttpTargetSerializationSchema<>(
+                url,
+                method,
+                body,
+                urlExtractor,
+                headersExtractor,
+                oidcServiceAccount,
+                oidcAudience,
+                oauthServiceAccount,
+                oauthScope,
+                retryConfig);
     }
 
     @Override
@@ -317,7 +360,11 @@ public final class HttpTargetSerializationSchema<T> implements CloudTasksSeriali
                 }
             }
         }
-        return Task.newBuilder().setHttpRequest(request).build();
+        Task.Builder task = Task.newBuilder().setHttpRequest(request);
+        if (retryConfig != null) {
+            task.setRetryConfig(retryConfig);
+        }
+        return task.build();
     }
 
     private HttpRequest prototype() {

@@ -31,6 +31,16 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   App Engine targets are separate serializer arms. OIDC vs OAuth is the external HTTP target's
   choice, so that builder rejects setting both; App Engine uses the task `oneof`'s internal
   request arm and optional same-project service/version/instance routing.
+- **A task-level dispatch retry configuration is a static serializer setting** (`docs/adr/0218`):
+  `withRetryConfig(RetryConfig)` on both target serializers and the `task.retry.*` Table keys.
+  Send field 12 only when something is set — an empty `RetryConfig` replaces the queue's policy
+  with Cloud Tasks' defaults — and never complete a partial one: unset fields take the service
+  defaults, not the queue's, as ADR-0218's probes record. The Table layer rejects a written `0` for
+  attempts, doublings or either backoff, which the service reads as unset; the shared
+  `TaskRetryConfigChecks` refuses a minimum backoff above the maximum, counting an unset bound at
+  the service default, and also runs in the staged envelope check.
+  No per-row metadata column without superseding that ADR. The emulator drops field 12, so assert
+  it on recorded requests, not on emulator readback.
 - **Retries belong to one sink-owned loop in the eager writer or staged committer**, never gax `createTaskSettings`;
   `NOT_FOUND` keeps its separate short budget. A failed create parks with a due time; parked
   creates count against `maxInFlightTasks` and drop on close.

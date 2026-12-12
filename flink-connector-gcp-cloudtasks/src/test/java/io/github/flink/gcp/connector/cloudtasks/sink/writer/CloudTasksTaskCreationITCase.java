@@ -16,11 +16,15 @@
 
 package io.github.flink.gcp.connector.cloudtasks.sink.writer;
 
+import org.apache.flink.api.common.serialization.SimpleStringSchema;
+
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSink;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSinkBuilder;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksWriterOptions;
 import io.github.flink.gcp.connector.cloudtasks.sink.QueueDestination;
+import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
 import io.github.flink.gcp.connector.testutils.TestContexts;
 import org.junit.jupiter.api.Test;
 
@@ -54,6 +58,31 @@ class CloudTasksTaskCreationITCase extends AbstractCloudTasksEmulatorITCase {
         // Two tasks, so the endpoint will be called twice: without a taskIdExtractor there is no
         // id for Cloud Tasks to recognise a replay by.
         assertThat(bodies(listTasks(queue))).containsExactlyInAnyOrder("first", "first");
+    }
+
+    @Test
+    void theEmulatorAcceptsATaskCarryingARetryConfig() throws Exception {
+        QueueDestination queue = createPausedQueue("create-retry-config");
+
+        write(
+                TestSinkConfigs.builder(
+                        queue,
+                        CloudTasksSerializationSchema.httpTarget(
+                                        "https://api.example.com/v1/orders")
+                                .withBody(new SimpleStringSchema())
+                                .withRetryConfig(
+                                        RetryConfig.newBuilder().setMaxAttempts(3).build())),
+                "first");
+
+        // Creation succeeds, but the emulator does not store a task-level retry
+        // configuration (measured on aertje/cloud-tasks-emulator 2.0.1, #1996): it reads back
+        // empty. The field's presence on the request is held by CloudTasksWriterTest for the eager
+        // writer and by CloudTasksStagedTableITCase for staged creation, and Cloud Tasks' handling
+        // by docs/adr/0218.
+        assertThat(listTasks(queue))
+                .singleElement()
+                .extracting(Task::getRetryConfig)
+                .isEqualTo(RetryConfig.getDefaultInstance());
     }
 
     @Test

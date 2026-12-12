@@ -21,6 +21,7 @@ import org.apache.flink.annotation.Internal;
 import com.google.cloud.tasks.v2.AppEngineHttpRequest;
 import com.google.cloud.tasks.v2.AppEngineRouting;
 import com.google.cloud.tasks.v2.HttpMethod;
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.cloudtasks.sink.AppEngineTargetChecks;
@@ -47,6 +48,8 @@ final class AppEngineTargetTaskConverter<T> implements Serializable {
 
     @Nullable private final AppEngineTargetBuilder.RoutingExtractor<? super T> routingExtractor;
 
+    @Nullable private final RetryConfig retryConfig;
+
     /** Derived invariant request state; rebuilt after Flink deserializes the converter. */
     @Nullable private transient AppEngineHttpRequest prototype;
 
@@ -56,13 +59,15 @@ final class AppEngineTargetTaskConverter<T> implements Serializable {
             @Nullable AppEngineTargetBuilder.RelativeUriExtractor<? super T> relativeUriExtractor,
             @Nullable AppEngineTargetBuilder.HeadersExtractor<? super T> headersExtractor,
             @Nullable AppEngineRouting routing,
-            @Nullable AppEngineTargetBuilder.RoutingExtractor<? super T> routingExtractor) {
+            @Nullable AppEngineTargetBuilder.RoutingExtractor<? super T> routingExtractor,
+            @Nullable RetryConfig retryConfig) {
         this.relativeUri = relativeUri;
         this.method = method;
         this.relativeUriExtractor = relativeUriExtractor;
         this.headersExtractor = headersExtractor;
         this.routing = routing;
         this.routingExtractor = routingExtractor;
+        this.retryConfig = retryConfig;
     }
 
     static <T> AppEngineTargetTaskConverter<T> of(
@@ -71,14 +76,16 @@ final class AppEngineTargetTaskConverter<T> implements Serializable {
             @Nullable AppEngineTargetBuilder.RelativeUriExtractor<? super T> relativeUriExtractor,
             @Nullable AppEngineTargetBuilder.HeadersExtractor<? super T> headersExtractor,
             @Nullable AppEngineRouting routing,
-            @Nullable AppEngineTargetBuilder.RoutingExtractor<? super T> routingExtractor) {
+            @Nullable AppEngineTargetBuilder.RoutingExtractor<? super T> routingExtractor,
+            @Nullable RetryConfig retryConfig) {
         return new AppEngineTargetTaskConverter<>(
                 relativeUri,
                 method,
                 relativeUriExtractor,
                 headersExtractor,
                 routing,
-                routingExtractor);
+                routingExtractor,
+                retryConfig);
     }
 
     boolean carriesBody() {
@@ -107,7 +114,11 @@ final class AppEngineTargetTaskConverter<T> implements Serializable {
         if (headersExtractor != null) {
             putHeaders(request, headersExtractor.extractHeaders(element));
         }
-        return Task.newBuilder().setAppEngineHttpRequest(request).build();
+        Task.Builder task = Task.newBuilder().setAppEngineHttpRequest(request);
+        if (retryConfig != null) {
+            task.setRetryConfig(retryConfig);
+        }
+        return task.build();
     }
 
     private AppEngineHttpRequest prototype() {

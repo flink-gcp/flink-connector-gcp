@@ -23,7 +23,9 @@ import org.apache.flink.util.InstantiationUtil;
 import com.google.cloud.tasks.v2.AppEngineHttpRequest;
 import com.google.cloud.tasks.v2.AppEngineRouting;
 import com.google.cloud.tasks.v2.HttpMethod;
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
+import com.google.protobuf.Duration;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -381,6 +383,54 @@ class AppEngineTargetSerializationSchemaTest {
         AppEngineHttpRequest request = schema.serialize("one").getAppEngineHttpRequest();
         assertThat(request.getHttpMethod()).isEqualTo(HttpMethod.PUT);
         assertThat(request.getAppEngineRouting()).isEqualTo(routing);
+    }
+
+    @Test
+    void setsTheRetryConfigOnlyWhenOneIsGivenAndKeepsItAcrossTheBodyBinding() throws Exception {
+        RetryConfig retry =
+                RetryConfig.newBuilder()
+                        .setMaxAttempts(-1)
+                        .setMaxRetryDuration(Duration.newBuilder().setSeconds(600))
+                        .build();
+
+        assertThat(schema().serialize("one").hasRetryConfig()).isFalse();
+        AppEngineTargetSerializationSchema<String> schema =
+                CloudTasksSerializationSchema.appEngineTarget(RELATIVE_URI)
+                        .withRetryConfig(retry)
+                        .withBody(new SimpleStringSchema())
+                        .withRouting(
+                                value -> AppEngineRouting.newBuilder().setService(value).build())
+                        .build();
+        Task task = InstantiationUtil.clone(schema).serialize("worker");
+
+        assertThat(task.getRetryConfig()).isEqualTo(retry);
+        assertThat(task.getAppEngineHttpRequest().getAppEngineRouting().getService())
+                .isEqualTo("worker");
+        // An empty configuration asks for Cloud Tasks' defaults; omitting it keeps the queue's.
+        Task empty =
+                CloudTasksSerializationSchema.appEngineTarget(RELATIVE_URI)
+                        .withRetryConfig(RetryConfig.getDefaultInstance())
+                        .withBody(new SimpleStringSchema())
+                        .build()
+                        .serialize("empty");
+        assertThat(empty.hasRetryConfig()).isTrue();
+        assertThat(empty.getRetryConfig()).isEqualTo(RetryConfig.getDefaultInstance());
+    }
+
+    @Test
+    void rejectsARetryConfigOutsideTheDocumentedRanges() {
+        assertThatThrownBy(() -> builder().withRetryConfig(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("retryConfig must not be null");
+        assertThatThrownBy(
+                        () ->
+                                builder()
+                                        .withRetryConfig(
+                                                RetryConfig.newBuilder()
+                                                        .setMaxDoublings(-1)
+                                                        .build()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("retryConfig.max_doublings");
     }
 
     @Test

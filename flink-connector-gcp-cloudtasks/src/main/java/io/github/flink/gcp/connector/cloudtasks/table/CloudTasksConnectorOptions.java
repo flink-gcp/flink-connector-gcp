@@ -295,6 +295,81 @@ public final class CloudTasksConnectorOptions {
                                     + " requires a manually scaled service.");
 
     /**
+     * Dispatch attempts per task, including the first; -1 is unlimited. Cloud Tasks stops retrying
+     * a task only once both this and task.retry.max-retry-duration are satisfied. Setting any
+     * task.retry option replaces the queue's retry configuration for the table's tasks.
+     */
+    public static final ConfigOption<Integer> TASK_RETRY_MAX_ATTEMPTS =
+            ConfigOptions.key("task.retry.max-attempts")
+                    .intType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Dispatch attempts per task, including the first; -1 is"
+                                    + " unlimited. Cloud Tasks stops retrying a task only once both"
+                                    + " this and task.retry.max-retry-duration are satisfied. Setting"
+                                    + " any task.retry option replaces the queue's retry configuration"
+                                    + " for the table's tasks.");
+
+    /**
+     * The time, measured from the task's first attempt, after which a failed dispatch may stop
+     * being retried; 0 is unlimited. Cloud Tasks stops retrying a task only once both this and
+     * task.retry.max-attempts are satisfied. Setting any task.retry option replaces the queue's
+     * retry configuration for the table's tasks.
+     */
+    public static final ConfigOption<Duration> TASK_RETRY_MAX_RETRY_DURATION =
+            ConfigOptions.key("task.retry.max-retry-duration")
+                    .durationType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The time, measured from the task's first attempt, after which"
+                                    + " a failed dispatch may stop being retried; 0 is unlimited."
+                                    + " Cloud Tasks stops retrying a task only once both this and"
+                                    + " task.retry.max-attempts are satisfied. Setting any task.retry"
+                                    + " option replaces the queue's retry configuration for the"
+                                    + " table's tasks.");
+
+    /**
+     * The shortest interval Cloud Tasks schedules between a failed dispatch and its retry. Setting
+     * any task.retry option replaces the queue's retry configuration for the table's tasks.
+     */
+    public static final ConfigOption<Duration> TASK_RETRY_MIN_BACKOFF =
+            ConfigOptions.key("task.retry.min-backoff")
+                    .durationType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The shortest interval Cloud Tasks schedules between a failed"
+                                    + " dispatch and its retry. Setting any task.retry option"
+                                    + " replaces the queue's retry configuration for the table's"
+                                    + " tasks.");
+
+    /**
+     * The longest interval Cloud Tasks schedules between a failed dispatch and its retry. Setting
+     * any task.retry option replaces the queue's retry configuration for the table's tasks.
+     */
+    public static final ConfigOption<Duration> TASK_RETRY_MAX_BACKOFF =
+            ConfigOptions.key("task.retry.max-backoff")
+                    .durationType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The longest interval Cloud Tasks schedules between a failed"
+                                    + " dispatch and its retry. Setting any task.retry option"
+                                    + " replaces the queue's retry configuration for the table's"
+                                    + " tasks.");
+
+    /**
+     * How many times the dispatch retry interval doubles before it grows linearly. Setting any
+     * task.retry option replaces the queue's retry configuration for the table's tasks.
+     */
+    public static final ConfigOption<Integer> TASK_RETRY_MAX_DOUBLINGS =
+            ConfigOptions.key("task.retry.max-doublings")
+                    .intType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "How many times the dispatch retry interval doubles before it"
+                                    + " grows linearly. Setting any task.retry option replaces the"
+                                    + " queue's retry configuration for the table's tasks.");
+
+    /**
      * Path to a service-account JSON key file readable from every eligible TaskManager. Cannot be
      * combined with emulator-endpoint.
      */

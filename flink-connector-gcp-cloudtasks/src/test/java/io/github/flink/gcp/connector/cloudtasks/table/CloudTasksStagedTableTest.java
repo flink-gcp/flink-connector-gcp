@@ -39,6 +39,7 @@ import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksStagedOptions.Exp
 import io.github.flink.gcp.connector.cloudtasks.sink.QueueDestination;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.CloudTasksDynamicSink;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.HttpTargetSpec;
+import io.github.flink.gcp.connector.cloudtasks.table.sink.TaskRetryConfigMapper;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.WriterOptionsMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -75,6 +76,7 @@ class CloudTasksStagedTableTest {
                 FORMAT,
                 QueueDestination.of("p", "l", "q"),
                 HttpTargetSpec.from(config, null),
+                TaskRetryConfigMapper.map(config),
                 false,
                 WriterOptionsMapper.map(config),
                 WriterOptionsMapper.deliveryGuarantee(config),

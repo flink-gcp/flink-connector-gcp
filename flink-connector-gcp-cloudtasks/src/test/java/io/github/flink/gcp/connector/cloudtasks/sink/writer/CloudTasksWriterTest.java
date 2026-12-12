@@ -16,13 +16,17 @@
 
 package io.github.flink.gcp.connector.cloudtasks.sink.writer;
 
+import org.apache.flink.api.common.serialization.SimpleStringSchema;
+
 import com.google.api.core.SettableApiFuture;
 import com.google.api.gax.rpc.StatusCode;
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSink;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSinkBuilder;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksWriterOptions;
 import io.github.flink.gcp.connector.cloudtasks.sink.QueueDestination;
+import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
 import io.github.flink.gcp.connector.testutils.FakeMailboxExecutor;
 import io.github.flink.gcp.connector.testutils.TestContexts;
 import io.github.flink.gcp.connector.testutils.TestSinkWriterMetricGroup;
@@ -103,6 +107,28 @@ class CloudTasksWriterTest {
         assertThat(creator.requests.get(2).getTask().getName())
                 .isNotEqualTo(creator.requests.get(0).getTask().getName())
                 .matches(".*/tasks/[0-9a-f]{64}");
+    }
+
+    @Test
+    void sendsTheSerializersRetryConfigBesideTheAssignedName() throws Exception {
+        // The writer names the task through toBuilder(), so every other task field, including the
+        // task-level retry configuration (#1996), must reach the request unchanged.
+        RetryConfig retry = RetryConfig.newBuilder().setMaxAttempts(4).build();
+        CloudTasksWriter<String> writer =
+                writer(
+                        TestSinkConfigs.builder(
+                                        TestSinkConfigs.QUEUE,
+                                        CloudTasksSerializationSchema.httpTarget(
+                                                        "https://api.example.com/v1/orders")
+                                                .withBody(new SimpleStringSchema())
+                                                .withRetryConfig(retry))
+                                .taskIdExtractor(element -> element));
+
+        writer.write("order-1", TestContexts.NO_OP);
+        writer.flush(false);
+
+        assertThat(creator.requests.get(0).getTask().getName()).isNotEmpty();
+        assertThat(creator.requests.get(0).getTask().getRetryConfig()).isEqualTo(retry);
     }
 
     @Test

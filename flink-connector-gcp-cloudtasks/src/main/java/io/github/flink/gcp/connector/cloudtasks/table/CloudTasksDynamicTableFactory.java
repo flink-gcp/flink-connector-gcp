@@ -35,6 +35,7 @@ import io.github.flink.gcp.connector.cloudtasks.table.sink.AppEngineTargetSpec;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.CloudTasksDynamicSink;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.HttpTargetSpec;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.TargetSpec;
+import io.github.flink.gcp.connector.cloudtasks.table.sink.TaskRetryConfigMapper;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.WriterOptionsMapper;
 
 import java.util.Arrays;
@@ -90,6 +91,11 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
                         CloudTasksConnectorOptions.APP_ENGINE_SERVICE,
                         CloudTasksConnectorOptions.APP_ENGINE_VERSION,
                         CloudTasksConnectorOptions.APP_ENGINE_INSTANCE,
+                        CloudTasksConnectorOptions.TASK_RETRY_MAX_ATTEMPTS,
+                        CloudTasksConnectorOptions.TASK_RETRY_MAX_RETRY_DURATION,
+                        CloudTasksConnectorOptions.TASK_RETRY_MIN_BACKOFF,
+                        CloudTasksConnectorOptions.TASK_RETRY_MAX_BACKOFF,
+                        CloudTasksConnectorOptions.TASK_RETRY_MAX_DOUBLINGS,
                         CloudTasksConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         CloudTasksConnectorOptions.EMULATOR_ENDPOINT,
                         CloudTasksConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK,
@@ -141,6 +147,7 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
                         config.get(CloudTasksConnectorOptions.LOCATION),
                         config.get(CloudTasksConnectorOptions.QUEUE)),
                 target,
+                TaskRetryConfigMapper.map(config),
                 hasNotNullAddressMetadata(context, targetType),
                 WriterOptionsMapper.map(config),
                 WriterOptionsMapper.deliveryGuarantee(config),

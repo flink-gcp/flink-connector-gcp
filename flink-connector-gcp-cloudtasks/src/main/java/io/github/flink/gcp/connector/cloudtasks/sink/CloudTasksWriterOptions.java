@@ -37,10 +37,11 @@ import java.util.Objects;
  * knob is defaulted, so {@link #defaults()} is equivalent to not setting options at all.
  *
  * <p>There are deliberately <em>no</em> rate knobs. Cloud Tasks paces dispatch on the queue ({@code
- * maxDispatchesPerSecond}, {@code maxConcurrentDispatches}, the retry configuration), which is
- * queue configuration applied by whoever creates the queue. What this sink bounds is how many task
- * creations it keeps outstanding, not how fast the tasks execute. The channel pool is not a rate
- * knob either: it sizes how much of the in-flight cap the transport can actually carry
+ * maxDispatchesPerSecond}, {@code maxConcurrentDispatches}, the default retry configuration), which
+ * is queue configuration applied by whoever creates the queue; a task's own retry configuration,
+ * set through its serializer, replaces the last of these for that task. What this sink bounds is
+ * how many task creations it keeps outstanding, not how fast the tasks execute. The channel pool is
+ * not a rate knob either: it sizes how much of the in-flight cap the transport can actually carry
  * concurrently.
  *
  * <p>Retries are the sink's own because the generated client does not retry {@code CreateTask}: its

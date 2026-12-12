@@ -32,8 +32,9 @@ import java.util.Objects;
  *
  * <p>Instances are pure queue <em>identity</em>: {@link #equals(Object)} and {@link #hashCode()}
  * are defined over exactly (project, location, queue). Queue configuration — the rate limits and
- * the retry policy that pace dispatch — is not expressible here: it belongs to the queue itself and
- * is applied by whoever creates it, not by this sink.
+ * the default retry policy that pace dispatch — is not expressible here: it belongs to the queue
+ * itself and is applied by whoever creates it, not by this sink. A task can carry its own retry
+ * configuration, which its serializer sets.
  *
  * <p>Instances are immutable; the resource path and hash are precomputed, so they are cheap to use
  * on the per-record write path. Resolvers should still cache and reuse instances instead of

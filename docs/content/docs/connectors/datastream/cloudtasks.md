@@ -52,7 +52,8 @@ days ahead. Doing the same inside Flink means writing a stateful throttle; doing
 HTTP sink means not doing it at all.
 
 **The pacing lives on the queue, not in this sink.** The sink writes tasks; the queue decides how
-fast they execute and when a failed dispatch retries.
+fast they execute and, unless a task carries its own
+[retry configuration](#task-level-retry-configuration), when a failed dispatch retries.
 The [queue and sink-concurrency section](#queues-rate-limits-and-sink-concurrency) separates those
 service settings from the writer options.
 
@@ -62,7 +63,7 @@ service settings from the writer options.
 
 - `CloudTasksSerializationSchema.serialize` returns a full `Task`, so every per-record field of a
   task — HTTP URL or App Engine relative URI/routing, method, headers, body, schedule time,
-  dispatch deadline, authorization — is expressible. Two bounds worth knowing when using them:
+  dispatch deadline, retry configuration, authorization — is expressible. Two bounds worth knowing when using them:
   `schedule_time` may be at most 30 days ahead, and an HTTP target's `dispatch_deadline` must be
   between 15 seconds and 30 minutes. The task **name** is the exception: it is composed by the sink
   (see task naming below), so the
@@ -181,7 +182,8 @@ The sink does not validate routing overrides; the staged mode's queue read check
 App Engine handlers may be secure, unsecure, or restricted to `login: admin`; tasks do not run as
 a user and therefore cannot reach `login: required` handlers.
 Dispatch does not follow redirects.
-Any 2xx response succeeds and other responses retry under the queue policy, with one congestion
+Any 2xx response succeeds and other responses retry under the queue policy, or under the task's own
+[retry configuration](#task-level-retry-configuration) when it carries one, with one congestion
 distinction: App Engine `503` responses throttle queue dispatch, while handler-produced `429`
 responses do not invoke congestion control.
 
@@ -223,6 +225,49 @@ anywhere.
 the override can be inspected on the queue itself.
 The sink does not inspect it: the staged mode uses v2beta3 for retention readback only, and neither mode validates `httpTarget` routing overrides.
 Configure those independently; successful retention verification does not establish which URL receives a task.
+
+### Task-level retry configuration
+
+Cloud Tasks retries a failed dispatch under the queue's retry configuration unless the task carries
+its own, which replaces the queue's for that task
+([Google's procedure](https://docs.cloud.google.com/tasks/docs/configure-retry-task)).
+Both built-in serializers take one: `HttpTargetSerializationSchema.withRetryConfig(RetryConfig)`
+and `AppEngineTargetBuilder.withRetryConfig(RetryConfig)` set the SDK's `RetryConfig` on every task
+the schema produces, and a custom `CloudTasksSerializationSchema` can set `Task.retry_config`
+per record, which the sink forwards unchanged.
+The Table API maps the `task.retry.*` options onto the same field.
+
+A task's configuration replaces the queue's as a whole rather than field by field.
+A field the task leaves unset takes Cloud Tasks' default for that field, not the queue's value, for
+HTTP and App Engine tasks alike, so a task that sets only `max_attempts` also drops a queue's custom
+backoff.
+On 2026-12-12 those defaults were 100 attempts, a 0.1-second minimum and 3600-second maximum
+backoff, 16 doublings and no duration limit; no reference page commits to them, so they may change.
+An empty `RetryConfig` is therefore not a no-op: it gives the task the service defaults, while
+omitting the field keeps the queue's policy.
+Cloud Tasks reads a zero `max_attempts`, `max_doublings`, `min_backoff` or `max_backoff` as unset;
+the two counts have no presence in the proto, so a zero in either cannot be told apart from an unset
+field.
+A zero `max_retry_duration` is unlimited, which is also its default.
+The setters accept those zeros, while the Table options reject a written `0` for the four fields,
+because there it can only be a mistake.
+These readings were measured against the service, since no reference page states them
+([ADR-0218]({{< param BookRepo >}}/blob/main/docs/adr/0218-cloud-tasks-task-retry-configuration-is-a-static-serializer-setting-sent-only-when-set.md)).
+Cloud Tasks stops retrying a task only once both `max_attempts` and `max_retry_duration` are
+satisfied, so a duration set alone does not stop a task before the default attempt count.
+
+The setters refuse a `max_attempts` below -1, a negative `max_doublings`, a duration that is
+negative or beyond protobuf's `Duration` range, and a `min_backoff` above `max_backoff`.
+Cloud Tasks rejects that last pair with `INVALID_ARGUMENT` after filling an unset or zero bound with
+its default, so a `min_backoff` set alone above 3600 seconds is refused as well.
+This configuration governs dispatch attempts after a task exists; retries of the `CreateTask` call
+itself are the sink's [recovery settings](#at-least-once-mode).
+A task deleted after its last failed attempt leaves no trace in Flink (no failure handler, metric or
+dead-letter record); Cloud Tasks logs task operations only when the queue's
+`stackdriverLoggingConfig.samplingRatio` is above zero.
+A dispatch that exhausts its retries deletes the task, which leaves the
+[checkpointed mode's recovery window](#recovery-window-and-prerequisites) unchanged, because the
+name stays protected from that deletion on.
 
 ### Task naming and deduplication
 
@@ -322,8 +367,9 @@ This queue and runtime behavior applies to both DataStream and Table jobs.
 
 `maxDispatchesPerSecond`, `maxConcurrentDispatches` and the default dispatch retry policy are queue
 configuration, applied by whoever creates the queue.
-The sink options do not change how quickly Cloud Tasks delivers requests or retries a failed
-handler invocation.
+The sink options do not change how quickly Cloud Tasks delivers requests.
+A task's own [retry configuration](#task-level-retry-configuration) replaces the queue's retry
+policy for that task; nothing else in the sink changes how a failed handler invocation is retried.
 
 **This sink does not use a batch create, and creation costs one RPC per record.** `BufferTask` is a
 GA v2 method that does not exist in the Java client at all. `BatchCreateTasks` does, on the GA v2
@@ -677,8 +723,9 @@ Note what a dropped task means here, and that it is not what Cloud Tasks calls a
 task the service never accepted, so it never entered the queue and the queue's own retry
 configuration never applies to it. A task that *is* created and whose request target then fails is
 retried by Cloud Tasks, entirely outside this sink's view. The queue's `retryConfig` is the
-default, and a task may carry its own `retry_config`: a custom `CloudTasksSerializationSchema` can
-set `Task.retry_config`, and the sink forwards the task with only its name assigned.
+default, and a task may carry its own `retry_config`, set as described under
+[task-level retry configuration](#task-level-retry-configuration); the sink forwards the task with
+only its name assigned.
 
 ### Dead-lettering to a Pub/Sub topic
 
@@ -1016,6 +1063,10 @@ Limits of the existing eager-mode coverage:
   park-and-re-dispatch loop on the real clock rather than an injected time source.
 - The task-inspection tests request `FULL` explicitly so they can inspect the body. They do not
   assert the default `BASIC` response view.
+- The emulator accepts a task carrying a retry configuration but reads it back empty, so emulator
+  tests establish only that creation succeeds. The field's presence on the request is asserted
+  against the recorded requests of the fake creator and of a fake gRPC service, and the service's
+  reading of it rests on the real-service probes ADR-0218 records.
 - Task-size boundaries and scheduling semantics (`scheduleTime` and `dispatchDeadline`, which a
   custom serialization schema may set) remain real-service measurements. Emulator results do not
   establish those service limits.
