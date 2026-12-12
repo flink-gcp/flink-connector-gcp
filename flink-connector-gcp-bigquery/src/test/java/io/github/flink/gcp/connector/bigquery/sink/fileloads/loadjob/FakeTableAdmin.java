@@ -42,7 +42,15 @@ import java.util.Map;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 
-/** Recording in-memory {@link TableAdmin} fake with scriptable lost update races. */
+/**
+ * Recording in-memory {@link TableAdmin} fake with scriptable lost update races.
+ *
+ * <p>Every method records under this instance's lock: a test that hands one instance to every
+ * worker of a {@link DestinationCommitExecutor} has it called from several commit threads at once.
+ * {@link #getSchema(TableDestination)} awaits its barrier outside the lock, so callers still
+ * overlap there. A test reads the public fields after the commit returns, which orders those reads
+ * after the workers' writes.
+ */
 public final class FakeTableAdmin implements TableAdmin {
 
     public final Map<TableDestination, TableSchema> tables = new HashMap<>();
@@ -64,7 +72,7 @@ public final class FakeTableAdmin implements TableAdmin {
     private boolean firstSchemaReadObserved;
 
     @Override
-    public void create(
+    public synchronized void create(
             TableDestination destination, TableSchema schema, TableCreateOptions options) {
         if (tables.putIfAbsent(destination, schema) == null) {
             layouts.put(destination, layoutOf(options));
@@ -77,7 +85,7 @@ public final class FakeTableAdmin implements TableAdmin {
     }
 
     @Override
-    public boolean ensureCdcTable(
+    public synchronized boolean ensureCdcTable(
             TableDestination destination,
             TableSchema schema,
             TableCreateOptionsProvider optionsProvider,
@@ -102,7 +110,9 @@ public final class FakeTableAdmin implements TableAdmin {
 
     /**
      * A log that every preparation also appends {@code "prepare:"} and the table path to, when set,
-     * so a test can order preparations against a runner's events.
+     * so a test can order preparations against a runner's events. A list another fake appends to as
+     * well must guard itself, as {@link FakeLoadJobRunner#events} does: this fake's lock does not
+     * cover the other fake's appends.
      */
     @Nullable public List<String> events;
 
@@ -110,7 +120,7 @@ public final class FakeTableAdmin implements TableAdmin {
     public long clock = 1_000;
 
     @Override
-    public long prepareTemporaryTable(
+    public synchronized long prepareTemporaryTable(
             TableDestination table,
             Schema schema,
             TableLayout layout,
@@ -134,7 +144,7 @@ public final class FakeTableAdmin implements TableAdmin {
     public final List<Duration> extendedExpirations = new ArrayList<>();
 
     @Override
-    public boolean extendTemporaryTable(TableDestination table, Duration expiration) {
+    public synchronized boolean extendTemporaryTable(TableDestination table, Duration expiration) {
         extendedExpirations.add(expiration);
         if (!temporaryTables.containsKey(table)) {
             return false;
@@ -150,10 +160,18 @@ public final class FakeTableAdmin implements TableAdmin {
 
     @Override
     public TableSchemaSnapshot getSchema(TableDestination destination) {
-        if (firstSchemaReadBarrier != null && !firstSchemaReadObserved) {
-            firstSchemaReadObserved = true;
+        // Awaited outside the lock, so this instance's other callers are not held up while the
+        // barrier waits for its parties.
+        CyclicBarrier barrier = null;
+        synchronized (this) {
+            if (firstSchemaReadBarrier != null && !firstSchemaReadObserved) {
+                firstSchemaReadObserved = true;
+                barrier = firstSchemaReadBarrier;
+            }
+        }
+        if (barrier != null) {
             try {
-                firstSchemaReadBarrier.await(5, TimeUnit.SECONDS);
+                barrier.await(5, TimeUnit.SECONDS);
             } catch (InterruptedException failure) {
                 Thread.currentThread().interrupt();
                 throw new AssertionError("Table schema read was interrupted", failure);
@@ -161,15 +179,17 @@ public final class FakeTableAdmin implements TableAdmin {
                 throw new AssertionError("Timed out waiting for table schema reads", failure);
             }
         }
-        schemaReads++;
-        TableSchema schema = tables.get(destination);
-        return schema == null
-                ? null
-                : TableSchemaSnapshot.of(
-                        schema,
-                        null,
-                        layouts.getOrDefault(destination, TableLayout.NONE),
-                        kmsKeyNames.get(destination));
+        synchronized (this) {
+            schemaReads++;
+            TableSchema schema = tables.get(destination);
+            return schema == null
+                    ? null
+                    : TableSchemaSnapshot.of(
+                            schema,
+                            null,
+                            layouts.getOrDefault(destination, TableLayout.NONE),
+                            kmsKeyNames.get(destination));
+        }
     }
 
     /** The layout {@code BigQueryTableAdmin} would create a table with from these options. */
@@ -193,7 +213,7 @@ public final class FakeTableAdmin implements TableAdmin {
     }
 
     @Override
-    public boolean updateSchema(
+    public synchronized boolean updateSchema(
             TableDestination destination, TableSchemaSnapshot base, TableSchema proposed) {
         if (updateRacesToLose > 0) {
             updateRacesToLose--;
