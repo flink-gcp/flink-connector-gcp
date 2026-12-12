@@ -134,6 +134,7 @@ class CloudTasksDynamicSinkTest {
         private boolean addressMetadataNotNull;
         private CloudTasksWriterOptions writerOptions = CloudTasksWriterOptions.builder().build();
         private String serviceAccountKeyFile;
+        private String endpoint;
         private String emulatorEndpoint;
         private Integer parallelism;
         private Boolean exportClientMetricsToFlink;
@@ -184,6 +185,11 @@ class CloudTasksDynamicSinkTest {
             return this;
         }
 
+        private SinkArgs endpoint(String endpoint) {
+            this.endpoint = endpoint;
+            return this;
+        }
+
         private SinkArgs emulatorEndpoint(String emulatorEndpoint) {
             this.emulatorEndpoint = emulatorEndpoint;
             return this;
@@ -212,6 +218,7 @@ class CloudTasksDynamicSinkTest {
                     CloudTasksDeliveryGuarantee.AT_LEAST_ONCE,
                     null,
                     serviceAccountKeyFile,
+                    endpoint,
                     emulatorEndpoint,
                     exportClientMetricsToFlink,
                     parallelism);
@@ -567,6 +574,8 @@ class CloudTasksDynamicSinkTest {
                                                         .maxInFlightTasks(7)
                                                         .build())))
                 .isNotEqualTo(variedSink(builder -> builder.serviceAccountKeyFile("/keys/sa.json")))
+                .isNotEqualTo(
+                        variedSink(builder -> builder.endpoint("cloudtasks-psc.p.googleapis.com")))
                 .isNotEqualTo(variedSink(builder -> builder.emulatorEndpoint("localhost:8123")))
                 .isNotEqualTo(variedSink(builder -> builder.parallelism(3)))
                 .isNotEqualTo(variedSink(builder -> builder.exportClientMetricsToFlink(true)));

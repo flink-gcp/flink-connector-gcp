@@ -17,13 +17,15 @@ limitations under the License.
 # ADR-0213: Connectors reach a configured production endpoint over TLS
 
 - Status: Accepted
-- Date: 2026-12-10; extended to BigQuery for [#2448] (2026-12-12)
-- Issues: [#1993], [#2430], [#2447], [#2448]
+- Date: 2026-12-10; extended to BigQuery for [#2448] (2026-12-12) and to Cloud Tasks for [#2489]
+  (2026-12-12)
+- Issues: [#1993], [#2430], [#2447], [#2448], [#2489]
 - Modules: base (`base.rpc`), firestore (`connector.firestore`, `connector.datastore`), pubsub,
-  bigquery
+  bigquery, cloudtasks
 - Current behavior: `docs/content/docs/connectors/datastream/firestore.md`,
   `docs/content/docs/connectors/datastream/pubsub.md` and
-  `docs/content/docs/connectors/datastream/bigquery.md` § Regional and private endpoints
+  `docs/content/docs/connectors/datastream/bigquery.md` § Regional and private endpoints;
+  `docs/content/docs/connectors/datastream/cloudtasks.md` § Private endpoints
 
 ## Context
 
@@ -209,6 +211,42 @@ and they do not restrict creating resources elsewhere.
   the cost of never batching is only slower clean-up. An upload opened at the regional endpoint was
   given a session URL on the same host, so its chunks stay there.
 
+### Cloud Tasks
+
+Google lists no regional or locational endpoint for Cloud Tasks (checked 2026-12-12: the regional
+and locational service endpoint lists, both updated 2026-12-03, name 83 services, not this one),
+and the API reference names `cloudtasks.googleapis.com` as the one service endpoint for v2 and
+v2beta3. The setting serves a Private Service Connect endpoint for Google APIs under the service's
+`p.googleapis.com` name, which Google creates for only some APIs, or a TLS proxy.
+
+- **One `endpoint` moves both clients the sink opens**: the v2 client that creates tasks, in the
+  eager writer or the staged committer, and the v2beta3 client the staged committer reads the
+  queue's retention with. Both versions are served from the one host
+  (`CloudTasksStubSettings.getDefaultEndpoint()` is `cloudtasks.googleapis.com:443` in both,
+  google-cloud-tasks 2.104.0), so no qualified setting is needed. Only an emulator endpoint skips
+  the readback, because the emulator implements v2 only; a configured endpoint keeps it, so a proxy
+  has to pass v2beta3's `GetQueue` too unless the operator turns verification off. This keeps the
+  rule above: an emulator endpoint opens no readback client to leave on production, as it opens no
+  FILE_LOADS job client in BigQuery.
+- **The endpoint is set on each client's settings**, through `CloudTasksSettings.Builder.setEndpoint`
+  and its v2beta3 counterpart, not on a transport provider as for Pub/Sub's publishers and
+  subscribers. The readback has no provider of its own, and the resized provider `channelPoolSize`
+  installs (ADR-0134) carries no endpoint, so gax resolves the settings' endpoint and gives it to
+  the provider when the client opens; the event-loop lease's copy of the provider keeps that empty
+  endpoint (gax 2.92.0 `StubSettings`, `EndpointContext`, `ClientContext`). An endpoint set on the
+  settings also turns off gax's switch to the API's mTLS host, which an endpoint set only on a
+  provider leaves on. gax's experimental S2A path stays as it is for the default endpoint: under
+  `EXPERIMENTAL_GOOGLE_API_USE_S2A_JAVA`, a configured target that the default
+  `cloudtasks.googleapis.com:443` contains, such as the default itself, remains eligible and can
+  dial `cloudtasks.mtls.googleapis.com` instead (gax 2.92.0 `EndpointContext.shouldUseS2A`).
+- **Nothing beside the emulator pair is refused.** A configured endpoint takes a key file and a
+  channel pool as the default endpoint does, and the emulator keeps its own refusals of both.
+  The client library contains no reference to an emulator variable (google-cloud-tasks 2.104.0), so
+  no emulator variable can replace a configured endpoint; the S2A path above is gax's, not an
+  emulator's, and the documentation names it.
+- **A Pub/Sub dead-letter queue used as the failed-task handler keeps its own `endpoint`**, as the
+  Pub/Sub section above records for every host sink.
+
 ## Alternatives considered
 
 - **`FirestoreOptions.setHost` for Native mode.** It is the library's own setting, but it reaches
@@ -240,7 +278,7 @@ and they do not restrict creating resources elsewhere.
   catalog's identity. Flink's `table.dynamic-table-options.enabled` (on by default) refuses hints
   only on the tables a statement reads: measured on 2026-12-12 with Flink 1.20.6 and 2.2.1, a hint
   on an `INSERT` target reached the sink factory with the option off. The Firestore, Datastore,
-  Pub/Sub and BigQuery endpoint documentation says so ([#2448]).
+  Pub/Sub, BigQuery and Cloud Tasks endpoint documentation says so ([#2448], [#2489]).
 - The endpoint moves the API calls only. Credentials that obtain an access token still call the
   OAuth token endpoint or the metadata server, so a network that admits only the API endpoint must
   let those through.
@@ -248,11 +286,13 @@ and they do not restrict creating resources elsewhere.
   to a regional endpoint for a database it does not serve fails as the service answers it.
 - Tests show the endpoint reaching each client's settings and, for the Native-mode client, the
   Datastore-mode gRPC client and the query splitter, a TLS handshake reaching a loopback server, the
-  Native-mode client dialling it as `localhost`, and for Pub/Sub's publisher, subscriber and both
-  admin clients. No emulator can exercise a regional endpoint or TLS; the real-service check runs
+  Native-mode client dialling it as `localhost`, for Pub/Sub's publisher, subscriber and both admin
+  clients, and for Cloud Tasks' creation client, with and without a channel pool, and its retention
+  readback. No emulator can exercise a regional endpoint or TLS; the real-service check runs
   once, after every connector's part of #1993 is in.
 
 [#1993]: https://github.com/flink-gcp/flink-connector-gcp/issues/1993
 [#2430]: https://github.com/flink-gcp/flink-connector-gcp/issues/2430
 [#2447]: https://github.com/flink-gcp/flink-connector-gcp/issues/2447
 [#2448]: https://github.com/flink-gcp/flink-connector-gcp/issues/2448
+[#2489]: https://github.com/flink-gcp/flink-connector-gcp/issues/2489

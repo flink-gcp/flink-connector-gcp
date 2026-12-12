@@ -21,7 +21,9 @@ import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
 
 import javax.annotation.Nullable;
@@ -53,6 +55,7 @@ public class CloudTasksSinkBuilder<T> {
     private CloudTasksWriterOptions writerOptions = CloudTasksWriterOptions.builder().build();
     private FailureHandler<? super FailedTask> failedTaskHandler = FailureHandler.failJob();
     @Nullable private String serviceAccountKeyFile;
+    @Nullable private ServiceEndpoint endpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
     private boolean exportClientMetricsToFlink;
 
@@ -178,10 +181,34 @@ public class CloudTasksSinkBuilder<T> {
     }
 
     /**
+     * Sends the sink's calls to the given Cloud Tasks endpoint instead of the default {@code
+     * cloudtasks.googleapis.com}, over TLS with the sink's credentials: a Private Service Connect
+     * endpoint or a TLS proxy. Optional. Both Cloud Tasks clients the sink opens follow it: the one
+     * that creates tasks and, under {@link CloudTasksDeliveryGuarantee#EXACTLY_ONCE}, the one that
+     * reads the queue's retention when the committer starts; a {@code PubSubDeadLetterQueue} used
+     * as the failure handler takes its own {@code endpoint}. It does not change where Cloud Tasks
+     * later dispatches a task.
+     *
+     * <p>The endpoint is written as {@code host}, {@code host:port}, {@code https://host} or {@code
+     * https://host:port}, with an IPv6 address in brackets; a value without a port takes 443. This
+     * setting cannot be combined with {@link #emulatorEndpoint(String)}.
+     *
+     * @param endpoint the endpoint
+     * @return this builder
+     * @throws IllegalArgumentException if the endpoint has none of those forms, uses another
+     *     scheme, or its port is not in 1..65535
+     */
+    public CloudTasksSinkBuilder<T> endpoint(String endpoint) {
+        this.endpoint = ServiceEndpoint.parse(endpoint, "endpoint");
+        return this;
+    }
+
+    /**
      * Points the sink at a Cloud Tasks emulator instead of the production service. The connection
      * to the given {@code host:port} uses a plaintext channel with no credentials, so this must
-     * only ever be used against an emulator. Optional; when unset the sink connects to Cloud Tasks
-     * with application-default credentials.
+     * only ever be used against an emulator. Optional; when unset the sink connects to Cloud Tasks'
+     * default endpoint, or to the one {@link #endpoint(String)} names, with its credentials. This
+     * setting cannot be combined with {@link #endpoint(String)}.
      *
      * <p>The value is parsed here, so a malformed {@code host:port} is rejected on the client
      * instead of surfacing as a connection failure once the job has been deployed.
@@ -254,6 +281,11 @@ public class CloudTasksSinkBuilder<T> {
                 destinationResolver != null,
                 "A destination is required: set queue(...) or destinationResolver(...).");
         Preconditions.checkState(
+                endpoint == null || emulatorEndpoint == null,
+                "endpoint(...) cannot be combined with emulatorEndpoint(...): the first reaches the"
+                        + " service over TLS with credentials, the second an emulator over plaintext"
+                        + " without them. Remove one of the two settings.");
+        Preconditions.checkState(
                 serviceAccountKeyFile == null || emulatorEndpoint == null,
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
@@ -271,7 +303,7 @@ public class CloudTasksSinkBuilder<T> {
                         writerOptions,
                         failedTaskHandler,
                         serviceAccountKeyFile,
-                        emulatorEndpoint,
+                        ClientEndpoint.of(endpoint, emulatorEndpoint),
                         exportClientMetricsToFlink);
         if (deliveryGuarantee == CloudTasksDeliveryGuarantee.EXACTLY_ONCE) {
             Preconditions.checkState(

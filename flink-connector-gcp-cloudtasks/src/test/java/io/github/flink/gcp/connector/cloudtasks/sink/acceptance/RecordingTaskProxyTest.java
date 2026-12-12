@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.cloudtasks.sink.acceptance;
 
 import com.google.cloud.tasks.v2.CreateTaskRequest;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.DefaultTaskCreatorFactory;
 import io.grpc.Deadline;
@@ -53,7 +54,10 @@ class RecordingTaskProxyTest {
                             evidence);
             try (var creator =
                     new DefaultTaskCreatorFactory(
-                                    null, EmulatorEndpoint.parse(proxy.endpoint(), "proxy"), null)
+                                    null,
+                                    ClientEndpoint.emulator(
+                                            EmulatorEndpoint.parse(proxy.endpoint(), "proxy")),
+                                    null)
                             .create(null)) {
                 var response =
                         creator.createTask(

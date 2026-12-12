@@ -19,7 +19,7 @@ package io.github.flink.gcp.connector.cloudtasks.sink;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
 
 import javax.annotation.Nullable;
@@ -42,7 +42,7 @@ public final class CloudTasksSinkConfig<T> implements Serializable {
     private final CloudTasksWriterOptions writerOptions;
     private final FailureHandler<? super FailedTask> failedTaskHandler;
     @Nullable private final String serviceAccountKeyFile;
-    @Nullable private final EmulatorEndpoint emulatorEndpoint;
+    private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToFlink;
 
     CloudTasksSinkConfig(
@@ -52,7 +52,7 @@ public final class CloudTasksSinkConfig<T> implements Serializable {
             CloudTasksWriterOptions writerOptions,
             FailureHandler<? super FailedTask> failedTaskHandler,
             @Nullable String serviceAccountKeyFile,
-            @Nullable EmulatorEndpoint emulatorEndpoint,
+            ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink) {
         this.destinationResolver = destinationResolver;
         this.serializer = serializer;
@@ -60,7 +60,7 @@ public final class CloudTasksSinkConfig<T> implements Serializable {
         this.writerOptions = writerOptions;
         this.failedTaskHandler = failedTaskHandler;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
-        this.emulatorEndpoint = emulatorEndpoint;
+        this.endpoint = endpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
     }
 
@@ -96,10 +96,12 @@ public final class CloudTasksSinkConfig<T> implements Serializable {
         return serviceAccountKeyFile;
     }
 
-    /** Returns the emulator endpoint, or {@code null} for production Cloud Tasks. */
-    @Nullable
-    public EmulatorEndpoint getEmulatorEndpoint() {
-        return emulatorEndpoint;
+    /**
+     * Returns where the sink's clients send their calls: Cloud Tasks' default endpoint, a
+     * configured production endpoint, or an emulator.
+     */
+    public ClientEndpoint getEndpoint() {
+        return endpoint;
     }
 
     /** Returns whether the client's RPC metrics are exported through Flink's metric system. */

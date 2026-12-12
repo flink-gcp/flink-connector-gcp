@@ -109,11 +109,13 @@ service settings from the writer options.
   credentials or custom provider classes.
   A read or parse failure reports neither the path, key material nor the parser cause.
   It is rejected beside `emulatorEndpoint(...)`, whose channel carries no credentials.
+- `endpoint(...)` sends the sink's calls to another production endpoint over TLS with its
+  credentials; see [Private endpoints](#private-endpoints).
 - `emulatorEndpoint("host:port")` points the sink at a Cloud Tasks emulator over a plaintext
   channel with no credentials, so it must only ever be used against an emulator — never against
   production Cloud Tasks. The setter parses it, so a malformed value is rejected by that call on
   the client rather than surfacing as a connection failure on a task manager
-  ([#235]({{< param BookRepo >}}/issues/235)).
+  ([#235]({{< param BookRepo >}}/issues/235)). It is rejected beside `endpoint(...)`.
 
 The service account used to create a task is separate from any OIDC or OAuth identity configured
 on that task.
@@ -140,6 +142,30 @@ Tasks attaches when it later calls the task's HTTP target.
 >
 > Mounting several job-specific keys into one shared session cluster weakens isolation because co-located jobs share the cluster environment.
 > Prefer an application/per-job cluster with Workload Identity when jobs require separate identities.
+
+## Private endpoints
+
+When neither `endpoint(...)` nor `emulatorEndpoint(...)` is set, the sink leaves the endpoint to the client library, whose default is Cloud Tasks' global endpoint `cloudtasks.googleapis.com` in Google's default universe.
+Google lists no regional or locational endpoint for Cloud Tasks: its [regional](https://cloud.google.com/vpc/docs/regional-service-endpoints) and [locational](https://cloud.google.com/vpc/docs/locational-service-endpoints) service endpoint lists (both last updated 2026-12-03) do not name the service, and its API reference names `cloudtasks.googleapis.com` as the one service endpoint, for v2 and v2beta3 alike.
+A deployment sets an endpoint instead to reach Cloud Tasks through a [Private Service Connect endpoint for Google APIs](https://cloud.google.com/vpc/docs/configure-private-service-connect-apis) under the service's `p.googleapis.com` name, which Google creates for only some APIs, or through a TLS proxy.
+The clients reach the endpoint over TLS with the sink's credentials and verify its certificate against the name configured, so the name must be one the server's certificate covers.
+The value is written as `host`, `host:port`, `https://host` or `https://host:port`, with an IPv6 address in brackets, and a value without a port takes 443.
+The setter refuses `http://`, any other scheme, a path, user information, a port outside 1..65535, and a value that does not parse as a host; whether the endpoint serves the project's queues is the service's answer.
+
+{{< java-snippet file="CloudTasksConnectorEndpoint.java" tag="cloud-tasks-connector-endpoint" >}}
+
+Every client the sink opens follows the endpoint: the one that creates tasks, in the writer or, under [checkpointed task creation](#checkpointed-task-creation), the committer, and the one that committer opens when it starts to [read the queue's retention](#recovery-window-and-prerequisites).
+That readback calls v2beta3's `GetQueue`, so a proxy in front of the endpoint must pass the v2beta3 API as well as v2 unless `verifyQueueRetention(false)` turns the readback off; otherwise the committer fails to start with the readback's error.
+The endpoint decides where the connector sends its API calls, not where Cloud Tasks dispatches a task: a task's HTTP URL or App Engine target is unchanged.
+A [Pub/Sub dead-letter queue](#dead-lettering-to-a-pubsub-topic) used as the failed-task handler is a separate client with its own `endpoint(...)`, and does not follow the sink's.
+
+Whoever sets an endpoint therefore chooses where the job's access token is sent: the clients present the configured or application-default credentials to that host, and any host with a valid certificate for its name receives them, even when the request then fails.
+The connector checks the value's form, not who may set it, so an endpoint is a setting for the job's authors, and a SQL deployment that lets untrusted users write `OPTIONS` hints on tables it defines for them lets them redirect those tables' credentials.
+Flink's `table.dynamic-table-options.enabled = false`, set where those users cannot change it in their session, refuses hints only on the tables a statement reads: measured on Flink 1.20.6 and 2.2.1, a hint on an `INSERT` target still reaches the sink whatever the option's value, so such a deployment has to keep those users' hints from setting an endpoint on the tables they write to by other means, such as by checking their statements before they reach Flink.
+The endpoint moves the API calls only, not the requests the credentials make to obtain an access token, so a network that admits only the API endpoint must still let those through.
+`endpoint(...)` and `emulatorEndpoint(...)` are mutually exclusive, and `serviceAccountKeyFile(...)` and `channelPoolSize(...)` combine with an endpoint as they do with the global one.
+The Java client library reads no emulator variable, so, unlike `FIRESTORE_EMULATOR_HOST` for the Firestore connector, no emulator variable can replace a configured endpoint ([ADR-0213]({{< param BookRepo >}}/blob/main/docs/adr/0213-connectors-reach-a-configured-production-endpoint-over-tls.md)).
+The client library's experimental S2A setting, `EXPERIMENTAL_GOOGLE_API_USE_S2A_JAVA`, still applies to an endpoint whose `host:port` the default `cloudtasks.googleapis.com:443` contains, such as the default host itself with port 443 or none, as it does to the default endpoint, and can then dial `cloudtasks.mtls.googleapis.com` instead.
 
 ## DataStream sink
 
@@ -559,7 +585,7 @@ By default the committer reads the queue's v2beta3 `tombstoneTtl` and requires i
 An absent field uses the published one-hour default, so a larger assumption requires an explicit sufficient readback.
 This requires `cloudtasks.queues.get` in addition to task-creation permissions and uses the same credentials as creation.
 Readback RPC failures report the status code, or `UNCLASSIFIED` when none is available, without retaining vendor messages or exception causes.
-An emulator endpoint skips this check because the emulator implements v2 only.
+An emulator endpoint skips this check because the emulator implements v2 only; a configured [production endpoint](#private-endpoints) does not, and the readback goes to it.
 Setting `verifyQueueRetention(false)` leaves validation to the deployment operator; it does not remove the retention prerequisite.
 The connector never creates queues or changes queue policy, and a current readback cannot prove historical retention.
 

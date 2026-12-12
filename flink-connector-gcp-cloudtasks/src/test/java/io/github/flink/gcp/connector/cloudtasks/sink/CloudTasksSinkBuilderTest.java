@@ -22,7 +22,9 @@ import org.apache.flink.util.InstantiationUtil;
 
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
 import org.junit.jupiter.api.Test;
 
@@ -56,7 +58,7 @@ class CloudTasksSinkBuilderTest {
         // Naming is opt-in: the default is unnamed tasks at full create speed.
         assertThat(config.getTaskIdExtractor()).isNull();
         assertThat(config.getServiceAccountKeyFile()).isNull();
-        assertThat(config.getEmulatorEndpoint()).isNull();
+        assertThat(config.getEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
         assertThat(config.isExportClientMetricsToFlink()).isFalse();
     }
 
@@ -109,8 +111,10 @@ class CloudTasksSinkBuilderTest {
         CloudTasksSinkConfig<String> config = config(sink);
         assertThat(config.getTaskIdExtractor()).isSameAs(extractor);
         assertThat(config.getWriterOptions()).isSameAs(options);
-        assertThat(config.getEmulatorEndpoint())
-                .isEqualTo(EmulatorEndpoint.parse("localhost:8123", "emulatorEndpoint"));
+        assertThat(config.getEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse("localhost:8123", "emulatorEndpoint")));
     }
 
     @Test
@@ -223,6 +227,79 @@ class CloudTasksSinkBuilderTest {
         assertThatThrownBy(() -> builder.emulatorEndpoint("localhost8123"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("emulatorEndpoint must be host:port, was 'localhost8123'");
+    }
+
+    @Test
+    void anEndpointPropagatesToConfigBesideCredentialsAndAChannelPool() {
+        // A production endpoint takes the key file and the pool the default endpoint takes; only
+        // the emulator refuses them.
+        CloudTasksSinkConfig<String> config =
+                config(
+                        CloudTasksSink.<String>builder()
+                                .queue(QUEUE)
+                                .serializer(SERIALIZER)
+                                .serviceAccountKeyFile(SERVICE_ACCOUNT_KEY_FILE)
+                                .writerOptions(
+                                        CloudTasksWriterOptions.builder()
+                                                .channelPoolSize(8)
+                                                .build())
+                                .endpoint("cloudtasks-psc.p.googleapis.com")
+                                .build());
+
+        assertThat(config.getEndpoint())
+                .isEqualTo(
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "cloudtasks-psc.p.googleapis.com", "endpoint")));
+        assertThat(config.getServiceAccountKeyFile()).isEqualTo(SERVICE_ACCOUNT_KEY_FILE);
+        assertThat(config.getWriterOptions().getChannelPoolSize()).isEqualTo(8);
+    }
+
+    @Test
+    void rejectsAnEndpointAlongsideAnEmulatorInEitherOrder() {
+        assertThatThrownBy(
+                        () ->
+                                CloudTasksSink.<String>builder()
+                                        .queue(QUEUE)
+                                        .serializer(SERIALIZER)
+                                        .endpoint("cloudtasks-psc.p.googleapis.com")
+                                        .emulatorEndpoint("localhost:8123")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...): the first"
+                                + " reaches the service over TLS with credentials, the second an"
+                                + " emulator over plaintext without them. Remove one of the two"
+                                + " settings.");
+        assertThatThrownBy(
+                        () ->
+                                CloudTasksSink.<String>builder()
+                                        .queue(QUEUE)
+                                        .serializer(SERIALIZER)
+                                        .emulatorEndpoint("localhost:8123")
+                                        .endpoint("cloudtasks-psc.p.googleapis.com")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "endpoint(...) cannot be combined with emulatorEndpoint(...)");
+    }
+
+    @Test
+    void rejectsAMalformedEndpointAtTheSetter() {
+        // The full parse table is ServiceEndpointTest's.
+        assertThatThrownBy(() -> CloudTasksSink.<String>builder().endpoint("http://localhost:8123"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("endpoint")
+                .hasMessageContaining("emulator");
+        assertThatThrownBy(
+                        () ->
+                                CloudTasksSink.<String>builder()
+                                        .endpoint("cloudtasks.googleapis.com/v2"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage(
+                        "endpoint must be host, host:port, https://host or https://host:port,"
+                                + " with an IPv6 address in brackets and a port in 1..65535, was"
+                                + " 'cloudtasks.googleapis.com/v2'");
     }
 
     @Test

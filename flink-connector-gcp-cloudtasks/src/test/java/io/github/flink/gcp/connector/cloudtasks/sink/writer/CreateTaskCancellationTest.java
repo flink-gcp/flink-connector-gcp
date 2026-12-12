@@ -22,6 +22,7 @@ import com.google.api.core.ApiFutures;
 import com.google.api.gax.rpc.StatusCode;
 import com.google.cloud.tasks.v2.CreateTaskRequest;
 import com.google.cloud.tasks.v2.Task;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.grpc.Deadline;
 import io.grpc.MethodDescriptor;
@@ -142,7 +143,9 @@ class CreateTaskCancellationTest {
     private TaskCreator creator() throws Exception {
         return new DefaultTaskCreatorFactory(
                         null,
-                        EmulatorEndpoint.parse("127.0.0.1:" + server.getPort(), "emulatorEndpoint"),
+                        ClientEndpoint.emulator(
+                                EmulatorEndpoint.parse(
+                                        "127.0.0.1:" + server.getPort(), "emulatorEndpoint")),
                         null)
                 .create(null);
     }

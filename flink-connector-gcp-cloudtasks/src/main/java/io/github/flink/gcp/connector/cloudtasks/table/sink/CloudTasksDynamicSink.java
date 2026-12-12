@@ -62,6 +62,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
     private final CloudTasksDeliveryGuarantee deliveryGuarantee;
     @Nullable private final CloudTasksStagedOptions stagedOptions;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final Boolean exportClientMetricsToFlink;
     @Nullable private final Integer parallelism;
@@ -91,6 +92,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 CloudTasksDeliveryGuarantee.AT_LEAST_ONCE,
                 null,
                 serviceAccountKeyFile,
+                null,
                 emulatorEndpoint,
                 null,
                 parallelism);
@@ -108,6 +110,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
             CloudTasksDeliveryGuarantee deliveryGuarantee,
             @Nullable CloudTasksStagedOptions stagedOptions,
             @Nullable String serviceAccountKeyFile,
+            @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable Boolean exportClientMetricsToFlink,
             @Nullable Integer parallelism) {
@@ -126,6 +129,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
         this.deliveryGuarantee = Preconditions.checkNotNull(deliveryGuarantee, "deliveryGuarantee");
         this.stagedOptions = stagedOptions;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.parallelism = parallelism;
@@ -211,6 +215,9 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
+        if (endpoint != null) {
+            builder.endpoint(endpoint);
+        }
         if (emulatorEndpoint != null) {
             builder.emulatorEndpoint(emulatorEndpoint);
         }
@@ -278,6 +285,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                         deliveryGuarantee,
                         stagedOptions,
                         serviceAccountKeyFile,
+                        endpoint,
                         emulatorEndpoint,
                         exportClientMetricsToFlink,
                         parallelism);
@@ -310,6 +318,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 && deliveryGuarantee == that.deliveryGuarantee
                 && Objects.equals(stagedOptions, that.stagedOptions)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
+                && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(exportClientMetricsToFlink, that.exportClientMetricsToFlink)
                 && Objects.equals(parallelism, that.parallelism)
@@ -330,6 +339,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 deliveryGuarantee,
                 stagedOptions,
                 serviceAccountKeyFile,
+                endpoint,
                 emulatorEndpoint,
                 exportClientMetricsToFlink,
                 parallelism,
