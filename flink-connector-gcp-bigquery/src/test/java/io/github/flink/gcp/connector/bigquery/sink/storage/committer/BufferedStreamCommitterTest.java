@@ -23,6 +23,8 @@ import com.google.api.gax.rpc.ApiExceptionFactory;
 import com.google.cloud.bigquery.storage.v1.Exceptions;
 import com.google.cloud.bigquery.storage.v1.StorageError;
 import com.google.protobuf.Any;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamCommittable;
@@ -102,6 +104,13 @@ class BufferedStreamCommitterTest {
 
     private static BufferedStreamCommitter committer(
             FakeBufferedStreamService service, CreateDisposition createDisposition) {
+        return committer(service, createDisposition, ClientEndpoint.serviceDefault());
+    }
+
+    private static BufferedStreamCommitter committer(
+            FakeBufferedStreamService service,
+            CreateDisposition createDisposition,
+            ClientEndpoint endpoint) {
         return new BufferedStreamCommitter(
                 service.asFactory(),
                 null,
@@ -110,7 +119,8 @@ class BufferedStreamCommitterTest {
                         .recoveryMaxBackoff(Duration.ofMillis(1))
                         .recoveryMaxAttempts(3)
                         .build(),
-                createDisposition);
+                createDisposition,
+                endpoint);
     }
 
     /** The failure real BigQuery masks a missing table behind, naming the given permission. */
@@ -280,6 +290,32 @@ class BufferedStreamCommitterTest {
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("Failed to flush BigQuery stream");
         assertThat(service.flushes).hasSize(1);
+    }
+
+    @Test
+    void anExhaustedMaskedDenialAtAConfiguredStorageEndpointNamesTheEndpoint() {
+        // A restore whose committables flush through a changed endpoint reaches it before any
+        // writer does, so the committer's failure names it as the writers' do (#2497).
+        FakeBufferedStreamService service = new FakeBufferedStreamService();
+        for (int i = 0; i < 5; i++) {
+            service.flushResults.add(maskedAsPermissionDenied("TABLES_UPDATE_DATA"));
+        }
+        BufferedStreamCommitter committer =
+                committer(
+                        service,
+                        CreateDisposition.CREATE_IF_NEEDED,
+                        ClientEndpoint.service(
+                                ServiceEndpoint.parse(
+                                        "bigquerystorage.us-east1.rep.googleapis.com",
+                                        "endpoint")));
+
+        assertThatThrownBy(() -> committer.commit(requests(committable(STREAM, 41, 0))))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("the retry budget is exhausted")
+                .hasMessageContaining(
+                        "check the configured Storage API endpoint"
+                                + " bigquerystorage.us-east1.rep.googleapis.com:443")
+                .hasMessageEndingWith("; the commit will be retried after a restart");
     }
 
     @Test

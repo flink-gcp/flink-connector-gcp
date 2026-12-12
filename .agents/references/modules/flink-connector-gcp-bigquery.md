@@ -180,7 +180,10 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   at the first committable that exhausts the budget), which
   gates on `CREATE_IF_NEEDED` (no `tableCreated` flag to key on) and takes the narrower
   **`isExistenceMasked`** on a **widen-only-what-was-observed** rule — never on a claim about what
-  an expired stream answers, which is unmeasured (`docs/adr/0030`, both halves measured). **Never
+  an expired stream answers, which is unmeasured (`docs/adr/0030`, both halves measured). A
+  mismatched Storage Write endpoint answers the same masked code: **do not stop the repair at a
+  409** (a race-losing writer gets the same two answers); `AppendErrorClassifier.endpointHint`
+  names a configured endpoint in the writers' and committer's failures instead (ADR-0213, #2497). **Never
   use `PERMISSION_DENIED` as a terminal example** — four tests and two javadoc sentences moved to
   `INVALID_ARGUMENT`, the second pair including the base module's `FailureHandler`.
 - **The buffered writer's four append-side decisions take no missing-table verdict, and that is

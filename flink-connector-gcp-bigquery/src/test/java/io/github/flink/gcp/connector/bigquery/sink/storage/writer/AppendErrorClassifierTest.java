@@ -21,6 +21,8 @@ import com.google.api.gax.rpc.ApiExceptionFactory;
 import com.google.cloud.bigquery.storage.v1.Exceptions;
 import com.google.cloud.bigquery.storage.v1.StorageError;
 import com.google.protobuf.Any;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.protobuf.StatusProto;
@@ -400,5 +402,28 @@ class AppendErrorClassifierTest {
         // Unrecognized code values must not be treated as transient (fromCodeValue maps them
         // to UNKNOWN).
         assertThat(AppendErrorClassifier.isTransientCode(999)).isFalse();
+    }
+
+    @Test
+    void namesAConfiguredStorageEndpointOnlyForTheMaskedDenial() {
+        ClientEndpoint regional =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse(
+                                "bigquerystorage.us-east1.rep.googleapis.com", "endpoint"));
+        RuntimeException masked =
+                new StatusRuntimeException(
+                        Status.PERMISSION_DENIED.withDescription(
+                                "Permission 'TABLES_UPDATE_DATA' denied on resource"
+                                        + " 'projects/p/datasets/d/tables/t' (or it may not exist)."));
+
+        assertThat(AppendErrorClassifier.endpointHint(masked, regional))
+                .contains("check the configured Storage API endpoint")
+                .contains("bigquerystorage.us-east1.rep.googleapis.com:443");
+        assertThat(AppendErrorClassifier.endpointHint(masked, ClientEndpoint.serviceDefault()))
+                .isEmpty();
+        assertThat(
+                        AppendErrorClassifier.endpointHint(
+                                new StatusRuntimeException(Status.NOT_FOUND), regional))
+                .isEmpty();
     }
 }

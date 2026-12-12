@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.bigquery.sink.storage.writer;
 import com.google.cloud.bigquery.FieldValueList;
 import com.google.cloud.bigquery.storage.v1.TableFieldSchema;
 import com.google.cloud.bigquery.storage.v1.TableSchema;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.RealTables;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySink;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkConfig;
@@ -83,7 +84,11 @@ class BigQueryBufferedStreamSchemaEvolutionITCase {
                                 List.of());
                 BufferedStreamCommitter committer =
                         new BufferedStreamCommitter(
-                                serviceFactory, null, options, CreateDisposition.CREATE_NEVER)) {
+                                serviceFactory,
+                                null,
+                                options,
+                                CreateDisposition.CREATE_NEVER,
+                                ClientEndpoint.serviceDefault())) {
             writer.write("alice", TestContexts.NO_OP);
             writer.flush(false);
             var beforeCommit = writer.prepareCommit();

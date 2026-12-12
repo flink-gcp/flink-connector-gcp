@@ -25,6 +25,7 @@ import com.google.cloud.bigquery.storage.v1.Exceptions;
 import com.google.cloud.bigquery.storage.v1.StorageError;
 import com.google.protobuf.Any;
 import com.google.protobuf.InvalidProtocolBufferException;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.StatusCodes;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -405,5 +406,41 @@ public final class AppendErrorClassifier {
             }
         }
         return null;
+    }
+
+    /**
+     * Names a configured Storage API endpoint as a possible cause of a masked {@code
+     * PERMISSION_DENIED}, or returns nothing.
+     *
+     * <p>A Storage Write API endpoint in a region other than the table's dataset is answered with
+     * the same masked {@code PERMISSION_DENIED} a missing table gets: measured in #1993's
+     * real-service check of 2026-12-12, an append through {@code
+     * bigquerystorage.us-east1.rep.googleapis.com} to an existing table in a {@code us-central1}
+     * dataset was answered "Permission 'TABLES_UPDATE_DATA' denied on resource ... (or it may not
+     * exist)". Under {@code CREATE_IF_NEEDED}, with the REST endpoint in the dataset's region, the
+     * writers take that for a missing table, attempt a creation that the REST API answers with a
+     * conflict, and fail only once the recovery budget is spent, with nothing that names the
+     * endpoint. The two cannot be told apart from the answer, and the repair is kept for the
+     * propagation window it exists for (#2497), so the failure names the endpoint instead. The gate
+     * is {@link #isExistenceMasked(Throwable)}, any {@code PERMISSION_DENIED} without row details,
+     * so the clause is conditional: it can also appear where the endpoint is not the cause, such as
+     * a table whose creation propagates more slowly than the budget, or a denial an organization
+     * policy or a service perimeter makes. It is used by both writers and by the buffered-stream
+     * committer, whose flushes of restored committables can reach a changed endpoint before any
+     * writer does.
+     *
+     * @param failure what the writer gave up on
+     * @param endpoint the Storage API endpoint the writer appends through
+     * @return the clause to append to the failure's message, or an empty string
+     */
+    public static String endpointHint(Throwable failure, ClientEndpoint endpoint) {
+        if (endpoint.getServiceEndpoint() == null || !isExistenceMasked(failure)) {
+            return "";
+        }
+        return "; if the table exists and the job's credentials can write to it, check the"
+                + " configured Storage API endpoint "
+                + endpoint
+                + " (endpoint(...), or 'endpoint' in SQL): one in a region other than the"
+                + " table's dataset is answered with this same PERMISSION_DENIED";
     }
 }

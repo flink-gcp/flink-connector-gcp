@@ -191,6 +191,9 @@ cannot influence.
 
 ## Consequences
 
+- A Storage Write API endpoint in a region other than the dataset is answered with the same
+  masked code, so it pays the same budget; the repair is kept, and the writers' and committer's
+  failures name a configured endpoint as a possible cause (ADR-0213, #2497).
 - The cost is stated rather than hidden: a job whose credentials genuinely lack the permission
   now attempts one creation before failing — naming `bigquery.tables.create`, which tells a
   reader more than the masked permission did — and if it holds `tables.create` but not the

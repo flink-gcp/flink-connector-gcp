@@ -573,6 +573,75 @@ class BigQueryDefaultStreamWriterAutoCreationTest {
     }
 
     @Test
+    void aMaskedDenialAtAConfiguredStorageEndpointNamesTheEndpoint() {
+        // An endpoint of another region than the dataset is answered with this same masked
+        // PERMISSION_DENIED (#1993's real-service check), so the failure names the endpoint.
+        ScriptedAppenderFactory factory = new ScriptedAppenderFactory();
+        factory.scriptedResults.add(maskedAsPermissionDenied());
+        BigQueryDefaultStreamWriter<String> writer =
+                writer(
+                        endpointConfig(CreateDisposition.CREATE_NEVER),
+                        factory,
+                        new RecordingTableAdmin(),
+                        DefaultStreamOptions.DEFAULT_MAX_APPEND_REQUEST_BYTES,
+                        3);
+
+        assertThatThrownBy(
+                        () -> {
+                            writer.write("aa", CONTEXT);
+                            writer.flush(false);
+                        })
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(
+                        "; if the table exists and the job's credentials can write to it, check"
+                                + " the configured Storage API endpoint"
+                                + " bigquerystorage.us-east1.rep.googleapis.com:443 (endpoint(...),"
+                                + " or 'endpoint' in SQL): one in a region other than the table's"
+                                + " dataset is answered with this same PERMISSION_DENIED");
+    }
+
+    @Test
+    void anExhaustedRepairAtAConfiguredStorageEndpointNamesTheEndpoint() {
+        // The case #1993's check measured: every append masked, a creation the REST API answers
+        // with a conflict (which the table admin takes for success), and the budget spent.
+        ScriptedAppenderFactory factory = new ScriptedAppenderFactory();
+        for (int i = 0; i < 6; i++) {
+            factory.scriptedResults.add(maskedAsPermissionDenied());
+        }
+        BigQueryDefaultStreamWriter<String> writer =
+                writer(
+                        endpointConfig(CreateDisposition.CREATE_IF_NEEDED),
+                        factory,
+                        new RecordingTableAdmin(),
+                        DefaultStreamOptions.DEFAULT_MAX_APPEND_REQUEST_BYTES,
+                        3);
+
+        assertThatThrownBy(
+                        () -> {
+                            writer.write("aa", CONTEXT);
+                            writer.flush(false);
+                        })
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(
+                        "after a table-creation attempt, the retry budget is exhausted")
+                .hasMessageContaining(
+                        "check the configured Storage API endpoint"
+                                + " bigquerystorage.us-east1.rep.googleapis.com:443");
+    }
+
+    private static BigQuerySinkConfig<String> endpointConfig(CreateDisposition disposition) {
+        return ((BigQueryDefaultStreamSink<String>)
+                        BigQuerySink.<String>builder()
+                                .table(DESTINATION)
+                                .serializer(new StringSerializer())
+                                .createDisposition(disposition)
+                                .endpoint("bigquerystorage.us-east1.rep.googleapis.com")
+                                .restEndpoint("bigquery.us-central1.rep.googleapis.com")
+                                .build())
+                .getConfig();
+    }
+
+    @Test
     void tableIsNotRecreatedOnSubsequentWrites() throws Exception {
         ScriptedAppenderFactory factory = new ScriptedAppenderFactory();
         factory.scriptedResults.add(notFound());

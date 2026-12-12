@@ -1372,6 +1372,7 @@ public class BigQueryBufferedStreamWriter<T>
                                 + " 'true')";
             }
         }
+        message += AppendErrorClassifier.endpointHint(cause, config.getEndpoint());
         return new IOException(message, cause);
     }
 
