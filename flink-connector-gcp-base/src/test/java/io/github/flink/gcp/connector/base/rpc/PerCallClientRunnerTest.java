@@ -16,6 +16,8 @@
 
 package io.github.flink.gcp.connector.base.rpc;
 
+import org.apache.flink.util.function.ThrowingRunnable;
+
 import com.google.api.core.AbstractApiFuture;
 import com.google.api.core.ApiFuture;
 import com.google.api.core.ApiFutures;
@@ -142,22 +144,7 @@ class PerCallClientRunnerTest {
         PerCallClientRunner runner = new PerCallClientRunner("test owner");
         SettableApiFuture<String> pending = SettableApiFuture.create();
         CountDownLatch started = new CountDownLatch(1);
-        CompletableFuture<Throwable> caller =
-                CompletableFuture.supplyAsync(
-                        () -> {
-                            try {
-                                runner.call(
-                                        () -> "settings",
-                                        this::open,
-                                        c -> {
-                                            started.countDown();
-                                            return pending;
-                                        });
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
-                            }
-                        });
+        CompletableFuture<Throwable> caller = callInBackground(runner, pending, started);
         assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
 
         runner.close();
@@ -232,24 +219,19 @@ class PerCallClientRunnerTest {
         CountDownLatch finishBuilding = new CountDownLatch(1);
         AtomicBoolean started = new AtomicBoolean();
         CompletableFuture<Throwable> caller =
-                CompletableFuture.supplyAsync(
+                inBackground(
                         () -> {
-                            try {
-                                runner.call(
-                                        () -> "settings",
-                                        settings -> {
-                                            building.countDown();
-                                            await(finishBuilding);
-                                            return open(settings);
-                                        },
-                                        c -> {
-                                            started.set(true);
-                                            return ApiFutures.immediateFuture("x");
-                                        });
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
-                            }
+                            runner.call(
+                                    () -> "settings",
+                                    settings -> {
+                                        building.countDown();
+                                        await(finishBuilding);
+                                        return open(settings);
+                                    },
+                                    c -> {
+                                        started.set(true);
+                                        return ApiFutures.immediateFuture("x");
+                                    });
                         });
         try {
             assertThat(building.await(10, TimeUnit.SECONDS)).isTrue();
@@ -279,7 +261,7 @@ class PerCallClientRunnerTest {
         PerCallClientRunner runner = new PerCallClientRunner("test owner");
         AtomicBoolean interruptedAfter = new AtomicBoolean();
         CompletableFuture<Throwable> caller =
-                CompletableFuture.supplyAsync(
+                inBackground(
                         () -> {
                             try {
                                 runner.call(
@@ -291,9 +273,6 @@ class PerCallClientRunnerTest {
                                             return open(settings);
                                         },
                                         c -> ApiFutures.immediateFuture("x"));
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
                             } finally {
                                 interruptedAfter.set(Thread.interrupted());
                             }
@@ -319,22 +298,7 @@ class PerCallClientRunnerTest {
         PerCallClientRunner runner = new PerCallClientRunner("test owner");
         GatedFuture pending = new GatedFuture();
         CountDownLatch started = new CountDownLatch(1);
-        CompletableFuture<Throwable> caller =
-                CompletableFuture.supplyAsync(
-                        () -> {
-                            try {
-                                runner.call(
-                                        () -> "settings",
-                                        this::open,
-                                        c -> {
-                                            started.countDown();
-                                            return pending;
-                                        });
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
-                            }
-                        });
+        CompletableFuture<Throwable> caller = callInBackground(runner, pending, started);
         assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
 
         Thread.currentThread().interrupt();
@@ -592,19 +556,14 @@ class PerCallClientRunnerTest {
         client.blocking = true;
         IllegalArgumentException startFailure = new IllegalArgumentException("bad request");
         CompletableFuture<Throwable> caller =
-                CompletableFuture.supplyAsync(
+                inBackground(
                         () -> {
-                            try {
-                                runner.call(
-                                        () -> "settings",
-                                        this::open,
-                                        c -> {
-                                            throw startFailure;
-                                        });
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
-                            }
+                            runner.call(
+                                    () -> "settings",
+                                    this::open,
+                                    c -> {
+                                        throw startFailure;
+                                    });
                         });
         AtomicBoolean ownerReturned = new AtomicBoolean();
         Thread owner =
@@ -637,22 +596,7 @@ class PerCallClientRunnerTest {
         PerCallClientRunner runner = new PerCallClientRunner("test owner");
         SettableApiFuture<String> pending = SettableApiFuture.create();
         CountDownLatch started = new CountDownLatch(1);
-        CompletableFuture<Throwable> first =
-                CompletableFuture.supplyAsync(
-                        () -> {
-                            try {
-                                runner.call(
-                                        () -> "settings",
-                                        this::open,
-                                        c -> {
-                                            started.countDown();
-                                            return pending;
-                                        });
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
-                            }
-                        });
+        CompletableFuture<Throwable> first = callInBackground(runner, pending, started);
         FakeClient second = new FakeClient();
         AtomicBoolean secondStarted = new AtomicBoolean();
         try {
@@ -769,24 +713,19 @@ class PerCallClientRunnerTest {
         SettableApiFuture<String> pending = SettableApiFuture.create();
         CountDownLatch started = new CountDownLatch(1);
         CompletableFuture<Throwable> caller =
-                CompletableFuture.supplyAsync(
+                inBackground(
                         () -> {
-                            try {
-                                runner.session(
-                                        () -> "settings",
-                                        this::open,
-                                        session -> {
-                                            session.call(c -> ApiFutures.immediateFuture("first"));
-                                            return session.call(
-                                                    c -> {
-                                                        started.countDown();
-                                                        return pending;
-                                                    });
-                                        });
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
-                            }
+                            runner.session(
+                                    () -> "settings",
+                                    this::open,
+                                    session -> {
+                                        session.call(c -> ApiFutures.immediateFuture("first"));
+                                        return session.call(
+                                                c -> {
+                                                    started.countDown();
+                                                    return pending;
+                                                });
+                                    });
                         });
         assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
 
@@ -812,19 +751,10 @@ class PerCallClientRunnerTest {
         RefusedCancelFuture pending = new RefusedCancelFuture(sessionReturned);
         CountDownLatch started = new CountDownLatch(1);
         CompletableFuture<Throwable> caller =
-                CompletableFuture.supplyAsync(
+                inBackground(
                         () -> {
                             try {
-                                runner.call(
-                                        () -> "settings",
-                                        this::open,
-                                        c -> {
-                                            started.countDown();
-                                            return pending;
-                                        });
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
+                                callAwaiting(runner, pending, started);
                             } finally {
                                 sessionReturned.countDown();
                             }
@@ -858,22 +788,7 @@ class PerCallClientRunnerTest {
         LinkageError failure = error ? new LinkageError("cancel failed") : null;
         RefusedCancelFuture pending = new RefusedCancelFuture(null, failure);
         CountDownLatch started = new CountDownLatch(1);
-        CompletableFuture<Throwable> caller =
-                CompletableFuture.supplyAsync(
-                        () -> {
-                            try {
-                                runner.call(
-                                        () -> "settings",
-                                        this::open,
-                                        c -> {
-                                            started.countDown();
-                                            return pending;
-                                        });
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
-                            }
-                        });
+        CompletableFuture<Throwable> caller = callInBackground(runner, pending, started);
         assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
         AtomicReference<Throwable> ownerFailure = new AtomicReference<>();
         Thread owner =
@@ -927,22 +842,9 @@ class PerCallClientRunnerTest {
                         : new IllegalStateException("cancel failed");
         FailingCancelFuture pending = new FailingCancelFuture(failure);
         CountDownLatch started = new CountDownLatch(1);
+        AtomicReference<String> result = new AtomicReference<>();
         CompletableFuture<Throwable> caller =
-                CompletableFuture.supplyAsync(
-                        () -> {
-                            try {
-                                runner.call(
-                                        () -> "settings",
-                                        this::open,
-                                        c -> {
-                                            started.countDown();
-                                            return pending;
-                                        });
-                                return null;
-                            } catch (Throwable t) {
-                                return t;
-                            }
-                        });
+                inBackground(() -> result.set(callAwaiting(runner, pending, started)));
         try {
             assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
 
@@ -953,7 +855,10 @@ class PerCallClientRunnerTest {
             // Releases the caller, which would otherwise hold its lease open into later tests.
             pending.complete("done");
         }
-        caller.get(10, TimeUnit.SECONDS);
+        // The cancellation left the call running, so its caller waited for it and returns what it
+        // completed with.
+        assertThat(caller.get(10, TimeUnit.SECONDS)).as("the waiting call threw").isNull();
+        assertThat(result).hasValue("done");
         assertThat(client.closes).as("the client was closed once").hasValue(1);
     }
 
@@ -1278,6 +1183,48 @@ class PerCallClientRunnerTest {
     private GrpcEventLoops.LeasedClient<FakeClient> open(String settings) throws IOException {
         assertThat(settings).isEqualTo("settings");
         return GrpcEventLoops.openAutoCloseable(lease -> client);
+    }
+
+    /**
+     * Starts {@link #callAwaiting(PerCallClientRunner, ApiFuture, CountDownLatch)} on another
+     * thread; the returned future holds what the call threw, or {@code null} if it returned.
+     */
+    private CompletableFuture<Throwable> callInBackground(
+            PerCallClientRunner runner, ApiFuture<String> pending, CountDownLatch started) {
+        return inBackground(() -> callAwaiting(runner, pending, started));
+    }
+
+    /**
+     * Runs a call whose future is {@code pending}, counting {@code started} down as it starts, and
+     * returns its result.
+     */
+    private String callAwaiting(
+            PerCallClientRunner runner, ApiFuture<String> pending, CountDownLatch started)
+            throws IOException {
+        return runner.call(
+                () -> "settings",
+                this::open,
+                c -> {
+                    started.countDown();
+                    return pending;
+                });
+    }
+
+    /**
+     * Runs {@code body} on another thread; the returned future holds what it threw, or {@code null}
+     * if it returned.
+     */
+    private static CompletableFuture<Throwable> inBackground(
+            ThrowingRunnable<? extends Exception> body) {
+        return CompletableFuture.supplyAsync(
+                () -> {
+                    try {
+                        body.run();
+                        return null;
+                    } catch (Throwable t) {
+                        return t;
+                    }
+                });
     }
 
     private static void await(CountDownLatch latch) {
