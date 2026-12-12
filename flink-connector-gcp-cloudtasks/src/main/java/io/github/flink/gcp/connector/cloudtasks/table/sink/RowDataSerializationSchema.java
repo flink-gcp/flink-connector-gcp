@@ -23,6 +23,7 @@ import org.apache.flink.table.data.utils.ProjectedRowData;
 import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.tasks.v2.HttpMethod;
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
@@ -43,6 +44,7 @@ final class RowDataSerializationSchema implements CloudTasksSerializationSchema<
     private final boolean hasMetadata;
     private final RowDataToTaskConverter taskConverter;
     @Nullable private final String bodyContentType;
+    @Nullable private final RetryConfig retryConfig;
 
     @Nullable private transient ProjectedRowData projection;
 
@@ -50,7 +52,8 @@ final class RowDataSerializationSchema implements CloudTasksSerializationSchema<
             SerializationSchema<RowData> physical,
             int physicalArity,
             WritableMetadata[] metadata,
-            TargetSpec target) {
+            TargetSpec target,
+            @Nullable RetryConfig retryConfig) {
         Preconditions.checkArgument(physicalArity >= 0, "physicalArity must not be negative");
         this.physical = Preconditions.checkNotNull(physical, "physical must not be null");
         this.physicalArity = physicalArity;
@@ -58,6 +61,7 @@ final class RowDataSerializationSchema implements CloudTasksSerializationSchema<
                 Preconditions.checkNotNull(metadata, "metadata must not be null").length != 0;
         this.taskConverter = target.converter(physicalArity, metadata);
         this.bodyContentType = target.getBodyContentType();
+        this.retryConfig = retryConfig;
     }
 
     @Override
@@ -68,6 +72,9 @@ final class RowDataSerializationSchema implements CloudTasksSerializationSchema<
     @Override
     public Task serialize(RowData element) throws IOException {
         Task.Builder task = taskConverter.convert(element);
+        if (retryConfig != null) {
+            task.setRetryConfig(retryConfig);
+        }
 
         if (carriesBody(task)) {
             byte[] payload = physical.serialize(hasMetadata ? projected(element) : element);

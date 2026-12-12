@@ -119,7 +119,8 @@ class RowDataSerializationSchemaTest {
                             WritableMetadata.SCHEDULE_TIME,
                             WritableMetadata.TASK_ID
                         },
-                        target(config));
+                        target(config),
+                        null);
         Instant scheduled = Instant.parse("2026-08-13T01:02:03.123456Z");
 
         Task task =
@@ -164,7 +165,8 @@ class RowDataSerializationSchemaTest {
                         encoder,
                         1,
                         new WritableMetadata[] {WritableMetadata.HTTP_METHOD},
-                        target(target("https://example.com/search")));
+                        target(target("https://example.com/search")),
+                        null);
 
         Task task = schema.serialize(GenericRowData.of(str("ignored"), str(method.name())));
 
@@ -183,7 +185,8 @@ class RowDataSerializationSchemaTest {
                         encoder,
                         1,
                         new WritableMetadata[0],
-                        HttpTargetSpec.from(config, "application/x-www-form-urlencoded"));
+                        HttpTargetSpec.from(config, "application/x-www-form-urlencoded"),
+                        null);
 
         Task task = schema.serialize(GenericRowData.of(str("ignored")));
 
@@ -203,7 +206,8 @@ class RowDataSerializationSchemaTest {
                         encoder,
                         1,
                         new WritableMetadata[] {WritableMetadata.HTTP_METHOD},
-                        HttpTargetSpec.from(config, "application/x-www-form-urlencoded"));
+                        HttpTargetSpec.from(config, "application/x-www-form-urlencoded"),
+                        null);
 
         Task task = schema.serialize(GenericRowData.of(str("payload"), str(method.name())));
 
@@ -222,7 +226,8 @@ class RowDataSerializationSchemaTest {
                         nullEncoder,
                         1,
                         new WritableMetadata[0],
-                        target(target("https://example.com/tasks")));
+                        target(target("https://example.com/tasks")),
+                        null);
 
         assertThatThrownBy(() -> schema.serialize(GenericRowData.of(str("payload"))))
                 .isInstanceOf(IOException.class)
@@ -257,7 +262,8 @@ class RowDataSerializationSchemaTest {
                             WritableMetadata.SCHEDULE_TIME,
                             WritableMetadata.TASK_ID
                         },
-                        appEngineTarget(config, "application/x-www-form-urlencoded"));
+                        appEngineTarget(config, "application/x-www-form-urlencoded"),
+                        null);
         Instant scheduled = Instant.parse("2026-08-14T01:02:03.123456Z");
 
         Task task =
@@ -308,7 +314,7 @@ class RowDataSerializationSchemaTest {
         RecordingEncoder encoder = new RecordingEncoder();
         RowDataSerializationSchema schema =
                 new RowDataSerializationSchema(
-                        encoder, 1, new WritableMetadata[0], appEngineTarget(config, null));
+                        encoder, 1, new WritableMetadata[0], appEngineTarget(config, null), null);
 
         Task task = schema.serialize(GenericRowData.of(str("payload")));
 
@@ -329,7 +335,8 @@ class RowDataSerializationSchemaTest {
                         encoder,
                         1,
                         new WritableMetadata[0],
-                        appEngineTarget(config, "application/x-www-form-urlencoded"));
+                        appEngineTarget(config, "application/x-www-form-urlencoded"),
+                        null);
 
         Task task = schema.serialize(GenericRowData.of(str("ignored")));
 
@@ -346,7 +353,8 @@ class RowDataSerializationSchemaTest {
                         new RecordingEncoder(),
                         1,
                         new WritableMetadata[] {WritableMetadata.HEADERS},
-                        appEngineTarget(appEngineTarget("/tasks"), null));
+                        appEngineTarget(appEngineTarget("/tasks"), null),
+                        null);
 
         assertThatThrownBy(
                         () ->

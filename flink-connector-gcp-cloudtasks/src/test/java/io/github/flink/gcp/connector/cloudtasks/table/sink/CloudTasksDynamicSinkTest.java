@@ -32,6 +32,7 @@ import org.apache.flink.table.runtime.connector.sink.SinkRuntimeProviderContext;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.util.InstantiationUtil;
 
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
 import io.github.flink.gcp.connector.base.lineage.PhysicalResourceFacet;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksCreateTaskSink;
@@ -129,6 +130,7 @@ class CloudTasksDynamicSinkTest {
         // Qualified: this class declares a target(TargetSpec) setter, which would otherwise shadow
         // the enclosing target(String) helper.
         private TargetSpec target = CloudTasksDynamicSinkTest.target("https://example.com");
+        private RetryConfig retryConfig;
         private boolean addressMetadataNotNull;
         private CloudTasksWriterOptions writerOptions = CloudTasksWriterOptions.builder().build();
         private String serviceAccountKeyFile;
@@ -159,6 +161,11 @@ class CloudTasksDynamicSinkTest {
 
         private SinkArgs target(TargetSpec target) {
             this.target = target;
+            return this;
+        }
+
+        private SinkArgs retryConfig(RetryConfig retryConfig) {
+            this.retryConfig = retryConfig;
             return this;
         }
 
@@ -199,6 +206,7 @@ class CloudTasksDynamicSinkTest {
                     encodingFormat,
                     queue,
                     target,
+                    retryConfig,
                     addressMetadataNotNull,
                     writerOptions,
                     CloudTasksDeliveryGuarantee.AT_LEAST_ONCE,
@@ -543,6 +551,13 @@ class CloudTasksDynamicSinkTest {
                                                         "project", "location", "other-queue"))))
                 .isNotEqualTo(
                         variedSink(builder -> builder.target(target("https://example.com/x"))))
+                .isNotEqualTo(
+                        variedSink(
+                                builder ->
+                                        builder.retryConfig(
+                                                RetryConfig.newBuilder()
+                                                        .setMaxAttempts(3)
+                                                        .build())))
                 .isNotEqualTo(variedSink(builder -> builder.addressMetadataNotNull(true)))
                 .isNotEqualTo(
                         variedSink(

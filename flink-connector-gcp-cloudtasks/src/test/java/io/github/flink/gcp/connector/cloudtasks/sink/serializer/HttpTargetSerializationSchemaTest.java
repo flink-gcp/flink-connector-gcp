@@ -21,7 +21,9 @@ import org.apache.flink.api.common.serialization.SimpleStringSchema;
 
 import com.google.cloud.tasks.v2.HttpMethod;
 import com.google.cloud.tasks.v2.HttpRequest;
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
+import com.google.protobuf.Duration;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -194,6 +196,111 @@ class HttpTargetSerializationSchemaTest {
         assertThat(base.serialize("x").getHttpRequest().getHttpMethod()).isEqualTo(HttpMethod.POST);
         assertThat(layered.serialize("x").getHttpRequest().getHttpMethod())
                 .isEqualTo(HttpMethod.GET);
+    }
+
+    @Test
+    void leavesTheRetryConfigUnsetUnlessOneIsGiven() throws Exception {
+        // An absent field 12 lets the queue's policy apply. A present one, even empty, replaces it
+        // with the task's, whose unset fields Cloud Tasks fills with its own defaults.
+        assertThat(schema().serialize("x").hasRetryConfig()).isFalse();
+    }
+
+    @Test
+    void setsTheGivenRetryConfigOnEveryTaskAndKeepsItThroughLaterLayers() throws Exception {
+        RetryConfig retry =
+                RetryConfig.newBuilder()
+                        .setMaxAttempts(5)
+                        .setMinBackoff(Duration.newBuilder().setSeconds(2))
+                        .build();
+
+        HttpTargetSerializationSchema<String> layered =
+                schema().withRetryConfig(retry)
+                        .withMethod(HttpMethod.PUT)
+                        .withUrl(element -> URL + "/" + element)
+                        .withHeaders(element -> Map.of("X-Trace", element))
+                        .withOidcToken("dispatcher@p.iam.gserviceaccount.com");
+
+        assertThat(layered.serialize("a").getRetryConfig()).isEqualTo(retry);
+        assertThat(
+                        schema().withRetryConfig(retry)
+                                .withOAuthToken("dispatcher@p.iam.gserviceaccount.com")
+                                .serialize("b")
+                                .getRetryConfig())
+                .isEqualTo(retry);
+    }
+
+    @Test
+    void settingTheRetryConfigKeepsEveryEarlierLayer() throws Exception {
+        RetryConfig retry = RetryConfig.newBuilder().setMaxAttempts(5).build();
+
+        HttpRequest oidc =
+                schema().withMethod(HttpMethod.PUT)
+                        .withUrl(element -> URL + "/" + element)
+                        .withHeaders(element -> Map.of("X-Trace", element))
+                        .withOidcToken("dispatcher@p.iam.gserviceaccount.com", "aud")
+                        .withRetryConfig(retry)
+                        .serialize("a")
+                        .getHttpRequest();
+        HttpRequest oauth =
+                schema().withOAuthToken("dispatcher@p.iam.gserviceaccount.com", "scope")
+                        .withRetryConfig(retry)
+                        .serialize("b")
+                        .getHttpRequest();
+
+        assertThat(oidc.getHttpMethod()).isEqualTo(HttpMethod.PUT);
+        assertThat(oidc.getUrl()).isEqualTo(URL + "/a");
+        assertThat(oidc.getHeadersMap()).containsEntry("X-Trace", "a");
+        assertThat(oidc.getBody().toStringUtf8()).isEqualTo("a");
+        assertThat(oidc.getOidcToken().getServiceAccountEmail())
+                .isEqualTo("dispatcher@p.iam.gserviceaccount.com");
+        assertThat(oidc.getOidcToken().getAudience()).isEqualTo("aud");
+        assertThat(oauth.getOauthToken().getServiceAccountEmail())
+                .isEqualTo("dispatcher@p.iam.gserviceaccount.com");
+        assertThat(oauth.getOauthToken().getScope()).isEqualTo("scope");
+    }
+
+    @Test
+    void forwardsAPartialRetryConfigWithoutCompletingIt() throws Exception {
+        RetryConfig partial = RetryConfig.newBuilder().setMaxAttempts(2).build();
+
+        Task task = schema().withRetryConfig(partial).serialize("x");
+
+        assertThat(task.getRetryConfig()).isEqualTo(partial);
+        assertThat(task.getRetryConfig().hasMinBackoff()).isFalse();
+    }
+
+    @Test
+    void sendsAnExplicitlyEmptyRetryConfigRatherThanOmittingIt() throws Exception {
+        // An empty configuration asks for Cloud Tasks' defaults; omitting it keeps the queue's.
+        Task task = schema().withRetryConfig(RetryConfig.getDefaultInstance()).serialize("x");
+
+        assertThat(task.hasRetryConfig()).isTrue();
+        assertThat(task.getRetryConfig()).isEqualTo(RetryConfig.getDefaultInstance());
+    }
+
+    @Test
+    void rejectsARetryConfigOutsideTheDocumentedRanges() {
+        assertThatThrownBy(() -> schema().withRetryConfig(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("retryConfig must not be null");
+        assertThatThrownBy(
+                        () ->
+                                schema().withRetryConfig(
+                                                RetryConfig.newBuilder()
+                                                        .setMaxAttempts(-2)
+                                                        .build()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("retryConfig.max_attempts");
+        assertThatThrownBy(
+                        () ->
+                                schema().withRetryConfig(
+                                                RetryConfig.newBuilder()
+                                                        .setMaxBackoff(
+                                                                Duration.newBuilder()
+                                                                        .setSeconds(-1))
+                                                        .build()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("retryConfig.max_backoff");
     }
 
     @Test

@@ -23,16 +23,18 @@ limitations under the License.
   updated 2026-08-22 ([#937], see ADR-0129); retention interpretation clarified 2026-09-06
   ([#1239], see ADR-0104 and ADR-0154); scoped to the default delivery mode 2026-09-06 ([#1240],
   see ADR-0158); `INTERNAL` made transient 2026-10-16 ([#1794]); `CANCELLED` made transient
-  2026-10-17 ([#1796])
+  2026-10-17 ([#1796]); the retry-config clause scoped to the queue's default 2026-12-12 ([#1996],
+  see ADR-0218)
 - Issues: [#23], [#24], [#25], [#545], [#608], [#628], [#632], [#937], [#1239], [#1240], [#1794],
-  [#1796]
+  [#1796], [#1996]
 - Modules: cloudtasks
 - Current behavior: `docs/content/docs/connectors/datastream/cloudtasks.md`
 
 ## Decision
 
 - Cloud Tasks is an HTTP dispatch queue whose **pacing lives on the queue**
-  (`maxDispatchesPerSecond`, `maxConcurrentDispatches`, retry config), so the sink has no rate
+  (`maxDispatchesPerSecond`, `maxConcurrentDispatches`, the default retry config, which a task's
+  own `retry_config` may replace per ADR-0218), so the sink has no rate
   knobs and there is **no queue auto-creation** — an auto-created queue would carry default
   limits, discarding the throttling that is the reason to use the service. A deleted queue name
   can be temporarily unavailable for reuse; ADR-0104 explains why this delay is not task-name
@@ -160,3 +162,4 @@ limitations under the License.
 [#1778]: https://github.com/flink-gcp/flink-connector-gcp/issues/1778
 [#1794]: https://github.com/flink-gcp/flink-connector-gcp/issues/1794
 [#1796]: https://github.com/flink-gcp/flink-connector-gcp/issues/1796
+[#1996]: https://github.com/flink-gcp/flink-connector-gcp/issues/1996

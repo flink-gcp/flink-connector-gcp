@@ -38,6 +38,7 @@ import org.apache.flink.test.junit5.InjectMiniCluster;
 import org.apache.flink.test.junit5.MiniClusterExtension;
 
 import com.google.cloud.tasks.v2.CreateTaskRequest;
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
 import io.github.flink.gcp.connector.testutils.Awaits;
 import io.grpc.MethodDescriptor;
@@ -76,6 +77,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @Timeout(120)
 class CloudTasksStagedTableITCase {
+    /** What the DDL's task.retry options map to; the staged bytes must carry it unchanged. */
+    private static final RetryConfig RETRY =
+            RetryConfig.newBuilder()
+                    .setMaxAttempts(3)
+                    .setMinBackoff(com.google.protobuf.Duration.newBuilder().setSeconds(2))
+                    .build();
+
     private static final InMemoryReporter REPORTER = InMemoryReporter.createWithRetainedMetrics();
 
     @RegisterExtension
@@ -188,6 +196,8 @@ class CloudTasksStagedTableITCase {
                             assertThat(task.hasAppEngineHttpRequest()).isEqualTo(appEngine);
                             assertThat(task.getScheduleTime())
                                     .isEqualTo(accepted.getScheduleTime());
+                            // Restored envelopes resend the task's retry configuration (#1996).
+                            assertThat(task.getRetryConfig()).isEqualTo(RETRY);
                         });
     }
 
@@ -317,6 +327,7 @@ class CloudTasksStagedTableITCase {
                         + "',"
                         + "'sink.delivery-guarantee'='exactly-once',"
                         + "'sink.in-flight.max-tasks'='1','sink.recovery.max-attempts'='1',"
+                        + "'task.retry.max-attempts'='3','task.retry.min-backoff'='2 s',"
                         + "'sink.staged.expired-envelope-policy'='"
                         + policy
                         + "'"

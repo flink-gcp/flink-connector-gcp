@@ -28,6 +28,7 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.util.Preconditions;
 
+import com.google.cloud.tasks.v2.RetryConfig;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksCreateTaskSink;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksDeliveryGuarantee;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSink;
@@ -55,6 +56,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
     private final EncodingFormat<SerializationSchema<RowData>> encodingFormat;
     private final QueueDestination queue;
     private final TargetSpec target;
+    @Nullable private final RetryConfig retryConfig;
     private final boolean addressMetadataNotNull;
     private final CloudTasksWriterOptions writerOptions;
     private final CloudTasksDeliveryGuarantee deliveryGuarantee;
@@ -83,6 +85,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 encodingFormat,
                 queue,
                 target,
+                null,
                 addressMetadataNotNull,
                 writerOptions,
                 CloudTasksDeliveryGuarantee.AT_LEAST_ONCE,
@@ -99,6 +102,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
             EncodingFormat<SerializationSchema<RowData>> encodingFormat,
             QueueDestination queue,
             TargetSpec target,
+            @Nullable RetryConfig retryConfig,
             boolean addressMetadataNotNull,
             CloudTasksWriterOptions writerOptions,
             CloudTasksDeliveryGuarantee deliveryGuarantee,
@@ -115,6 +119,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 Preconditions.checkNotNull(encodingFormat, "encodingFormat must not be null");
         this.queue = Preconditions.checkNotNull(queue, "queue must not be null");
         this.target = Preconditions.checkNotNull(target, "target must not be null");
+        this.retryConfig = retryConfig;
         this.addressMetadataNotNull = addressMetadataNotNull;
         this.writerOptions =
                 Preconditions.checkNotNull(writerOptions, "writerOptions must not be null");
@@ -183,7 +188,11 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 encodingFormat.createRuntimeEncoder(context, physicalDataType);
         RowDataSerializationSchema serializer =
                 new RowDataSerializationSchema(
-                        encoder, DataType.getFieldCount(physicalDataType), selected, target);
+                        encoder,
+                        DataType.getFieldCount(physicalDataType),
+                        selected,
+                        target,
+                        retryConfig);
 
         CloudTasksSinkBuilder<RowData> builder =
                 CloudTasksSink.<RowData>builder()
@@ -263,6 +272,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                         encodingFormat,
                         queue,
                         target,
+                        retryConfig,
                         addressMetadataNotNull,
                         writerOptions,
                         deliveryGuarantee,
@@ -294,6 +304,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 && encodingFormat.equals(that.encodingFormat)
                 && queue.equals(that.queue)
                 && target.equals(that.target)
+                && Objects.equals(retryConfig, that.retryConfig)
                 && addressMetadataNotNull == that.addressMetadataNotNull
                 && writerOptions.equals(that.writerOptions)
                 && deliveryGuarantee == that.deliveryGuarantee
@@ -313,6 +324,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 encodingFormat,
                 queue,
                 target,
+                retryConfig,
                 addressMetadataNotNull,
                 writerOptions,
                 deliveryGuarantee,

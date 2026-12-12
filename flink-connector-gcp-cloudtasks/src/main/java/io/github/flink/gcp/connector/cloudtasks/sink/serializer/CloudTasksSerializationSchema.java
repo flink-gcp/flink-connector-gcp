@@ -30,9 +30,10 @@ import java.io.Serializable;
  * Serializes sink records into Cloud Tasks tasks.
  *
  * <p>Implementations return a full {@link Task}, so every per-record field of a task — URL, HTTP
- * method, headers, body, routing, schedule time, dispatch deadline, authorization — is expressible.
- * Two bounds worth knowing when using them: a schedule time may be at most 30 days ahead, and an
- * HTTP target's dispatch deadline must be between 15 seconds and 30 minutes.
+ * method, headers, body, routing, schedule time, dispatch deadline, retry configuration,
+ * authorization — is expressible. Two bounds worth knowing when using them: a schedule time may be
+ * at most 30 days ahead, and an HTTP target's dispatch deadline must be between 15 seconds and 30
+ * minutes.
  *
  * <p>The task <b>name</b> is the exception: it is composed by the sink from the resolved queue and
  * the SHA-256 digest of the key returned by {@code

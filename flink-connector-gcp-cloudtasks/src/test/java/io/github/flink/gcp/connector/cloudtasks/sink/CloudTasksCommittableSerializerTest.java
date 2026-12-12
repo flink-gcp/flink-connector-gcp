@@ -20,6 +20,7 @@ import com.google.cloud.tasks.v2.HttpMethod;
 import com.google.cloud.tasks.v2.HttpRequest;
 import com.google.cloud.tasks.v2.OAuthToken;
 import com.google.cloud.tasks.v2.OidcToken;
+import com.google.cloud.tasks.v2.RetryConfig;
 import com.google.cloud.tasks.v2.Task;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.UnknownFieldSet;
@@ -256,6 +257,33 @@ class CloudTasksCommittableSerializerTest {
         assertThatThrownBy(() -> CloudTasksCommittable.fromTask(QUEUE, 1, 2, invalid))
                 .hasMessageContaining("target constraints")
                 .hasMessageNotContaining("secret")
+                .hasNoCause();
+    }
+
+    @Test
+    void retainsATaskRetryConfigAndRefusesOneOutsideItsDocumentedRange() throws Exception {
+        // A staged task keeps the retry configuration its serializer set: the committer sends the
+        // staged bytes unmodified (#1996).
+        Task retried =
+                task("body").toBuilder()
+                        .setRetryConfig(
+                                RetryConfig.newBuilder()
+                                        .setMaxAttempts(3)
+                                        .setMinBackoff(
+                                                com.google.protobuf.Duration.newBuilder()
+                                                        .setSeconds(5)))
+                        .build();
+        var envelope = CloudTasksCommittable.fromTask(QUEUE, 1, 2, retried);
+        assertThat(serializer.deserialize(1, serializer.serialize(envelope)).parseTask())
+                .isEqualTo(retried);
+
+        Task invalid =
+                task("body").toBuilder()
+                        .setRetryConfig(RetryConfig.newBuilder().setMaxAttempts(-2))
+                        .build();
+        assertThatThrownBy(() -> CloudTasksCommittable.fromTask(QUEUE, 1, 2, invalid))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("target constraints")
                 .hasNoCause();
     }
 

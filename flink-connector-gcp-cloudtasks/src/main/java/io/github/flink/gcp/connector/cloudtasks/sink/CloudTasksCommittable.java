@@ -129,6 +129,9 @@ public final class CloudTasksCommittable {
         }
         // Match the constraints our target serializers already own. Never normalize staged bytes.
         try {
+            if (task.hasRetryConfig()) {
+                TaskRetryConfigChecks.checkRetryConfig(task.getRetryConfig(), "retryConfig");
+            }
             if (task.hasHttpRequest()) {
                 var request = task.getHttpRequest();
                 if (request.hasOidcToken()

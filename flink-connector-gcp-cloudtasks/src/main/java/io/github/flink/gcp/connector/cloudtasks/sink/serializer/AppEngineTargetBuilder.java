@@ -22,7 +22,9 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.tasks.v2.AppEngineRouting;
 import com.google.cloud.tasks.v2.HttpMethod;
+import com.google.cloud.tasks.v2.RetryConfig;
 import io.github.flink.gcp.connector.cloudtasks.sink.AppEngineTargetChecks;
+import io.github.flink.gcp.connector.cloudtasks.sink.TaskRetryConfigChecks;
 
 import javax.annotation.Nullable;
 
@@ -42,6 +44,7 @@ public final class AppEngineTargetBuilder<T> {
     @Nullable private HeadersExtractor<? super T> headersExtractor;
     @Nullable private AppEngineRouting routing;
     @Nullable private RoutingExtractor<? super T> routingExtractor;
+    @Nullable private RetryConfig retryConfig;
 
     AppEngineTargetBuilder(String relativeUri) {
         this.relativeUri = AppEngineTargetChecks.checkRelativeUri(relativeUri, "relativeUri");
@@ -51,18 +54,20 @@ public final class AppEngineTargetBuilder<T> {
             String relativeUri,
             SerializationSchema<T> body,
             HttpMethod method,
-            @Nullable AppEngineRouting routing) {
+            @Nullable AppEngineRouting routing,
+            @Nullable RetryConfig retryConfig) {
         this.relativeUri = relativeUri;
         this.body = body;
         this.method = method;
         this.routing = routing;
+        this.retryConfig = retryConfig;
     }
 
     /**
      * Sets the request-body serializer and binds the record type.
      *
      * <p>The body must be set before record-dependent URI, header, or routing extractors. It can be
-     * set only once. Fixed method and routing settings configured before it are retained.
+     * set only once. Fixed method, routing and retry settings configured before it are retained.
      *
      * @param newBody the request-body serializer
      * @param <U> type of the records written by the sink
@@ -71,7 +76,7 @@ public final class AppEngineTargetBuilder<T> {
     public <U> AppEngineTargetBuilder<U> withBody(SerializationSchema<U> newBody) {
         Preconditions.checkState(body == null, "body has already been set");
         Preconditions.checkNotNull(newBody, "body must not be null");
-        return new AppEngineTargetBuilder<>(relativeUri, newBody, method, routing);
+        return new AppEngineTargetBuilder<>(relativeUri, newBody, method, routing, retryConfig);
     }
 
     /**
@@ -151,6 +156,29 @@ public final class AppEngineTargetBuilder<T> {
     }
 
     /**
+     * Gives every task the schema produces the given retry configuration, which Cloud Tasks applies
+     * to that task's dispatch attempts in place of the queue's.
+     *
+     * <p>The task's configuration replaces the queue's as a whole. A field left unset takes Cloud
+     * Tasks' default for that field, not the queue's value, so an empty configuration gives the
+     * task the service defaults rather than the queue's policy. Cloud Tasks reads a zero {@code
+     * max_attempts}, {@code max_doublings}, {@code min_backoff} or {@code max_backoff} as unset;
+     * the two counts have no unset state distinct from zero in the proto.
+     *
+     * <p>This governs dispatches after a task is created. Retries of the create call itself belong
+     * to the sink's recovery settings.
+     *
+     * @param newRetryConfig the task-level retry configuration; {@code max_attempts} at least -1,
+     *     {@code max_doublings} and every duration non-negative, and {@code min_backoff} no greater
+     *     than {@code max_backoff}, an unset or zero bound counting as Cloud Tasks' default
+     * @return this builder
+     */
+    public AppEngineTargetBuilder<T> withRetryConfig(RetryConfig newRetryConfig) {
+        retryConfig = TaskRetryConfigChecks.checkRetryConfig(newRetryConfig, "retryConfig");
+        return this;
+    }
+
+    /**
      * Builds an immutable serialization schema from the current settings.
      *
      * <p>Later changes to this builder do not affect a schema already built from it.
@@ -168,7 +196,8 @@ public final class AppEngineTargetBuilder<T> {
                         relativeUriExtractor,
                         headersExtractor,
                         routing,
-                        routingExtractor));
+                        routingExtractor,
+                        retryConfig));
     }
 
     private void requireBodyBeforeRecordOptions() {

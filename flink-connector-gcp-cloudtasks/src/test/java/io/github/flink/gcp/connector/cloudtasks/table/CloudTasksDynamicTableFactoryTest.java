@@ -692,6 +692,97 @@ class CloudTasksDynamicTableFactoryTest {
                 .hasStackTraceContaining("Unsupported options:\n\nhttp.multipart.boundary");
     }
 
+    @Test
+    void sendsNoTaskRetryConfigWhenNoTaskRetryOptionIsSet() throws Exception {
+        // An empty RetryConfig would replace the queue's policy with Cloud Tasks' defaults.
+        Task task =
+                serialize(
+                        minimalOptions(),
+                        GenericRowData.of(StringData.fromString("order-1"), Integer.valueOf(17)));
+
+        assertThat(task.hasRetryConfig()).isFalse();
+    }
+
+    @Test
+    void mapsEveryTaskRetryOptionOntoTheTaskOfBothTargets() throws Exception {
+        Map<String, String> retry = new HashMap<>();
+        retry.put("task.retry.max-attempts", "-1");
+        retry.put("task.retry.max-retry-duration", "1 h");
+        retry.put("task.retry.min-backoff", "1500 ms");
+        retry.put("task.retry.max-backoff", "5 min");
+        retry.put("task.retry.max-doublings", "4");
+        com.google.cloud.tasks.v2.RetryConfig expected =
+                com.google.cloud.tasks.v2.RetryConfig.newBuilder()
+                        .setMaxAttempts(-1)
+                        .setMaxRetryDuration(
+                                com.google.protobuf.Duration.newBuilder().setSeconds(3600))
+                        .setMinBackoff(
+                                com.google.protobuf.Duration.newBuilder()
+                                        .setSeconds(1)
+                                        .setNanos(500_000_000))
+                        .setMaxBackoff(com.google.protobuf.Duration.newBuilder().setSeconds(300))
+                        .setMaxDoublings(4)
+                        .build();
+        GenericRowData row = GenericRowData.of(StringData.fromString("order-1"), 17);
+
+        Map<String, String> http = minimalOptions();
+        http.putAll(retry);
+        Map<String, String> appEngine = appEngineOptions();
+        appEngine.putAll(retry);
+
+        assertThat(serialize(http, row).getRetryConfig()).isEqualTo(expected);
+        assertThat(serialize(appEngine, row).getRetryConfig()).isEqualTo(expected);
+    }
+
+    @Test
+    void sendsOnlyTheTaskRetryFieldsThatWereSet() throws Exception {
+        // Cloud Tasks fills each unset field with its own default (measured on #1996), so the
+        // mapper adds nothing of its own.
+        Map<String, String> options = minimalOptions();
+        options.put("task.retry.max-attempts", "3");
+
+        Task task = serialize(options, GenericRowData.of(StringData.fromString("order-1"), 17));
+
+        assertThat(task.getRetryConfig())
+                .isEqualTo(
+                        com.google.cloud.tasks.v2.RetryConfig.newBuilder()
+                                .setMaxAttempts(3)
+                                .build());
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "task.retry.max-attempts | 0 | Option 'task.retry.max-attempts' must not be 0",
+                "task.retry.max-attempts | -2 | Option 'task.retry.max-attempts' is invalid:"
+                        + " max_attempts must be at least -1",
+                "task.retry.max-doublings | 0 | Option 'task.retry.max-doublings' must not be 0",
+                "task.retry.max-doublings | -1 | Option 'task.retry.max-doublings' is invalid:"
+                        + " max_doublings must not be negative",
+                "task.retry.min-backoff | 0 s | Option 'task.retry.min-backoff' must not be 0",
+                "task.retry.max-backoff | 0 s | Option 'task.retry.max-backoff' must not be 0",
+                "task.retry.min-backoff | 2 h | Options 'task.retry.min-backoff' and"
+                        + " 'task.retry.max-backoff' are invalid"
+            })
+    void rejectsATaskRetryValueCloudTasksWouldNotHonour(String key, String value, String expected) {
+        Map<String, String> options = minimalOptions();
+        options.put(key, value);
+
+        assertThatThrownBy(() -> FactoryMocks.createTableSink(SCHEMA, options))
+                .hasStackTraceContaining(expected);
+    }
+
+    @Test
+    void theTaskRetryConfigTakesPartInPlannerEqualityAndSurvivesCopy() {
+        Map<String, String> options = minimalOptions();
+        options.put("task.retry.max-attempts", "3");
+        DynamicTableSink withRetry = FactoryMocks.createTableSink(SCHEMA, options);
+
+        assertThat(withRetry).isNotEqualTo(FactoryMocks.createTableSink(SCHEMA, minimalOptions()));
+        assertThat(withRetry.copy()).isEqualTo(withRetry);
+    }
+
     @ParameterizedTest
     @CsvSource({
         "sink.in-flight.max-tasks, maxInFlightTasks must be positive",

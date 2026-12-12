@@ -32,6 +32,8 @@ forms of the Default column are explained
 applied by whoever creates the queue — the sink writes tasks and the queue decides how fast they
 execute. That inversion is the connector's whole reason for existing, and it is set out under
 [What this connector is for]({{< relref "docs/connectors/datastream/cloudtasks" >}}#what-this-connector-is-for).
+A task may carry its own retry configuration in place of the queue's, which the target serializers
+below set.
 
 ## `CloudTasksSink.builder()`
 
@@ -39,7 +41,7 @@ execute. That inversion is the connector's whole reason for existing, and it is 
 |---|---|---|
 | `queue` | **required**, unless `destinationResolver` is set | Writes every task to one fixed queue |
 | `destinationResolver` | — | Resolves the queue per record. One client serves every queue, so routing allocates no per-queue service-client state |
-| `serializer` | **required** | Builds the `Task` — HTTP URL or App Engine relative URI/routing, method, headers, body, schedule, authorization — or returns `null` to skip the record. It must carry no name |
+| `serializer` | **required** | Builds the `Task` — HTTP URL or App Engine relative URI/routing, method, headers, body, schedule, retry configuration, authorization — or returns `null` to skip the record. It must carry no name |
 | `taskIdExtractor` | — | Selects the SHA-256 stable-key identity. Without it, at-least-once creates unnamed tasks and exactly-once persists a random identity for each accepted record |
 | `deliveryGuarantee` | `AT_LEAST_ONCE` | Selects eager creation or `EXACTLY_ONCE` checkpointed named creation within its documented recovery window; the latter requires a fixed queue and `failJob()` |
 | `stagedOptions` | *unset ⇒ default staged settings in `EXACTLY_ONCE`* | The staging and recovery settings below; specifying this object in `AT_LEAST_ONCE` is rejected |
@@ -51,8 +53,9 @@ execute. That inversion is the connector's whole reason for existing, and it is 
 
 **The task itself is configured outside the sink builder.** `httpTarget(url)` starts the immutable
 HTTP schema chain (`withBody`, `withMethod`, `withUrl`, `withHeaders`, `withOidcToken`,
-`withOAuthToken`). `appEngineTarget(relativeUri)` starts `AppEngineTargetBuilder` (`withBody`,
-`withMethod`, `withRelativeUri`, `withHeaders`, `withRouting`, then `build`). Each API composes the
+`withOAuthToken`, `withRetryConfig`). `appEngineTarget(relativeUri)` starts `AppEngineTargetBuilder`
+(`withBody`, `withMethod`, `withRelativeUri`, `withHeaders`, `withRouting`, `withRetryConfig`, then
+`build`). Each API composes the
 `Task` a record becomes, and the sink builder takes the resulting schema as its single `serializer`
 option above. The APIs are described under
 [API notes]({{< relref "docs/connectors/datastream/cloudtasks" >}}#api-notes) and typed in the
@@ -98,6 +101,7 @@ serialization schema.
 | `withRelativeUri` | fixed URI passed to `appEngineTarget(...)` | Resolves the relative URI per record instead |
 | `withHeaders` | — | Resolves request headers per record; reserved App Engine and transport headers are rejected |
 | `withRouting` | *unset ⇒ App Engine default service and version* | Sets fixed routing, or resolves service/version/instance routing per record. Queue-level `appEngineRoutingOverride` takes precedence |
+| `withRetryConfig` | *unset ⇒ the queue's retry configuration* | Sets the task-level `RetryConfig` on every task, replacing the queue's as a whole; its unset fields take Cloud Tasks' defaults, not the queue's. See [Task-level retry configuration]({{< relref "docs/connectors/datastream/cloudtasks" >}}#task-level-retry-configuration) |
 
 In the default at-least-once mode, naming is off because Google documents deduplication as costing *"significantly increased
 latency"*, and the id is hashed because sequential ids raise latency and error rates across the

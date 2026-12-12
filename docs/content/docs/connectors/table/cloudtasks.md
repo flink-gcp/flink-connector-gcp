@@ -120,7 +120,8 @@ is rejected as a conflict.
 ### Form request examples
 
 The examples below show the HTTP request definition created from one `INSERT` row.
-Cloud Tasks may dispatch that request more than once under the queue retry policy.
+Cloud Tasks may dispatch that request more than once under the queue's retry policy, or under the
+[task retry options](#task-retry-configuration) when the table sets any.
 
 #### Repeated and joined array values
 
@@ -334,10 +335,13 @@ See [Lineage]({{< relref "docs/connectors/lineage" >}}) for the custom facet and
 
 The queue is fixed for a table.
 SQL exposes no dynamic queue metadata and never creates or configures a queue.
-Queue rate limits, dispatch concurrency, delivery retries, and paused or disabled queue behavior
-are service-side settings and behaviors that apply equally to Table jobs; they are documented under
+Queue rate limits, dispatch concurrency, the queue's default delivery retries, and paused or
+disabled queue behavior are service-side settings and behaviors that apply equally to Table jobs;
+they are documented under
 [Queues, rate limits and sink concurrency]({{< relref "docs/connectors/datastream/cloudtasks" >}}#queues-rate-limits-and-sink-concurrency)
 rather than repeated as Table options.
+A task can carry its own delivery retry configuration in place of the queue's, which the
+[task retry options](#task-retry-configuration) set.
 [Writer concurrency]({{< relref "docs/connectors/datastream/cloudtasks" >}}#queues-rate-limits-and-sink-concurrency)
 and [`CreateTask` RPC recovery]({{< relref "docs/connectors/datastream/cloudtasks" >}}#delivery-guarantees-and-state)
 use the options below and follow the same runtime behavior as the DataStream sink.
@@ -389,6 +393,37 @@ Every explicitly configured `http.*` option is rejected when `target.type` is `a
 | `app-engine.instance` | String | an available instance | default task-level instance selector; requires manual scaling |
 
 Every explicitly configured `app-engine.*` option is rejected when `target.type` is `http`.
+
+### Task retry configuration
+
+These set the retry configuration of every task the table creates, for either target type.
+Cloud Tasks applies it to the task's dispatch attempts in place of the queue's retry configuration;
+the [DataStream section]({{< relref "docs/connectors/datastream/cloudtasks" >}}#task-level-retry-configuration)
+explains the service's reading of it.
+
+| Option | Type | Default | Maps to |
+|---|---|---|---|
+| `task.retry.max-attempts` | Integer | the queue's, when no `task.retry.*` key is set; otherwise Cloud Tasks' default | `RetryConfig.max_attempts`: attempts per task including the first, or -1 for unlimited |
+| `task.retry.max-retry-duration` | Duration | the queue's, when no `task.retry.*` key is set; otherwise Cloud Tasks' default | `RetryConfig.max_retry_duration`, measured from the first attempt; `0` is unlimited. Retrying stops only once this and `max-attempts` are both satisfied |
+| `task.retry.min-backoff` | Duration | the queue's, when no `task.retry.*` key is set; otherwise Cloud Tasks' default | `RetryConfig.min_backoff` |
+| `task.retry.max-backoff` | Duration | the queue's, when no `task.retry.*` key is set; otherwise Cloud Tasks' default | `RetryConfig.max_backoff` |
+| `task.retry.max-doublings` | Integer | the queue's, when no `task.retry.*` key is set; otherwise Cloud Tasks' default | `RetryConfig.max_doublings` |
+
+**Setting any of these keys replaces the queue's whole retry configuration for the table's tasks.**
+A key left out takes Cloud Tasks' default for that field, not the queue's value.
+With no `task.retry.*` key the tasks carry no retry configuration, and the queue's applies.
+`task.retry.max-attempts`, `task.retry.max-doublings`, `task.retry.min-backoff` and
+`task.retry.max-backoff` reject `0`, which Cloud Tasks would read as unset and replace with its
+default, and every count or duration rejects a negative value except `-1` attempts.
+`task.retry.min-backoff` must not exceed `task.retry.max-backoff`, or Cloud Tasks' default when that
+key is left out, because the service rejects every such task.
+Cloud Tasks stops retrying a task only once both `max-attempts` and `max-retry-duration` are
+satisfied, so a duration set alone does not stop a task before the default attempt count.
+These keys govern dispatches after a task exists; the `sink.recovery.*` keys below govern the
+connector's own `CreateTask` attempts.
+A task deleted after its last failed attempt leaves no trace in Flink (no failure handler, metric or
+dead-letter record); Cloud Tasks logs task operations only when the queue's
+`stackdriverLoggingConfig.samplingRatio` is above zero.
 
 ### Writer tuning
 
