@@ -157,7 +157,7 @@ Each branch supports at most 100,000 operations.
 
 | Operation | Attributes | Meaning |
 |---|---|---|
-| `set-cell` | Cell target, value, optional timestamp | Writes a cell; omitted timestamp uses a per-cell millisecond-aligned writer clock, while explicit `-1` requests server time. Other negative timestamps are invalid. |
+| `set-cell` | Cell target, value, optional timestamp | Writes a cell; omitted timestamp uses a per-cell writer clock sent as client-generated, which Bigtable stores at the table's granularity, while explicit `-1` requests server time. Other negative timestamps are invalid. |
 | `delete-cells` | Cell target, optional start and end timestamps | Deletes versions in the range; omitted bounds are unbounded. |
 | `delete-family` | `family` | Deletes all cells in the family. |
 | `delete-row` | None | Deletes the entire row. |

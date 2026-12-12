@@ -307,7 +307,8 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
 - `ensureTable` is idempotent and **add-only**: `CreateTable` first, on `ALREADY_EXISTS`
   reconcile by reading live families and adding only the absentees in one atomic request (a
   blind add of one existing family fails the rest with it); an existing family's GC rule is
-  never compared or updated. The SDK retries neither admin RPC (empty retryable sets) and a
+  never compared or updated, and neither is an existing table's timestamp granularity, which
+  `TableCreateOptions` sends only on creation (ADR-0149's 2026-12-12 refinement). The SDK retries neither admin RPC (empty retryable sets) and a
   `RetryingTableAdmin` tier is deferred until a rate-limit shape is observed.
 - **The reconciliation is self-bounding too**, at declared families + 1 — the exact bound its own
   termination argument asserts (a losing round shrinks the missing set strictly), enforced as a
@@ -869,9 +870,17 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   its own job has seen — asserts something order-independent instead. Writable `timestamp`
   metadata is a nullable `TIMESTAMP_LTZ(6)` applied identically to every cell a row writes and
   ignored by a delete; absent or null metadata takes the writer clock the schema stamps itself,
-  millisecond-aligned, through the transient `CellClock` seam (ADR-0149) — not the client
-  library's. This connector stamps only mutations it builds: a DataStream serializer that builds
-  its own `RowMutationEntry` owns its timestamps and still gets the client's clock.
+  through the transient `CellClock` seam (ADR-0149) — not the client library's. The reading is
+  microseconds and every writer-clock `SetCell` is sent `CLIENT_AUTO_GENERATED` (#1999), so the
+  service stores it at the table's granularity; the entry is built with the model and re-marked
+  through `fromProtoUnsafe`, which is sound only while a row's cells share one timestamp source.
+  An explicit timestamp keeps its origin, and an aggregate contribution keeps the clock's
+  millisecond, unmarked: it addresses a cell and is sent unchanged. The emulator client's
+  `MillisTimestampInterceptor` rounds every client-generated `SetCell` to the millisecond, so the
+  production path's microseconds are observable only on the service or through a client without
+  it (`BigtableEmulatorDeviationITCase`). This connector stamps only mutations it builds: a
+  DataStream serializer that builds its own `RowMutationEntry` owns its timestamps and still gets
+  the client's clock.
   The client reuses one mutation for its own retry, but Flink replay serializes again, so ordinary
   upsert replay idempotence requires a stable explicit record timestamp; keep-latest has ADR-0153's
   replacement semantics. Bigtable validates millisecond

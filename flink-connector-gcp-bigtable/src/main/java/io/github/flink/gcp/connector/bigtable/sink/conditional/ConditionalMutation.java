@@ -25,7 +25,11 @@ import javax.annotation.Nullable;
 
 import java.io.Serializable;
 
-/** Immutable mutation in an ordered conditional branch. Explicit timestamps are never rounded. */
+/**
+ * Immutable mutation in an ordered conditional branch. Explicit timestamps are never rounded; the
+ * service truncates a client-time cell from {@link #setCellAtClientTime(String, ByteString, long,
+ * ByteString)} to the table's granularity.
+ */
 @PublicEvolving
 public final class ConditionalMutation implements Serializable {
     private static final long serialVersionUID = 1L;
@@ -48,6 +52,12 @@ public final class ConditionalMutation implements Serializable {
     final Long end;
     final AggregateValue aggregate;
 
+    /**
+     * Whether a {@link Kind#SET_CELL} timestamp is a client clock reading the service may truncate
+     * to the table's granularity, rather than a value it must store exactly or reject.
+     */
+    final boolean clientTime;
+
     private ConditionalMutation(
             Kind kind,
             String family,
@@ -56,7 +66,8 @@ public final class ConditionalMutation implements Serializable {
             long timestamp,
             Long start,
             Long end,
-            AggregateValue aggregate) {
+            AggregateValue aggregate,
+            boolean clientTime) {
         this.kind = kind;
         this.family = family;
         this.qualifier = qualifier;
@@ -65,6 +76,7 @@ public final class ConditionalMutation implements Serializable {
         this.start = start;
         this.end = end;
         this.aggregate = aggregate;
+        this.clientTime = clientTime;
     }
 
     /**
@@ -88,7 +100,39 @@ public final class ConditionalMutation implements Serializable {
                 timestampMicros,
                 null,
                 null,
-                null);
+                null,
+                false);
+    }
+
+    /**
+     * Sets a cell at a timestamp the client's clock produced.
+     *
+     * <p>Unlike {@link #setCell(String, ByteString, long, ByteString)}, whose timestamp the service
+     * stores exactly or rejects when it is finer than the table's granularity, this timestamp is
+     * sent as client-generated, and the service truncates it to the table's granularity. A
+     * microsecond clock reading is therefore stored whole on a microsecond-granularity table and as
+     * its millisecond on a millisecond one. Like any other timestamp, a replayed request carries
+     * the reading it was built with, not a new one.
+     *
+     * @param family the family name
+     * @param qualifier the qualifier bytes, possibly empty
+     * @param timestampMicros the clock reading in nonnegative microseconds since the epoch
+     * @param value the value bytes, possibly empty
+     * @return the mutation
+     */
+    public static ConditionalMutation setCellAtClientTime(
+            String family, ByteString qualifier, long timestampMicros, ByteString value) {
+        Preconditions.checkArgument(timestampMicros >= 0, "timestampMicros must be nonnegative");
+        return new ConditionalMutation(
+                Kind.SET_CELL,
+                ConditionalFilter.checkedFamily(family),
+                checkedQualifier(qualifier),
+                Preconditions.checkNotNull(value, "value must not be null"),
+                timestampMicros,
+                null,
+                null,
+                null,
+                true);
     }
 
     /**
@@ -132,7 +176,8 @@ public final class ConditionalMutation implements Serializable {
                 0,
                 startInclusive,
                 endExclusive,
-                null);
+                null,
+                false);
     }
 
     /**
@@ -150,7 +195,8 @@ public final class ConditionalMutation implements Serializable {
                 0,
                 null,
                 null,
-                null);
+                null,
+                false);
     }
 
     /**
@@ -159,7 +205,8 @@ public final class ConditionalMutation implements Serializable {
      * @return the mutation
      */
     public static ConditionalMutation deleteRow() {
-        return new ConditionalMutation(Kind.DELETE_ROW, null, null, null, 0, null, null, null);
+        return new ConditionalMutation(
+                Kind.DELETE_ROW, null, null, null, 0, null, null, null, false);
     }
 
     /**
@@ -202,7 +249,8 @@ public final class ConditionalMutation implements Serializable {
                 timestamp,
                 null,
                 null,
-                Preconditions.checkNotNull(value, "aggregate value must not be null"));
+                Preconditions.checkNotNull(value, "aggregate value must not be null"),
+                false);
     }
 
     private static ByteString checkedQualifier(ByteString qualifier) {

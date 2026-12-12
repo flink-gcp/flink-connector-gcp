@@ -32,6 +32,20 @@ import java.util.Map;
 public final class WriteModeOptionChecks {
     private WriteModeOptionChecks() {}
 
+    /**
+     * Returns the disposition and every {@code sink.table-create.*} key, which a write mode that
+     * creates no table refuses, followed by the given options. The creation keys come first, as
+     * they did when they were listed here, because the first refused key present is the one a
+     * rejection names.
+     */
+    private static List<ConfigOption<?>> afterCreationKeys(ConfigOption<?>... options) {
+        List<ConfigOption<?>> result = new ArrayList<>();
+        result.add(BigtableConnectorOptions.SINK_CREATE_DISPOSITION);
+        result.addAll(TableCreateOptionsMapper.CREATION_KEYS);
+        result.addAll(List.of(options));
+        return result;
+    }
+
     /** Returns whether the operation uses the MutateRows batch writer and its options. */
     public static boolean usesBatchWriter(WriteMode mode) {
         return mode == WriteMode.UPSERT
@@ -60,25 +74,27 @@ public final class WriteModeOptionChecks {
         }
         List<ConfigOption<?>> rejected;
         if (staged) {
+            // The staged sink creates no table (its disposition must be create-never), so the
+            // creation keys are refused here by name. Left to the creation mapper, they would draw
+            // its advice to set create-if-needed, which the staged sink then refuses.
             rejected =
-                    List.of(
-                            BigtableConnectorOptions.SINK_CONDITIONAL_EMPTY_BRANCH_POLICY,
-                            BigtableConnectorOptions.SINK_BATCHING_ELEMENT_COUNT_THRESHOLD,
-                            BigtableConnectorOptions.SINK_BATCHING_REQUEST_BYTE_THRESHOLD,
-                            BigtableConnectorOptions.SINK_IN_FLIGHT_MAX_ENTRIES,
-                            BigtableConnectorOptions.SINK_IN_FLIGHT_MAX_BYTES,
-                            BigtableConnectorOptions.SINK_MAX_CONSECUTIVE_REJECTIONS,
-                            BigtableConnectorOptions.SINK_RECOVERY_INITIAL_BACKOFF,
-                            BigtableConnectorOptions.SINK_RECOVERY_MAX_BACKOFF,
-                            BigtableConnectorOptions.SINK_RECOVERY_MAX_ATTEMPTS,
-                            BigtableConnectorOptions.SINK_ORDERING_MODE);
+                    new ArrayList<>(
+                            List.of(
+                                    BigtableConnectorOptions.SINK_CONDITIONAL_EMPTY_BRANCH_POLICY,
+                                    BigtableConnectorOptions.SINK_BATCHING_ELEMENT_COUNT_THRESHOLD,
+                                    BigtableConnectorOptions.SINK_BATCHING_REQUEST_BYTE_THRESHOLD,
+                                    BigtableConnectorOptions.SINK_IN_FLIGHT_MAX_ENTRIES,
+                                    BigtableConnectorOptions.SINK_IN_FLIGHT_MAX_BYTES,
+                                    BigtableConnectorOptions.SINK_MAX_CONSECUTIVE_REJECTIONS,
+                                    BigtableConnectorOptions.SINK_RECOVERY_INITIAL_BACKOFF,
+                                    BigtableConnectorOptions.SINK_RECOVERY_MAX_BACKOFF,
+                                    BigtableConnectorOptions.SINK_RECOVERY_MAX_ATTEMPTS,
+                                    BigtableConnectorOptions.SINK_ORDERING_MODE));
+            rejected.addAll(TableCreateOptionsMapper.CREATION_KEYS);
         } else {
             rejected =
                     !usesBatchWriter(mode)
-                            ? List.of(
-                                    BigtableConnectorOptions.SINK_CREATE_DISPOSITION,
-                                    BigtableConnectorOptions.SINK_TABLE_CREATE_GC_RULE_MAX_VERSIONS,
-                                    BigtableConnectorOptions.SINK_TABLE_CREATE_GC_RULE_MAX_AGE,
+                            ? afterCreationKeys(
                                     BigtableConnectorOptions.SINK_INSERT_ONLY_INPUT_MODE,
                                     BigtableConnectorOptions.SINK_MAP_FAMILY_UPDATE_MODE,
                                     BigtableConnectorOptions.SINK_BATCHING_ELEMENT_COUNT_THRESHOLD,

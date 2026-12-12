@@ -29,6 +29,7 @@ import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.ColumnFamilyType;
 import io.github.flink.gcp.connector.bigtable.sink.GcRule;
 import io.github.flink.gcp.connector.bigtable.sink.TableCreateOptions;
+import io.github.flink.gcp.connector.bigtable.sink.TimestampGranularity;
 import io.grpc.Status;
 import org.junit.jupiter.api.Test;
 
@@ -93,6 +94,37 @@ class BigtableTableAdminTest {
                                 .putColumnFamilies("aged", familyWith(maxAge(86_400, 0))));
 
         assertThat(BigtableTableAdmin.toCreateTableRequest(TABLE, options)).isEqualTo(expected);
+    }
+
+    @Test
+    void sendsAGranularityOnlyWhenTheOptionsNameOne() {
+        TableCreateOptions.Builder builder = TableCreateOptions.builder().columnFamily("plain");
+        Table.Builder families =
+                Table.newBuilder().putColumnFamilies("plain", ColumnFamily.getDefaultInstance());
+
+        // Unset stays unset on the wire, so the request is the one sent before the option
+        // existed and the service applies its own default.
+        CreateTableRequest unset = BigtableTableAdmin.toCreateTableRequest(TABLE, builder.build());
+        assertThat(unset).isEqualTo(creationOf(families.clone()));
+        assertThat(unset.getTable().getGranularity())
+                .isEqualTo(Table.TimestampGranularity.TIMESTAMP_GRANULARITY_UNSPECIFIED);
+
+        assertThat(
+                        BigtableTableAdmin.toCreateTableRequest(
+                                TABLE,
+                                builder.timestampGranularity(TimestampGranularity.MICROS).build()))
+                .isEqualTo(
+                        creationOf(
+                                families.clone()
+                                        .setGranularity(Table.TimestampGranularity.MICROS)));
+        assertThat(
+                        BigtableTableAdmin.toCreateTableRequest(
+                                        TABLE,
+                                        builder.timestampGranularity(TimestampGranularity.MILLIS)
+                                                .build())
+                                .getTable()
+                                .getGranularity())
+                .isEqualTo(Table.TimestampGranularity.MILLIS);
     }
 
     @Test

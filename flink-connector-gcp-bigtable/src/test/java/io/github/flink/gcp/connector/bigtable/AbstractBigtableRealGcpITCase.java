@@ -63,12 +63,17 @@ import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.testutils.TestNames;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -174,9 +179,35 @@ public abstract class AbstractBigtableRealGcpITCase {
     private static BigtableDataClient dataClient;
     private static boolean instanceCreated;
 
+    /**
+     * The edition of the ephemeral instance a gated class creates, for a class that needs one other
+     * than the service's default, Enterprise.
+     *
+     * <p>An annotation the one {@code @BeforeAll} reads rather than a subclass's own static
+     * {@code @BeforeAll}: a subclass method of the same name does not stop JUnit running this
+     * class's, so the harness created two instances and lost the first one's id, which leaked an
+     * instance on the run that measured it.
+     */
+    @Retention(RetentionPolicy.RUNTIME)
+    @Target(ElementType.TYPE)
+    public @interface InstanceEdition {
+
+        /**
+         * Returns the edition.
+         *
+         * @return the edition the class's instance is created in
+         */
+        Instance.Edition value();
+    }
+
     @BeforeAll
-    protected static void createInstanceAndClients() throws IOException {
+    protected static void createInstanceAndClients(TestInfo testInfo) throws IOException {
         NoEmulatorVariable.require("The real-GCP Bigtable suite");
+        Instance.Edition edition =
+                testInfo.getTestClass()
+                        .map(type -> type.getAnnotation(InstanceEdition.class))
+                        .map(InstanceEdition::value)
+                        .orElse(Instance.Edition.EDITION_UNSPECIFIED);
         instanceAdmin = BigtableInstanceAdminClientV2.create();
         // Not bound to an instance: the requests name it, so the sweep shares this client.
         tableAdmin = BigtableTableAdminClientV2.create();
@@ -184,7 +215,11 @@ public abstract class AbstractBigtableRealGcpITCase {
 
         String runId = TestNames.runId();
         instanceId = INSTANCE_PREFIX + Instant.now().getEpochSecond() + "-" + runId;
-        LOG.info("Creating ephemeral Bigtable instance {} in {}", instanceId, ZONE);
+        LOG.info(
+                "Creating ephemeral Bigtable instance {} in {}, edition {}",
+                instanceId,
+                ZONE,
+                edition);
         ApiExceptions.callAndTranslateApiException(
                 instanceAdmin.createInstanceAsync(
                         CreateInstanceRequest.newBuilder()
@@ -193,7 +228,8 @@ public abstract class AbstractBigtableRealGcpITCase {
                                 .setInstance(
                                         Instance.newBuilder()
                                                 .setDisplayName("flink-connector-gcp E2E")
-                                                .setType(Instance.Type.PRODUCTION))
+                                                .setType(Instance.Type.PRODUCTION)
+                                                .setEdition(edition))
                                 // One node is the minimum a production instance takes,
                                 // and this suite writes tens of rows. The cluster id is
                                 // built from the run id rather than from the instance id,
@@ -644,6 +680,22 @@ public abstract class AbstractBigtableRealGcpITCase {
     protected static TableDestination createTable(
             String tableId, Map<String, ColumnFamily> families) {
         return create(tableId, Table.newBuilder().putAllColumnFamilies(families));
+    }
+
+    /**
+     * Creates a table with the shared column family at the given cell-timestamp granularity.
+     *
+     * @param tableId the table to create
+     * @param granularity the granularity; {@code MICROS} needs an Enterprise Plus instance
+     * @return the table's destination
+     */
+    protected static TableDestination createTable(
+            String tableId, Table.TimestampGranularity granularity) {
+        return create(
+                tableId,
+                Table.newBuilder()
+                        .putColumnFamilies(FAMILY, BigtableAdminProtos.rawFamily())
+                        .setGranularity(granularity));
     }
 
     private static TableDestination create(

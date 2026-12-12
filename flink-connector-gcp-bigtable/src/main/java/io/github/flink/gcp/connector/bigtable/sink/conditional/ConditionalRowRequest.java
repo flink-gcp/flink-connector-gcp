@@ -145,6 +145,11 @@ final class ConditionalRowRequest implements RowRequest<Boolean> {
                                     .setColumnQualifier(mutation.qualifier)
                                     .setTimestampMicros(mutation.timestamp)
                                     .setValue(mutation.value));
+                    if (mutation.clientTime) {
+                        // Only a clock reading is marked: an explicit timestamp keeps the unset
+                        // origin it has always been sent with.
+                        proto.setTimestampOrigin(Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED);
+                    }
                     break;
                 case DELETE_CELLS:
                     Mutation.DeleteFromColumn.Builder delete =

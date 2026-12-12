@@ -24,6 +24,7 @@ import org.apache.flink.configuration.MemorySize;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableDeliveryGuarantee;
 import io.github.flink.gcp.connector.bigtable.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigtable.sink.OrderingMode;
+import io.github.flink.gcp.connector.bigtable.sink.TimestampGranularity;
 import io.github.flink.gcp.connector.bigtable.sink.conditional.EmptyBranchPolicy;
 import io.github.flink.gcp.connector.bigtable.source.PartitionHandoff;
 
@@ -877,6 +878,25 @@ public final class BigtableConnectorOptions {
                                     + " declares, and combined with"
                                     + " 'sink.table-create.gc-rule.max-versions' as a union when"
                                     + " both are set.");
+
+    /**
+     * The cell-timestamp granularity a created table takes: 'millis' or 'micros'. Bigtable fixes it
+     * when the table is created, so an existing table keeps its own. 'micros' needs an Enterprise
+     * Plus instance, and such a table cannot back a continuous materialized view or a logical view.
+     * The sink's writer-clock timestamps are stored at the table's granularity either way.
+     */
+    public static final ConfigOption<TimestampGranularity> SINK_TABLE_CREATE_TIMESTAMP_GRANULARITY =
+            ConfigOptions.key("sink.table-create.timestamp-granularity")
+                    .enumType(TimestampGranularity.class)
+                    .noDefaultValue()
+                    .withDescription(
+                            "The cell-timestamp granularity a created table takes: 'millis' or"
+                                    + " 'micros'. Bigtable fixes it when the table is created, so"
+                                    + " an existing table keeps its own. 'micros' needs an"
+                                    + " Enterprise Plus instance, and such a table cannot back a"
+                                    + " continuous materialized view or a logical view. The sink's"
+                                    + " writer-clock timestamps are stored at the table's"
+                                    + " granularity either way.");
 
     /**
      * How many entries the client batches before sending a MutateRows request. One entry is one

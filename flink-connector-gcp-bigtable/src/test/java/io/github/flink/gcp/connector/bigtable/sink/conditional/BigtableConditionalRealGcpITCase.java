@@ -96,6 +96,42 @@ class BigtableConditionalRealGcpITCase extends AbstractBigtableRealGcpITCase {
     }
 
     @Test
+    void aClientTimeCellIsTruncatedToAMillisecondTableRatherThanRejected() throws Exception {
+        // The measurement the writer clock's CheckAndMutateRow path rests on (ADR-0149's
+        // 2026-12-12 refinement): a sub-millisecond CLIENT_AUTO_GENERATED SetCell on a MILLIS
+        // table. ADR-0149's 2026-09-03 measurement covered MutateRows only. A USER_SPECIFIED value
+        // like this one is rejected with "Timestamp granularity mismatch".
+        TableDestination table = createTable("conditional-client-time");
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setParallelism(1);
+        BigtableConditionalAsync<String> async =
+                BigtableConditionalAsync.<String>builder()
+                        .table(table)
+                        .serializer(
+                                (key, context) ->
+                                        ConditionalRequest.of(
+                                                bytes(key),
+                                                ConditionalFilter.rowExists(),
+                                                List.of(),
+                                                List.of(
+                                                        ConditionalMutation.setCellAtClientTime(
+                                                                FAMILY,
+                                                                bytes("q"),
+                                                                1_788_435_696_071_123L,
+                                                                bytes("v")))))
+                        .build();
+        try (CloseableIterator<Tuple2<String, ConditionalResult>> iterator =
+                async.orderedWait(env.fromData("r"), Duration.ofSeconds(30)).executeAndCollect()) {
+            iterator.forEachRemaining(result -> {});
+        }
+
+        assertThat(readRows(table).get(0).getCells(FAMILY, "q"))
+                .singleElement()
+                .satisfies(
+                        cell -> assertThat(cell.getTimestamp()).isEqualTo(1_788_435_696_071_000L));
+    }
+
+    @Test
     void asyncExecutesBothOrderedBranchesIncludingCompatibleAggregateUpdates() throws Exception {
         TableDestination table =
                 createTable(

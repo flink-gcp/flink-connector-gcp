@@ -33,7 +33,6 @@ import javax.annotation.Nullable;
 
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -58,14 +57,24 @@ import java.util.Optional;
  * applies to every write mode: keep-latest replaces only the cells it writes and does not establish
  * retention for other writers or untouched cells. A user who wants no automatic retention creates
  * the family out of band.
+ *
+ * <p>The table's timestamp granularity is the one setting that is not per family. It is optional,
+ * and it does not stand in for a rule: a {@code WITH} clause that sets it still needs one of the
+ * two rule keys.
  */
 @Internal
 public final class TableCreateOptionsMapper {
 
-    private static final List<ConfigOption<?>> FAMILY =
-            Arrays.asList(
+    /**
+     * Every {@code sink.table-create.*} key: what a disposition that creates nothing rejects here,
+     * and what {@link WriteModeOptionChecks} rejects for a write mode that creates no table. One
+     * list, so a new creation key cannot be refused in one place and silently ignored in the other.
+     */
+    static final List<ConfigOption<?>> CREATION_KEYS =
+            List.of(
                     BigtableConnectorOptions.SINK_TABLE_CREATE_GC_RULE_MAX_VERSIONS,
-                    BigtableConnectorOptions.SINK_TABLE_CREATE_GC_RULE_MAX_AGE);
+                    BigtableConnectorOptions.SINK_TABLE_CREATE_GC_RULE_MAX_AGE,
+                    BigtableConnectorOptions.SINK_TABLE_CREATE_TIMESTAMP_GRANULARITY);
 
     private TableCreateOptionsMapper() {}
 
@@ -100,6 +109,10 @@ public final class TableCreateOptionsMapper {
                     types.getOrDefault(family.getName(), ColumnFamilyType.RAW),
                     rule);
         }
+        OptionSetters.apply(
+                config,
+                BigtableConnectorOptions.SINK_TABLE_CREATE_TIMESTAMP_GRANULARITY,
+                builder::timestampGranularity);
         return builder.build();
     }
 
@@ -112,8 +125,8 @@ public final class TableCreateOptionsMapper {
      * cannot see: the disposition left out entirely, where the connector's own default decides.
      */
     private static void rejectUnusedCreationKeys(ReadableConfig config) {
-        List<String> present = new ArrayList<>(FAMILY.size());
-        for (ConfigOption<?> option : FAMILY) {
+        List<String> present = new ArrayList<>(CREATION_KEYS.size());
+        for (ConfigOption<?> option : CREATION_KEYS) {
             if (config.getOptional(option).isPresent()) {
                 // Quoted and joined by hand rather than interpolating the list: the factory's two
                 // equivalent messages render a key list as 'a', 'b', and a bare %s over a List
@@ -129,8 +142,8 @@ public final class TableCreateOptionsMapper {
         // pointing at a key the DDL never wrote would send the reader looking for it.
         throw new ValidationException(
                 String.format(
-                        "Options %s describe the column families the sink would create, but this"
-                                + " table does not create any. Remove them, or set '%s' = '%s'.",
+                        "Options %s describe the table the sink would create, but this table is not"
+                                + " created by the sink. Remove them, or set '%s' = '%s'.",
                         String.join(", ", present),
                         BigtableConnectorOptions.SINK_CREATE_DISPOSITION.key(),
                         CreateDisposition.CREATE_IF_NEEDED));

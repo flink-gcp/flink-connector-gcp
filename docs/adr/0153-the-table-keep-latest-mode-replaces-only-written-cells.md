@@ -37,7 +37,7 @@ Families and qualifiers absent from the DDL are untouched.
 A row whose every family is null remains invalid.
 A partial SQL INSERT can materialize null scalar cells; those cells are targets, unlike a null family.
 
-ADR-0149 continues to govern timestamps: absent or null metadata uses the connector's millisecond-aligned writer clock, read per cell.
+ADR-0149 continues to govern timestamps: absent or null metadata uses the connector's writer clock, read per cell.
 Explicit metadata and the truncation option keep their existing semantics, including negative-value rejection.
 The new mode does not expose server time through SQL.
 DataStream serializers continue to own their timestamps; service acceptance separately exercises delete-then-set with the SDK's explicit server-time sentinel.

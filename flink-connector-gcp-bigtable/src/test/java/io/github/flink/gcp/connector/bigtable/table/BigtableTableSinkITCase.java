@@ -349,6 +349,43 @@ class BigtableTableSinkITCase extends BigtableTableTestBase {
     }
 
     @Test
+    void createsAMicrosecondTableThatKeepsAnExplicitMicrosecondTimestamp() throws Exception {
+        // The created table takes the requested granularity, and a sub-millisecond 'timestamp'
+        // metadata value, which a millisecond table rejects without truncate-to-millis, is stored
+        // exactly. The writer clock's microseconds are not observable here: the emulator client
+        // rounds every client-generated timestamp to the millisecond whatever the table's
+        // granularity, which BigtableEmulatorDeviationITCase pins.
+        TableEnvironment tEnv = streamingTableEnvironment();
+        tEnv.getConfig().setLocalTimeZone(ZoneId.of("UTC"));
+        tEnv.executeSql(
+                timestampDdl(
+                        6,
+                        sinkOptions(
+                                "sql-created-micros",
+                                "sink.create-disposition",
+                                "create-if-needed",
+                                "sink.table-create.gc-rule.max-versions",
+                                "1",
+                                "sink.table-create.timestamp-granularity",
+                                "micros")));
+
+        tEnv.executeSql(
+                        "INSERT INTO bt VALUES"
+                                + " ('r1', ROW('v'),"
+                                + " CAST('2023-11-14 22:13:20.123456' AS TIMESTAMP_LTZ(6))),"
+                                + " ('r2', ROW('w'), CAST(NULL AS TIMESTAMP_LTZ(6)))")
+                .await();
+
+        assertThat(describeTable("sql-created-micros").getGranularity())
+                .isEqualTo(com.google.bigtable.admin.v2.Table.TimestampGranularity.MICROS);
+        List<Row> rows = readRows(TableDestination.of(PROJECT, INSTANCE, "sql-created-micros"));
+        assertThat(rows).hasSize(2);
+        assertThat(cellTimestamp(rows.get(0), "cf", "cell_value"))
+                .isEqualTo(1_700_000_000_123_456L);
+        assertThat(cellTimestamp(rows.get(1), "cf", "cell_value")).isPositive();
+    }
+
+    @Test
     void aNonTextRowKeyIsWrittenInItsDeclaredEncoding() throws Exception {
         TableDestination destination = createTable("sql-bigint-key", "cf1");
         TableEnvironment tEnv = streamingTableEnvironment();

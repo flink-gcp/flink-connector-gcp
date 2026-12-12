@@ -85,9 +85,11 @@ writer-clock path is unaffected by the client change, and the 2026-08-02 rejecti
 to describe a timestamp the *user* supplied — which is what `truncateCellTimestampToMillis`
 exists for. The distinction did not exist before the origin field did.
 
-  The sink no longer relies on that: ADR-0149 moved the writer-clock stamp into the connector, so
-  what it sends is `USER_SPECIFIED` and millisecond-aligned. The paragraph above still describes
-  what the *service* does, which is what this ADR's evidence is for.
+  ADR-0149 moved the writer-clock stamp into the connector, at first `USER_SPECIFIED` and
+  millisecond-aligned; since its 2026-12-12 refinement ([#1999]) the stamp is a microsecond
+  reading marked `CLIENT_AUTO_GENERATED`, so the sink relies on exactly the truncation measured
+  above. The paragraph above describes what the *service* does, which is what this ADR's
+  evidence is for.
 
 **Two conditions [#218]'s text expected to measure are unmeasurable through this connector**:
 `Mutation` enforces its own limits in the private `addMutation` every mutation-adding method
@@ -145,6 +147,7 @@ made deletion succeed; that measured recovery sequence is now the order every cl
 [#1199]: https://github.com/flink-gcp/flink-connector-gcp/issues/1199
 [#1534]: https://github.com/flink-gcp/flink-connector-gcp/issues/1534
 [#1538]: https://github.com/flink-gcp/flink-connector-gcp/issues/1538
+[#1999]: https://github.com/flink-gcp/flink-connector-gcp/issues/1999
 [Data API reference]: https://docs.cloud.google.com/bigtable/docs/reference/data/rpc/google.bigtable.v2#mutaterowsresponse
 
 ## Cleanup reporting refinement (2026-09-19)

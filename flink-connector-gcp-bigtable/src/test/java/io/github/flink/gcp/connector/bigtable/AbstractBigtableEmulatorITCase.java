@@ -111,7 +111,25 @@ public abstract class AbstractBigtableEmulatorITCase {
      * @return the destination naming it
      */
     protected static TableDestination createTable(String tableId, String... families) {
-        Table.Builder table = Table.newBuilder();
+        return createTable(
+                tableId, Table.TimestampGranularity.TIMESTAMP_GRANULARITY_UNSPECIFIED, families);
+    }
+
+    /**
+     * Creates a table with the shared column family at the given cell-timestamp granularity.
+     *
+     * @param tableId the table to create
+     * @param granularity the granularity, or unspecified for the service's default
+     * @return the destination naming it
+     */
+    protected static TableDestination createTable(
+            String tableId, Table.TimestampGranularity granularity) {
+        return createTable(tableId, granularity, FAMILY);
+    }
+
+    private static TableDestination createTable(
+            String tableId, Table.TimestampGranularity granularity, String... families) {
+        Table.Builder table = Table.newBuilder().setGranularity(granularity);
         for (String family : families) {
             table.putColumnFamilies(family, BigtableAdminProtos.rawFamily());
         }

@@ -226,6 +226,39 @@ class BigtableTableSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
         assertThat(readRows(table)).hasSize(1);
     }
 
+    @Test
+    void aMicrosecondTableOnAnEnterpriseInstanceFailsTheJobWithTheServiceRefusal() {
+        // What a user on an instance of another edition meets when they ask for 'micros': the
+        // service refuses the creation, the repair spends its recovery attempts on it, and the job
+        // fails naming the table and carrying the service's reason (measured 2026-12-12).
+        String tableId = "table-sink-micros-on-enterprise";
+        TableEnvironment tEnv = tableEnvironment();
+        tEnv.executeSql(
+                ddl(
+                        tableId,
+                        "sink.create-disposition",
+                        "create-if-needed",
+                        "sink.table-create.gc-rule.max-versions",
+                        "1",
+                        "sink.table-create.timestamp-granularity",
+                        "micros",
+                        // Plans the plain INSERT on Flink 2.3 too (ADR-0102), so the failure is
+                        // the service's rather than the planner's.
+                        "sink.insert-only-input-mode",
+                        "insert-only"));
+
+        assertThatThrownBy(
+                        () ->
+                                tEnv.executeSql(
+                                                "INSERT INTO bt VALUES ('r1', ROW('alice',"
+                                                        + " CAST(7 AS BIGINT)))")
+                                        .await())
+                .hasStackTraceContaining("Failed to create Bigtable table")
+                .hasStackTraceContaining(
+                        "FAILED_PRECONDITION: Microsecond granularity is only allowed on"
+                                + " Enterprise Plus instances");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"create-never", "create-if-needed"})
     void failsWhenTheApplicationProfileDoesNotExist(String createDisposition) {

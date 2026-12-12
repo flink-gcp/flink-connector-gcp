@@ -42,6 +42,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.ByteBuffer;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -373,6 +374,47 @@ class SqlWriteTemplateTest {
                     .hasMessageContaining("bigtable.functions.test.rules.0.value-argument")
                     .hasMessageContaining("must not be empty");
         }
+    }
+
+    @Test
+    void aSetCellWithoutATimestampTakesTheWriterClockAsClientTime() {
+        Configuration config =
+                config(
+                        "predicate.type",
+                        "row-exists",
+                        "then.0.operation",
+                        "set-cell",
+                        "then.0.family",
+                        "cf",
+                        "then.0.qualifier",
+                        "q",
+                        "then.0.value-argument",
+                        "0");
+        SqlWriteTemplate template = compile(config, true, DataTypes.STRING());
+        FakeClients client = new FakeClients();
+        long beforeMillis = System.currentTimeMillis();
+        template.request(input(StringData.fromString("v")))
+                .start(client, BigtableTargets.of(template.destination, null));
+        long afterMillis = System.currentTimeMillis();
+
+        var mutation =
+                client.conditional
+                        .get(0)
+                        .toProto(RequestContext.create("project", "instance", "profile"))
+                        .getTrueMutations(0);
+        // A microsecond reading sent as client time, which the service truncates to the table's
+        // granularity rather than rejecting when it is finer than the table stores.
+        assertThat(mutation.getSetCell().getTimestampMicros())
+                .isBetween(beforeMillis * 1_000L, afterMillis * 1_000L + 999L);
+        assertThat(mutation.getTimestampOrigin())
+                .isEqualTo(com.google.bigtable.v2.Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED);
+    }
+
+    @Test
+    void theWriterClockKeepsTheMicrosecondsOfItsReading() {
+        // The bracket above passes for a millisecond-aligned value too.
+        assertThat(SqlMutationTemplate.micros(Instant.ofEpochSecond(1_700_000_000L, 123_456_789)))
+                .isEqualTo(1_700_000_000_123_456L);
     }
 
     @Test

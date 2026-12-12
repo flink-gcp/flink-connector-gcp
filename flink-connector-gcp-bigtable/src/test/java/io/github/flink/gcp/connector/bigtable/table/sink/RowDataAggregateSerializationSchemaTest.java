@@ -155,6 +155,24 @@ class RowDataAggregateSerializationSchemaTest {
     }
 
     @Test
+    void theWriterClockAddressesAContributionByItsMillisecond() throws Exception {
+        // Unlike a SetCell's, an aggregate timestamp is the address of the cell a contribution
+        // merges into and is sent as given, so it must already match the table's granularity. The
+        // clock's sub-millisecond part is dropped, which a table of either granularity accepts.
+        var serializer = schema(true, false, () -> 9_876_543L);
+        var mutations =
+                serializer
+                        .serialize(row(GenericRowData.of(null, null, null, 7L), null), null)
+                        .toProto()
+                        .getMutationsList();
+
+        assertThat(mutations).containsExactly(add("long", 9_876_000L, 7));
+        assertThat(mutations)
+                .extracting(Mutation::getTimestampOrigin)
+                .doesNotContain(Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED);
+    }
+
+    @Test
     void truncatesOnlyWhenRequestedAndRejectsNegativeOrOverflowingTimestamps() throws Exception {
         var serializer = schema(true, true, () -> 9000);
         var cells = GenericRowData.of(null, null, null, 7L);

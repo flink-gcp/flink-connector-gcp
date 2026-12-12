@@ -101,6 +101,40 @@ class TableCreateOptionsTest {
     }
 
     @Test
+    void theGranularityIsOptionalAndPartOfTheValue() throws Exception {
+        TableCreateOptions unset = TableCreateOptions.builder().columnFamily("cf").build();
+        TableCreateOptions micros =
+                TableCreateOptions.builder()
+                        .columnFamily("cf")
+                        .timestampGranularity(TimestampGranularity.MICROS)
+                        .build();
+
+        assertThat(unset.getTimestampGranularity()).isNull();
+        assertThat(micros.getTimestampGranularity()).isEqualTo(TimestampGranularity.MICROS);
+        assertThat(micros)
+                .isNotEqualTo(unset)
+                .isEqualTo(
+                        TableCreateOptions.builder()
+                                .columnFamily("cf")
+                                .timestampGranularity(TimestampGranularity.MICROS)
+                                .build())
+                .hasSameHashCodeAs(
+                        TableCreateOptions.builder()
+                                .columnFamily("cf")
+                                .timestampGranularity(TimestampGranularity.MICROS)
+                                .build());
+        assertThat(micros.toString()).contains("timestampGranularity=micros");
+        assertThat(
+                        InstantiationUtil.<TableCreateOptions>deserializeObject(
+                                InstantiationUtil.serializeObject(micros),
+                                getClass().getClassLoader()))
+                .isEqualTo(micros);
+        assertThatThrownBy(() -> TableCreateOptions.builder().timestampGranularity(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("granularity");
+    }
+
+    @Test
     void survivesJavaSerialization() throws Exception {
         // It ships in the job graph inside the sink configuration, families, rules, nulls and
         // order included.

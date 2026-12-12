@@ -948,6 +948,7 @@ An applied request whose acknowledgement is lost may replay and select a differe
 With fail-on-empty, a successful initial insertion can therefore make recovery fail repeatedly because the row now exists.
 
 Explicit microsecond timestamps are preserved; the destination table validates its timestamp granularity.
+`ConditionalMutation.setCellAtClientTime(...)` sends its timestamp as a client clock reading instead, which Bigtable truncates to the table's granularity rather than rejecting, so one reading suits a table of either granularity.
 Only SetCell accepts `-1` to request server time, which can produce another version on replay.
 AddToCell and MergeToCell require a concrete nonnegative timestamp, including zero; no writer clock is inferred for an aggregate cell.
 

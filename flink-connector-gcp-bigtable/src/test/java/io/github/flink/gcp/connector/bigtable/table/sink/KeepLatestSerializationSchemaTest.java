@@ -116,6 +116,32 @@ class KeepLatestSerializationSchemaTest {
     }
 
     @Test
+    void aWriterClockEntryDiffersFromAnExplicitOneOnlyInItsCellsOrigin() throws Exception {
+        // The writer-clock entry is rebuilt to mark its cells client time. Everything else must be
+        // the entry the model builds for an explicit timestamp: the column deletes keep-latest
+        // puts before each cell, their order, and every cell's value and timestamp.
+        RowDataSerializationSchema serializer =
+                new RowDataSerializationSchema(
+                        SCHEMA, "NULL", METADATA, false, true, () -> 10_000L);
+
+        MutateRowsRequest.Entry explicit = serializer.serialize(row(), null).toProto();
+        GenericRowData clocked = row();
+        clocked.setField(3, null);
+        MutateRowsRequest.Entry stamped = serializer.serialize(clocked, null).toProto();
+
+        MutateRowsRequest.Entry.Builder expected = explicit.toBuilder();
+        for (Mutation.Builder mutation : expected.getMutationsBuilderList()) {
+            if (mutation.hasSetCell()) {
+                assertThat(mutation.getTimestampOrigin())
+                        .isEqualTo(Mutation.TimestampOrigin.USER_SPECIFIED);
+                mutation.setTimestampOrigin(Mutation.TimestampOrigin.CLIENT_AUTO_GENERATED);
+            }
+        }
+        assertThat(stamped).isEqualTo(expected.build());
+        assertThat(replacements(stamped)).hasSize(3);
+    }
+
+    @Test
     void writesScalarNullsAndSkipsNullFamilies() throws Exception {
         GenericRowData input = row();
         input.setField(1, GenericRowData.of(null, null));
