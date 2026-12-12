@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.base.rpc;
 
+import com.google.api.core.AbstractApiFuture;
 import com.google.api.core.ApiFuture;
 import com.google.api.core.ApiFutures;
 import com.google.api.core.SettableApiFuture;
@@ -25,6 +26,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nullable;
 
@@ -35,6 +38,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -796,6 +800,164 @@ class PerCallClientRunnerTest {
     }
 
     /**
+     * The order behind #2451: the cancellation wakes the waiting session, which closes the client
+     * and stops the event-loop group before the cancellation reaches the call's transport, and the
+     * transport then refuses it. The owner's close still returns, and the client is closed once.
+     */
+    @Test
+    void aCancellationTheTransportRefusesAfterTheSessionReturnedDoesNotFailClose()
+            throws Exception {
+        PerCallClientRunner runner = new PerCallClientRunner("test owner");
+        CountDownLatch sessionReturned = new CountDownLatch(1);
+        RefusedCancelFuture pending = new RefusedCancelFuture(sessionReturned);
+        CountDownLatch started = new CountDownLatch(1);
+        CompletableFuture<Throwable> caller =
+                CompletableFuture.supplyAsync(
+                        () -> {
+                            try {
+                                runner.call(
+                                        () -> "settings",
+                                        this::open,
+                                        c -> {
+                                            started.countDown();
+                                            return pending;
+                                        });
+                                return null;
+                            } catch (Throwable t) {
+                                return t;
+                            } finally {
+                                sessionReturned.countDown();
+                            }
+                        });
+        assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+
+        runner.close();
+
+        assertThat(pending.refused).as("the transport refused the cancellation").isTrue();
+        assertThat(pending.groupRunningWhenRefused)
+                .as("the session had stopped the group before the cancellation reached it")
+                .isFalse();
+        assertThat(caller.get(10, TimeUnit.SECONDS))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("was closed while a call was in flight");
+        assertThat(client.closes).as("the client was closed once").hasValue(1);
+    }
+
+    /**
+     * An owner's close whose cancellation throws once the call's future is done still waits for the
+     * client's close, whichever thread runs it, as it does when the cancellation succeeds: it
+     * returns if the transport refused the cancellation, and throws if the cancellation threw an
+     * error, in both cases only after the client has closed.
+     */
+    @ParameterizedTest(name = "error {0}")
+    @ValueSource(booleans = {false, true})
+    void anOwnersCloseWhoseCancellationThrowsWaitsForTheClientsClose(boolean error)
+            throws Exception {
+        PerCallClientRunner runner = new PerCallClientRunner("test owner");
+        client.blocking = true;
+        LinkageError failure = error ? new LinkageError("cancel failed") : null;
+        RefusedCancelFuture pending = new RefusedCancelFuture(null, failure);
+        CountDownLatch started = new CountDownLatch(1);
+        CompletableFuture<Throwable> caller =
+                CompletableFuture.supplyAsync(
+                        () -> {
+                            try {
+                                runner.call(
+                                        () -> "settings",
+                                        this::open,
+                                        c -> {
+                                            started.countDown();
+                                            return pending;
+                                        });
+                                return null;
+                            } catch (Throwable t) {
+                                return t;
+                            }
+                        });
+        assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+        AtomicReference<Throwable> ownerFailure = new AtomicReference<>();
+        Thread owner =
+                new Thread(
+                        () -> {
+                            try {
+                                runner.close();
+                            } catch (Throwable t) {
+                                ownerFailure.set(t);
+                            }
+                        },
+                        "owner-close");
+        try {
+            owner.start();
+            assertThat(client.closing.await(10, TimeUnit.SECONDS)).isTrue();
+            awaitParked(owner);
+        } finally {
+            client.release.countDown();
+            owner.join(TimeUnit.SECONDS.toMillis(15));
+        }
+
+        assertThat(owner.isAlive()).as("the owner's close returned").isFalse();
+        assertThat(pending.refused).as("the cancellation threw").isTrue();
+        assertThat(pending.isDone()).as("the future was done when it threw").isTrue();
+        if (error) {
+            assertThat(ownerFailure.get()).isSameAs(failure);
+        } else {
+            assertThat(ownerFailure.get()).as("the owner's close failed").isNull();
+        }
+        assertThat(caller.get(10, TimeUnit.SECONDS))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("was closed while a call was in flight");
+        assertThat(client.closes).as("the client was closed once").hasValue(1);
+    }
+
+    /**
+     * A cancellation that fails, with an exception or an error, and leaves the call's future not
+     * done may have left the call running and its caller waiting, so the owner's close throws it,
+     * after it has closed the client, with a failure of that close suppressed onto it.
+     */
+    @ParameterizedTest(name = "error {0}")
+    @ValueSource(booleans = {false, true})
+    void aCancellationThatFailsBeforeTheFutureIsDoneIsThrownOnceTheClientHasClosed(boolean error)
+            throws Exception {
+        PerCallClientRunner runner = new PerCallClientRunner("test owner");
+        IllegalStateException closeFailure = new IllegalStateException("close failed");
+        client.closeFailure = closeFailure;
+        Throwable failure =
+                error
+                        ? new LinkageError("cancel failed")
+                        : new IllegalStateException("cancel failed");
+        FailingCancelFuture pending = new FailingCancelFuture(failure);
+        CountDownLatch started = new CountDownLatch(1);
+        CompletableFuture<Throwable> caller =
+                CompletableFuture.supplyAsync(
+                        () -> {
+                            try {
+                                runner.call(
+                                        () -> "settings",
+                                        this::open,
+                                        c -> {
+                                            started.countDown();
+                                            return pending;
+                                        });
+                                return null;
+                            } catch (Throwable t) {
+                                return t;
+                            }
+                        });
+        try {
+            assertThat(started.await(10, TimeUnit.SECONDS)).isTrue();
+
+            assertThatThrownBy(runner::close).isSameAs(failure);
+            assertThat(failure.getSuppressed()).contains(closeFailure);
+            assertThat(client.closes).as("the client was closed before the failure").hasValue(1);
+        } finally {
+            // Releases the caller, which would otherwise hold its lease open into later tests.
+            pending.complete("done");
+        }
+        caller.get(10, TimeUnit.SECONDS);
+        assertThat(client.closes).as("the client was closed once").hasValue(1);
+    }
+
+    /**
      * A teardown that lands between a session's calls closes the client, and the session's next
      * call is refused without being started.
      */
@@ -1043,6 +1205,73 @@ class PerCallClientRunnerTest {
         @Override
         public String get(long timeout, TimeUnit unit) throws InterruptedException {
             return get();
+        }
+    }
+
+    /**
+     * A call whose cancellation the transport refuses, as the gRPC call's was in #2451: Guava
+     * completes the future and wakes its waiter before it calls {@code interruptTask()}, which
+     * throws here, once the waiting session has returned if {@code sessionReturned} is given.
+     */
+    private static final class RefusedCancelFuture extends AbstractApiFuture<String> {
+
+        @Nullable private final CountDownLatch sessionReturned;
+        @Nullable private final Error error;
+        private volatile boolean refused;
+        private volatile boolean groupRunningWhenRefused = true;
+
+        private RefusedCancelFuture(@Nullable CountDownLatch sessionReturned) {
+            this(sessionReturned, null);
+        }
+
+        /** Throws {@code error}, if given, in place of the transport's refusal. */
+        private RefusedCancelFuture(
+                @Nullable CountDownLatch sessionReturned, @Nullable Error error) {
+            this.sessionReturned = sessionReturned;
+            this.error = error;
+        }
+
+        @Override
+        protected void interruptTask() {
+            if (sessionReturned != null) {
+                try {
+                    assertThat(sessionReturned.await(20, TimeUnit.SECONDS))
+                            .as("the session returned once the cancellation woke it")
+                            .isTrue();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+            }
+            groupRunningWhenRefused = GrpcEventLoops.isRunning();
+            refused = true;
+            if (error != null) {
+                throw error;
+            }
+            throw new RejectedExecutionException("event executor terminated");
+        }
+    }
+
+    /** A call whose cancellation fails, with an exception or an error, without completing it. */
+    private static final class FailingCancelFuture extends AbstractApiFuture<String> {
+
+        private final Throwable failure;
+
+        private FailingCancelFuture(Throwable failure) {
+            assertThat(failure).isInstanceOfAny(RuntimeException.class, Error.class);
+            this.failure = failure;
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            if (failure instanceof Error) {
+                throw (Error) failure;
+            }
+            throw (RuntimeException) failure;
+        }
+
+        void complete(String value) {
+            set(value);
         }
     }
 

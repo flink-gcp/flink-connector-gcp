@@ -599,6 +599,31 @@ releases the group's last lease shuts it down and waits for its threads.**
   The runner's other owners, a full lookup cache load (BigQuery, Firestore, Datastore) and the
   Bigtable Change Streams reader's restore resolution, close it on the thread that makes its calls,
   so no build is under way when they do.
+- **The runner's `close()` treats a cancellation that throws an exception once the call's future
+  is done as done** (refined 2026-12-12,
+  [#2451](https://github.com/flink-gcp/flink-connector-gcp/issues/2451)).
+  Guava's `AbstractFuture.complete` wakes a future's waiters before it passes the cancellation on
+  (`interruptTask`, then `afterDone`, Guava 33.7.2), so a future derived with
+  `ApiFutures.transform`, as Firestore's planner awaits a page, is cancelled and its caller woken
+  before the cancellation travels down the chain of gax futures to gRPC's `ClientCall.cancel`.
+  The woken session can therefore close the client and release the last lease, which stops the
+  group, before the cancellation reaches the call's Netty stream, whose event loop then refuses it
+  with `RejectedExecutionException: event executor terminated` thrown out of `future.cancel(true)`
+  (seen once in CI, in Firestore's planner test, and made deterministic with a debugger breakpoint
+  on `NettyClientStream$Sink.cancel`).
+  By then the future is cancelled and the client is closing or closed, and the client's close
+  cancels whatever streams it still carries, so `close()` logs that failure at DEBUG and closes
+  the client as usual.
+  A cancellation that throws and leaves the future not done, or throws an `Error`, may have left
+  the call running, so `close()` closes the client and then throws it.
+  A bare gax retrying future awaited directly would land there once an attempt is in flight:
+  `CallbackChainRetryingFuture.cancel` then cancels that attempt first and completes only when the
+  attempt's listener runs (gax 2.92.0; before the first attempt it cancels itself directly), so a
+  cancellation that failed would leave it not done and its caller waiting until it is interrupted.
+  Such a future does not wake its caller before the cancellation reaches the transport, so the
+  order above does not arise for it.
+  Making the session wait for `close()`'s cancellation before it closes the client was the
+  alternative: it would make the session's close depend on a thread the session does not own.
 - **The runner holds a thread's interrupt back only while a client opened with
   `openAutoCloseable` closes**, and restores it before the lease is released: such a client's own
   `close()` can stop at its first interrupted wait and skip the rest of its cleanup, as a Bigtable

@@ -179,4 +179,77 @@ class ClosersTest {
         // Escalated after the loop, not from inside it, so nothing is left open by it either.
         assertThat(closed).containsExactly("second");
     }
+
+    @Test
+    void aCloseThatRethrowsTheFailureInFlightLeavesItAsItIs() {
+        // A resource can share its failure with the caller, as a cancellation and a client's
+        // close can (#2451): suppressing it onto itself would throw IllegalArgumentException in
+        // place of the failure.
+        List<String> closed = new ArrayList<>();
+        IllegalStateException failure = new IllegalStateException("shared");
+
+        Closers.closeAllSuppressing(
+                failure,
+                () -> {
+                    throw failure;
+                },
+                () -> closed.add("second"));
+
+        assertThat(failure.getSuppressed()).isEmpty();
+        assertThat(closed).containsExactly("second");
+    }
+
+    @Test
+    void aJvmFatalFailureInFlightThatACloseRethrowsIsLeftForTheCallerToThrow() {
+        // The escalation path would suppress the failure onto the fatal error, which is itself.
+        OutOfMemoryError failure = new OutOfMemoryError("shared");
+
+        Closers.closeAllSuppressing(
+                failure,
+                () -> {
+                    throw failure;
+                });
+
+        assertThat(failure.getSuppressed()).isEmpty();
+    }
+
+    @Test
+    void aLaterCloseThatRethrowsTheFailureInFlightClosesNoCycle() {
+        // An earlier distinct close failure is suppressed onto the failure as usual; the later
+        // close's rethrow of the failure itself would otherwise be suppressed onto that earlier
+        // one, closing a cycle back to the failure.
+        IllegalStateException failure = new IllegalStateException("shared");
+        IllegalStateException earlier = new IllegalStateException("earlier close");
+
+        Closers.closeAllSuppressing(
+                failure,
+                () -> {
+                    throw earlier;
+                },
+                () -> {
+                    throw failure;
+                });
+
+        assertThat(failure.getSuppressed()).containsExactly(earlier);
+        assertThat(earlier.getSuppressed()).isEmpty();
+    }
+
+    @Test
+    void aJvmFatalEarlierCloseCarriesTheFailureInFlightOnceWhenALaterCloseRethrowsIt() {
+        IllegalStateException failure = new IllegalStateException("shared");
+        OutOfMemoryError fatal = new OutOfMemoryError("heap gone");
+
+        assertThatThrownBy(
+                        () ->
+                                Closers.closeAllSuppressing(
+                                        failure,
+                                        () -> {
+                                            throw fatal;
+                                        },
+                                        () -> {
+                                            throw failure;
+                                        }))
+                .isSameAs(fatal)
+                .satisfies(e -> assertThat(e.getSuppressed()).containsExactly(failure));
+    }
 }
