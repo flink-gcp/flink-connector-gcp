@@ -406,6 +406,11 @@ releases the group's last lease shuts it down and waits for its threads.**
   control-plane channels that gRPC's xDS and ALTS support build themselves are not reached by the
   configurator, and the ALTS handshaker runs on an event-loop group of its own; read from the
   libraries, not measured.
+  Since 6.130.0, the opt-in built-in Cloud Trace export (`SPANNER_ENABLE_BUILTIN_TRACING=true`,
+  off by default; whether a client starts it is the library's decision), once started, opens a
+  channel of its own
+  (`BuiltInTracingGrpcSender`) on gRPC's group, and its provider registers a JVM shutdown hook per
+  class loader that no close removes; read from the library, not measured.
   Nor is the built-in Cloud Monitoring export, on by default with real credentials: its exporter
   builds a `MetricServiceClient` from settings of its own (`SpannerCloudMonitoringExporter`,
   6.127.0), held by a provider that is process-wide per class loader and shut down only by a JVM
@@ -1384,7 +1389,9 @@ handler throws fails the job and makes no exception for a closed context, and
 - A channel a client builds without a lease still uses gRPC's group.
 - **A Bigtable data client's built-in Cloud Monitoring export still uses gRPC's group.**
   Its `MetricServiceClient` takes no channel settings from the data client, so while the export
-  is on, which is the default for the readers', the sinks' and the lookups' clients, each such
+  is on, which is the default for the readers', the sinks' and the lookups' clients at the default
+  endpoint (2.91.0 turns it off beside a regional, Private Service Connect, private or restricted
+  endpoint, and beside any other configured endpoint outside the universe domain), each such
   client on a TaskManager keeps a channel on gRPC's group, and the delayed teardown of that group
   can still run after the job's class loader has closed.
   Reproduced outside Flink on 2026-11-23

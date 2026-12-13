@@ -80,11 +80,12 @@ class BigtableChangeStreamSdkEntrySurfaceTest {
     @Test
     void theAggregateValueTypesTheConverterIsWrittenAgainstAreStillTheOnesTheClientHas() {
         // The client's aggregate Value, unlike its Entry, does carry a discriminator, so this half
-        // needs no proxy: three constants at 2.45.1, where the hierarchy first appeared, and three
-        // at 2.81.0. AddToCell and MergeToCell carry three Values each, and the converter reads
-        // every one of them by `instanceof`.
+        // needs no proxy: three constants at 2.45.1, where the hierarchy first appeared, three at
+        // 2.81.0, and four at 2.91.0, which added Bytes. AddToCell and MergeToCell carry three
+        // Values each, and the converter reads every one of them by `instanceof`; it still
+        // refuses Bytes (BigtableChangeStreamMutationConverterTest).
         assertThat(Value.ValueType.values())
                 .extracting(Enum::name)
-                .containsExactlyInAnyOrder("RawValue", "RawTimestamp", "Int64");
+                .containsExactlyInAnyOrder("RawValue", "RawTimestamp", "Int64", "Bytes");
     }
 }

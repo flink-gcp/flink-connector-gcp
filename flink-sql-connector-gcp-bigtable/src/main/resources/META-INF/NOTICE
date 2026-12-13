@@ -5,29 +5,29 @@ This project bundles the following dependencies under the Apache Software Licens
 
 - com.fasterxml.jackson.core:jackson-core:2.22.1
 - com.google.android:annotations:4.1.1.4
-- com.google.api.grpc:grpc-google-cloud-bigtable-v2:2.90.0
-- com.google.api.grpc:proto-google-cloud-bigtable-admin-v2:2.90.0
-- com.google.api.grpc:proto-google-cloud-bigtable-v2:2.90.0
-- com.google.api.grpc:proto-google-cloud-monitoring-v3:3.105.0
-- com.google.api.grpc:proto-google-common-protos:2.83.0
-- com.google.api.grpc:proto-google-iam-v1:1.78.0
+- com.google.api.grpc:grpc-google-cloud-bigtable-v2:2.91.0
+- com.google.api.grpc:proto-google-cloud-bigtable-admin-v2:2.91.0
+- com.google.api.grpc:proto-google-cloud-bigtable-v2:2.91.0
+- com.google.api.grpc:proto-google-cloud-monitoring-v3:3.106.0
+- com.google.api.grpc:proto-google-common-protos:2.84.0
+- com.google.api.grpc:proto-google-iam-v1:1.79.0
 - com.google.auto.value:auto-value-annotations:1.11.0
-- com.google.cloud.opentelemetry:detector-resources-support:0.33.0
-- com.google.cloud.opentelemetry:exporter-metrics:0.33.0
-- com.google.cloud.opentelemetry:shared-resourcemapping:0.33.0
-- com.google.cloud:google-cloud-bigtable:2.90.0
-- com.google.cloud:google-cloud-core:2.82.0
-- com.google.cloud:google-cloud-monitoring:3.105.0
+- com.google.cloud.opentelemetry:detector-resources-support:0.36.0
+- com.google.cloud.opentelemetry:exporter-metrics:0.37.0
+- com.google.cloud.opentelemetry:shared-resourcemapping:0.37.0
+- com.google.cloud:google-cloud-bigtable:2.91.0
+- com.google.cloud:google-cloud-core:2.83.0
+- com.google.cloud:google-cloud-monitoring:3.106.0
 - com.google.code.findbugs:jsr305:1.3.9
 - com.google.code.gson:gson:2.14.0
-- com.google.errorprone:error_prone_annotations:2.50.0
+- com.google.errorprone:error_prone_annotations:2.52.0
 - com.google.guava:failureaccess:1.0.3
-- com.google.guava:guava:33.7.2-jre
+- com.google.guava:guava:33.8.0-jre
 - com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava
-- com.google.http-client:google-http-client-gson:2.2.0
-- com.google.http-client:google-http-client:2.2.0
+- com.google.http-client:google-http-client-gson:2.2.1
+- com.google.http-client:google-http-client:2.2.1
 - com.google.j2objc:j2objc-annotations:3.1
-- commons-codec:commons-codec:1.18.0
+- commons-codec:commons-codec:1.23.0
 - dev.cel:common:0.13.1
 - dev.cel:protobuf:0.13.1
 - dev.cel:runtime:0.13.1
@@ -49,31 +49,32 @@ This project bundles the following dependencies under the Apache Software Licens
 - io.grpc:grpc-xds:1.85.1
 - io.opencensus:opencensus-api:0.31.1
 - io.opencensus:opencensus-contrib-http-util:0.31.1
-- io.opentelemetry.contrib:opentelemetry-gcp-resources:1.45.0-alpha
-- io.opentelemetry.semconv:opentelemetry-semconv:1.29.0-alpha
-- io.opentelemetry:opentelemetry-api:1.67.0
-- io.opentelemetry:opentelemetry-common:1.67.0
-- io.opentelemetry:opentelemetry-context:1.67.0
-- io.opentelemetry:opentelemetry-sdk-common:1.67.0
-- io.opentelemetry:opentelemetry-sdk-extension-autoconfigure-spi:1.67.0
-- io.opentelemetry:opentelemetry-sdk-logs:1.67.0
-- io.opentelemetry:opentelemetry-sdk-metrics:1.67.0
-- io.opentelemetry:opentelemetry-sdk-trace:1.67.0
-- io.opentelemetry:opentelemetry-sdk:1.67.0
+- io.opentelemetry.contrib:opentelemetry-gcp-resources:1.52.0-alpha
+- io.opentelemetry.semconv:opentelemetry-semconv-incubating:1.41.0-alpha
+- io.opentelemetry.semconv:opentelemetry-semconv:1.45.0
+- io.opentelemetry:opentelemetry-api:1.68.0
+- io.opentelemetry:opentelemetry-common:1.68.0
+- io.opentelemetry:opentelemetry-context:1.68.0
+- io.opentelemetry:opentelemetry-sdk-common:1.68.0
+- io.opentelemetry:opentelemetry-sdk-extension-autoconfigure-spi:1.68.0
+- io.opentelemetry:opentelemetry-sdk-logs:1.68.0
+- io.opentelemetry:opentelemetry-sdk-metrics:1.68.0
+- io.opentelemetry:opentelemetry-sdk-trace:1.68.0
+- io.opentelemetry:opentelemetry-sdk:1.68.0
 - io.perfmark:perfmark-api:0.27.0
 - org.apache.httpcomponents:httpclient:4.5.14
 - org.apache.httpcomponents:httpcore:4.4.16
-- org.conscrypt:conscrypt-openjdk-uber:2.8.0
+- org.conscrypt:conscrypt-openjdk-uber:2.10.0
 - org.jspecify:jspecify:1.0.1
 
 This project bundles the following dependencies under the BSD 3-Clause License (https://opensource.org/licenses/BSD-3-Clause).
 See bundled license files for details.
 
-- com.google.api:api-common:2.75.0 (META-INF/licenses/LICENSE.gax)
-- com.google.api:gax-grpc:2.92.0 (META-INF/licenses/LICENSE.gax)
-- com.google.api:gax:2.92.0 (META-INF/licenses/LICENSE.gax)
-- com.google.auth:google-auth-library-credentials:1.59.0 (META-INF/licenses/LICENSE.google-auth-library)
-- com.google.auth:google-auth-library-oauth2-http:1.59.0 (META-INF/licenses/LICENSE.google-auth-library)
+- com.google.api:api-common:2.76.0 (META-INF/licenses/LICENSE.gax)
+- com.google.api:gax-grpc:2.93.0 (META-INF/licenses/LICENSE.gax)
+- com.google.api:gax:2.93.0 (META-INF/licenses/LICENSE.gax)
+- com.google.auth:google-auth-library-credentials:1.60.0 (META-INF/licenses/LICENSE.google-auth-library)
+- com.google.auth:google-auth-library-oauth2-http:1.60.0 (META-INF/licenses/LICENSE.google-auth-library)
 - com.google.protobuf:protobuf-java-util:4.33.6 (META-INF/licenses/LICENSE.protobuf)
 - com.google.protobuf:protobuf-java:4.33.6 (META-INF/licenses/LICENSE.protobuf)
 - org.threeten:threeten-extra:1.8.0 (META-INF/licenses/LICENSE.threeten-extra)

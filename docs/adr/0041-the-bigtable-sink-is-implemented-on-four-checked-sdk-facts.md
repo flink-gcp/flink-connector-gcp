@@ -268,6 +268,12 @@ serialized the same input. This does not simulate an SDK retry or checkpoint res
 explicit protobuf's preservation through schema serialization, writer submission, isolation,
 and failure payloads.
 
+**Refinement, 2026-12-13 (libraries-bom 26.96.0).** `google-cloud-bigtable` 2.91.0 adds
+`Value.BytesValue` (`Value.bytesValue`), and `MutationApi`'s `mergeToCell` convenience overload
+now wraps its input as `Value.BytesValue`, so it sends `bytes_value`;
+`BigtableAdvancedMutationTest` was updated to pin that encoding. No write through the new overload
+has been measured against the service yet, so the example keeps the protobuf path above.
+
 The wrappers' costs remain: `fromProtoUnsafe` bypasses `Mutation`'s 200 MiB byte-size guard
 and returns a mutation that permits server-side timestamps, so a chained
 `setCell(family, qualifier, -1L, value)` accepts a timestamp the ordinary builder rejects.

@@ -407,8 +407,11 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   there and to the docs' component table. The emulator ITs (`BigtableClientMetricsComponentsITCase`,
   `BigtableLookupClientMetricsITCase`) hold the names against the real client; Change Streams has no
   emulator, so its two names rest on the client's span names.
-- The Flink export and the Cloud Monitoring export are independent in the client: only
-  `disableInternalMetrics()` removes the built-in exporter, and `NoopMetricsProvider` does not.
+- The Flink export and the Cloud Monitoring export are independent in the client:
+  `disableInternalMetrics()` is the only switch the connector uses to remove the built-in exporter,
+  and `NoopMetricsProvider` does not remove it. Since 2.91.0 the client also omits the exporter
+  when it has no credentials, and, logging a `WARNING`, beside a regional, Private Service Connect,
+  private or restricted endpoint or one outside the universe domain or off port 443.
   `BigtableDataClients.applyClientMetrics` is the one place both are applied, and the emulator builder
   has already disabled the exporter, so a settings test reads production settings. On the session
   (vRPC) path, `MetricsImpl.newTableTracer` returned a no-op tracer when internal metrics were

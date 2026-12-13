@@ -132,7 +132,7 @@ final class ConditionalRowRequest implements RowRequest<Boolean> {
         if (branch.isEmpty()) {
             return null;
         }
-        // Build protos because SDK 2.82.0's Value wrapper cannot represent bytes_value. The
+        // Build protos: the SDK's Value wrapper could not represent bytes_value before 2.91.0. The
         // connector model validates timestamps and branch counts before reaching this adapter.
         List<Mutation> result = new ArrayList<>(branch.size());
         for (ConditionalMutation mutation : branch) {

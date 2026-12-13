@@ -62,8 +62,9 @@ class BigtableAdvancedMutationTest {
     private final List<FailedMutation> failures = new ArrayList<>();
 
     @Test
-    void theSdkMergeConvenienceOverloadUsesRawInputInsteadOfBytesInput() {
-        // Int64 Sum rejected this encoding on 2026-09-05 (ADR-0041); pin this overload's encoding.
+    void theSdkMergeConvenienceOverloadUsesBytesInput() {
+        // Int64 Sum rejected this overload's raw_value encoding on 2026-09-05 (ADR-0041); 2.91.0
+        // sends bytes_value instead. Pin this overload's encoding.
         Value input =
                 RowMutationEntry.create("row")
                         .mergeToCell("agg", QUALIFIER, TIMESTAMP, ACCUMULATOR)
@@ -71,8 +72,8 @@ class BigtableAdvancedMutationTest {
                         .getMutations(0)
                         .getMergeToCell()
                         .getInput();
-        assertThat(input.getKindCase()).isEqualTo(Value.KindCase.RAW_VALUE);
-        assertThat(input.getRawValue()).isEqualTo(ACCUMULATOR);
+        assertThat(input.getKindCase()).isEqualTo(Value.KindCase.BYTES_VALUE);
+        assertThat(input.getBytesValue()).isEqualTo(ACCUMULATOR);
     }
 
     @ParameterizedTest

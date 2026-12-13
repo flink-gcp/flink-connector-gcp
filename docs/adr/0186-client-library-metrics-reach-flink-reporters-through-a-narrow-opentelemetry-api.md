@@ -176,6 +176,9 @@ divergence rests on. Pub/Sub has no adapter and no issue.
   export on). `EnvInfo::detect`, the platform detection, has one caller in 2.85.0, the built-in
   exporter. A second built-in client closed right after the stalled one did not stall, so the
   docs say a close *can* wait rather than that every close does.
+  Refinement, 2026-12-13: from `google-cloud-bigtable` 2.91.0, `shouldEnableBuiltinMetrics` builds
+  no exporter for a plaintext emulator endpoint like the one measured here, so this setup no longer
+  reproduces the stall; a client exporting beside the default endpoint still runs the detection.
 - **The real client records against the emulator.** The emulator builder sets
   `NoopMetricsProvider`, and a provider set after it replaces it. `BigtableClientMetricsITCase`
   writes forty records through the public builder and a scheduled test reporter reads
