@@ -350,10 +350,13 @@ jobs and after bounded scans; so did the TaskManager's after bounded scans.
 After change-stream jobs the TaskManager still kept its four class loaders through six full
 collections, held by Flink's cache of generated classes, which the next paragraphs describe.
 That measurement ran against the emulator, where the client starts no Cloud Monitoring exporter.
-Against the service with the built-in export on, which is the default, the exporter's JVM
-shutdown hook keeps the class loader of the client library that started it until the process
-exits ([#2311]({{< param BookRepo >}}/issues/2311)), unless the export is kept from starting as
+Against the service with the built-in export on, which is the default, each client runs an
+exporter whose channel stays on gRPC's group while the client is open
+([#2311]({{< param BookRepo >}}/issues/2311)), as
 [gRPC threads and job shutdown](#grpc-threads-and-job-shutdown) describes.
+Before google-cloud-spanner 6.129.0, that exporter's JVM shutdown hook also kept the class loader
+of the client library that started it until the process exited; since 6.129.0, closing the client
+stops the exporter and removes the hook.
 
 Flink's Table runtime can also keep a finished job's class loader on a TaskManager, through the
 classes it generates for the job's SQL operators.
@@ -387,7 +390,7 @@ measured.
 This hold ends when the last of the job's entries leaves the cache, either dropped by the cache or
 through a collection that clears its soft reference, and in the emulator measurement nothing else
 held the class loader; against the service, the Cloud Monitoring exporter's hold described above
-still applies.
+also applied before google-cloud-spanner 6.129.0.
 An ordinary HotSpot collection may clear a soft reference once it has gone unread for longer than
 an age that `-XX:SoftRefLRUPolicyMSPerMB` and the free heap set, about eight minutes on the
 measured TaskManager (G1 with default settings), and a collection that leaves the referent's
