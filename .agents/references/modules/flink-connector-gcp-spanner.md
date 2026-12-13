@@ -649,8 +649,10 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   (`BuiltInMetricsProvider.INSTANCE`).
 - The client records nothing into a provider in its emulator mode, which `setEmulatorHost` turns
   on. The package-private `SpannerClients.bypassEmulatorModeForTesting` is test-only; the emulator
-  branch turns the Cloud Monitoring export off unconditionally, because `enablegRPCMetrics` has no
-  credentials guard and would start the client's exporter once the mode is left. An ITCase
+  branch turns the Cloud Monitoring export off unconditionally. Before 6.129.0 that was needed:
+  `enablegRPCMetrics` had no credentials guard and started the client's exporter once the mode was
+  left. Since 6.129.0 it checks `usesNoCredentials()` too; the explicit off keeps the test path
+  from depending on that check. An ITCase
   using the switch restores it after the job and needs `SPANNER_EMULATOR_HOST` unset.
 - Re-read on a client upgrade: the eight `spanner/client/` instruments and their units, the
   `method` attribute's `Spanner.` prefix, which RPCs retry (`attempts` equals `operations` only for
