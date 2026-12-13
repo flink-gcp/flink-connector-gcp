@@ -29,6 +29,7 @@ import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.cloud.bigtable.data.v2.stub.EnhancedBigtableStubSettings;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.MutationBatcherFactory;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.Stage2BudgetedBatcherFactory;
@@ -93,7 +94,8 @@ final class Stage2Harness extends LocalStagedHarness {
             (destination, profile, marker, families) -> {};
 
     static void readMetadata(TableDestination destination, String profile) throws IOException {
-        new io.github.flink.gcp.connector.bigtable.sink.tables.BigtableStagedTableAdmin(null, null)
+        new io.github.flink.gcp.connector.bigtable.sink.tables.BigtableStagedTableAdmin(
+                        ClientEndpoint.serviceDefault(), null)
                 .validate(destination, profile, StagedMutationTestSink.MARKER_FAMILY, Map.of());
     }
 
