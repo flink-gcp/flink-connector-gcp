@@ -63,17 +63,27 @@ class BigtableAdvancedMutationTest {
 
     @Test
     void theSdkMergeConvenienceOverloadUsesBytesInput() {
-        // Int64 Sum rejected this overload's raw_value encoding on 2026-09-05 (ADR-0041); 2.91.0
-        // sends bytes_value instead. Pin this overload's encoding.
-        Value input =
+        // Int64 Sum rejects raw_value as merge input and takes bytes_value (ADR-0041), and the
+        // aggregate example relies on these overloads sending it. Pin both overloads' encoding:
+        // the example and the gated merge case call the String-qualifier one.
+        Value binaryQualifier =
                 RowMutationEntry.create("row")
                         .mergeToCell("agg", QUALIFIER, TIMESTAMP, ACCUMULATOR)
                         .toProto()
                         .getMutations(0)
                         .getMergeToCell()
                         .getInput();
-        assertThat(input.getKindCase()).isEqualTo(Value.KindCase.BYTES_VALUE);
-        assertThat(input.getBytesValue()).isEqualTo(ACCUMULATOR);
+        Value stringQualifier =
+                RowMutationEntry.create("row")
+                        .mergeToCell("agg", "count", TIMESTAMP, ACCUMULATOR)
+                        .toProto()
+                        .getMutations(0)
+                        .getMergeToCell()
+                        .getInput();
+        for (Value input : List.of(binaryQualifier, stringQualifier)) {
+            assertThat(input.getKindCase()).isEqualTo(Value.KindCase.BYTES_VALUE);
+            assertThat(input.getBytesValue()).isEqualTo(ACCUMULATOR);
+        }
     }
 
     @ParameterizedTest
@@ -150,21 +160,8 @@ class BigtableAdvancedMutationTest {
                     return RowMutationEntry.create(rowKey)
                             .addToCell("agg", QUALIFIER, TIMESTAMP, -7);
                 case MERGE:
-                    Mutation merge =
-                            Mutation.newBuilder()
-                                    .setMergeToCell(
-                                            Mutation.MergeToCell.newBuilder()
-                                                    .setFamilyName("agg")
-                                                    .setColumnQualifier(raw(QUALIFIER))
-                                                    .setTimestamp(timestamp())
-                                                    .setInput(
-                                                            Value.newBuilder()
-                                                                    .setBytesValue(ACCUMULATOR)))
-                                    .build();
-                    return RowMutationEntry.createFromMutationUnsafe(
-                            ByteString.copyFromUtf8(rowKey),
-                            com.google.cloud.bigtable.data.v2.models.Mutation.fromProtoUnsafe(
-                                    List.of(merge)));
+                    return RowMutationEntry.create(rowKey)
+                            .mergeToCell("agg", QUALIFIER, TIMESTAMP, ACCUMULATOR);
                 case KEEP_LATEST:
                     return RowMutationEntry.create(rowKey)
                             .deleteCells("cf", QUALIFIER, TimestampRange.unbounded())

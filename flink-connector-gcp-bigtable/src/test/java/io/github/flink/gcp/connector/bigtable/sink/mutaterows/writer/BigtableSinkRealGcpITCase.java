@@ -26,8 +26,6 @@ import org.apache.flink.connector.datagen.source.DataGeneratorSource;
 import org.apache.flink.connector.datagen.source.GeneratorFunction;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 
-import com.google.bigtable.v2.Mutation;
-import com.google.bigtable.v2.Value;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
@@ -200,27 +198,11 @@ class BigtableSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
         // Read the service's accumulator bytes rather than invent an encoding for aggregate state.
         ByteString accumulator = readRows(table).get(0).getCells(FAMILY, "sum").get(0).getValue();
         BigtableSerializationSchema<String> serializer =
-                (rowKey, context) -> {
-                    // Int64 Sum rejected SDK 2.82.0's raw_value input on 2026-09-05 (ADR-0041).
-                    Value qualifier =
-                            Value.newBuilder().setRawValue(ByteString.copyFromUtf8("sum")).build();
-                    Value timestamp =
-                            Value.newBuilder().setRawTimestampMicros(CELL_TIMESTAMP).build();
-                    Value input = Value.newBuilder().setBytesValue(accumulator).build();
-                    Mutation merge =
-                            Mutation.newBuilder()
-                                    .setMergeToCell(
-                                            Mutation.MergeToCell.newBuilder()
-                                                    .setFamilyName(FAMILY)
-                                                    .setColumnQualifier(qualifier)
-                                                    .setTimestamp(timestamp)
-                                                    .setInput(input))
-                                    .build();
-                    return RowMutationEntry.createFromMutationUnsafe(
-                            ByteString.copyFromUtf8(rowKey),
-                            com.google.cloud.bigtable.data.v2.models.Mutation.fromProtoUnsafe(
-                                    List.of(merge)));
-                };
+                // The convenience overload sends bytes_value, which Int64 Sum takes where it
+                // rejects raw_value (ADR-0041); the aggregate example writes through it too.
+                (rowKey, context) ->
+                        RowMutationEntry.create(rowKey)
+                                .mergeToCell(FAMILY, "sum", CELL_TIMESTAMP, accumulator);
 
         writeJob(table, serializer, "target");
         assertAggregate(table, "target", 7);

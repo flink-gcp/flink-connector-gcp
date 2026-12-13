@@ -16,8 +16,6 @@
 
 package io.github.flink.gcp.connector.docs;
 
-import com.google.bigtable.v2.Mutation;
-import com.google.bigtable.v2.Value;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -26,8 +24,6 @@ import io.github.flink.gcp.connector.bigtable.sink.ColumnFamilyType;
 import io.github.flink.gcp.connector.bigtable.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigtable.sink.GcRule;
 import io.github.flink.gcp.connector.bigtable.sink.TableCreateOptions;
-
-import java.util.List;
 
 final class BigtableExamplesAggregateUpdates {
 
@@ -60,32 +56,13 @@ final class BigtableExamplesAggregateUpdates {
         BigtableSink.<CounterState>builder()
                 .table(TableDestination.of("my-project", "my-instance", "counters"))
                 .serializer(
-                        (state, context) -> {
-                            Value qualifier =
-                                    Value.newBuilder()
-                                            .setRawValue(ByteString.copyFromUtf8("count"))
-                                            .build();
-                            Value timestamp =
-                                    Value.newBuilder()
-                                            .setRawTimestampMicros(
-                                                    state.bucketStartMillis() * 1_000L)
-                                            .build();
-                            Value input =
-                                    Value.newBuilder().setBytesValue(state.accumulator()).build();
-                            Mutation merge =
-                                    Mutation.newBuilder()
-                                            .setMergeToCell(
-                                                    Mutation.MergeToCell.newBuilder()
-                                                            .setFamilyName("totals")
-                                                            .setColumnQualifier(qualifier)
-                                                            .setTimestamp(timestamp)
-                                                            .setInput(input))
-                                            .build();
-                            return RowMutationEntry.createFromMutationUnsafe(
-                                    ByteString.copyFromUtf8(state.key()),
-                                    com.google.cloud.bigtable.data.v2.models.Mutation
-                                            .fromProtoUnsafe(List.of(merge)));
-                        })
+                        (state, context) ->
+                                RowMutationEntry.create(state.key())
+                                        .mergeToCell(
+                                                "totals",
+                                                "count",
+                                                state.bucketStartMillis() * 1_000L,
+                                                state.accumulator()))
                 .build();
         // end::bigtable-examples-aggregate-merge[]
     }

@@ -38,12 +38,11 @@ import java.io.Serializable;
  * applied in their listed order and atomically; entries are not ordered against each other, even
  * for the same row or across concurrent requests.
  *
- * <p>Before 2.91.0, the client's {@code mergeToCell} convenience overload encoded accumulator input
- * as {@code raw_value}, which the service rejected for Int64 Sum; 2.91.0 sends {@code bytes_value},
- * not yet measured against the service. The <a
+ * <p>For Int64 Sum the service requires a {@code mergeToCell} accumulator as {@code bytes_value}
+ * and rejects {@code raw_value}; the client's {@code mergeToCell} convenience overload sends {@code
+ * bytes_value}, and the <a
  * href="https://flink-gcp.github.io/flink-connector-gcp/docs/examples/bigtable/#updating-aggregate-cells">aggregate
- * example</a> builds {@code bytes_value} through the client's public beta protobuf wrappers and
- * explains their validation and timestamp caveats.
+ * example</a> merges through it.
  * <!-- javadoc-example file="JavadocBigtableExamples.java" tag="serialization-schema" -->
  *
  * <pre>{@code
