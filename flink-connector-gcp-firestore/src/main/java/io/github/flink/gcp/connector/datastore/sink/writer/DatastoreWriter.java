@@ -29,6 +29,7 @@ import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.retry.Retries;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreMutation;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreSinkConfig;
@@ -111,6 +112,13 @@ public class DatastoreWriter<T> implements SinkWriter<T> {
     private static final Logger LOG = LoggerFactory.getLogger(DatastoreWriter.class);
 
     private final DatabaseDestination database;
+
+    /**
+     * The configured production endpoint, named in a refusal it can cause as well as a missing
+     * grant, or {@code null} at the default endpoint or the emulator.
+     */
+    @Nullable private final ServiceEndpoint endpoint;
+
     private final DatastoreMutationSerializationSchema<? super T> serializer;
     private final FailureHandler<? super FailedMutation> failedMutationHandler;
     private final DatastoreWriterMetrics metrics;
@@ -164,6 +172,7 @@ public class DatastoreWriter<T> implements SinkWriter<T> {
             SinkWriterMetricGroup metricGroup)
             throws IOException {
         this.database = config.getDatabase();
+        this.endpoint = config.getEndpoint().getServiceEndpoint();
         this.serializer = config.getSerializer();
         this.failedMutationHandler = config.getFailedMutationHandler();
         this.metrics = new DatastoreWriterMetrics(metricGroup);
@@ -765,14 +774,30 @@ public class DatastoreWriter<T> implements SinkWriter<T> {
                 failure);
     }
 
-    /** What a request-level status most often means for this sink, or nothing. */
-    private static String hint(@Nullable StatusCode.Code code) {
+    /**
+     * What a request-level status most often means for this sink, or nothing.
+     *
+     * <p>{@code PERMISSION_DENIED} has a second cause once an endpoint is configured: Datastore
+     * answers a request sent to a regional endpoint that does not serve the database, such as one
+     * in another region, with {@code PERMISSION_DENIED: Not authorized.} (measured in #1993's
+     * real-service check of 2026-12-12); a missing grant gets the same status. Naming only the
+     * grant would send the operator away from the endpoint.
+     */
+    private String hint(@Nullable StatusCode.Code code) {
         if (code == StatusCode.Code.NOT_FOUND) {
             return " The database is missing, or its id is mistyped.";
         }
         if (code == StatusCode.Code.PERMISSION_DENIED) {
-            return " The job's identity needs datastore.entities.* permissions on the database,"
-                    + " which roles/datastore.user carries.";
+            return endpoint == null
+                    ? " The job's identity needs datastore.entities.* permissions on the database,"
+                            + " which roles/datastore.user carries."
+                    : " Either the job's identity lacks datastore.entities.* permissions on the"
+                            + " database, which roles/datastore.user carries, or the configured"
+                            + " endpoint "
+                            + endpoint
+                            + " does not serve the database, as a regional endpoint in a region other"
+                            + " than the database's does; Datastore answers both with"
+                            + " PERMISSION_DENIED.";
         }
         if (code == StatusCode.Code.FAILED_PRECONDITION) {
             return " A database in Firestore Native mode refuses the Datastore API; write it with"
