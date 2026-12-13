@@ -170,6 +170,27 @@ class BigtableChangeStreamMutationToRowDataConverterTest {
     }
 
     @Test
+    void rendersTypedBytesAsABytesValueRow() throws Exception {
+        ByteString accumulator = ByteString.copyFrom(new byte[] {0, 0, 0, 0, 0, 0, 0, 7});
+        RowData envelope =
+                new BigtableChangeStreamMutationToRowDataConverter()
+                        .convert(
+                                mutationWithEntries(
+                                        new BigtableChangeStreamMutation.MergeToCellEntry(
+                                                "aggregate",
+                                                new BigtableChangeStreamMutation.RawValue(
+                                                        ByteString.copyFromUtf8("q")),
+                                                new BigtableChangeStreamMutation.RawTimestamp(16L),
+                                                new BigtableChangeStreamMutation.BytesValue(
+                                                        accumulator))));
+
+        RowData value = envelope.getArray(1).getRow(0, 7).getRow(5, 3);
+        assertThat(value.getString(0).toString()).isEqualTo("BYTES");
+        assertThat(value.getBinary(1)).isEqualTo(accumulator.toByteArray());
+        assertThat(value.isNullAt(2)).isTrue();
+    }
+
+    @Test
     void theSchemaCollectsOneConvertedMutationAndReportsItsProducedType() throws Exception {
         TypeInformation<RowData> producedType = TypeInformation.of(RowData.class);
         BigtableChangeStreamMutationRowDataDeserializationSchema schema =

@@ -227,6 +227,11 @@ final class SelectedCellMutationClassifier implements Serializable {
         public Boolean visit(BigtableChangeStreamMutation.Int64Value value, ByteString selected) {
             return true;
         }
+
+        @Override
+        public Boolean visit(BigtableChangeStreamMutation.BytesValue value, ByteString selected) {
+            return true;
+        }
     }
 
     private static boolean isFullColumnRange(BigtableChangeStreamMutation.TimestampRange range) {

@@ -257,6 +257,15 @@ class SelectedCellMutationClassifierTest {
                                         Value.rawTimestamp(1L),
                                         Value.rawValue(ByteString.copyFromUtf8("aggregate")))),
                 "MergeToCell");
+        assertProtocolFailure(
+                mutation(
+                        builder ->
+                                builder.mergeToCell(
+                                        FAMILY,
+                                        Value.bytesValue(ByteString.copyFromUtf8("other")),
+                                        Value.rawTimestamp(1L),
+                                        Value.bytesValue(ByteString.copyFromUtf8("aggregate")))),
+                "MergeToCell");
     }
 
     @Test

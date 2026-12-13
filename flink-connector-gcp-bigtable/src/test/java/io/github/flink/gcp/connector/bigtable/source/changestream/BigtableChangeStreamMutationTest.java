@@ -228,7 +228,8 @@ class BigtableChangeStreamMutationTest {
                 Arrays.asList(
                         RAW,
                         new BigtableChangeStreamMutation.RawTimestamp(11L),
-                        new BigtableChangeStreamMutation.Int64Value(12L));
+                        new BigtableChangeStreamMutation.Int64Value(12L),
+                        new BigtableChangeStreamMutation.BytesValue(ByteString.copyFromUtf8("b")));
 
         // The same pairing as the entry kinds above, held for the same reason.
         assertThat(oneOfEach)

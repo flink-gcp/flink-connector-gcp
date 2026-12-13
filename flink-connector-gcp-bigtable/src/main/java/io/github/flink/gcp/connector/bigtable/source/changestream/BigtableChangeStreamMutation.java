@@ -647,7 +647,10 @@ public final class BigtableChangeStreamMutation implements Serializable {
         RAW_TIMESTAMP,
 
         /** An {@link Int64Value}. */
-        INT64
+        INT64,
+
+        /** A {@link BytesValue}. */
+        BYTES
     }
 
     /** Arbitrary bytes in an aggregate entry. */
@@ -780,6 +783,52 @@ public final class BigtableChangeStreamMutation implements Serializable {
         @Override
         public int hashCode() {
             return Long.hashCode(value);
+        }
+    }
+
+    /**
+     * Typed bytes in an aggregate entry, such as the encoded accumulator a {@code MergeToCell} into
+     * an Int64 Sum family carries.
+     */
+    @PublicEvolving
+    public static final class BytesValue extends Value {
+        private static final long serialVersionUID = 1L;
+
+        private final ByteString value;
+
+        /**
+         * Creates a typed-bytes value.
+         *
+         * @param value the bytes, in the encoding of the family's aggregate type
+         */
+        public BytesValue(ByteString value) {
+            this.value = Preconditions.checkNotNull(value, "value must not be null");
+        }
+
+        @Override
+        public ValueType getType() {
+            return ValueType.BYTES;
+        }
+
+        /** Returns the bytes, in the encoding of the family's aggregate type. */
+        public ByteString getValue() {
+            return value;
+        }
+
+        @Override
+        <R, A> R accept(ChangeStreamMutationDispatcher.ValueVisitor<R, A> visitor, A argument)
+                throws IOException {
+            return visitor.visit(this, argument);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof BytesValue && value.equals(((BytesValue) other).value);
+        }
+
+        @Override
+        public int hashCode() {
+            return value.hashCode();
         }
     }
 

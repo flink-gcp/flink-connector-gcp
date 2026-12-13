@@ -83,6 +83,9 @@ public final class ChangeStreamMutationDispatcher {
 
         /** Handles a signed 64-bit integer. */
         R visit(BigtableChangeStreamMutation.Int64Value value, A argument) throws IOException;
+
+        /** Handles typed bytes. */
+        R visit(BigtableChangeStreamMutation.BytesValue value, A argument) throws IOException;
     }
 
     /** Dispatches one entry without allocating a per-record callback. */

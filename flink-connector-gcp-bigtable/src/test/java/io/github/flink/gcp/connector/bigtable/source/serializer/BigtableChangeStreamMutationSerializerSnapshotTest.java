@@ -133,4 +133,34 @@ class BigtableChangeStreamMutationSerializerSnapshotTest {
         assertThat(restored).isEqualTo(expected);
         assertThat(serialized.getCopyOfBuffer()).isEqualTo(VERSION_ONE_GOLDEN);
     }
+
+    @Test
+    void typedBytesTravelBehindValueTagFour() throws Exception {
+        // The golden ends with the merge entry's input: tag 1 (RAW_VALUE), length 2, bytes 9 and
+        // 10. The same payload with that tag set to 4 is what a typed-bytes input is written as,
+        // so a checkpoint holding one restores only while BYTES keeps tag 4.
+        byte[] typed = VERSION_ONE_GOLDEN.clone();
+        int inputTag = typed.length - 7;
+        assertThat(typed[inputTag]).isEqualTo((byte) 1);
+        typed[inputTag] = 4;
+        BigtableChangeStreamMutationSerializer serializer =
+                new BigtableChangeStreamMutationSerializer();
+
+        BigtableChangeStreamMutation restored =
+                serializer.deserialize(new DataInputDeserializer(typed));
+        BigtableChangeStreamMutation.MergeToCellEntry merge =
+                (BigtableChangeStreamMutation.MergeToCellEntry)
+                        restored.getEntries().get(restored.getEntries().size() - 1);
+        assertThat(merge.getInput())
+                .isEqualTo(
+                        new BigtableChangeStreamMutation.BytesValue(
+                                ByteString.copyFrom(new byte[] {9, 10})));
+
+        DataOutputSerializer serialized = new DataOutputSerializer(typed.length);
+        serializer.serialize(restored, serialized);
+        assertThat(serialized.getCopyOfBuffer()).isEqualTo(typed);
+        DataOutputSerializer copied = new DataOutputSerializer(typed.length);
+        serializer.copy(new DataInputDeserializer(typed), copied);
+        assertThat(copied.getCopyOfBuffer()).isEqualTo(typed);
+    }
 }

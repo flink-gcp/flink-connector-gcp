@@ -200,7 +200,7 @@ The scan source, the conditional and read-modify-write sinks and their Async I/O
 
 The endpoint moves the API calls only.
 The requests the credentials make to obtain an access token do not follow it, and neither does the client's built-in export of its metrics to Cloud Monitoring; a network that admits only the Bigtable endpoints must let the token requests through.
-The client library keeps that export beside a configured endpoint only for a port-443 host under the universe domain that is not regional (`*.rep.`), Private Service Connect (`*.p.`), `private` or `restricted`; otherwise it turns the export off for that client and logs a `WARNING` each time a component opens one (google-cloud-bigtable 2.91.0).
+The client library keeps that export beside a configured endpoint only for a port-443 host under the universe domain that is not regional (`*.rep.`), Private Service Connect (`*.p.`), `private` or `restricted`; otherwise it turns the export off for that client and logs a `WARNING` each time a component opens one.
 `exportClientMetricsToCloudMonitoring(false)` turns the export off without the `WARNING`.
 The client library can also reach an API by a route of its own, which the connector does not control and which does not dial the endpoint as written.
 It attempts DirectPath for an endpoint whose name contains `googleapis.com`, a Private Service Connect name under `p.googleapis.com` included, when its own eligibility checks pass, as it does for the default endpoint.
@@ -479,10 +479,10 @@ occurs.
 The model preserves the row key, mutation type, source cluster, commit timestamp, tie breaker,
 continuation token, estimated low watermark, and every ordered `SetCell`, `DeleteCells`,
 `DeleteFamily`, `AddToCell`, and `MergeToCell` entry the client returns.
-An `AddToCell` or `MergeToCell` value that google-cloud-bigtable 2.91.0 returns as `bytes_value`
-has no counterpart in the model yet and fails the job with the SDK type's name, whatever the
-entry filters select, because every entry is checked before filtering
-([#2519]({{< param BookRepo >}}/issues/2519)).
+An aggregate value is a `RawValue`, a `RawTimestamp`, an `Int64Value` or a `BytesValue`, so
+branch on `Value.getType()` rather than assuming one.
+Over an Int64 Sum family, for example, a `MergeToCell` input arrives as `BytesValue`, the encoded
+accumulator, and an `AddToCell` written with an integer arrives as `Int64Value`.
 Mutations are immutable and compare by value, so two of them can be compared, put in a set, or
 asserted on directly.
 The public constructor accepts mutable and immutable entry lists, including empty lists.
