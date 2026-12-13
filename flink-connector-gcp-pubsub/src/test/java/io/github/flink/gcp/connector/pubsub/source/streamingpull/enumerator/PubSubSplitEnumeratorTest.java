@@ -45,6 +45,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -997,6 +1001,112 @@ class PubSubSplitEnumeratorTest {
         enumerator.addReader(1);
 
         assertThat(context.<Integer>gauge("unassignedReaders")).isEqualTo(1);
+    }
+
+    @Test
+    void reRegisteringASubtaskWithoutAResetDoesNotInflateTheGauges() {
+        FakeSplitEnumeratorContext context = new FakeSplitEnumeratorContext(2);
+        PubSubSplitEnumerator enumerator = startedOrdered(context, SUB_A, SUB_B);
+        context.registerReader(0);
+        enumerator.addReader(0);
+        enumerator.addReader(0);
+
+        assertThat(context.<Integer>gauge("assignedSplits")).isEqualTo(1);
+        assertThat(context.<Long>gauge("unassignedSplits")).isEqualTo(1L);
+    }
+
+    @Test
+    void resettingASubtaskThatHoldsNoSplitsLeavesTheAssignedCount() {
+        // A subtask can be reset while it holds no splits: before it registered, or while its
+        // ledger is still being forwarded. A subtask that fails again before it registers is
+        // reset twice.
+        FakeSplitEnumeratorContext context = new FakeSplitEnumeratorContext(2);
+        PubSubSplitEnumerator enumerator = startedOrdered(context, SUB_A, SUB_B);
+        context.registerReader(1);
+        enumerator.addReader(1);
+
+        enumerator.addSplitsBack(Collections.emptyList(), 0);
+
+        assertThat(context.<Integer>gauge("assignedSplits")).isEqualTo(1);
+
+        enumerator.addSplitsBack(Collections.emptyList(), 1);
+        enumerator.addSplitsBack(Collections.emptyList(), 1);
+
+        assertThat(context.<Integer>gauge("assignedSplits")).isZero();
+        assertThat(context.<Long>gauge("unassignedSplits")).isEqualTo(2L);
+    }
+
+    @Test
+    void resettingAnIdleSubtaskTakesItOffTheIdleGauge() {
+        FakeSplitEnumeratorContext context = new FakeSplitEnumeratorContext(2);
+        PubSubSplitEnumerator enumerator = startedOrdered(context, SUB_A);
+        context.registerReader(1);
+        enumerator.addReader(1);
+
+        enumerator.addSplitsBack(Collections.emptyList(), 1);
+
+        assertThat(context.<Integer>gauge("unassignedReaders")).isZero();
+    }
+
+    @Test
+    void theGaugesCanBeReadOnAnotherThreadWhileSubtasksAreReassigned() throws Exception {
+        // A reporter reads the gauges on its own thread while the coordinator thread assigns
+        // splits and takes them back (#2509). Subtasks are reset and reassigned, round after round,
+        // and a read counts only if the same round was running when it started and when it ended.
+        // The round number is odd while a round runs.
+        int parallelism = 128;
+        long overlappingReads = 1_000;
+        FakeSplitEnumeratorContext context = new FakeSplitEnumeratorContext(parallelism);
+        PubSubSplitEnumerator enumerator = started(context, OrderingMode.NONE, SUB_A);
+        AtomicBoolean stop = new AtomicBoolean();
+        AtomicLong round = new AtomicLong();
+        AtomicLong reads = new AtomicLong();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread reporter =
+                new Thread(
+                        () -> {
+                            try {
+                                while (!stop.get()) {
+                                    long readStart = round.get();
+                                    int assigned = context.<Integer>gauge("assignedSplits");
+                                    long unassigned = context.<Long>gauge("unassignedSplits");
+                                    // One subtask is reset at a time, so at most one split is
+                                    // unassigned at any moment.
+                                    assertThat(assigned).isBetween(parallelism - 1, parallelism);
+                                    assertThat(unassigned).isBetween(0L, 1L);
+                                    if (readStart % 2 == 1 && round.get() == readStart) {
+                                        reads.incrementAndGet();
+                                    }
+                                }
+                            } catch (Throwable e) {
+                                failure.set(e);
+                            }
+                        },
+                        "metric-reporter");
+        registerAll(context, enumerator, parallelism);
+        reporter.start();
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (reads.get() < overlappingReads && failure.get() == null) {
+                assertThat(System.nanoTime() - deadline)
+                        .as("only %d reads overlapped a round in 30 s", reads.get())
+                        .isNegative();
+                round.incrementAndGet();
+                for (int subtask = 0; subtask < parallelism; subtask++) {
+                    enumerator.addSplitsBack(Collections.emptyList(), subtask);
+                    enumerator.addReader(subtask);
+                }
+                round.incrementAndGet();
+            }
+        } finally {
+            stop.set(true);
+            reporter.join(TimeUnit.SECONDS.toMillis(30));
+        }
+
+        assertThat(reporter.isAlive()).as("the reporter is stuck reading a gauge").isFalse();
+        assertThat(failure.get()).isNull();
+        assertThat(context.<Integer>gauge("assignedSplits")).isEqualTo(parallelism);
+        assertThat(context.<Long>gauge("unassignedSplits")).isZero();
     }
 
     // -- Helpers ---------------------------------------------------------------------------

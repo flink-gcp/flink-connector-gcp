@@ -113,16 +113,27 @@ public class PubSubSplitEnumerator
     /**
      * Subtasks currently holding splits, and subtasks currently registered with none.
      *
-     * <p>Sets rather than counters, because {@code addReader} is not called once per subtask: after
-     * a failover the coordinator drops the subtask from its registered readers and calls it again,
-     * while {@code addSplitsBack} only returns the portion of the assignment no completed
-     * checkpoint covers — often nothing. Counting deltas would therefore drift upward on every
-     * failover and drive the derived unassigned-splits gauge negative. Re-registration is
+     * <p>Sets rather than counts of calls, because {@code addReader} is not called once per
+     * subtask: after a failover the coordinator drops the subtask from its registered readers and
+     * calls it again, while {@code addSplitsBack} only returns the portion of the assignment no
+     * completed checkpoint covers — often nothing. Counting deltas would therefore drift upward on
+     * every failover and drive the derived unassigned-splits gauge negative. Re-registration is
      * idempotent here.
      */
     private final Set<Integer> subtasksWithSplits = new HashSet<>();
 
     private final Set<Integer> subtasksWithoutSplits = new HashSet<>();
+
+    /**
+     * The splits held by the subtasks in {@code subtasksWithSplits}, and the size of {@code
+     * subtasksWithoutSplits}, which the gauges read instead of the sets. They change only when a
+     * subtask enters or leaves a set. Written only on the coordinator thread, so a
+     * read-modify-write needs no lock; volatile because Flink reads the gauges on another thread,
+     * the metric reporter's or the metric query service's (#2509).
+     */
+    private volatile int assignedSplitCount;
+
+    private volatile int unassignedReaderCount;
 
     /**
      * Subtasks that registered before the startup check finished, drained when it does.
@@ -571,30 +582,21 @@ public class PubSubSplitEnumerator
     }
 
     /**
-     * Registers the enumerator gauges. Both are derived from which subtasks are registered rather
-     * than accumulated, so they settle once every reader has registered and stay settled across
-     * failovers; a value that stays below the plan's split count means a subtask never came back.
+     * Registers the enumerator gauges. They follow which subtasks hold splits and which hold none,
+     * rather than counting calls, so a subtask that registers again is not counted twice.
      */
     private void registerMetrics() {
         metrics = EnumeratorMetrics.of(context.metricGroup());
-        metrics.gauge(PubSubMetricNames.ASSIGNED_SPLITS, (Gauge<Integer>) this::assignedSplitCount);
+        int splitCount = plan.splitCount();
+        metrics.gauge(PubSubMetricNames.ASSIGNED_SPLITS, (Gauge<Integer>) () -> assignedSplitCount);
         metrics.gauge(
-                PubSubMetricNames.UNASSIGNED_READERS, (Gauge<Integer>) subtasksWithoutSplits::size);
-        metrics.unassignedSplitsGauge(() -> (long) (plan.splitCount() - assignedSplitCount()));
+                PubSubMetricNames.UNASSIGNED_READERS, (Gauge<Integer>) () -> unassignedReaderCount);
+        metrics.unassignedSplitsGauge(() -> (long) (splitCount - assignedSplitCount));
         if (closed) {
             // close() ran first, on Flink's closer thread, and closed the view this replaced: let
             // go of what was just bound rather than leave it reading a closed enumerator.
             metrics.close();
         }
-    }
-
-    /** Counts the splits currently held by registered subtasks. */
-    private int assignedSplitCount() {
-        int assigned = 0;
-        for (int subtaskId : subtasksWithSplits) {
-            assigned += plan.splitsFor(subtaskId).size();
-        }
-        return assigned;
     }
 
     @Override
@@ -637,6 +639,7 @@ public class PubSubSplitEnumerator
         List<SubscriptionSplit> splits = plan.splitsFor(subtaskId);
         if (splits.isEmpty()) {
             subtasksWithoutSplits.add(subtaskId);
+            unassignedReaderCount = subtasksWithoutSplits.size();
             // Nothing will ever arrive for this subtask, so let it finish instead of holding the
             // watermark back for the lifetime of the job.
             LOG.info(
@@ -667,7 +670,9 @@ public class PubSubSplitEnumerator
     private void assignSplits(int subtaskId) {
         List<SubscriptionSplit> splits = plan.splitsFor(subtaskId);
         LOG.info("Assigning splits {} to source subtask {}.", splits, subtaskId);
-        subtasksWithSplits.add(subtaskId);
+        if (subtasksWithSplits.add(subtaskId)) {
+            assignedSplitCount += splits.size();
+        }
         context.assignSplits(new SplitsAssignment<>(Collections.singletonMap(subtaskId, splits)));
     }
 
@@ -704,8 +709,11 @@ public class PubSubSplitEnumerator
         // The subtask is being reset; it re-registers through addReader and is handed the same
         // splits again. Forget it either way — the returned list is only the uncheckpointed part
         // of its assignment, so its size says nothing about what the subtask still holds.
-        subtasksWithSplits.remove(subtaskId);
+        if (subtasksWithSplits.remove(subtaskId)) {
+            assignedSplitCount -= plan.splitsFor(subtaskId).size();
+        }
         subtasksWithoutSplits.remove(subtaskId);
+        unassignedReaderCount = subtasksWithoutSplits.size();
         // A batch outstanding to the reset attempt is never answered; give its place back.
         ledgerForwarder.cancel(subtaskId);
         // Splits carry no progress state and the assignment is deterministic, so the returned
