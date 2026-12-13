@@ -149,7 +149,7 @@ the sink creates. See
 | `messageRetention` | *unset ⇒ no topic-level retention* | Keeps messages on the topic itself, acknowledged or not — what makes a later subscription or a backwards seek able to reach them |
 | `kmsKeyName` | *unset ⇒ Google-managed encryption* | Encrypts with a customer-managed Cloud KMS key |
 | `allowedPersistenceRegions` | *unset ⇒ whatever org policy allows* | Restricts where messages may be persisted |
-| `enforceInTransit` | `false` | Also rejects publishes travelling outside those regions. Requires the regions |
+| `enforceInTransit` | `false` | Also refuses publish, pull and streaming pull requests received outside those regions, with `FAILED_PRECONDITION`. `true` requires the regions |
 
 ## `PubSubSource.builder()`
 

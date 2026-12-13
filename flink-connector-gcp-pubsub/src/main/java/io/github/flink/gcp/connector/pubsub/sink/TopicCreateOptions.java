@@ -104,7 +104,10 @@ public final class TopicCreateOptions implements Serializable {
         return allowedPersistenceRegions;
     }
 
-    /** Returns whether publishes from outside the allowed regions are rejected in transit. */
+    /**
+     * Returns whether publish, pull and streaming pull requests received outside the allowed
+     * regions are rejected.
+     */
     public boolean isEnforceInTransit() {
         return enforceInTransit;
     }
@@ -215,9 +218,9 @@ public final class TopicCreateOptions implements Serializable {
         }
 
         /**
-         * Rejects publishes travelling through regions outside the allowed persistence regions,
-         * instead of only restricting where messages are stored. Requires {@link
-         * #allowedPersistenceRegions(List)}, which {@link #build()} enforces.
+         * Rejects publish, pull and streaming pull requests received outside the allowed
+         * persistence regions, instead of only restricting where messages are stored. {@code true}
+         * requires {@link #allowedPersistenceRegions(List)}, which {@link #build()} enforces.
          *
          * @param enforceInTransit whether to enforce the storage policy in transit
          * @return this builder

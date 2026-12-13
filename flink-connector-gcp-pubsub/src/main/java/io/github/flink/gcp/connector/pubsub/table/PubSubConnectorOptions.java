@@ -686,18 +686,19 @@ public final class PubSubConnectorOptions {
                                     + " policy decides.");
 
     /**
-     * Whether a created topic also rejects publishes travelling through regions outside the allowed
-     * ones, instead of only restricting where messages are stored. Requires
-     * 'sink.auto-create.storage-policy.allowed-regions'.
+     * Whether a created topic also rejects publish, pull and streaming pull requests received
+     * outside the allowed regions, instead of only restricting where messages are stored. 'true'
+     * requires 'sink.auto-create.storage-policy.allowed-regions'.
      */
     public static final ConfigOption<Boolean> SINK_AUTO_CREATE_STORAGE_POLICY_ENFORCE_IN_TRANSIT =
             ConfigOptions.key("sink.auto-create.storage-policy.enforce-in-transit")
                     .booleanType()
                     .noDefaultValue()
                     .withDescription(
-                            "Whether a created topic also rejects publishes travelling through"
-                                    + " regions outside the allowed ones, instead of only"
-                                    + " restricting where messages are stored. Requires"
+                            "Whether a created topic also rejects publish, pull and streaming"
+                                    + " pull requests received outside the allowed regions,"
+                                    + " instead of only restricting where messages are stored."
+                                    + " 'true' requires"
                                     + " 'sink.auto-create.storage-policy.allowed-regions'.");
 
     // ------------------------------------------------------------------------

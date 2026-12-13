@@ -47,10 +47,10 @@ import java.util.List;
  * rejected is combining them with an explicit {@code create-never}, which never creates a topic
  * they could apply to.
  *
- * <p>{@code enforce-in-transit} without {@code allowed-regions} is rejected here <em>and</em> by
- * the builder's {@code build()} — unlike the source mapper's expiration pair the builder does have
- * its own exception, but it names builder methods, so the mapper still owns saying it in option
- * keys.
+ * <p>{@code enforce-in-transit = true} without {@code allowed-regions} is rejected here
+ * <em>and</em> by the builder's {@code build()} — unlike the source mapper's expiration pair the
+ * builder does have its own exception, but it names builder methods, so the mapper still owns
+ * saying it in option keys.
  */
 @Internal
 public final class TopicCreateOptionsMapper {
