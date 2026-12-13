@@ -46,6 +46,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -328,7 +329,8 @@ class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
                                 + "entry_index, kind, family, qualifier, entry_timestamp, "
                                 + "entry_value, delete_range)");
 
-        List<Row> binaryEntries = entriesFor(rows, binaryRowKey);
+        List<List<Row>> binaryCommits = commitsOf(rows, binaryRowKey);
+        List<Row> binaryEntries = binaryCommits.get(0);
         assertThat(binaryEntries).hasSize(1);
         Row binaryEntry = binaryEntries.get(0);
         assertThat(binaryEntry.getField(1)).isEqualTo(0);
@@ -337,7 +339,8 @@ class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
         assertRawValue((Row) binaryEntry.getField(4), binaryQualifier);
         assertRawValue((Row) binaryEntry.getField(5), binaryValue);
 
-        List<Row> orderedDeleteEntries = entriesFor(rows, orderedDeleteRowKey);
+        List<List<Row>> orderedDeleteCommits = commitsOf(rows, orderedDeleteRowKey);
+        List<Row> orderedDeleteEntries = orderedDeleteCommits.get(0);
         assertThat(orderedDeleteEntries).hasSize(3);
         assertThat(orderedDeleteEntries)
                 .extracting(row -> row.getField(1))
@@ -346,8 +349,9 @@ class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
                 .extracting(row -> row.getField(2))
                 .containsExactly("SET_CELL", "DELETE_CELLS", "DELETE_FAMILY");
 
-        List<Row> acceptedEntries = new ArrayList<>(binaryEntries);
-        acceptedEntries.addAll(orderedDeleteEntries);
+        List<Row> acceptedEntries = new ArrayList<>();
+        binaryCommits.forEach(acceptedEntries::addAll);
+        orderedDeleteCommits.forEach(acceptedEntries::addAll);
         assertThat(acceptedEntries)
                 .allSatisfy(
                         row -> {
@@ -448,22 +452,30 @@ class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
                         .executeAndCollect()) {
             rows.forEachRemaining(changes::add);
         }
-        assertThat(changes)
-                .extracting(
-                        row ->
-                                Row.ofKind(
-                                        row.getKind(),
-                                        row.getField(0),
-                                        row.getField(1),
-                                        row.getField(2)))
-                .containsExactly(
+        List<Row> projected =
+                changes.stream()
+                        .map(
+                                row ->
+                                        Row.ofKind(
+                                                row.getKind(),
+                                                row.getField(0),
+                                                row.getField(1),
+                                                row.getField(2)))
+                        .collect(Collectors.toList());
+        assertThat(projected)
+                .startsWith(
                         Row.ofKind(RowKind.UPDATE_AFTER, "profile#1", "Alice", "gold"),
                         Row.ofKind(RowKind.UPDATE_AFTER, "profile#1", null, "silver"),
-                        Row.ofKind(RowKind.UPDATE_AFTER, "profile#1", null, "silver"),
-                        Row.ofKind(RowKind.DELETE, "profile#1", null, null));
-        // Each of the four is its own commit, made one after another, so their commit times
-        // increase. The delete's is its own (#1960): a delete completed from the row Flink held
-        // would repeat the last replacement's instead.
+                        Row.ofKind(RowKind.UPDATE_AFTER, "profile#1", null, "silver"));
+        // The test's own client may retry the delete after the service applied an attempt it then
+        // answered UNAVAILABLE, and each applied attempt is a commit of its own, so the source
+        // emits one DELETE per commit (#2531).
+        assertThat(projected.subList(3, projected.size()))
+                .isNotEmpty()
+                .containsOnly(Row.ofKind(RowKind.DELETE, "profile#1", null, null));
+        // Each change is its own commit, made one after another, so their commit times increase,
+        // retried deletes included. The delete's is its own (#1960): a delete completed from the
+        // row Flink held would repeat the last replacement's instead.
         // The tie breaker's value is pinned by the unit tests; the service gives no expected one.
         assertThat(changes)
                 .extracting(change -> (Instant) change.getField(3))
@@ -477,15 +489,45 @@ class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
         assertThat(value.getField(2)).isNull();
     }
 
-    private static List<Row> entriesFor(List<Row> rows, ByteString rowKey) {
-        List<Row> matched = new ArrayList<>();
+    /**
+     * Returns the row key's commits in commit order, each with its entries by entry index. The
+     * test's own client may retry a write after the service applied an attempt it then answered
+     * UNAVAILABLE, and each applied attempt is a commit of its own, so every later commit of the
+     * key must repeat the first one's entries field for field, its commit metadata aside (#2531).
+     */
+    private static List<List<Row>> commitsOf(List<Row> rows, ByteString rowKey) {
+        Map<Instant, List<Row>> byCommit = new TreeMap<>();
         for (Row row : rows) {
             if (Arrays.equals((byte[]) row.getField(0), rowKey.toByteArray())) {
-                matched.add(row);
+                byCommit.computeIfAbsent((Instant) row.getField(8), commit -> new ArrayList<>())
+                        .add(row);
             }
         }
-        matched.sort(Comparator.comparingInt(row -> (Integer) row.getField(1)));
-        return matched;
+        assertThat(byCommit).as("commits of row key %s", rowKey).isNotEmpty();
+        List<List<Row>> commits = new ArrayList<>(byCommit.values());
+        List<List<Row>> entries = new ArrayList<>();
+        for (List<Row> commit : commits) {
+            commit.sort(Comparator.comparingInt(row -> (Integer) row.getField(1)));
+            // Every field up to the source cluster: entry index, kind, family, qualifier, value,
+            // mutation type and source cluster. Commit time, tie breaker and watermark differ.
+            entries.add(
+                    commit.stream()
+                            .map(
+                                    row ->
+                                            Row.of(
+                                                    row.getField(1),
+                                                    row.getField(2),
+                                                    row.getField(3),
+                                                    row.getField(4),
+                                                    row.getField(5),
+                                                    row.getField(6),
+                                                    row.getField(7)))
+                            .collect(Collectors.toList()));
+        }
+        assertThat(entries)
+                .as("every commit of row key %s repeats the first commit's entries", rowKey)
+                .containsOnly(entries.get(0));
+        return commits;
     }
 
     private static String changeStreamTableDdl(TableDestination table, Instant start, Instant end) {
