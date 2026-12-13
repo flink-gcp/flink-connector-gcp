@@ -191,11 +191,12 @@ divergence rests on. Pub/Sub has no adapter and no issue.
   `SpannerClients` therefore has a package-private test switch: the emulator branch then rebuilds
   the settings without the emulator host, keeping the plaintext host and no credentials that
   `build()` derived from it. The emulator branch also turns the Cloud Monitoring export off,
-  always: `enablegRPCMetrics` has no credentials guard, so a client outside the emulator mode
-  starts the process-wide exporter against an emulator otherwise. Measured on 2026-10-27: a client
-  built that way created `BuiltInMetricsProvider.INSTANCE`'s exporter (a 60-second
-  `PeriodicMetricReader` over `SpannerCloudMonitoringExporter`), and one built with the export off
-  left it unset. `SpannerClientMetricsITCase` runs
+  always: in 6.124.0 `enablegRPCMetrics` had no credentials guard, so a client outside the
+  emulator mode started the process-wide exporter against an emulator otherwise (6.129.0 added the
+  guard; the explicit off keeps the switch from depending on it).
+  Measured on 2026-10-27: a client built that way created `BuiltInMetricsProvider.INSTANCE`'s
+  exporter (a 60-second `PeriodicMetricReader` over `SpannerCloudMonitoringExporter`), and one
+  built with the export off left it unset. `SpannerClientMetricsITCase` runs
   a writer, a query read, a table read, an index scan, a bounded Change Streams read and both
   lookups through the public builders and the Table API with a scheduled test reporter, keyed by
   coordinator or task. Each job recorded every method its components are expected to call there,

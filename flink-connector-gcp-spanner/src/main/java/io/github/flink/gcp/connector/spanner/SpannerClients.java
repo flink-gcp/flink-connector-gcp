@@ -71,7 +71,8 @@ import java.io.IOException;
  * provider ({@code SpannerOptions.isEmulatorEnabled()}, 6.124.0), so an emulator job reports its
  * {@code rpcMethod} series at zero. The emulator branch also turns the built-in Cloud Monitoring
  * export off. In emulator mode the client never starts it anyway, and saying so explicitly keeps
- * the test switch below from starting the client's exporter against an emulator.
+ * the test switch below from depending on the client's own credentials and endpoint checks
+ * (6.129.0) to leave it out.
  */
 @Internal
 public final class SpannerClients {
