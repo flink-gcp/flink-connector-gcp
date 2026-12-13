@@ -183,7 +183,8 @@ final class BigtableChangeStreamMutationConverter {
     private static void validateValue(Value value) throws IOException {
         if (!(value instanceof Value.RawValue)
                 && !(value instanceof Value.RawTimestamp)
-                && !(value instanceof Value.IntValue)) {
+                && !(value instanceof Value.IntValue)
+                && !(value instanceof Value.BytesValue)) {
             throw unsupportedValue(value);
         }
     }
@@ -250,6 +251,10 @@ final class BigtableChangeStreamMutationConverter {
         }
         if (value instanceof Value.IntValue) {
             return new BigtableChangeStreamMutation.Int64Value(((Value.IntValue) value).getValue());
+        }
+        if (value instanceof Value.BytesValue) {
+            return new BigtableChangeStreamMutation.BytesValue(
+                    ((Value.BytesValue) value).getValue());
         }
         throw unsupportedValue(value);
     }

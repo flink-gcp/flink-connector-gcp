@@ -42,6 +42,7 @@ final class BigtableChangeStreamMutationToRowDataConverter implements Serializab
     private static final StringData RAW_VALUE = stringData("RAW_VALUE");
     private static final StringData RAW_TIMESTAMP = stringData("RAW_TIMESTAMP");
     private static final StringData INT64 = stringData("INT64");
+    private static final StringData BYTES = stringData("BYTES");
     private static final StringData OPEN = stringData("OPEN");
     private static final StringData CLOSED = stringData("CLOSED");
     private static final StringData UNBOUNDED = stringData("UNBOUNDED");
@@ -185,6 +186,11 @@ final class BigtableChangeStreamMutationToRowDataConverter implements Serializab
         @Override
         public GenericRowData visit(BigtableChangeStreamMutation.Int64Value value, Void argument) {
             return GenericRowData.of(INT64, null, value.getValue());
+        }
+
+        @Override
+        public GenericRowData visit(BigtableChangeStreamMutation.BytesValue value, Void argument) {
+            return GenericRowData.of(BYTES, value.getValue().toByteArray(), null);
         }
     }
 

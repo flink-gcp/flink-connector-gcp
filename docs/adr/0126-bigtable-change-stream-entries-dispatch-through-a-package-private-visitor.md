@@ -19,7 +19,7 @@ limitations under the License.
 - Status: Accepted
 - Date: 2026-08-22 (measured 2026-08-22)
 - Issues: [#985](https://github.com/flink-gcp/flink-connector-gcp/issues/985),
-  [#915](https://github.com/flink-gcp/flink-connector-gcp/issues/915)
+  [#915](https://github.com/flink-gcp/flink-connector-gcp/issues/915), [#2519]
 - Modules: bigtable
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md` § Change Streams source
 
@@ -160,3 +160,15 @@ The serializer and the envelope converter allocate nothing new: their handlers a
 singletons and the state they need travels as the `accept` argument. That is why `accept` takes an
 argument at all — the serializer's `duplicate()` returns `this`, so task threads share one instance
 and a handler cannot hold mutable fields.
+
+**Refinement, 2026-12-13 ([#2519]).** The first value subtype added after this decision is
+`BytesValue` (`ValueType.BYTES`), for the `Value.BytesValue` google-cloud-bigtable 2.91.0 added;
+real Bigtable delivered each `MergeToCell` input into an Int64 Sum family as one (measured on the
+issue). It cost what the Consequences section lists: a `ValueType` constant, a visitor
+method with an arm in each of the three handlers, and the sites this ADR names as by hand —
+`readValue`, `copyValue` and its tag bound, and the SDK-side converter, which
+`BigtableChangeStreamSdkEntrySurfaceTest` had already flagged in CI when the client added the type.
+The new wire tag is `4`, after the existing three, so a checkpoint written before it restores
+unchanged.
+
+[#2519]: https://github.com/flink-gcp/flink-connector-gcp/issues/2519

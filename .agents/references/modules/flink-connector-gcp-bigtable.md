@@ -788,7 +788,8 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   insert-only mutation envelope or the constrained selected-cell upsert contract** (#600, #603,
   ADR-0106).
   It preserves the row key and ordered `SetCell`, `DeleteCells`, `DeleteFamily`, `AddToCell` and
-  `MergeToCell` entries through discriminated raw-value, raw-timestamp and integer fields.
+  `MergeToCell` entries through discriminated raw-value, raw-timestamp, integer and typed-bytes
+  fields.
   It never claims row-level update or delete semantics without before and full after images.
   Reject a primary key, any physical schema change, an unknown future SDK entry/value subtype and
   every option owned by the bounded scan instead of widening or ignoring the contract.

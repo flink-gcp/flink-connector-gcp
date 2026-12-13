@@ -1066,16 +1066,16 @@ check reads.
 | `ADD_TO_CELL` | generic value | generic value | generic value | null |
 | `MERGE_TO_CELL` | generic value | generic value | generic value | null |
 
-A generic value sets `value_type` to `RAW_VALUE`, `RAW_TIMESTAMP`, or `INT64`.
-`RAW_VALUE` populates `bytes_value`; the other two populate `long_value`, with raw timestamps in
-microseconds.
+A generic value sets `value_type` to `RAW_VALUE`, `RAW_TIMESTAMP`, `INT64`, or `BYTES`.
+`RAW_VALUE` and `BYTES` populate `bytes_value`; the other two populate `long_value`, with raw
+timestamps in microseconds.
+`BYTES` is typed bytes, such as the encoded accumulator a `MERGE_TO_CELL` into an Int64 Sum family
+carries.
 Delete bounds use `OPEN`, `CLOSED`, or `UNBOUNDED`, and an unbounded endpoint has a null micros
 field.
 Fields that do not apply to an entry kind are null.
 If a later client library introduces an entry or value subtype the SDK converter does not know, the
 job fails with that subtype's class name before emitting an incomplete mutation.
-google-cloud-bigtable 2.91.0's `bytes_value` aggregate value is such a subtype until
-[#2519]({{< param BookRepo >}}/issues/2519) maps it.
 
 `UNNEST` expands the ordered entry array for relational processing:
 

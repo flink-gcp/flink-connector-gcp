@@ -86,7 +86,14 @@ class BigtableChangeStreamMutationSerializerTest {
                                                 ByteString.copyFromUtf8("q4")),
                                         new BigtableChangeStreamMutation.RawTimestamp(16L),
                                         new BigtableChangeStreamMutation.RawValue(
-                                                ByteString.copyFromUtf8("input")))));
+                                                ByteString.copyFromUtf8("input"))),
+                                new BigtableChangeStreamMutation.MergeToCellEntry(
+                                        "aggregate",
+                                        new BigtableChangeStreamMutation.RawValue(
+                                                ByteString.copyFromUtf8("q5")),
+                                        new BigtableChangeStreamMutation.RawTimestamp(17L),
+                                        new BigtableChangeStreamMutation.BytesValue(
+                                                ByteString.copyFromUtf8("accumulator")))));
         TypeSerializer<BigtableChangeStreamMutation> serializer =
                 new BigtableChangeStreamMutationDeserializationSchema()
                         .getProducedType()

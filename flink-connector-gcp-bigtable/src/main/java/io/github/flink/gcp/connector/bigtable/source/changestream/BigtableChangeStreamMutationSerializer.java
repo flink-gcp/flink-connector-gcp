@@ -48,6 +48,7 @@ public final class BigtableChangeStreamMutationSerializer
     private static final int RAW_VALUE = 1;
     private static final int RAW_TIMESTAMP = 2;
     private static final int INT64 = 3;
+    private static final int BYTES = 4;
 
     private static final EntryWriter ENTRY_WRITER = new EntryWriter();
     private static final ValueWriter VALUE_WRITER = new ValueWriter();
@@ -229,6 +230,14 @@ public final class BigtableChangeStreamMutationSerializer
             target.writeLong(value.getValue());
             return null;
         }
+
+        @Override
+        public Void visit(BigtableChangeStreamMutation.BytesValue value, DataOutputView target)
+                throws IOException {
+            target.writeByte(BYTES);
+            LengthPrefixedFields.writeBytes(value.getValue(), target);
+            return null;
+        }
     }
 
     private static void writeRange(
@@ -329,6 +338,9 @@ public final class BigtableChangeStreamMutationSerializer
                 return new BigtableChangeStreamMutation.RawTimestamp(source.readLong());
             case INT64:
                 return new BigtableChangeStreamMutation.Int64Value(source.readLong());
+            case BYTES:
+                return new BigtableChangeStreamMutation.BytesValue(
+                        LengthPrefixedFields.readBytes(source));
             default:
                 throw new IOException("Unknown Bigtable Change Streams value tag: " + tag);
         }
@@ -430,11 +442,11 @@ public final class BigtableChangeStreamMutationSerializer
     private static void copyValue(DataInputView source, DataOutputView target, byte[] buffer)
             throws IOException {
         int tag = source.readUnsignedByte();
-        if (tag < RAW_VALUE || tag > INT64) {
+        if (tag < RAW_VALUE || tag > BYTES) {
             throw new IOException("Unknown Bigtable Change Streams value tag: " + tag);
         }
         target.writeByte(tag);
-        if (tag == RAW_VALUE) {
+        if (tag == RAW_VALUE || tag == BYTES) {
             LengthPrefixedFields.copyByteArray(source, target, buffer, "byte string");
         } else {
             target.writeLong(source.readLong());

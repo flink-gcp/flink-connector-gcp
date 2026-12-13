@@ -243,11 +243,10 @@ or when the process sets `SPANNER_DISABLE_BUILTIN_METRICS=true`, the client libr
 the only switch a Spanner catalog has.
 With direct access enabled (`GOOGLE_SPANNER_ENABLE_DIRECT_ACCESS`), the DirectPath control-plane
 channels are the other, and the ALTS handshaker runs on an event-loop group of its own.
-Since google-cloud-spanner 6.130.0, `SPANNER_ENABLE_BUILTIN_TRACING=true`, off by default, can add
-a third: the client library decides for each client whether to start its built-in Cloud Trace
-export, and once it does, that exporter's channel stays on gRPC's group and its provider registers
-a JVM shutdown hook that no close removes, so the client library's class loader stays reachable
-until the process exits.
+`SPANNER_ENABLE_BUILTIN_TRACING=true`, off by default, can add a third: the client library
+decides for each client whether to start its built-in Cloud Trace export, and once it does, that
+exporter's channel stays on gRPC's group and its provider registers a JVM shutdown hook that no
+close removes, so the client library's class loader stays reachable until the process exits.
 
 A Bigtable client's built-in export of its metrics to Cloud Monitoring is the exception within the
 Bigtable connector.
@@ -354,9 +353,7 @@ Against the service with the built-in export on, which is the default, each clie
 exporter whose channel stays on gRPC's group while the client is open
 ([#2311]({{< param BookRepo >}}/issues/2311)), as
 [gRPC threads and job shutdown](#grpc-threads-and-job-shutdown) describes.
-Before google-cloud-spanner 6.129.0, that exporter's JVM shutdown hook also kept the class loader
-of the client library that started it until the process exited; since 6.129.0, closing the client
-stops the exporter and removes the hook.
+Closing the client stops that exporter and removes its JVM shutdown hook.
 
 Flink's Table runtime can also keep a finished job's class loader on a TaskManager, through the
 classes it generates for the job's SQL operators.
@@ -389,8 +386,7 @@ measured.
 
 This hold ends when the last of the job's entries leaves the cache, either dropped by the cache or
 through a collection that clears its soft reference, and in the emulator measurement nothing else
-held the class loader; against the service, the Cloud Monitoring exporter's hold described above
-also applied before google-cloud-spanner 6.129.0.
+held the class loader.
 An ordinary HotSpot collection may clear a soft reference once it has gone unread for longer than
 an age that `-XX:SoftRefLRUPolicyMSPerMB` and the free heap set, about eight minutes on the
 measured TaskManager (G1 with default settings), and a collection that leaves the referent's
