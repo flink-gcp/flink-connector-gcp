@@ -1477,6 +1477,7 @@ public class BigQueryDefaultStreamWriter<T>
                             + " schemaUpdateOptions(...) to let the sink update it (Table API:"
                             + " set 'sink.schema-update.allow-new-fields' = 'true')";
         }
+        message += AppendErrorClassifier.endpointHint(cause, config.getEndpoint());
         return new IOException(message, cause);
     }
 

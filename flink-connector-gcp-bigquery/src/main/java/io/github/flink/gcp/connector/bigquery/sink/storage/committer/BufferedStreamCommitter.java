@@ -22,6 +22,7 @@ import org.apache.flink.api.connector.sink2.Committer;
 
 import io.github.flink.gcp.connector.base.retry.Retries;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigquery.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamCommittable;
 import io.github.flink.gcp.connector.bigquery.sink.storage.BufferedStreamOptions;
@@ -77,6 +78,10 @@ public class BufferedStreamCommitter implements Committer<BufferedStreamCommitta
 
     private final BufferedStreamServiceFactory serviceFactory;
     @Nullable private final String location;
+
+    /** The Storage API endpoint, named in a masked denial it can cause (#2497). */
+    private final ClientEndpoint endpoint;
+
     private final RetrySchedule recoverySchedule;
     private final BufferedStreamOptions options;
     private final CreateDisposition createDisposition;
@@ -91,13 +96,16 @@ public class BufferedStreamCommitter implements Committer<BufferedStreamCommitta
      * @param options the buffered-stream options (recovery schedule)
      * @param createDisposition the sink's create disposition, which decides whether a missing-table
      *     verdict is waited out as a propagation window or failed immediately
+     * @param endpoint the Storage API endpoint the flushes go through, named in a masked denial
      */
     public BufferedStreamCommitter(
             BufferedStreamServiceFactory serviceFactory,
             @Nullable String location,
             BufferedStreamOptions options,
-            CreateDisposition createDisposition) {
+            CreateDisposition createDisposition,
+            ClientEndpoint endpoint) {
         this.serviceFactory = serviceFactory;
+        this.endpoint = endpoint;
         this.location = location;
         this.recoverySchedule = options.toRecoverySchedule();
         this.options = options;
@@ -168,7 +176,9 @@ public class BufferedStreamCommitter implements Committer<BufferedStreamCommitta
                                                     + attempt
                                                     + " attempt(s)"
                                             : "")
-                                    + "); the commit will be retried after a restart",
+                                    + ")"
+                                    + AppendErrorClassifier.endpointHint(e, endpoint)
+                                    + "; the commit will be retried after a restart",
                             e);
                 }
                 long backoffMs = recoverySchedule.backoffMs(attempt);

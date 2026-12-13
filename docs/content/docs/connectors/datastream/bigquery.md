@@ -175,8 +175,13 @@ Flink's `table.dynamic-table-options.enabled = false`, set where those users can
 The endpoint moves the API calls only, not the requests the credentials make to obtain an access token, and not the reads BigQuery itself makes of the staged `gs://` files a load job names; a network that admits only the API endpoints must still let the token requests through.
 
 Google documents BigQuery's regional endpoints for a list of single regions, not for the `US` and `EU` multi-regions, and for operations on resources stored in the endpoint's own location; an endpoint does not restrict creating resources elsewhere.
-The connector does not check that the endpoint's region matches the dataset, the query location or the staging bucket, and leaves a mismatch to the service, which refuses reads and writes of resources outside the endpoint's location.
 Cloud Storage's regional endpoints also serve the `US` and `EU` multi-regions.
+The connector does not check that the endpoint's region matches the dataset, the query location or the staging bucket, and leaves a mismatch to the service, which answers it differently at each API (measured on 2026-12-12 with `us-east1` endpoints against a `us-central1` dataset and bucket):
+
+- **The Storage Read API and a REST table creation** answer `NOT_FOUND`, naming the dataset.
+- **The Storage Write API** answers the same masked `PERMISSION_DENIED` ("... (or it may not exist)") it gives for a missing table. With the REST endpoint in the dataset's region, the sink under `CREATE_IF_NEEDED` takes it for a missing table, attempts a creation that the REST API answers with a conflict, and fails only once its recovery budget is spent, which took 57 to 69 seconds; under `CREATE_NEVER` the default-stream sink fails at its first append and the exactly-once sink when it opens its buffered stream. The sink keeps that repair, which a table another writer has just created needs while it propagates, and with an endpoint configured, a failure of the writers or the exactly-once committer that ends on the masked denial names the endpoint as a possible cause ([A missing table does not say `NOT_FOUND`](#a-missing-table-does-not-say-not_found)); one that ends on a refused table creation names the creation's missing permission instead.
+- **A `query(...)` source** without `queryLocation(...)` has its query job accepted at another region's REST endpoint and run in that region, where it fails because the dataset is not found there; the job's record stays in that region. A query job with `queryLocation(...)` set, the query jobs of `materializeViews()`, the CDC jobs and a `FILE_LOADS` load job at another region's REST endpoint were not measured.
+- **Cloud Storage** answers `404` naming the endpoint's location.
 
 With a staging endpoint, staged files are deleted one request per object rather than in JSON batch requests.
 Cloud Storage's regional endpoints refuse batch requests: measured on 2026-12-12, a batch delete sent to `storage.us-central1.rep.googleapis.com` was answered `404 Invalid batch request URL path` and deleted nothing, while the same request sent to the global endpoint deleted its object.
@@ -2121,7 +2126,9 @@ failure arrives later than it used to. It is never waited out on the fifteen-min
 even when the repair was already running there. And a job holding `bigquery.tables.create` but not
 the data-write permission leaves behind the empty table it was authorised to create. A failure that
 names individual rows is excluded: rows plus a code is a verdict about the data, not about the
-table.
+table. A Storage API endpoint in a region other than the dataset pays the same cost, and a failure
+that ends on the masked denial then names the configured endpoint as a possible cause
+([Regional and private endpoints](#regional-and-private-endpoints)).
 
 Measured against the service on 2026-08-06 for the default stream and on 2026-08-08 for the
 exactly-once path (the 140-trial append-versus-flush comparison above on the same day, seven runs of

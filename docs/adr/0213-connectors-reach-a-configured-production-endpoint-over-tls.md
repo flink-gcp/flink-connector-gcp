@@ -19,8 +19,8 @@ limitations under the License.
 - Status: Accepted
 - Date: 2026-12-10; extended to BigQuery for [#2448] (2026-12-12), to Cloud Tasks for [#2489]
   (2026-12-12), to Spanner for [#2490] (2026-12-12) and to Bigtable for [#2491] (2026-12-12);
-  refined for [#2496] (2026-12-13)
-- Issues: [#1993], [#2430], [#2447], [#2448], [#2489], [#2490], [#2491], [#2496]
+  refined for [#2496], [#2497] and [#2498] (2026-12-13)
+- Issues: [#1993], [#2430], [#2447], [#2448], [#2489], [#2490], [#2491], [#2496], [#2497], [#2498]
 - Modules: base (`base.rpc`), firestore (`connector.firestore`, `connector.datastore`), pubsub,
   bigquery, cloudtasks, spanner, bigtable
 - Current behavior: `docs/content/docs/connectors/datastream/firestore.md`,
@@ -215,6 +215,21 @@ and they do not restrict creating resources elsewhere.
   the service's current error shape, and a change to it would leave staged files undeleted, where
   the cost of never batching is only slower clean-up. An upload opened at the regional endpoint was
   given a session URL on the same host, so its chunks stay there.
+- **A mismatched Storage Write API endpoint keeps the missing-table repair and names the endpoint**
+  ([#2497]). The service answers an append through another region's endpoint with the masked
+  `PERMISSION_DENIED` it gives a missing table (measured in [#1993]'s check of 2026-12-12, with the
+  REST endpoint in the dataset's region). Under `CREATE_IF_NEEDED` the writer therefore attempts a
+  creation, which the REST API answers with a conflict, and fails once its recovery budget is
+  spent, which took 57 to 69 seconds. Stopping at the conflict was considered and declined: the
+  repair retries past a conflict because a table another writer has just created gives the same
+  two answers while it propagates (an inference from the writers' measured propagation window).
+  `AppendErrorClassifier.endpointHint` instead adds the configured endpoint to the writers'
+  masked-denial failures, and to the buffered-stream committer's, whose flushes of restored
+  committables reach a changed endpoint before any writer does (ADR-0030's repair, refined). A
+  `query(...)` source's job, without `queryLocation(...)`, is accepted
+  at another region's REST endpoint and fails there on the missing dataset ([#2498]); the connector
+  reads no region from an endpoint's name, since a Private Service Connect name is the operator's
+  own, so the DataStream page documents the outcome instead of refusing it.
 
 ### Cloud Tasks
 
@@ -464,3 +479,5 @@ and a multi-cluster profile is confined to the region. Neither kind is marked as
 [#2490]: https://github.com/flink-gcp/flink-connector-gcp/issues/2490
 [#2491]: https://github.com/flink-gcp/flink-connector-gcp/issues/2491
 [#2496]: https://github.com/flink-gcp/flink-connector-gcp/issues/2496
+[#2497]: https://github.com/flink-gcp/flink-connector-gcp/issues/2497
+[#2498]: https://github.com/flink-gcp/flink-connector-gcp/issues/2498

@@ -55,6 +55,8 @@ import io.github.flink.gcp.connector.testutils.TestSinkWriterMetricGroup;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -859,6 +861,45 @@ class BigQueryBufferedStreamWriterTest {
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("Failed to create a BigQuery buffered stream");
         assertThat(created).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = CreateDisposition.class,
+            names = {"CREATE_NEVER", "CREATE_IF_NEEDED"})
+    void aMaskedDenialAtAConfiguredStorageEndpointNamesTheEndpoint(CreateDisposition disposition) {
+        // Under CREATE_IF_NEEDED the measured case: masked on every attempt, a creation the REST
+        // API answers with a conflict (which the table admin takes for success), the budget spent.
+        FakeBufferedStreamService service = new FakeBufferedStreamService();
+        for (int i = 0; i < 3; i++) {
+            service.createFailures.add(maskedAsPermissionDenied("TABLES_UPDATE_DATA"));
+        }
+        BigQuerySinkConfig<String> config =
+                ((BigQueryDefaultStreamSink<String>)
+                                BigQuerySink.<String>builder()
+                                        .table(DESTINATION)
+                                        .serializer(new StringSerializer())
+                                        .createDisposition(disposition)
+                                        .endpoint("bigquerystorage.us-east1.rep.googleapis.com")
+                                        .restEndpoint("bigquery.us-central1.rep.googleapis.com")
+                                        .build())
+                        .getConfig();
+        BigQueryBufferedStreamWriter<String> writer =
+                writer(config, fastOptions(3), service, recordingAdmin(new ArrayList<>()));
+
+        assertThatThrownBy(
+                        () -> {
+                            writer.write("a", CONTEXT);
+                            writer.flush(false);
+                        })
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(
+                        disposition == CreateDisposition.CREATE_IF_NEEDED
+                                ? "after a table-creation attempt, the retry budget is exhausted"
+                                : "Failed to create a BigQuery buffered stream")
+                .hasMessageContaining(
+                        "check the configured Storage API endpoint"
+                                + " bigquerystorage.us-east1.rep.googleapis.com:443");
     }
 
     /** The failure real BigQuery masks a missing table behind, naming the given permission. */
