@@ -20,6 +20,8 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 
 import com.google.api.gax.core.CredentialsProvider;
+import com.google.api.gax.rpc.ApiException;
+import com.google.api.gax.rpc.StatusCode;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.KeyOffset;
@@ -29,6 +31,7 @@ import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 
 import javax.annotation.Nullable;
@@ -59,9 +62,11 @@ import java.util.List;
  * SampleRowKeys} as well as to {@code ReadRows}, so a sampler that ignored it would plan a scan on
  * one kind of compute and then run it on another.
  *
- * <p>The client's retry configuration is left alone. It retries {@code SampleRowKeys} on the
- * transient codes under a total timeout of its own, so a failure that reaches the enumerator has
- * already exhausted the retry the client owns.
+ * <p>The client's retry configuration is left alone for the sample. It retries {@code
+ * SampleRowKeys} on the transient codes under a total timeout of its own, so a failure that reaches
+ * the enumerator has already exhausted the retry the client owns. Before it, with an endpoint and a
+ * profile configured, {@link ProfileEndpointChecks} sends its own calls without retries, on this
+ * sampler's runner.
  *
  * <p>One sampler belongs to one enumerator: {@link DefaultRowKeySamplerFactory} mints it, and the
  * source mints one per {@code createEnumerator} and {@code restoreEnumerator}. That is what makes
@@ -89,6 +94,9 @@ public final class DataClientRowKeySampler implements RowKeySampler {
     /** What the enumerator registered and pushed in; cleared on close. */
     @Nullable private volatile ClientMetrics clientMetrics;
 
+    /** The profile check's calls, which a test scripts; {@code null} sends them on the runner. */
+    @Nullable private ProfileEndpointChecks.Probe probe;
+
     /**
      * Creates the sampler.
      *
@@ -109,6 +117,14 @@ public final class DataClientRowKeySampler implements RowKeySampler {
 
     @Override
     public List<RowKeySample> sample(TableDestination table) throws IOException {
+        // Before the sample, which the client would retry for ten minutes when a regional
+        // endpoint answers a Data Boost profile UNAVAILABLE (#2496).
+        ProfileEndpointChecks.checkServed(
+                "The Bigtable scan",
+                BigtableTargets.describe(table, authorizedViewId),
+                appProfileId,
+                endpoint,
+                probe != null ? probe : profile -> sampleOnce(table, profile));
         // The TargetId overload, not the String one: that one is deprecated. The target is the
         // authorized view the readers read when one is configured: a principal granted only the
         // view cannot sample the table, and the split boundaries need not match the view's rows.
@@ -124,6 +140,45 @@ public final class DataClientRowKeySampler implements RowKeySampler {
             samples.add(RowKeySample.of(keyOffset.getKey(), keyOffset.getOffsetBytes()));
         }
         return samples;
+    }
+
+    /**
+     * Samples once, without retries, through the given profile, on this sampler's runner so that
+     * {@link #close()} cancels it as it cancels the sample.
+     */
+    @Nullable
+    private StatusCode.Code sampleOnce(TableDestination table, @Nullable String profile)
+            throws IOException {
+        try {
+            runner.call(
+                    () -> probeSettingsBuilder(table, profile),
+                    BigtableClients::openData,
+                    client ->
+                            client.sampleRowKeysAsync(BigtableTargets.of(table, authorizedViewId)));
+            return null;
+        } catch (ApiException e) {
+            return e.getStatusCode().getCode();
+        }
+    }
+
+    /** Scripts the profile check's calls, for the module's tests. */
+    @VisibleForTesting
+    void useProbe(ProfileEndpointChecks.Probe probe) {
+        this.probe = probe;
+    }
+
+    /**
+     * Builds the settings of the profile check's clients. Visible to the module's tests, which see
+     * the runtime credentials and the profile reach them, and the retries turned off.
+     */
+    @VisibleForTesting
+    BigtableDataSettings probeSettings(TableDestination table, @Nullable String profile) {
+        return probeSettingsBuilder(table, profile).build();
+    }
+
+    private BigtableDataSettings.Builder probeSettingsBuilder(
+            TableDestination table, @Nullable String profile) {
+        return ProfileEndpointChecks.probeSettings(table, profile, endpoint, credentials);
     }
 
     @Override

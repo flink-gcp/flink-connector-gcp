@@ -25,15 +25,20 @@ import org.apache.flink.table.connector.ChangelogMode;
 import org.apache.flink.types.Row;
 import org.apache.flink.types.RowKind;
 import org.apache.flink.util.CloseableIterator;
+import org.apache.flink.util.CollectionUtil;
 import org.apache.flink.util.ExceptionUtils;
 
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableRealGcpITCase;
+import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -44,6 +49,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The table source against real Cloud Bigtable, driven through SQL with <b>no</b> {@code
@@ -102,6 +108,72 @@ class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
             it.forEachRemaining(rows::add);
         }
         return rows;
+    }
+
+    @Test
+    void refusesADataBoostLookupAtARegionalEndpointBeforeReading() throws Exception {
+        // Each point read would retry UNAVAILABLE for ten minutes, past Flink's async timeout and
+        // a checkpoint's; the start-up check fails the lookup and the FULL cache's load at once
+        // (#2496).
+        TableDestination table = createTable("lookup-data-boost-regional");
+        seedRows(table, "a");
+        createDataBoostAppProfile("lookup-data-boost");
+        for (String[] cache :
+                new String[][] {
+                    {"lookup.cache", "NONE"},
+                    {"lookup.cache", "FULL", "lookup.full-cache.periodic-reload.interval", "1h"}
+                }) {
+            TableEnvironment env = TableEnvironment.create(EnvironmentSettings.inStreamingMode());
+            env.executeSql(
+                    "CREATE TEMPORARY VIEW facts AS SELECT k, PROCTIME() AS t"
+                            + " FROM (VALUES ('a')) AS v(k)");
+            String[] options = new String[cache.length + 4];
+            options[0] = "endpoint";
+            options[1] = REGIONAL_DATA_ENDPOINT;
+            options[2] = "scan.app-profile-id";
+            options[3] = "lookup-data-boost";
+            System.arraycopy(cache, 0, options, 4, cache.length);
+            env.executeSql(
+                    ddl("lk", "rowkey STRING,\n  " + declaredFamily(), table.getTable(), options));
+            String join =
+                    "SELECT f.k, b.cf.q FROM facts AS f JOIN lk FOR SYSTEM_TIME AS OF f.t AS b"
+                            + " ON f.k = b.rowkey";
+            long start = System.nanoTime();
+            List<Row> rows;
+            try {
+                rows = CollectionUtil.iteratorToList(env.executeSql(join).collect());
+            } catch (Exception thrown) {
+                ExceptionUtils.assertThrowableWithMessage(
+                        thrown,
+                        "answered application profile 'lookup-data-boost' UNAVAILABLE twice");
+                rows = null;
+            }
+            if (rows != null) {
+                // Only a FULL cache can get here: Flink releases its first-load latch before it
+                // publishes the load's failure, so the one row can see the empty cache instead
+                // (the race BigtableTableSourceITCase#assertLoadFails records). A served load
+                // would have joined row 'a'.
+                assertThat(cache[1]).as("a lookup that did not fail").isEqualTo("FULL");
+                assertThat(rows).as("rows of a refused FULL load").isEmpty();
+            }
+            assertThat(Duration.ofNanos(System.nanoTime() - start))
+                    .as("lookup cache %s", cache[1])
+                    .isLessThan(Duration.ofMinutes(2));
+        }
+        // The decision the FULL load makes, against the real service and without the race.
+        assertThatThrownBy(
+                        () ->
+                                ProfileEndpointChecks.checkServed(
+                                        "The Bigtable FULL lookup cache",
+                                        table,
+                                        null,
+                                        "lookup-data-boost",
+                                        ClientEndpoint.service(
+                                                ServiceEndpoint.parse(
+                                                        REGIONAL_DATA_ENDPOINT, "endpoint")),
+                                        () -> null))
+                .hasMessageContaining(
+                        "answered application profile 'lookup-data-boost' UNAVAILABLE twice");
     }
 
     @Test

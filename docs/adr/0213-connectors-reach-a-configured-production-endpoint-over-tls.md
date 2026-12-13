@@ -18,8 +18,9 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-12-10; extended to BigQuery for [#2448] (2026-12-12), to Cloud Tasks for [#2489]
-  (2026-12-12), to Spanner for [#2490] (2026-12-12) and to Bigtable for [#2491] (2026-12-12)
-- Issues: [#1993], [#2430], [#2447], [#2448], [#2489], [#2490], [#2491]
+  (2026-12-12), to Spanner for [#2490] (2026-12-12) and to Bigtable for [#2491] (2026-12-12);
+  refined for [#2496] (2026-12-13)
+- Issues: [#1993], [#2430], [#2447], [#2448], [#2489], [#2490], [#2491], [#2496]
 - Modules: base (`base.rpc`), firestore (`connector.firestore`, `connector.datastore`), pubsub,
   bigquery, cloudtasks, spanner, bigtable
 - Current behavior: `docs/content/docs/connectors/datastream/firestore.md`,
@@ -363,8 +364,30 @@ and a multi-cluster profile is confined to the region. Neither kind is marked as
   `p.googleapis.com` is eligible too, and a DirectPath channel does not dial the endpoint as written
   (`createChannelBuilder`), so an endpoint that must be reached as written, such as a proxy's, needs
   DirectPath off. The connector has no public setting that turns either off, and the process-wide
-  `GOOGLE_CLOUD_DISABLE_DIRECT_PATH=true` does. Whether DirectPath resolves a regional host is part
-  of the real-service check below.
+  `GOOGLE_CLOUD_DISABLE_DIRECT_PATH=true` does. The real-service check ran off Compute Engine, so
+  it did not exercise DirectPath.
+- **A Data Boost profile at a regional endpoint is refused when the component starts** ([#2496]).
+  The service answers every call through one with `UNAVAILABLE: The service is currently
+  unavailable.` and no error details (measured 2026-12-13 with the client's retries off), which the
+  client retries for up to ten minutes per `SampleRowKeys` or point read by default
+  (google-cloud-bigtable 2.90.0 `ClientOperationSettings`): in #1993's check of 2026-12-12 a scan's
+  planning failed after 592 seconds, and a lookup would have blocked its task for as long per read
+  or failed on Flink's async timeout with no cause. Reading the profile's kind would take the Admin
+  API, which a read job is not expected to be granted (the DataStream page's Data Boost section),
+  and the answer alone does not tell the profile from an outage. `ProfileEndpointChecks` therefore
+  compares calls: with an endpoint and a profile set, the scan's planning, each lookup and each
+  load of the FULL cache send a `SampleRowKeys` through the profile without retries; when that is
+  answered `UNAVAILABLE`, one through the instance's default profile; and when the endpoint serves
+  that one, the profile again. The component fails at once only when the profile is answered
+  `UNAVAILABLE` both times. A momentary failure of the first call passes on the third, and an
+  outage fails the default profile's call and leaves the client's retries as they were. One case
+  remains ambiguous and is accepted: a single-cluster profile whose cluster is down while a
+  multi-cluster default profile fails over to another cluster in the same region is refused as if
+  it were Data Boost, which a restart retries. Explaining the failure after the client gave up was the first version, and was
+  dropped: a lookup's explanation would seldom be read, because Flink's async timeout (three
+  minutes by default) fails an async lookup first, with no cause, and with checkpointing enabled
+  the checkpoint timeout fails a blocked synchronous lookup first. A restored scan does not sample,
+  and its readers keep the bare status after the client's ten `ReadRows` attempts.
 
 ## Alternatives considered
 
@@ -424,13 +447,20 @@ and a multi-cluster profile is confined to the region. Neither kind is marked as
   clients, for Cloud Tasks' creation client, with and without a channel pool, and its retention
   readback, for a Spanner client under both `localhost` and `127.0.0.1` and the Spanner catalog's
   metadata requests, and for Bigtable's data client and both admin clients. No emulator can exercise
-  a regional endpoint or TLS; the real-service check runs once, after every connector's part of #1993
-  is in.
+  a regional endpoint or TLS, so the real-service check ran once, on 2026-12-12, after every
+  connector's part of #1993 was in ([results][#1993-check]). Each client family it exercised
+  completed a round trip through a `us-central1` regional or locational endpoint and failed through
+  the `us-east1` form of the same host, except in Cloud Tasks, which has no regional endpoint: there
+  the global host set explicitly served the round trip, and a regional-looking host that does not
+  resolve failed. So no family was left on the global endpoint. Its findings about how a mismatch
+  fails are #1993's sub-issues.
 
 [#1993]: https://github.com/flink-gcp/flink-connector-gcp/issues/1993
+[#1993-check]: https://github.com/flink-gcp/flink-connector-gcp/issues/1993#issuecomment-7653491649
 [#2430]: https://github.com/flink-gcp/flink-connector-gcp/issues/2430
 [#2447]: https://github.com/flink-gcp/flink-connector-gcp/issues/2447
 [#2448]: https://github.com/flink-gcp/flink-connector-gcp/issues/2448
 [#2489]: https://github.com/flink-gcp/flink-connector-gcp/issues/2489
 [#2490]: https://github.com/flink-gcp/flink-connector-gcp/issues/2490
 [#2491]: https://github.com/flink-gcp/flink-connector-gcp/issues/2491
+[#2496]: https://github.com/flink-gcp/flink-connector-gcp/issues/2496
