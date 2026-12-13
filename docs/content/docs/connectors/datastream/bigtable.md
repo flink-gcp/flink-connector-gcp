@@ -729,10 +729,8 @@ The writer passes the complete entry to `BigtableDataClient.newBulkMutationBatch
 [Mutations within one entry](https://cloud.google.com/bigtable/docs/reference/data/rpc/google.bigtable.v2#mutaterowsrequest.entry) execute in their listed order and atomically; the batch as a whole is not atomic.
 The client offers typed `Value` arguments as well as convenience overloads for integer inputs and encoded accumulator bytes.
 The typed value model is a client-library beta API, so upgrades can move that surface.
-Before google-cloud-bigtable 2.91.0, the SDK's `mergeToCell` convenience overload encoded accumulator input as `raw_value`, and the typed SDK `Value` model had no `bytes_value` variant.
-An Int64 Sum write to real Bigtable on 2026-09-05 rejected that input and required `bytes_value`; ADR-0041 records that observation and the successful rerun.
-Since 2.91.0 the overload sends `bytes_value` and the typed model has `Value.bytesValue`; neither has been measured against real Bigtable yet.
-The [aggregate example]({{< relref "docs/examples/bigtable" >}}#updating-aggregate-cells) uses the SDK's public beta protobuf wrappers to supply `bytes_value`; the sink forwards that entry unchanged too.
+For Int64 Sum, Bigtable requires a `MergeToCell` input as `bytes_value` and rejects `raw_value`; the SDK's `mergeToCell` convenience overload and its typed `Value.bytesValue` both send `bytes_value`.
+The [aggregate example]({{< relref "docs/examples/bigtable" >}}#updating-aggregate-cells) merges accumulator state through that overload; ADR-0041 records the measurements.
 
 Aggregate updates require an aggregate family whose input or state type matches the supplied value.
 See the source-backed [aggregate updates]({{< relref "docs/examples/bigtable" >}}#updating-aggregate-cells) and [immediate column replacement]({{< relref "docs/examples/bigtable" >}}#replacing-a-column-immediately) examples.
@@ -1806,7 +1804,7 @@ tests carry a timeout, because a broken admission predicate hangs rather than fa
 
 `BigtableAdvancedMutationTest` checks exact protobuf types, binary qualifiers, input/state values, timestamps and delete-then-write order after schema serialization, writer submission and isolation resubmission.
 It also decodes the failure payload to verify that a dead-letter consumer receives the whole entry.
-Its SDK characterization case pins the `mergeToCell` convenience overload's encoding, `bytes_value` since google-cloud-bigtable 2.91.0, so an overload encoding change prompts a review of the example.
+Its SDK characterization case pins the `mergeToCell` convenience overload's `bytes_value` encoding, which the aggregate example relies on, so an encoding change fails it.
 The emulator write suite seeds multiple versions and checks that delete-then-write preserves other columns while replacing the target column immediately.
 
 The adapter that wraps the client's batcher is unit-tested too
@@ -1892,7 +1890,7 @@ between you and a new instance. The gated suite shows:
   [#239]({{< param BookRepo >}}/issues/239), verified to be answered: a good record written beside
   a bad one is applied, and only the bad one is routed.
 - **Aggregate and delete-then-write semantics.** The gated sink suite exercises `AddToCell` and `MergeToCell` against a pre-created Int64 Sum family, including repeated inputs with a fixed timestamp.
-  The merge uses an explicit protobuf `bytes_value` input after the service rejected the SDK's convenience overload for Int64 Sum on 2026-09-05 (ADR-0041).
+  The merge writes the service's accumulator bytes through the SDK's convenience overload, as the aggregate example does; the service rejects a `raw_value` merge input for Int64 Sum (ADR-0041).
   It also checks immediate column replacement, replay with no intervening write, and that a rejected compound entry preserves the original versions.
   Its replay cases submit a reserialized input in a second completed job; they do not simulate an SDK retry or a checkpoint restore.
 - **The checkpoint-owned mode over the native client path.** Every emulator and proxy test of

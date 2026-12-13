@@ -132,8 +132,10 @@ final class ConditionalRowRequest implements RowRequest<Boolean> {
         if (branch.isEmpty()) {
             return null;
         }
-        // Build protos: the SDK's Value wrapper could not represent bytes_value before 2.91.0. The
-        // connector model validates timestamps and branch counts before reaching this adapter.
+        // Build protos: the SDK's model marks CLIENT_AUTO_GENERATED only on a timestamp it read
+        // itself, not on the connector's clock reading, and gives an explicit timestamp an origin
+        // this adapter leaves unset. The connector model validates timestamps and branch counts
+        // before reaching this adapter.
         List<Mutation> result = new ArrayList<>(branch.size());
         for (ConditionalMutation mutation : branch) {
             Mutation.Builder proto = Mutation.newBuilder();

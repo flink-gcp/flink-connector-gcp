@@ -22,9 +22,9 @@ limitations under the License.
   (2026-09-05, protobuf wrappers for aggregate state), and by [#1622] (2026-10-04, the admin path
   moved to the protobuf client), and by [#2015] (2026-11-07, the flow controller's limits are
   settable through a beta API), by [#2319] (2026-11-24, google-cloud-bigtable 2.89.0 marks the
-  admin wrappers themselves obsolete), and by [#2322] (2026-11-25, the admin clients are opened as
-  the V2 clients)
-- Issues: [#33], [#216], [#217], [#232], [#236], [#436], [#1175], [#1622], [#2015], [#2322]
+  admin wrappers themselves obsolete), by [#2322] (2026-11-25, the admin clients are opened as
+  the V2 clients), and by [#2520] (2026-12-13, aggregate state merges through the SDK overload)
+- Issues: [#33], [#216], [#217], [#232], [#236], [#436], [#1175], [#1622], [#2015], [#2322], [#2520]
 - Modules: bigtable
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md`
 
@@ -244,7 +244,8 @@ added through `setCell` produced 100,005 mutations with no exception. The count 
 surfaces late and as a different exception type; the **byte** limit has no backstop anywhere, and
 that is the half genuinely lost. It reaches this connector only through
 `createFromMutationUnsafe`. The sink runtime does not construct entries through that factory,
-but the aggregate-state serializer example added by [#1175] does; its limits are recorded below.
+and the aggregate-state serializer example added by [#1175] did until its 2026-12-13 refinement
+below; its limits are recorded below.
 Since ADR-0149's 2026-12-12 refinement the Table sink's serializer does too, for every row stamped
 by the writer clock. It builds that entry through the ordinary model first, where `addMutation`
 enforces both limits, and only then re-wraps the same mutations with their origin set, so neither
@@ -268,13 +269,20 @@ serialized the same input. This does not simulate an SDK retry or checkpoint res
 explicit protobuf's preservation through schema serialization, writer submission, isolation,
 and failure payloads.
 
-**Refinement, 2026-12-13 (libraries-bom 26.96.0).** `google-cloud-bigtable` 2.91.0 adds
+**Refinement, 2026-12-13 (libraries-bom 26.96.0, [#2520]).** `google-cloud-bigtable` 2.91.0 adds
 `Value.BytesValue` (`Value.bytesValue`), and `MutationApi`'s `mergeToCell` convenience overload
-now wraps its input as `Value.BytesValue`, so it sends `bytes_value`;
-`BigtableAdvancedMutationTest` was updated to pin that encoding. No write through the new overload
-has been measured against the service yet, so the example keeps the protobuf path above.
+now wraps its input as `Value.BytesValue`, so it sends `bytes_value`. A throwaway gated probe
+measured it against the service the same day, on an Int64 Sum family in an ephemeral instance:
+the overload with an 8-byte big-endian accumulator, the typed `Value.bytesValue`, and two overload
+merges into one cell in one entry were accepted and read back as their sums. A `raw_value` input
+was still rejected with `must use bytes_value`, and a 4-byte input with `Column family type
+mismatch`. The example and `BigtableSinkRealGcpITCase`'s merge case therefore merge through the
+overload, and the wrappers no longer appear in either; that gated case then passed through the
+public sink the same day, observing 7 and then 14 as on 2026-09-05. `BigtableAdvancedMutationTest` pins the
+overload's encoding, so a client release that changes it fails there.
+The conditional-write adapter keeps building protobufs, for reasons ADR-0152 records.
 
-The wrappers' costs remain: `fromProtoUnsafe` bypasses `Mutation`'s 200 MiB byte-size guard
+The wrappers' costs remain for a serializer that still uses them: `fromProtoUnsafe` bypasses `Mutation`'s 200 MiB byte-size guard
 and returns a mutation that permits server-side timestamps, so a chained
 `setCell(family, qualifier, -1L, value)` accepts a timestamp the ordinary builder rejects.
 The row-entry count check in `toProto()` still reads the actual mutation list, but no analogous
@@ -322,6 +330,7 @@ Concerns the fourth SDK fact only ([#236]); the rest of this ADR's alternatives 
 [#436]: https://github.com/flink-gcp/flink-connector-gcp/issues/436
 [#1178]: https://github.com/flink-gcp/flink-connector-gcp/issues/1178
 [#1175]: https://github.com/flink-gcp/flink-connector-gcp/issues/1175
+[#2520]: https://github.com/flink-gcp/flink-connector-gcp/issues/2520
 [#1204]: https://github.com/flink-gcp/flink-connector-gcp/issues/1204
 [#1622]: https://github.com/flink-gcp/flink-connector-gcp/issues/1622
 [#2015]: https://github.com/flink-gcp/flink-connector-gcp/issues/2015
