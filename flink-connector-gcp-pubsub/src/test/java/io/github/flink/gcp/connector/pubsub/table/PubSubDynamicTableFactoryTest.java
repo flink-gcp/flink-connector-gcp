@@ -293,6 +293,45 @@ class PubSubDynamicTableFactoryTest {
     }
 
     @Test
+    void mapsTheRestoreDeduplicationWindowOntoTheBuiltSource() {
+        // The push-down variant reaches the built source only through the copy constructor.
+        Map<String, String> sourceOptions = minimalSourceOptions();
+        Map<String, String> pushDownOptions = minimalSourceOptions();
+        pushDownOptions.put("scan.watermark-push-down.enabled", "true");
+        for (Map<String, String> options : Arrays.asList(sourceOptions, pushDownOptions)) {
+            options.put("scan.restore-deduplication.enabled", "true");
+            options.put("scan.restore-deduplication.max-batches-in-flight", "4");
+
+            assertThat(builtSourceConfig(options).getRestoreDeduplicationMaxBatchesInFlight())
+                    .isEqualTo(4);
+        }
+    }
+
+    @Test
+    void rejectsARestoreDeduplicationWindowWithoutEnablingIt() {
+        Map<String, String> options = minimalSourceOptions();
+        options.put("scan.restore-deduplication.max-batches-in-flight", "4");
+
+        assertThatThrownBy(() -> FactoryMocks.createTableSource(SCHEMA, options))
+                .hasStackTraceContaining(
+                        "Option 'scan.restore-deduplication.max-batches-in-flight' is set but"
+                                + " 'scan.restore-deduplication.enabled' is not 'true'");
+    }
+
+    @Test
+    void namesTheOptionKeyWhenTheRestoreDeduplicationWindowIsRejected() {
+        Map<String, String> options = minimalSourceOptions();
+        options.put("scan.restore-deduplication.enabled", "true");
+        options.put("scan.restore-deduplication.max-batches-in-flight", "0");
+
+        assertThatThrownBy(() -> FactoryMocks.createTableSource(SCHEMA, options))
+                .hasStackTraceContaining(
+                        "Option 'scan.restore-deduplication.max-batches-in-flight' is invalid")
+                .hasStackTraceContaining(
+                        "restoreDeduplicationMaxBatchesInFlight must be positive, but was 0");
+    }
+
+    @Test
     void onlyTheWatermarkPushDownOptionGivesTheSourceTheAbility() {
         // The planner pushes a watermark into any source implementing the ability, so the class
         // is the switch: a table that has not opted in must not implement it at all (#1837).

@@ -190,9 +190,11 @@ public final class RestoredLedger {
      * One subscription's entries, each with whether it has matched yet.
      *
      * <p>Ids that {@link DecimalMessageIds} packs, the shape of every id the service was measured
-     * assigning, live in an open-addressing table of {@code long}s: about 40 bytes an entry as
-     * measured, against about 110 for a {@code HashSet<String>}, which matters because every reader
-     * of a subscription holds all of its entries. Any other id is kept as a string.
+     * assigning, live in an open-addressing table of {@code long}s with a bitmap of matched slots.
+     * The table doubles when it is half full, so in a large table an entry takes between 16 and 33
+     * bytes, depending on where the count falls between two doublings, against about 110 for a
+     * {@code HashSet<String>}; that matters because every reader of a subscription holds all of its
+     * entries. Any other id is kept as a string.
      */
     private static final class SubscriptionIds {
 

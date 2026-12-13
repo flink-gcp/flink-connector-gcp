@@ -45,6 +45,7 @@ import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubStreamingPullSource;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -165,6 +166,7 @@ class PubSubDynamicSourceTest {
                 null,
                 null,
                 null,
+                null,
                 false,
                 null);
     }
@@ -183,6 +185,7 @@ class PubSubDynamicSourceTest {
                         null,
                         PubSubSubscriberOptions.builder().build(),
                         false,
+                        null,
                         null,
                         null,
                         null,
@@ -295,6 +298,7 @@ class PubSubDynamicSourceTest {
                         false,
                         null,
                         null,
+                        null,
                         "pubsub.us-central1.rep.googleapis.com",
                         null,
                         false,
@@ -324,6 +328,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                null,
                                 false,
                                 null))
                 .isNotEqualTo(
@@ -349,6 +354,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                null,
                                 false,
                                 null))
                 .isNotEqualTo(
@@ -363,6 +369,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 defaults,
                                 false,
+                                null,
                                 null,
                                 null,
                                 null,
@@ -385,6 +392,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                null,
                                 false,
                                 null))
                 .isNotEqualTo(
@@ -399,6 +407,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 defaults,
                                 false,
+                                null,
                                 null,
                                 null,
                                 null,
@@ -421,6 +430,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                null,
                                 false,
                                 null))
                 .isNotEqualTo(
@@ -435,6 +445,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 PubSubSubscriberOptions.builder().parallelPullCount(3).build(),
                                 false,
+                                null,
                                 null,
                                 null,
                                 null,
@@ -457,6 +468,7 @@ class PubSubDynamicSourceTest {
                                 defaults,
                                 false,
                                 null,
+                                null,
                                 "/keys/sa.json",
                                 null,
                                 null,
@@ -476,6 +488,7 @@ class PubSubDynamicSourceTest {
                                 false,
                                 null,
                                 null,
+                                null,
                                 "pubsub.us-central1.rep.googleapis.com",
                                 null,
                                 false,
@@ -492,6 +505,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 defaults,
                                 false,
+                                null,
                                 null,
                                 null,
                                 null,
@@ -514,6 +528,7 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                null,
                                 true,
                                 null))
                 .isNotEqualTo(
@@ -532,8 +547,66 @@ class PubSubDynamicSourceTest {
                                 null,
                                 null,
                                 null,
+                                null,
                                 false,
-                                4));
+                                4))
+                .isNotEqualTo(
+                        new PubSubDynamicSource(
+                                "catalog.db.source",
+                                PHYSICAL_DATA_TYPE,
+                                TestDecodingFormat.plain(),
+                                SUBSCRIPTIONS,
+                                Collections.emptyMap(),
+                                null,
+                                null,
+                                null,
+                                defaults,
+                                false,
+                                null,
+                                4,
+                                null,
+                                null,
+                                null,
+                                false,
+                                null))
+                .isNotEqualTo(
+                        new PubSubDynamicSource(
+                                "catalog.db.source",
+                                PHYSICAL_DATA_TYPE,
+                                TestDecodingFormat.plain(),
+                                SUBSCRIPTIONS,
+                                Collections.emptyMap(),
+                                null,
+                                null,
+                                null,
+                                defaults,
+                                true,
+                                null,
+                                null,
+                                null,
+                                null,
+                                null,
+                                false,
+                                null))
+                .isNotEqualTo(
+                        new PubSubDynamicSource(
+                                "catalog.db.source",
+                                PHYSICAL_DATA_TYPE,
+                                TestDecodingFormat.plain(),
+                                SUBSCRIPTIONS,
+                                Collections.emptyMap(),
+                                null,
+                                null,
+                                null,
+                                defaults,
+                                false,
+                                Duration.ofMinutes(3),
+                                null,
+                                null,
+                                null,
+                                null,
+                                false,
+                                null));
     }
 
     @Test
@@ -565,6 +638,7 @@ class PubSubDynamicSourceTest {
                 null,
                 null,
                 null,
+                null,
                 false,
                 null);
     }
@@ -589,6 +663,7 @@ class PubSubDynamicSourceTest {
                                         null,
                                         PubSubSubscriberOptions.defaults(),
                                         false,
+                                        null,
                                         null,
                                         null,
                                         null,
@@ -623,6 +698,7 @@ class PubSubDynamicSourceTest {
                         DeserializationFailurePolicy.DROP,
                         PubSubSubscriberOptions.defaults(),
                         false,
+                        null,
                         null,
                         null,
                         null,
@@ -664,6 +740,7 @@ class PubSubDynamicSourceTest {
                         null,
                         PubSubSubscriberOptions.defaults(),
                         false,
+                        null,
                         null,
                         null,
                         null,
@@ -714,6 +791,7 @@ class PubSubDynamicSourceTest {
                         null,
                         null,
                         null,
+                        null,
                         false,
                         null);
 
@@ -743,6 +821,7 @@ class PubSubDynamicSourceTest {
                                                 null,
                                                 PubSubSubscriberOptions.defaults(),
                                                 false,
+                                                null,
                                                 null,
                                                 null,
                                                 null,
@@ -783,6 +862,7 @@ class PubSubDynamicSourceTest {
                         null,
                         null,
                         null,
+                        null,
                         false,
                         null);
 
@@ -805,6 +885,7 @@ class PubSubDynamicSourceTest {
                         null,
                         PubSubSubscriberOptions.defaults(),
                         false,
+                        null,
                         null,
                         null,
                         null,

@@ -29,6 +29,8 @@ import org.apache.flink.core.io.InputStatus;
 
 import com.google.pubsub.v1.PubsubMessage;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
+import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerBatchEvent;
+import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerBatchProcessedEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerChunkEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerUploadedEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.MessageIdLedgerCodec;
@@ -61,8 +63,9 @@ import java.util.function.Supplier;
  * ledger through checkpoints. Its snapshot holds ledger chunks — ids of messages the checkpoint
  * covers — and never a consuming split. On a restore, the chunks it is handed are released at once,
  * so their split outputs hold back no watermark, and uploaded to the enumerator, which forwards
- * each subscription's chunks to the readers that consume it before assigning any split. A chunk the
- * enumerator forwards lands in the {@link RestoredLedger} the record emitter consults.
+ * each subscription's chunks to the readers that consume it before assigning them its splits. The
+ * enumerator sends them in batches and waits for each to be reported processed before sending the
+ * next (#2507); a forwarded chunk lands in the {@link RestoredLedger} the record emitter consults.
  *
  * <p>Adapted from the Flink connector in <a
  * href="https://github.com/GoogleCloudPlatform/pubsub">GoogleCloudPlatform/pubsub</a> (Apache-2.0),
@@ -80,8 +83,8 @@ public class PubSubSourceReader<T>
 
     /**
      * The size at which a ledger chunk is closed. Far below the RPC frame size (10 MiB by default),
-     * because the enumerator forwards each chunk as one event and the frame also carries the
-     * event's envelope.
+     * because a reader uploads each chunk as one event, the enumerator forwards a chunk of this
+     * size in a batch of its own, and the frame also carries the event's envelope.
      */
     @VisibleForTesting static final int LEDGER_CHUNK_BYTES = 1 << 20;
 
@@ -193,11 +196,21 @@ public class PubSubSourceReader<T>
 
     @Override
     public void handleSourceEvents(SourceEvent sourceEvent) {
-        if (!(sourceEvent instanceof LedgerChunkEvent)) {
+        if (!(sourceEvent instanceof LedgerBatchEvent)) {
             super.handleSourceEvents(sourceEvent);
             return;
         }
-        SubscriptionSplit chunk = ((LedgerChunkEvent) sourceEvent).chunk();
+        LedgerBatchEvent batch = (LedgerBatchEvent) sourceEvent;
+        for (SubscriptionSplit chunk : batch.chunks()) {
+            addToLedger(chunk);
+        }
+        // Always answered, whatever became of the chunks: the enumerator sends this reader nothing
+        // more of the transfer, and serves no further reader in its place, until the answer
+        // arrives.
+        context.sendSourceEventToCoordinator(new LedgerBatchProcessedEvent(batch.transferId()));
+    }
+
+    private void addToLedger(SubscriptionSplit chunk) {
         if (restoredLedger == null) {
             return;
         }

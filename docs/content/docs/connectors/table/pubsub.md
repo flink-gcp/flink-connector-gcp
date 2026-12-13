@@ -492,6 +492,7 @@ default" rule as the [sink](#sink-options); `subscription` is required.
 | `scan.first-checkpoint-timeout` | Duration | `firstCheckpointTimeout` |
 | `scan.restore-deduplication.enabled` | Boolean | `restoreDeduplication` |
 | `scan.restore-deduplication.ttl` | Duration, requires `scan.restore-deduplication.enabled` | `restoreDeduplicationTtl` |
+| `scan.restore-deduplication.max-batches-in-flight` | Integer, requires `scan.restore-deduplication.enabled` | `restoreDeduplicationMaxBatchesInFlight` |
 | `scan.watermark-push-down.enabled` | Boolean | the `WatermarkStrategy` of `fromSource(...)`; see [Watermarks generated in the source](#watermarks-generated-in-the-source) |
 | `scan.startup.mode` | `continue-from-subscription` \| `earliest-retained` \| `latest` \| `timestamp` | `PubSubStartPosition.of(mode, ...)` |
 | `scan.startup.timestamp-millis` | Long, required by and only by `timestamp` | the instant of `PubSubStartPosition.of(...)` |

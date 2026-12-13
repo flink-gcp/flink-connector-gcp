@@ -20,12 +20,12 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.connector.source.SourceEvent;
 
 /**
- * Carries one restore-deduplication ledger chunk between a reader and the enumerator (#2049).
+ * Carries one restore-deduplication ledger chunk from a reader to the enumerator (#2049).
  *
  * <p>A reader that is handed a restored chunk uploads it with this event; the enumerator forwards
- * the same event to every reader the current plan gives a split of the chunk's subscription. One
- * event holds one chunk, whose size the reader bounded when it took the checkpoint, so no event
- * approaches the RPC frame size however the state is redistributed.
+ * it, in a {@link LedgerBatchEvent}, to every reader the current plan gives a split of the chunk's
+ * subscription. One event holds one chunk, whose size the reader bounded when it took the
+ * checkpoint, so no event approaches the RPC frame size however the state is redistributed.
  */
 @Internal
 public final class LedgerChunkEvent implements SourceEvent {
