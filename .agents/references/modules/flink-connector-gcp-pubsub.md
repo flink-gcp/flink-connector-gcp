@@ -197,7 +197,23 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   region failover restores subtask state without recreating the enumerator; its timeout counts
   from the first registration. Forwarded chunks are kept until a checkpoint completes outside a
   wait, for a subtask that resets alone before then; the reader takes each restored chunk's
-  payload out of the split, because `SourceOperator` retains restored splits for the execution. Do not route restored chunks through `SupportsSplitReassignmentOnRecovery`: one
+  payload out of the split, because `SourceOperator` retains restored splits for the execution.
+  Forwarding goes through `LedgerForwarder` (#2507): batches of up to 1 MiB, the next one only
+  after the reader's `LedgerBatchProcessedEvent`, at most 1,024 chunks a batch (each chunk's
+  envelope is about 1 KiB at Pub/Sub's longest names, and the enumerator's chunks share no
+  strings), at most `restoreDeduplicationMaxBatchesInFlight` (default 32) in flight across a
+  source's readers, keyed by reader, not by TaskManager location
+  (a location is a host, so TaskManagers sharing one would be served one reader at a time). The
+  per-reader and summary log lines report queue wait, transfer time and the longest batch
+  answer; read them before changing the window. The readers of one subscription that one
+  wait releases share one unmodifiable chunk list; a copy per reader is readers × chunks
+  references. Never
+  send readers their ledgers in one burst: under `NONE` the forwarded volume is ledger × readers,
+  it shares the RPC connections with the heartbeats, and a restore that loses them restores the
+  same ledger again. A reader answers every batch, unreadable chunks included. There is no
+  forwarding timeout: a lost batch or answer fails the subtask, a dead TaskManager is failed by its
+  heartbeat; a global recovery recreates the enumerator, and a regional one cancels the transfer
+  through `addSplitsBack`. Do not route restored chunks through `SupportsSplitReassignmentOnRecovery`: one
   registration event would carry a reader's whole ledger, and a failed send restarts into the same
   state. The restored ledger is never written into later checkpoints. With the setting off the
   reader snapshot stays empty, which is what keeps checkpoint bytes unchanged.

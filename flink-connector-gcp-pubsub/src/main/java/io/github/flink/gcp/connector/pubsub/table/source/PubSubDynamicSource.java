@@ -83,6 +83,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
     private final PubSubSubscriberOptions subscriberOptions;
     private final boolean restoreDeduplication;
     @Nullable private final Duration restoreDeduplicationTtl;
+    @Nullable private final Integer restoreDeduplicationMaxBatchesInFlight;
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
@@ -114,6 +115,8 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
      *     covers
      * @param restoreDeduplicationTtl how long the restored ledger is kept, or {@code null} for the
      *     source's own default
+     * @param restoreDeduplicationMaxBatchesInFlight how many ledger batches the enumerator keeps
+     *     outstanding after a restore, or {@code null} for the source's own default
      * @param serviceAccountKeyFile the service-account JSON key path each reader and the enumerator
      *     load, or {@code null} for application-default credentials
      * @param endpoint the production endpoint to use instead of the default one, or {@code null}
@@ -134,6 +137,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
             PubSubSubscriberOptions subscriberOptions,
             boolean restoreDeduplication,
             @Nullable Duration restoreDeduplicationTtl,
+            @Nullable Integer restoreDeduplicationMaxBatchesInFlight,
             @Nullable String serviceAccountKeyFile,
             @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
@@ -170,6 +174,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 Preconditions.checkNotNull(subscriberOptions, "subscriberOptions must not be null");
         this.restoreDeduplication = restoreDeduplication;
         this.restoreDeduplicationTtl = restoreDeduplicationTtl;
+        this.restoreDeduplicationMaxBatchesInFlight = restoreDeduplicationMaxBatchesInFlight;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
@@ -196,6 +201,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 other.subscriberOptions,
                 other.restoreDeduplication,
                 other.restoreDeduplicationTtl,
+                other.restoreDeduplicationMaxBatchesInFlight,
                 other.serviceAccountKeyFile,
                 other.endpoint,
                 other.emulatorEndpoint,
@@ -302,6 +308,9 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
         if (restoreDeduplicationTtl != null) {
             builder.restoreDeduplicationTtl(restoreDeduplicationTtl);
         }
+        if (restoreDeduplicationMaxBatchesInFlight != null) {
+            builder.restoreDeduplicationMaxBatchesInFlight(restoreDeduplicationMaxBatchesInFlight);
+        }
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
@@ -376,6 +385,9 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 && subscriberOptions.equals(that.subscriberOptions)
                 && restoreDeduplication == that.restoreDeduplication
                 && Objects.equals(restoreDeduplicationTtl, that.restoreDeduplicationTtl)
+                && Objects.equals(
+                        restoreDeduplicationMaxBatchesInFlight,
+                        that.restoreDeduplicationMaxBatchesInFlight)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
@@ -399,6 +411,7 @@ public class PubSubDynamicSource implements ScanTableSource, SupportsReadingMeta
                 subscriberOptions,
                 restoreDeduplication,
                 restoreDeduplicationTtl,
+                restoreDeduplicationMaxBatchesInFlight,
                 serviceAccountKeyFile,
                 endpoint,
                 emulatorEndpoint,

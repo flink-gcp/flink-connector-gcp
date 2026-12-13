@@ -808,9 +808,27 @@ The ledger lands on the readers in whatever way Flink redistributes their state,
 So each reader uploads the ledger chunks it was handed to the enumerator, and the enumerator forwards each subscription's ledger to every reader that consumes the subscription under the current plan: all of its readers under `NONE`, its one owner under `PER_KEY`.
 Splits are assigned only after every restored reader has reported its upload, or two minutes after the first of them registers, whichever comes first, so the ledger a reader is sent arrives before its splits.
 Chunks that reach the enumerator only after the wait suppress nothing: the enumerator drops them, and the reader that uploaded them has already discarded its own copy.
-A reader that registers after the waiting readers have been assigned is forwarded no ledger at all.
+A reader that registers once the forwarding has started is forwarded no ledger at all.
 The enumerator logs a warning that names the readers it stopped waiting for.
-A chunk is at most about 1 MiB, so no event approaches Flink's RPC frame size however a rescale redistributes the state.
+
+Once the wait ends, the enumerator sends each reader its ledger in batches of up to about 1 MiB, several chunks to a batch, and sends the next batch only after the reader reports the previous one processed.
+By default at most 32 batches of a source are in flight across its readers, so at most 32 of its readers are served at a time, in the order they registered; a reader's splits follow its last batch, so it starts consuming as soon as its own ledger is in place.
+The bound exists because the batches go from the JobManager to each TaskManager through the same RPC gateway as the heartbeat requests.
+When every reader's ledger was sent at once, heartbeats timed out in both directions while a large restore at a parallelism of about 100 forwarded its ledger, and each restore that failed this way forwarded the same ledger again.
+The enumerator logs the bytes it collected when the wait ends and the bytes it will forward when the forwarding starts.
+When a reader's transfer finishes, it logs that reader's bytes, how long the reader waited in the queue, and how long its batches then took.
+Once nothing is left to forward, it logs how much its completed transfers forwarded, how many transfers it cancelled or dropped for failed readers, how long that took from the first transfer it queued, and the longest a reader took to answer a batch.
+
+`restoreDeduplicationMaxBatchesInFlight` (`'scan.restore-deduplication.max-batches-in-flight'`) sets that bound of 32.
+It matters only when more of the source's readers are sent a ledger than it allows; under `NONE` every reader of a subscription with a ledger is, so at a parallelism of 32 or less the default never binds.
+Raising it lets more readers receive their ledgers at once, so the last reader of a large ledger starts consuming sooner, and keeps more ledger data outstanding from the JobManager at once, up to about 1 MiB of payload a batch, on the RPC gateway the heartbeat requests share; that outstanding volume is what the bound exists to limit.
+It also lets more readers on one TaskManager build their ledgers at the same time, which raises that TaskManager's transient heap use while their tables grow, though not what each reader holds once its ledger is in place.
+Lowering it keeps less outstanding and makes the restore take longer.
+Whatever the value, one TaskManager's connection carries at most one batch for each of its readers at a time, and the value changes neither how much the restore forwards in total nor how much each reader holds.
+The default is sized for a large ledger, about a hundred full chunks sent to each of about a hundred readers, where a reader takes a few seconds to add its ledger and eight batches in flight would keep the last reader waiting about a minute.
+A smaller ledger has small batches and few of them, so the default keeps little outstanding, and most jobs have no reason to change it; above 32 readers they still take turns, each turn lasting until the reader has answered all of its batches.
+Before changing it, read the log lines above: readers that wait long in the queue while batches are answered quickly argue for a larger value, while answers that slow down as the value rises mean that something other than the bound, such as the network or the TaskManagers, limits the forwarding.
+A chunk's ledger payload, like a batch's, is at most about 1 MiB, and a batch holds at most 1,024 chunks, since each chunk also carries its subscription and split id; at Pub/Sub's longest project and subscription names a full batch was measured at about 2 MB serialized, so no event approaches Flink's 10 MiB RPC frame size however a rescale redistributes the state.
 
 **Scope.**
 Every AdaptiveScheduler restart is a restore of the whole job, so rescales in both directions and failures under that scheduler are handled.
@@ -832,10 +850,15 @@ A redelivery from an earlier restore that arrives after a later one can therefor
 - **Checkpoint state**: each checkpoint holds about one checkpoint interval's message ids, front-coded per subscription, and the reader encodes them on the task thread while it takes the snapshot.
   Measured on 20,000 ids the service assigned to one topic (17-digit decimal strings), the encoding takes about 3.1 bytes per id, and about 3.9 bytes for a random tenth of them, as one of several readers sharing a subscription under `NONE` holds; one million messages per interval is therefore a few megabytes per checkpoint.
   Encoding 200,000 such ids took about 15 ms on one workstation core, and one million about 75 ms.
-- **Memory and per-record work after a restore**: each reader a restore forwards the ledger to holds up to its subscription's whole restored ledger until it expires, at about 40 bytes per id of the 17-digit shape the service was measured assigning.
+- **Memory and per-record work after a restore**: each reader a restore forwards the ledger to holds up to its subscription's whole restored ledger until it expires; a large ledger takes 16 to 33 bytes per id of the 17-digit shape the service was measured assigning.
+  The ledger's table doubles when it is half full, so the figure depends on where the count falls between two doublings, and while it doubles the old and new tables briefly coexist, at up to about 49 bytes per id.
+  For example, 25.8 million ids take about 520 MiB in each reader, so a TaskManager holds that once for each of its slots that runs a reader of the subscription.
   While it lives, each delivery costs one hash lookup; once it has expired, a delivery costs a field read.
 - **Downgrade**: a checkpoint taken with the setting on holds ledger chunks that a connector before 1.4.0 cannot read, so it cannot restore that checkpoint. Turn the setting off and let one checkpoint complete before moving to an earlier version; with the setting off the reader's state is empty again.
-- **Restore**: the ledger crosses the network twice, once to the enumerator and once to each reader of its subscription, and consuming starts only after the transfer.
+- **Restore**: the ledger crosses the network twice, once to the enumerator and once to each reader of its subscription, and a reader starts consuming only after its own transfer.
+  Under `NONE` the second crossing carries the subscription's ledger once per reader, so a restore forwards the ledger's size times the number of readers it restores onto.
+  For example, at a parallelism of 100, if each reader's share of the ledger is about 100,000 ids, the ledger is about 40 MB and the restore forwards about 4 GB through the JobManager.
+  The last readers start that much later, and each reader holds the whole ledger in memory, as the previous item describes.
 - **Seek**: a seek during the ledger's lifetime replays messages, and a replayed message that is in the ledger is suppressed like a redelivery.
 - **Exactly-once delivery** subscriptions stay rejected by the [startup check](#startup-check); this setting does not change that.
 

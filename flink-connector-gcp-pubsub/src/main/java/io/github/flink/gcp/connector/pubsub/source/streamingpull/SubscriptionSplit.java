@@ -51,7 +51,10 @@ import java.util.Objects;
 @Internal
 public final class SubscriptionSplit implements SourceSplit, Serializable {
 
-    /** Serializable so that a ledger chunk can travel inside a {@link LedgerChunkEvent}. */
+    /**
+     * Serializable so that a ledger chunk can travel inside a {@link LedgerChunkEvent} or a {@link
+     * LedgerBatchEvent}.
+     */
     private static final long serialVersionUID = 1L;
 
     private final SubscriptionDestination subscription;

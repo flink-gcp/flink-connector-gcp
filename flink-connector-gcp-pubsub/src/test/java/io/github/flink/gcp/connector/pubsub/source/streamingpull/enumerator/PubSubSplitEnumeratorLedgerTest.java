@@ -23,12 +23,15 @@ import io.github.flink.gcp.connector.pubsub.source.PubSubSource;
 import io.github.flink.gcp.connector.pubsub.source.PubSubSourceConfig;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
+import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerBatchEvent;
+import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerBatchProcessedEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerChunkEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerUploadedEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubEnumeratorState;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubStreamingPullSource;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.SubscriptionSplit;
 import io.github.flink.gcp.connector.pubsub.source.subscriptions.SubscriptionInfo;
+import io.github.flink.gcp.connector.testutils.LogCapture;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
@@ -90,7 +93,8 @@ class PubSubSplitEnumeratorLedgerTest {
                     context.assignedSplits(subtask).get(0).getSubscription();
             SubscriptionSplit expectedChunk = consumed.equals(SUB_A) ? CHUNK_A : CHUNK_B;
             assertThat(deliveries).hasSize(2);
-            assertThat(((LedgerChunkEvent) deliveries.get(0)).chunk()).isEqualTo(expectedChunk);
+            assertThat(((LedgerBatchEvent) deliveries.get(0)).chunks())
+                    .containsExactly(expectedChunk);
             assertThat(deliveries.get(1)).isEqualTo(context.assignedSplits(subtask));
         }
     }
@@ -363,7 +367,8 @@ class PubSubSplitEnumeratorLedgerTest {
         context.runAsyncCalls();
 
         assertThat(context.deliveries(0)).hasSize(2);
-        assertThat(((LedgerChunkEvent) context.deliveries(0).get(0)).chunk()).isEqualTo(CHUNK_A);
+        assertThat(((LedgerBatchEvent) context.deliveries(0).get(0)).chunks())
+                .containsExactly(CHUNK_A);
         assertThat(context.deliveries(0).get(1)).isEqualTo(context.assignedSplits(0));
     }
 
@@ -401,11 +406,227 @@ class PubSubSplitEnumeratorLedgerTest {
         assertThat(context.assignedSplits(0)).hasSize(1);
     }
 
+    @Test
+    void aResetDuringForwardingStartsThatReadersLedgerOverAndIgnoresTheOldReport() {
+        // Two chunks too large to share a batch, so the transfer takes two round trips.
+        SubscriptionSplit large1 =
+                SubscriptionSplit.ledgerChunk(
+                        SUB_A, "7-0-0", new byte[LedgerForwarder.BATCH_BYTES / 2 + 1]);
+        SubscriptionSplit large2 =
+                SubscriptionSplit.ledgerChunk(
+                        SUB_A, "7-0-1", new byte[LedgerForwarder.BATCH_BYTES / 2 + 1]);
+        FakeSplitEnumeratorContext context = new FakeSplitEnumeratorContext(1);
+        PubSubSplitEnumerator enumerator =
+                start(
+                        context,
+                        OrderingMode.NONE,
+                        true,
+                        new PubSubEnumeratorState(List.of(SUB_A), true),
+                        SUB_A);
+        register(context, enumerator, 1);
+        enumerator.handleSourceEvent(0, new LedgerChunkEvent(large1));
+        enumerator.handleSourceEvent(0, new LedgerChunkEvent(large2));
+        enumerator.handleSourceEvent(0, new LedgerUploadedEvent());
+        assertThat(chunksSentTo(context, 0)).containsExactly(large1);
+        long firstTransfer = ((LedgerBatchEvent) context.deliveries(0).get(0)).transferId();
+
+        enumerator.addSplitsBack(List.of(), 0);
+        enumerator.addReader(0);
+        // The reset attempt's report arrives late; it must not advance the new transfer.
+        enumerator.handleSourceEvent(0, new LedgerBatchProcessedEvent(firstTransfer));
+        enumerator.handleSourceEvent(0, new LedgerUploadedEvent());
+        assertThat(chunksSentTo(context, 0)).containsExactly(large1, large1);
+        assertThat(context.assignedSplits(0)).isEmpty();
+        enumerator.handleSourceEvent(0, new LedgerBatchProcessedEvent(firstTransfer));
+        assertThat(chunksSentTo(context, 0)).containsExactly(large1, large1);
+
+        reportProcessed(context, enumerator, 0);
+
+        assertThat(chunksSentTo(context, 0)).containsExactly(large1, large1, large2);
+        assertThat(context.assignedSplits(0)).hasSize(1);
+    }
+
+    @Test
+    void readersWithoutALedgerAreAssignedAtOnceAndTheRestInRegistrationOrder() {
+        // Readers alternate between the two subscriptions; only A has a ledger, so two of its
+        // readers queue behind the forwarder's places while B's start consuming at once.
+        int places = PubSubSourceConfig.DEFAULT_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT;
+        int firstQueued = 2 * places;
+        int secondQueued = firstQueued + 2;
+        int parallelism = secondQueued + 2;
+        FakeSplitEnumeratorContext context = new FakeSplitEnumeratorContext(parallelism);
+        PubSubSplitEnumerator enumerator = start(context, OrderingMode.NONE, true, RESTORED);
+        register(context, enumerator, parallelism);
+        enumerator.handleSourceEvent(3, new LedgerChunkEvent(CHUNK_A));
+        for (int subtask = 0; subtask < parallelism; subtask++) {
+            enumerator.handleSourceEvent(subtask, new LedgerUploadedEvent());
+        }
+
+        for (int subtask = 1; subtask < parallelism; subtask += 2) {
+            assertThat(context.assignedSplits(subtask).get(0).getSubscription()).isEqualTo(SUB_B);
+            assertThat(chunksSentTo(context, subtask)).isEmpty();
+        }
+        for (int subtask = 0; subtask < firstQueued; subtask += 2) {
+            assertThat(context.deliveries(subtask)).hasSize(2);
+            assertThat(chunksSentTo(context, subtask)).containsExactly(CHUNK_A);
+        }
+        assertThat(context.deliveries(firstQueued)).isEmpty();
+        assertThat(context.deliveries(secondQueued)).isEmpty();
+
+        // A checkpoint completing now replaces the restore point, but not what queued readers
+        // are about to be sent.
+        enumerator.notifyCheckpointComplete(9L);
+        reportProcessed(context, enumerator, 0);
+        assertThat(chunksSentTo(context, firstQueued)).containsExactly(CHUNK_A);
+        assertThat(context.deliveries(secondQueued)).isEmpty();
+        reportProcessed(context, enumerator, 2);
+
+        assertThat(chunksSentTo(context, secondQueued)).containsExactly(CHUNK_A);
+        assertThat(context.assignedSplits(secondQueued)).hasSize(1);
+    }
+
+    @Test
+    void readersOfOneSubscriptionShareOneChunkListRatherThanACopyEach() {
+        // A copy per reader would hold readers × chunks references on the JobManager.
+        int parallelism =
+                PubSubSourceConfig.DEFAULT_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT + 12;
+        FakeSplitEnumeratorContext context = new FakeSplitEnumeratorContext(parallelism);
+        PubSubSplitEnumerator enumerator =
+                start(
+                        context,
+                        OrderingMode.NONE,
+                        true,
+                        new PubSubEnumeratorState(List.of(SUB_A), true),
+                        SUB_A);
+        register(context, enumerator, parallelism);
+        enumerator.handleSourceEvent(3, new LedgerChunkEvent(CHUNK_A));
+        for (int subtask = 0; subtask < parallelism; subtask++) {
+            enumerator.handleSourceEvent(subtask, new LedgerUploadedEvent());
+        }
+
+        List<List<SubscriptionSplit>> queued = enumerator.ledgerForwarder().queuedChunkLists();
+        assertThat(queued)
+                .hasSize(
+                        parallelism
+                                - PubSubSourceConfig
+                                        .DEFAULT_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT);
+        for (List<SubscriptionSplit> chunks : queued) {
+            assertThat(chunks).isSameAs(queued.get(0)).containsExactly(CHUNK_A);
+        }
+    }
+
+    @Test
+    void aResetWhileReadersWaitTheirTurnReopensTheWaitForItAloneAndTheOthersCarryOn() {
+        // As above, the readers of A beyond the forwarder's places wait their turn.
+        int places = PubSubSourceConfig.DEFAULT_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT;
+        int firstQueued = 2 * places;
+        int reset = firstQueued + 2;
+        int parallelism = reset + 2;
+        FakeSplitEnumeratorContext context = new FakeSplitEnumeratorContext(parallelism);
+        PubSubSplitEnumerator enumerator = start(context, OrderingMode.NONE, true, RESTORED);
+        register(context, enumerator, parallelism);
+        enumerator.handleSourceEvent(3, new LedgerChunkEvent(CHUNK_A));
+        for (int subtask = 0; subtask < parallelism; subtask++) {
+            enumerator.handleSourceEvent(subtask, new LedgerUploadedEvent());
+        }
+
+        // A queued reader fails, as Flink reports it: unregistered, then reset.
+        context.unregisterReader(reset);
+        enumerator.addSplitsBack(List.of(), reset);
+        // The second wait is open; a checkpoint completing during it keeps the forwarded chunks.
+        enumerator.notifyCheckpointComplete(9L);
+        reportProcessed(context, enumerator, 0);
+
+        // The reader queued with it still gets its ledger and its splits.
+        assertThat(chunksSentTo(context, firstQueued)).containsExactly(CHUNK_A);
+        assertThat(context.assignedSplits(firstQueued)).hasSize(1);
+        assertThat(context.deliveries(reset)).isEmpty();
+
+        context.registerReader(reset);
+        enumerator.addReader(reset);
+        enumerator.handleSourceEvent(reset, new LedgerUploadedEvent());
+        // It joins the end of the queue, behind the transfers that hold every place.
+        assertThat(context.deliveries(reset)).isEmpty();
+        for (int subtask = 2; subtask <= firstQueued; subtask += 2) {
+            reportProcessed(context, enumerator, subtask);
+        }
+
+        assertThat(chunksSentTo(context, reset)).containsExactly(CHUNK_A);
+        assertThat(context.assignedSplits(reset)).hasSize(1);
+    }
+
+    @Test
+    void theConfiguredWindowBoundsHowManyReadersAreSentTheirLedgerAtOnce() {
+        int parallelism = 5;
+        FakeSplitEnumeratorContext context = new FakeSplitEnumeratorContext(parallelism);
+        PubSubSourceConfig<?> config =
+                ((PubSubStreamingPullSource<String>)
+                                PubSubSource.<String>builder()
+                                        .deserializer(
+                                                PubSubDeserializationSchema.payload(
+                                                        new SimpleStringSchema()))
+                                        .subscriptions(SUB_A)
+                                        .orderingMode(OrderingMode.NONE)
+                                        .restoreDeduplication(true)
+                                        .restoreDeduplicationMaxBatchesInFlight(2)
+                                        .build())
+                        .getConfig();
+        PubSubSplitEnumerator enumerator =
+                new PubSubSplitEnumerator(
+                        context,
+                        config,
+                        admin(OrderingMode.NONE, SUB_A),
+                        new PubSubEnumeratorState(List.of(SUB_A), true));
+        enumerator.start();
+        context.runAsyncCalls();
+        register(context, enumerator, parallelism);
+        enumerator.handleSourceEvent(3, new LedgerChunkEvent(CHUNK_A));
+        try (LogCapture capture =
+                LogCapture.of(PubSubSplitEnumerator.class, LogCapture.Level.INFO)) {
+            for (int subtask = 0; subtask < parallelism; subtask++) {
+                enumerator.handleSourceEvent(subtask, new LedgerUploadedEvent());
+            }
+            // The log names the configured window, not the default.
+            assertThat(capture.getMessages())
+                    .anyMatch(
+                            m ->
+                                    m.startsWith("Forwarding ")
+                                            && m.contains(" at most 2 batch(es) of up to"));
+        }
+
+        assertThat(chunksSentTo(context, 0)).containsExactly(CHUNK_A);
+        assertThat(chunksSentTo(context, 1)).containsExactly(CHUNK_A);
+        for (int subtask = 2; subtask < parallelism; subtask++) {
+            assertThat(chunksSentTo(context, subtask)).isEmpty();
+        }
+
+        reportProcessed(context, enumerator, 0);
+
+        assertThat(chunksSentTo(context, 2)).containsExactly(CHUNK_A);
+        assertThat(chunksSentTo(context, 3)).isEmpty();
+    }
+
+    /** Answers the last batch the subtask was sent, as its reader does. */
+    private static void reportProcessed(
+            FakeSplitEnumeratorContext context, PubSubSplitEnumerator enumerator, int subtask) {
+        List<Object> deliveries = context.deliveries(subtask);
+        for (int i = deliveries.size() - 1; i >= 0; i--) {
+            if (deliveries.get(i) instanceof LedgerBatchEvent) {
+                enumerator.handleSourceEvent(
+                        subtask,
+                        new LedgerBatchProcessedEvent(
+                                ((LedgerBatchEvent) deliveries.get(i)).transferId()));
+                return;
+            }
+        }
+        throw new AssertionError("Subtask " + subtask + " was sent no ledger batch.");
+    }
+
     private static List<SubscriptionSplit> chunksSentTo(
             FakeSplitEnumeratorContext context, int subtask) {
         return context.deliveries(subtask).stream()
-                .filter(LedgerChunkEvent.class::isInstance)
-                .map(event -> ((LedgerChunkEvent) event).chunk())
+                .filter(LedgerBatchEvent.class::isInstance)
+                .flatMap(event -> ((LedgerBatchEvent) event).chunks().stream())
                 .collect(Collectors.toList());
     }
 

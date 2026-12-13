@@ -40,6 +40,14 @@ public final class PubSubSourceConfig<T> implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * How many restore-deduplication ledger batches the enumerator keeps in flight across a
+     * source's readers when the builder sets none.
+     *
+     * <p>Sized for a large ledger; ADR-0198 records the restores and measurements behind it.
+     */
+    public static final int DEFAULT_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT = 32;
+
     private final List<SubscriptionDestination> subscriptions;
     private final Map<SubscriptionDestination, SubscriptionCreateOptions> createOptions;
     private final PubSubDeserializationSchema<T> deserializationSchema;
@@ -51,6 +59,7 @@ public final class PubSubSourceConfig<T> implements Serializable {
     private final ClientEndpoint endpoint;
     @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
     @Nullable private final Duration restoreDeduplicationTtl;
+    private final int restoreDeduplicationMaxBatchesInFlight;
 
     PubSubSourceConfig(
             List<SubscriptionDestination> subscriptions,
@@ -63,7 +72,8 @@ public final class PubSubSourceConfig<T> implements Serializable {
             @Nullable String serviceAccountKeyFile,
             ClientEndpoint endpoint,
             @Nullable OpenTelemetrySupplier openTelemetrySupplier,
-            @Nullable Duration restoreDeduplicationTtl) {
+            @Nullable Duration restoreDeduplicationTtl,
+            int restoreDeduplicationMaxBatchesInFlight) {
         this.subscriptions = subscriptions;
         this.createOptions = createOptions;
         this.deserializationSchema = deserializationSchema;
@@ -75,6 +85,7 @@ public final class PubSubSourceConfig<T> implements Serializable {
         this.endpoint = endpoint;
         this.openTelemetrySupplier = openTelemetrySupplier;
         this.restoreDeduplicationTtl = restoreDeduplicationTtl;
+        this.restoreDeduplicationMaxBatchesInFlight = restoreDeduplicationMaxBatchesInFlight;
     }
 
     /**
@@ -84,6 +95,14 @@ public final class PubSubSourceConfig<T> implements Serializable {
     @Nullable
     public Duration getRestoreDeduplicationTtl() {
         return restoreDeduplicationTtl;
+    }
+
+    /**
+     * Returns how many restore-deduplication ledger batches the enumerator keeps in flight across
+     * the source's readers. The builder resolves the default, so the value is always positive.
+     */
+    public int getRestoreDeduplicationMaxBatchesInFlight() {
+        return restoreDeduplicationMaxBatchesInFlight;
     }
 
     /** Returns the subscriptions to consume, in assignment order. */

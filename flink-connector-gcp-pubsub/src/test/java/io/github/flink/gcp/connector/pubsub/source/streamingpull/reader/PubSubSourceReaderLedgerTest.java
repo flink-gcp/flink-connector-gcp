@@ -30,6 +30,8 @@ import com.google.pubsub.v1.PubsubMessage;
 import io.github.flink.gcp.connector.pubsub.source.DeserializationFailurePolicy;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
 import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializationSchema;
+import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerBatchEvent;
+import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerBatchProcessedEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerChunkEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerUploadedEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.MessageIdLedgerCodec;
@@ -148,7 +150,7 @@ class PubSubSourceReaderLedgerTest {
         try (PubSubSourceReader<String> reader = reader(ledger)) {
             reader.addSplits(List.of(restoredChunk()));
             reader.start();
-            reader.handleSourceEvents(new LedgerChunkEvent(restoredChunk()));
+            reader.handleSourceEvents(batchOf(restoredChunk()));
             reader.addSplits(List.of(SPLIT));
 
             assertThat(reader.snapshotState(6L)).isEmpty();
@@ -158,7 +160,7 @@ class PubSubSourceReaderLedgerTest {
     @Test
     void aCheckpointDropsAnExpiredLedgerEvenWithoutDeliveries() throws Exception {
         try (PubSubSourceReader<String> reader = reader(ledger)) {
-            reader.handleSourceEvents(new LedgerChunkEvent(restoredChunk()));
+            reader.handleSourceEvents(batchOf(restoredChunk()));
             reader.addSplits(List.of(SPLIT));
             clock.addAndGet(Duration.ofMinutes(5).toNanos());
 
@@ -244,7 +246,7 @@ class PubSubSourceReaderLedgerTest {
     @Test
     void aForwardedChunkFillsTheLedger() throws Exception {
         try (PubSubSourceReader<String> reader = reader(ledger)) {
-            reader.handleSourceEvents(new LedgerChunkEvent(restoredChunk()));
+            reader.handleSourceEvents(batchOf(restoredChunk()));
 
             assertThat(ledger.suppresses(SUB, "r1")).isTrue();
             assertThat(ledger.suppresses(SUB, "r2")).isTrue();
@@ -256,11 +258,43 @@ class PubSubSourceReaderLedgerTest {
     void anUnreadableChunkIsIgnoredRatherThanFailingTheRestore() throws Exception {
         try (PubSubSourceReader<String> reader = reader(ledger)) {
             reader.handleSourceEvents(
-                    new LedgerChunkEvent(
-                            SubscriptionSplit.ledgerChunk(SUB, "4-0-1", new byte[] {42})));
+                    batchOf(SubscriptionSplit.ledgerChunk(SUB, "4-0-1", new byte[] {42})));
 
             assertThat(ledger.size()).isZero();
         }
+    }
+
+    @Test
+    void everyBatchIsReportedProcessedEvenWithAnUnreadableChunkInIt() throws Exception {
+        try (PubSubSourceReader<String> reader = reader(ledger)) {
+            reader.handleSourceEvents(
+                    new LedgerBatchEvent(
+                            41L,
+                            List.of(
+                                    SubscriptionSplit.ledgerChunk(SUB, "4-0-1", new byte[] {42}),
+                                    restoredChunk())));
+
+            // The readable chunk still lands, and the enumerator hears back about the batch.
+            assertThat(ledger.suppresses(SUB, "r1")).isTrue();
+            assertThat(context.sentEvents()).hasSize(1);
+            assertThat(((LedgerBatchProcessedEvent) context.sentEvents().get(0)).transferId())
+                    .isEqualTo(41L);
+        }
+    }
+
+    @Test
+    void withDeduplicationOffABatchIsStillReportedProcessed() throws Exception {
+        try (PubSubSourceReader<String> reader = reader(null)) {
+            reader.handleSourceEvents(new LedgerBatchEvent(5L, List.of(restoredChunk())));
+
+            assertThat(context.sentEvents()).hasSize(1);
+            assertThat(((LedgerBatchProcessedEvent) context.sentEvents().get(0)).transferId())
+                    .isEqualTo(5L);
+        }
+    }
+
+    private static LedgerBatchEvent batchOf(SubscriptionSplit chunk) {
+        return new LedgerBatchEvent(1L, List.of(chunk));
     }
 
     @Test
@@ -269,7 +303,7 @@ class PubSubSourceReaderLedgerTest {
             // Restored chunks arrive through addSplits too, but consume nothing, so they leave
             // the clock stopped while the enumerator collects the ledger.
             reader.addSplits(List.of(restoredChunk()));
-            reader.handleSourceEvents(new LedgerChunkEvent(restoredChunk()));
+            reader.handleSourceEvents(batchOf(restoredChunk()));
             clock.addAndGet(Duration.ofHours(1).toNanos());
             assertThat(ledger.suppresses(SUB, "r1")).isTrue();
 

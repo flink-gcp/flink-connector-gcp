@@ -33,6 +33,7 @@ import io.github.flink.gcp.connector.pubsub.source.PubSubSourceConfig;
 import io.github.flink.gcp.connector.pubsub.source.PubSubStartPosition;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionCreateOptions;
 import io.github.flink.gcp.connector.pubsub.source.SubscriptionDestination;
+import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerBatchProcessedEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerChunkEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.LedgerUploadedEvent;
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.PubSubEnumeratorState;
@@ -50,6 +51,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -157,9 +159,15 @@ public class PubSubSplitEnumerator
     /**
      * The chunks to forward with each assignment, by subscription, once the wait ends. Dropped
      * after the readers waiting at that point are assigned: a reader that registers later was not
-     * part of the wait, and a subtask that kept running is not sent a restored ledger.
+     * part of the wait, and a subtask that kept running is not sent a restored ledger. The lists
+     * are unmodifiable and shared by every transfer of their subscription that this wait starts,
+     * since under {@link OrderingMode#NONE} a copy per reader would hold readers × chunks
+     * references.
      */
     @Nullable private Map<SubscriptionDestination, List<SubscriptionSplit>> ledgerToForward;
+
+    /** The payload bytes of each list in {@code ledgerToForward}, summed once. */
+    private Map<SubscriptionDestination, Long> ledgerBytesToForward = Collections.emptyMap();
 
     /**
      * Every chunk forwarded since the last wait ended, by split id, kept until a checkpoint
@@ -169,6 +177,9 @@ public class PubSubSplitEnumerator
      * point, and its own ledger is what a later reset restores.
      */
     private final Map<String, SubscriptionSplit> forwardedChunks = new LinkedHashMap<>();
+
+    /** Sends each assigned reader its ledger with a bounded number of batches in flight (#2507). */
+    private final LedgerForwarder ledgerForwarder;
 
     private boolean startPositionApplied;
 
@@ -203,6 +214,12 @@ public class PubSubSplitEnumerator
         this.config = config;
         this.admin = admin;
         this.restoredState = restoredState;
+        this.ledgerForwarder =
+                new LedgerForwarder(
+                        context,
+                        this::assignSplits,
+                        config.getRestoreDeduplicationMaxBatchesInFlight(),
+                        System::nanoTime);
         this.startupCheckFailures =
                 new AsyncStartupFailureReporter(
                         LOG,
@@ -461,11 +478,28 @@ public class PubSubSplitEnumerator
         if (!startupCheckComplete || !awaitedUploads.isEmpty()) {
             return;
         }
+        int forwardedTo = 0;
+        long forwardedBytes = 0;
         for (int subtaskId : pendingReaders) {
-            assign(subtaskId);
+            long bytes = assign(subtaskId);
+            if (bytes > 0) {
+                forwardedTo++;
+                forwardedBytes += bytes;
+            }
+        }
+        if (forwardedTo > 0) {
+            LOG.info(
+                    "Forwarding {} bytes of deduplication ledger to {} source subtask(s), at most {}"
+                            + " batch(es) of up to {} bytes in flight at a time; each subtask's"
+                            + " splits follow its last batch.",
+                    forwardedBytes,
+                    forwardedTo,
+                    config.getRestoreDeduplicationMaxBatchesInFlight(),
+                    LedgerForwarder.BATCH_BYTES);
         }
         pendingReaders.clear();
         ledgerToForward = null;
+        ledgerBytesToForward = Collections.emptyMap();
     }
 
     private boolean deduplicates() {
@@ -517,10 +551,21 @@ public class PubSubSplitEnumerator
                     .computeIfAbsent(chunk.getSubscription(), key -> new ArrayList<>())
                     .add(chunk);
         }
+        Map<SubscriptionDestination, Long> bytes = new HashMap<>();
+        long totalBytes = 0;
+        for (Map.Entry<SubscriptionDestination, List<SubscriptionSplit>> entry :
+                bySubscription.entrySet()) {
+            long subscriptionBytes = LedgerForwarder.bytesOf(entry.getValue());
+            bytes.put(entry.getKey(), subscriptionBytes);
+            totalBytes += subscriptionBytes;
+            entry.setValue(Collections.unmodifiableList(entry.getValue()));
+        }
         ledgerToForward = bySubscription;
+        ledgerBytesToForward = bytes;
         LOG.info(
-                "Deduplication ledger collected: {} chunk(s) across {} subscription(s).",
-                bySubscription.values().stream().mapToInt(List::size).sum(),
+                "Deduplication ledger collected: {} chunk(s), {} bytes across {} subscription(s).",
+                forwardedChunks.size(),
+                totalBytes,
                 bySubscription.size());
         assignPendingReaders();
     }
@@ -574,15 +619,20 @@ public class PubSubSplitEnumerator
         assign(subtaskId);
     }
 
-    /** Hands a subtask its splits, or finishes it when the plan gives it none. */
-    private void assign(int subtaskId) {
+    /**
+     * Hands a subtask its splits, after its ledger when there is one, or finishes it when the plan
+     * gives it none.
+     *
+     * @return the ledger bytes the subtask will be forwarded
+     */
+    private long assign(int subtaskId) {
         if (!context.registeredReaders().containsKey(subtaskId)) {
             // It failed while it was parked. Nothing to do: the plan is deterministic, so it is
             // handed exactly the same splits when it re-registers.
             LOG.info(
                     "Source subtask {} is no longer registered; skipping its assignment.",
                     subtaskId);
-            return;
+            return 0;
         }
         List<SubscriptionSplit> splits = plan.splitsFor(subtaskId);
         if (splits.isEmpty()) {
@@ -593,42 +643,60 @@ public class PubSubSplitEnumerator
                     "Source subtask {} has no subscription to consume; signalling no more splits.",
                     subtaskId);
             context.signalNoMoreSplits(subtaskId);
-            return;
+            return 0;
         }
-        forwardLedger(subtaskId, splits);
+        Set<SubscriptionDestination> consumed = new LinkedHashSet<>();
+        for (SubscriptionSplit split : splits) {
+            consumed.add(split.getSubscription());
+        }
+        long bytes = 0;
+        for (SubscriptionDestination subscription : consumed) {
+            bytes += ledgerBytesToForward.getOrDefault(subscription, 0L);
+        }
+        // The forwarder calls assignSplits at once without chunks, otherwise right after the last
+        // batch on the same ordered gateway, so the ledger is in place before any subscriber
+        // starts.
+        ledgerForwarder.forward(subtaskId, ledgerChunksFor(consumed));
+        return bytes;
+    }
+
+    /**
+     * Hands a subtask the splits the plan gives it. Both callers, {@link #assign(int)} and the
+     * forwarder, have just checked that the subtask is registered.
+     */
+    private void assignSplits(int subtaskId) {
+        List<SubscriptionSplit> splits = plan.splitsFor(subtaskId);
         LOG.info("Assigning splits {} to source subtask {}.", splits, subtaskId);
         subtasksWithSplits.add(subtaskId);
         context.assignSplits(new SplitsAssignment<>(Collections.singletonMap(subtaskId, splits)));
     }
 
     /**
-     * Sends a subtask the ledger chunks of every subscription it is about to consume. Under {@link
+     * Returns the ledger chunks of every subscription a subtask is about to consume. Under {@link
      * OrderingMode#NONE} several subtasks consume one subscription and Pub/Sub may redeliver to any
-     * of them, so each receives that subscription's whole ledger. The chunks precede the assignment
-     * on the same ordered gateway, so the ledger is in place before any subscriber starts.
+     * of them, so each receives that subscription's whole ledger. A subtask that consumes one
+     * subscription, every subtask under {@code NONE} unless subscriptions outnumber subtasks, gets
+     * the shared list itself; one that consumes several is the only consumer of each, so copying
+     * their lists stays linear in the ledger.
      */
-    private void forwardLedger(int subtaskId, List<SubscriptionSplit> splits) {
+    private List<SubscriptionSplit> ledgerChunksFor(Set<SubscriptionDestination> consumed) {
         if (ledgerToForward == null || ledgerToForward.isEmpty()) {
-            return;
+            return Collections.emptyList();
         }
-        Set<SubscriptionDestination> consumed = new LinkedHashSet<>();
-        for (SubscriptionSplit split : splits) {
-            consumed.add(split.getSubscription());
+        if (consumed.size() == 1) {
+            return ledgerToForward.getOrDefault(
+                    consumed.iterator().next(), Collections.emptyList());
         }
-        int sent = 0;
+        List<SubscriptionSplit> chunks = new ArrayList<>();
         for (SubscriptionDestination subscription : consumed) {
-            for (SubscriptionSplit chunk :
-                    ledgerToForward.getOrDefault(subscription, Collections.emptyList())) {
-                context.sendEventToSourceReader(subtaskId, new LedgerChunkEvent(chunk));
-                sent++;
-            }
+            chunks.addAll(ledgerToForward.getOrDefault(subscription, Collections.emptyList()));
         }
-        if (sent > 0) {
-            LOG.info(
-                    "Forwarded {} deduplication ledger chunk(s) to source subtask {}.",
-                    sent,
-                    subtaskId);
-        }
+        return chunks;
+    }
+
+    @VisibleForTesting
+    LedgerForwarder ledgerForwarder() {
+        return ledgerForwarder;
     }
 
     @Override
@@ -638,6 +706,8 @@ public class PubSubSplitEnumerator
         // of its assignment, so its size says nothing about what the subtask still holds.
         subtasksWithSplits.remove(subtaskId);
         subtasksWithoutSplits.remove(subtaskId);
+        // A batch outstanding to the reset attempt is never answered; give its place back.
+        ledgerForwarder.cancel(subtaskId);
         // Splits carry no progress state and the assignment is deterministic, so the returned
         // splits need no bookkeeping: the restarted subtask re-registers through addReader and is
         // handed exactly the same splits again.
@@ -671,6 +741,11 @@ public class PubSubSplitEnumerator
             }
             // Otherwise the wait already ended without this subtask, and its chunks reach no one;
             // that costs their duplicates only.
+            return;
+        }
+        if (sourceEvent instanceof LedgerBatchProcessedEvent) {
+            ledgerForwarder.processed(
+                    subtaskId, ((LedgerBatchProcessedEvent) sourceEvent).transferId());
             return;
         }
         if (sourceEvent instanceof LedgerUploadedEvent) {
@@ -714,6 +789,7 @@ public class PubSubSplitEnumerator
     public void notifyCheckpointComplete(long checkpointId) {
         if (awaitedUploads.isEmpty()) {
             // A completed checkpoint is the restore point from now on; it carries its own ledger.
+            // Transfers still in progress hold their own chunks.
             forwardedChunks.clear();
         }
     }

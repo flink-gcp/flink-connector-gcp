@@ -387,6 +387,26 @@ public final class PubSubConnectorOptions {
                                     + " 'scan.restore-deduplication.enabled'.");
 
     /**
+     * How many restore-deduplication ledger batches the enumerator keeps outstanding at once across
+     * the source's readers after a restore, which is also at most how many readers receive their
+     * ledgers at a time. A larger value lets the readers of a large ledger start consuming sooner
+     * and keeps more ledger data outstanding from the JobManager, up to about 1 MiB of payload a
+     * batch. Requires 'scan.restore-deduplication.enabled'.
+     */
+    public static final ConfigOption<Integer> SCAN_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT =
+            ConfigOptions.key("scan.restore-deduplication.max-batches-in-flight")
+                    .intType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "How many restore-deduplication ledger batches the enumerator keeps"
+                                    + " outstanding at once across the source's readers after a restore, which"
+                                    + " is also at most how many readers receive their ledgers at a time. A"
+                                    + " larger value lets the readers of a large ledger start consuming sooner"
+                                    + " and keeps more ledger data outstanding from the JobManager, up to about"
+                                    + " 1 MiB of payload a batch. Requires"
+                                    + " 'scan.restore-deduplication.enabled'.");
+
+    /**
      * Whether the source generates the table's WATERMARK itself, per split, which is what makes the
      * 'scan.watermark.*' table options, such as watermark alignment, take effect. On Flink 2.x the
      * table's lineage then has no connector namespace or 'gcp' facet. A positive

@@ -111,6 +111,7 @@ public class PubSubDynamicTableFactory
                         PubSubConnectorOptions.SCAN_FIRST_CHECKPOINT_TIMEOUT,
                         PubSubConnectorOptions.SCAN_RESTORE_DEDUPLICATION_ENABLED,
                         PubSubConnectorOptions.SCAN_RESTORE_DEDUPLICATION_TTL,
+                        PubSubConnectorOptions.SCAN_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT,
                         PubSubConnectorOptions.SCAN_WATERMARK_PUSH_DOWN_ENABLED,
                         PubSubConnectorOptions.SCAN_STARTUP_MODE,
                         PubSubConnectorOptions.SCAN_STARTUP_TIMESTAMP_MILLIS,
@@ -229,6 +230,8 @@ public class PubSubDynamicTableFactory
                 config.getOptional(PubSubConnectorOptions.SCAN_RESTORE_DEDUPLICATION_ENABLED)
                         .orElse(false);
         Duration restoreDeduplicationTtl = restoreDeduplicationTtl(config, restoreDeduplication);
+        Integer restoreDeduplicationMaxBatchesInFlight =
+                restoreDeduplicationMaxBatchesInFlight(config, restoreDeduplication);
         PubSubDynamicSource source =
                 new PubSubDynamicSource(
                         context.getObjectIdentifier().asSummaryString(),
@@ -244,6 +247,7 @@ public class PubSubDynamicTableFactory
                         SubscriberOptionsMapper.map(config),
                         restoreDeduplication,
                         restoreDeduplicationTtl,
+                        restoreDeduplicationMaxBatchesInFlight,
                         config.getOptional(PubSubConnectorOptions.SERVICE_ACCOUNT_KEY_FILE)
                                 .orElse(null),
                         config.getOptional(PubSubConnectorOptions.ENDPOINT).orElse(null),
@@ -285,6 +289,38 @@ public class PubSubDynamicTableFactory
                 ttl,
                 PubSubSource.<RowData>builder()::restoreDeduplicationTtl);
         return ttl;
+    }
+
+    /**
+     * Reads the restore-deduplication forwarding window, applying the builder's own bound under the
+     * option key, and restates in DDL keys the builder's cross-field rejection of a window without
+     * deduplication.
+     */
+    @Nullable
+    private static Integer restoreDeduplicationMaxBatchesInFlight(
+            ReadableConfig config, boolean restoreDeduplication) {
+        Integer window =
+                config.getOptional(
+                                PubSubConnectorOptions
+                                        .SCAN_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT)
+                        .orElse(null);
+        if (window == null) {
+            return null;
+        }
+        if (!restoreDeduplication) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' is set but '%s' is not 'true'. Enable restore"
+                                    + " deduplication, or remove the setting.",
+                            PubSubConnectorOptions.SCAN_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT
+                                    .key(),
+                            PubSubConnectorOptions.SCAN_RESTORE_DEDUPLICATION_ENABLED.key()));
+        }
+        OptionSetters.accept(
+                PubSubConnectorOptions.SCAN_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT.key(),
+                window,
+                PubSubSource.<RowData>builder()::restoreDeduplicationMaxBatchesInFlight);
+        return window;
     }
 
     private static void validateAutoCreateTopicsSyntax(Context context) {

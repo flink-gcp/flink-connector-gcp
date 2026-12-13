@@ -612,6 +612,46 @@ class PubSubSourceBuilderTest {
     }
 
     @Test
+    void theRestoreDeduplicationWindowDefaultsAndAnExplicitOneWins() {
+        assertThat(
+                        config(builder().subscription(SUB_A).restoreDeduplication(true).build())
+                                .getRestoreDeduplicationMaxBatchesInFlight())
+                .isEqualTo(PubSubSourceConfig.DEFAULT_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT)
+                .isEqualTo(32);
+        assertThat(
+                        config(
+                                        builder()
+                                                .subscription(SUB_A)
+                                                .restoreDeduplication(true)
+                                                .restoreDeduplicationMaxBatchesInFlight(4)
+                                                .build())
+                                .getRestoreDeduplicationMaxBatchesInFlight())
+                .isEqualTo(4);
+    }
+
+    @Test
+    void rejectsARestoreDeduplicationWindowWithoutRestoreDeduplication() {
+        assertThatThrownBy(
+                        () ->
+                                builder()
+                                        .subscription(SUB_A)
+                                        .restoreDeduplicationMaxBatchesInFlight(4)
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("restoreDeduplicationMaxBatchesInFlight(4) is set")
+                .hasMessageContaining("restoreDeduplication(true)");
+    }
+
+    @Test
+    void rejectsANonPositiveRestoreDeduplicationWindow() {
+        assertThatThrownBy(() -> builder().restoreDeduplicationMaxBatchesInFlight(0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("restoreDeduplicationMaxBatchesInFlight must be positive, but was 0");
+        assertThatThrownBy(() -> builder().restoreDeduplicationMaxBatchesInFlight(-1))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void rejectsARestoreDeduplicationTtlTooLargeForNanoseconds() {
         assertThatThrownBy(
                         () -> builder().restoreDeduplicationTtl(Duration.ofSeconds(Long.MAX_VALUE)))

@@ -77,6 +77,7 @@ public class PubSubSourceBuilder<T> {
     @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
     private boolean restoreDeduplication;
     @Nullable private Duration restoreDeduplicationTtl;
+    @Nullable private Integer restoreDeduplicationMaxBatchesInFlight;
 
     PubSubSourceBuilder() {}
 
@@ -392,6 +393,43 @@ public class PubSubSourceBuilder<T> {
     }
 
     /**
+     * Sets how many restore-deduplication ledger batches the enumerator keeps in flight across this
+     * source's readers after a restore. Optional; requires {@link #restoreDeduplication(boolean)}.
+     * Defaults to 32.
+     *
+     * <p>After a restore, the enumerator sends each reader its subscription's ledger in batches of
+     * up to about 1 MiB, the next one only once the reader has processed the previous one, and a
+     * reader starts consuming once its whole ledger has arrived. This value bounds how many batches
+     * are outstanding at once, which is also at most how many readers receive their ledgers at a
+     * time, so it matters only when more of the source's readers are sent a ledger than it allows.
+     * A larger value lets the readers of a large ledger start consuming sooner, at the cost of more
+     * ledger data outstanding at once from the JobManager, up to about 1 MiB of payload a batch, on
+     * the RPC gateway the heartbeat requests share; a smaller one keeps less outstanding and makes
+     * the restore take longer. Whatever the value, one TaskManager's connection carries at most one
+     * batch for each of its readers at a time.
+     *
+     * <p>The default is sized for a large ledger, about a hundred full chunks sent to each of about
+     * a hundred readers. A smaller ledger has small batches and few of them, so the default keeps
+     * little outstanding; above 32 readers they still take turns, each turn lasting until the
+     * reader has answered all of its batches. The enumerator logs how long each reader waited for
+     * its turn and the longest a reader took to answer a batch; read those before changing this
+     * value.
+     *
+     * @param restoreDeduplicationMaxBatchesInFlight how many ledger batches may be outstanding at
+     *     once; must be positive
+     * @return this builder
+     */
+    public PubSubSourceBuilder<T> restoreDeduplicationMaxBatchesInFlight(
+            int restoreDeduplicationMaxBatchesInFlight) {
+        Preconditions.checkArgument(
+                restoreDeduplicationMaxBatchesInFlight > 0,
+                "restoreDeduplicationMaxBatchesInFlight must be positive, but was %s",
+                restoreDeduplicationMaxBatchesInFlight);
+        this.restoreDeduplicationMaxBatchesInFlight = restoreDeduplicationMaxBatchesInFlight;
+        return this;
+    }
+
+    /**
      * Builds the source.
      *
      * <p>The returned source implements {@link
@@ -453,6 +491,11 @@ public class PubSubSourceBuilder<T> {
                 "restoreDeduplicationTtl(%s) is set but restoreDeduplication is off. Set"
                         + " restoreDeduplication(true), or remove the time-to-live.",
                 restoreDeduplicationTtl);
+        Preconditions.checkState(
+                restoreDeduplication || restoreDeduplicationMaxBatchesInFlight == null,
+                "restoreDeduplicationMaxBatchesInFlight(%s) is set but restoreDeduplication is off."
+                        + " Set restoreDeduplication(true), or remove the setting.",
+                restoreDeduplicationMaxBatchesInFlight);
         // Both settings are checked at startup and this source never updates a subscription it
         // created, so catching them here is what stops it creating one it then refuses to consume —
         // leaving an orphan behind and crash-looping. (Ordering is genuinely fixed at creation; a
@@ -491,7 +534,11 @@ public class PubSubSourceBuilder<T> {
                         serviceAccountKeyFile,
                         ClientEndpoint.of(endpoint, emulatorEndpoint),
                         openTelemetrySupplier,
-                        restoreDeduplication ? resolveRestoreDeduplicationTtl() : null));
+                        restoreDeduplication ? resolveRestoreDeduplicationTtl() : null,
+                        restoreDeduplicationMaxBatchesInFlight != null
+                                ? restoreDeduplicationMaxBatchesInFlight
+                                : PubSubSourceConfig
+                                        .DEFAULT_RESTORE_DEDUPLICATION_MAX_BATCHES_IN_FLIGHT));
     }
 
     private Duration resolveRestoreDeduplicationTtl() {
