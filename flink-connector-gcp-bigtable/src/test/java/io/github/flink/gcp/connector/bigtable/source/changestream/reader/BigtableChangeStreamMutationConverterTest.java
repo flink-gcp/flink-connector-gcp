@@ -27,6 +27,7 @@ import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChange
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutationFilter;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.regex.Pattern;
@@ -231,6 +232,25 @@ class BigtableChangeStreamMutationConverterTest {
                         BigtableChangeStreamMutation.DeleteCellsEntry.class,
                         BigtableChangeStreamMutation.DeleteFamilyEntry.class,
                         BigtableChangeStreamMutation.AddToCellEntry.class);
+    }
+
+    @Test
+    void refusesTheBytesValueTheClientAddedIn291RatherThanEmittingAnIncompleteMutation() {
+        // google-cloud-bigtable 2.91.0 added Value.BytesValue, which the connector-owned model has
+        // no variant for yet, so the converter fails the mutation and names the SDK type.
+        ChangeStreamRecordBuilder<ChangeStreamRecord> builder =
+                builder(Instant.parse("2026-08-14T04:00:00Z"));
+        builder.mergeToCell(
+                "aggregate",
+                Value.rawValue(ByteString.copyFromUtf8("q")),
+                Value.rawTimestamp(16L),
+                Value.bytesValue(ByteString.copyFromUtf8("accumulator")));
+        ChangeStreamMutation mutation = finish(builder, Instant.parse("2026-08-14T03:59:00Z"));
+
+        assertThatThrownBy(() -> BigtableChangeStreamMutationConverter.convert(mutation))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Unsupported Bigtable Change Streams value type")
+                .hasMessageContaining("BytesValue");
     }
 
     @Test

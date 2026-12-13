@@ -371,7 +371,12 @@ and a multi-cluster profile is confined to the region. Neither kind is marked as
   keys on whether the client reaches an emulator, not on whether an endpoint is configured.
 - **Two paths the endpoint does not move are documented, not changed.** The client's built-in export
   of its metrics to Cloud Monitoring has an endpoint of its own, and the existing
-  `exportClientMetricsToCloudMonitoring(false)` turns it off. The library attempts DirectPath, and
+  `exportClientMetricsToCloudMonitoring(false)` turns it off. Since google-cloud-bigtable 2.91.0
+  the export beside a configured endpoint is the library's decision, as it is for Spanner: it keeps
+  the export only for a port-443 host under the universe domain that is not regional (`*.rep.`),
+  Private Service Connect (`*.p.`), `private` or `restricted`, and otherwise turns it off, logging a
+  `WARNING` for each client a component opens; `exportClientMetricsToCloudMonitoring(false)`
+  still turns it off without the `WARNING`. The library attempts DirectPath, and
   may use it, for an endpoint whose name contains `googleapis.com` when its own eligibility checks
   pass (on Compute Engine, or over Interconnect when that is enabled), as it does for the default
   endpoint (gax-grpc 2.92.0 `InstantiatingGrpcChannelProvider.canUseDirectPath`); its session path

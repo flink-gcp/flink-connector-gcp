@@ -243,12 +243,18 @@ or when the process sets `SPANNER_DISABLE_BUILTIN_METRICS=true`, the client libr
 the only switch a Spanner catalog has.
 With direct access enabled (`GOOGLE_SPANNER_ENABLE_DIRECT_ACCESS`), the DirectPath control-plane
 channels are the other, and the ALTS handshaker runs on an event-loop group of its own.
+Since google-cloud-spanner 6.130.0, `SPANNER_ENABLE_BUILTIN_TRACING=true`, off by default, can add
+a third: the client library decides for each client whether to start its built-in Cloud Trace
+export, and once it does, that exporter's channel stays on gRPC's group and its provider registers
+a JVM shutdown hook that no close removes, so the client library's class loader stays reachable
+until the process exits.
 
 A Bigtable client's built-in export of its metrics to Cloud Monitoring is the exception within the
 Bigtable connector.
 The client library builds that export's own client from nothing but an endpoint and credentials,
 so its channel stays on gRPC's group, and while the export is on, which it is by default for the
-readers', writers' and lookups' clients, the exit can still follow a job that used one.
+readers', writers' and lookups' clients at the default endpoint, the exit can still follow a job
+that used one.
 This was reproduced outside Flink and reported to the client library
 ([#2297]({{< param BookRepo >}}/issues/2297)).
 Turning the export off with `exportClientMetricsToCloudMonitoring(false)` or the

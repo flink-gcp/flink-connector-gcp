@@ -199,7 +199,9 @@ The scan source, the conditional and read-modify-write sinks and their Async I/O
 {{< java-snippet file="BigtableConnectorEndpoint.java" tag="bigtable-connector-endpoint-sink" >}}
 
 The endpoint moves the API calls only.
-The requests the credentials make to obtain an access token do not follow it, and neither does the client's built-in export of its metrics to Cloud Monitoring, which `exportClientMetricsToCloudMonitoring(false)` turns off; a network that admits only the Bigtable endpoints must let the token requests through.
+The requests the credentials make to obtain an access token do not follow it, and neither does the client's built-in export of its metrics to Cloud Monitoring; a network that admits only the Bigtable endpoints must let the token requests through.
+The client library keeps that export beside a configured endpoint only for a port-443 host under the universe domain that is not regional (`*.rep.`), Private Service Connect (`*.p.`), `private` or `restricted`; otherwise it turns the export off for that client and logs a `WARNING` each time a component opens one (google-cloud-bigtable 2.91.0).
+`exportClientMetricsToCloudMonitoring(false)` turns the export off without the `WARNING`.
 The client library can also reach an API by a route of its own, which the connector does not control and which does not dial the endpoint as written.
 It attempts DirectPath for an endpoint whose name contains `googleapis.com`, a Private Service Connect name under `p.googleapis.com` included, when its own eligibility checks pass, as it does for the default endpoint.
 `GOOGLE_CLOUD_DISABLE_DIRECT_PATH=true` in the process environment turns DirectPath off for every Google Cloud gRPC client in the process, which a deployment whose endpoint's port must be kept, such as a proxy's, sets.
@@ -242,7 +244,7 @@ Every request goes through the view, with no fallback to the table:
 - **Sinks and Async I/O**: `MutateRows`, `CheckAndMutateRow` and `ReadModifyWriteRow`.
 
 For the data requests, `roles/bigtable.reader` granted on the view is enough for the source, and `roles/bigtable.user` granted on the view for the sinks; neither needs a grant on the table.
-The client's built-in export of its own metrics to Cloud Monitoring, on by default for readers and writers, is a separate request to the project and needs `monitoring.timeSeries.create` there; a principal granted only the view cannot make it, so either grant that permission or turn the export off with `exportClientMetricsToCloudMonitoring(false)` (`client-metrics.export-to-cloud-monitoring` = `false` in SQL).
+The client's built-in export of its own metrics to Cloud Monitoring, on by default for readers and writers at the default endpoint, is a separate request to the project and needs `monitoring.timeSeries.create` there; a principal granted only the view cannot make it, so either grant that permission or turn the export off with `exportClientMetricsToCloudMonitoring(false)` (`client-metrics.export-to-cloud-monitoring` = `false` in SQL).
 Measured on a three-row table, `SampleRowKeys` through a view answered only the end of the view's row range, and nothing of the table past it.
 
 What the view excludes is not returned, and the service refuses a request that would reach it.
@@ -477,6 +479,10 @@ occurs.
 The model preserves the row key, mutation type, source cluster, commit timestamp, tie breaker,
 continuation token, estimated low watermark, and every ordered `SetCell`, `DeleteCells`,
 `DeleteFamily`, `AddToCell`, and `MergeToCell` entry the client returns.
+An `AddToCell` or `MergeToCell` value that google-cloud-bigtable 2.91.0 returns as `bytes_value`
+has no counterpart in the model yet and fails the job with the SDK type's name, whatever the
+entry filters select, because every entry is checked before filtering
+([#2519]({{< param BookRepo >}}/issues/2519)).
 Mutations are immutable and compare by value, so two of them can be compared, put in a set, or
 asserted on directly.
 The public constructor accepts mutable and immutable entry lists, including empty lists.
@@ -723,9 +729,9 @@ The writer passes the complete entry to `BigtableDataClient.newBulkMutationBatch
 [Mutations within one entry](https://cloud.google.com/bigtable/docs/reference/data/rpc/google.bigtable.v2#mutaterowsrequest.entry) execute in their listed order and atomically; the batch as a whole is not atomic.
 The client offers typed `Value` arguments as well as convenience overloads for integer inputs and encoded accumulator bytes.
 The typed value model is a client-library beta API, so upgrades can move that surface.
-The SDK's `mergeToCell` convenience overload encodes accumulator input as `raw_value`.
-The typed SDK `Value` model has no `bytes_value` variant either.
+Before google-cloud-bigtable 2.91.0, the SDK's `mergeToCell` convenience overload encoded accumulator input as `raw_value`, and the typed SDK `Value` model had no `bytes_value` variant.
 An Int64 Sum write to real Bigtable on 2026-09-05 rejected that input and required `bytes_value`; ADR-0041 records that observation and the successful rerun.
+Since 2.91.0 the overload sends `bytes_value` and the typed model has `Value.bytesValue`; neither has been measured against real Bigtable yet.
 The [aggregate example]({{< relref "docs/examples/bigtable" >}}#updating-aggregate-cells) uses the SDK's public beta protobuf wrappers to supply `bytes_value`; the sink forwards that entry unchanged too.
 
 Aggregate updates require an aggregate family whose input or state type matches the supplied value.
@@ -1525,7 +1531,7 @@ A component registers the methods its client calls when it opens:
 | Scan source | each reader's; the enumerator's, which samples row keys to plan its splits | `ReadRows`; `SampleRowKeys` |
 | Change Streams source | each reader's; the enumerator's, which discovers the partitions | `ReadChangeStream`; `GenerateInitialChangeStreamPartitions` |
 | SQL lookup, `NONE` or `PARTIAL` cache | the lookup function's | `ReadRow` |
-| SQL lookup, `FULL` cache | none: Flink gives the cache's loader no metric group, so its `ReadRows` reach Cloud Monitoring only | — |
+| SQL lookup, `FULL` cache | none: Flink gives the cache's loader no metric group, so its `ReadRows` reach Cloud Monitoring only, while that export runs | — |
 
 A reporter that reads group variables as tags (Prometheus, Datadog, OTLP) sees the method as a tag on one metric name, as it sees `CODE` under `errorClass`.
 
@@ -1563,6 +1569,7 @@ Against the emulator the client records too, with one deviation: the emulator se
 **Exporting to Flink does not stop the export to Cloud Monitoring.**
 The client keeps its built-in exporter beside the second recorder this option adds, and it also exports per-connection and channel-pool measurements that only Cloud Monitoring receives.
 `exportClientMetricsToCloudMonitoring(false)` (`client-metrics.export-to-cloud-monitoring = 'false'`) removes that exporter, whether or not anything is exported to Flink.
+Beside a configured endpoint the client library may also leave it out by itself, as [Regional and private endpoints](#regional-and-private-endpoints) describes.
 The sources' enumerators never keep it: they open a client for each call on the JobManager, the Change Streams enumerator every 10 seconds, and each such client would report under a client id of its own and run its exporter's channel on gRPC's own event-loop group (see [gRPC threads and job shutdown]({{< relref "docs/connectors" >}}#grpc-threads-and-job-shutdown)).
 Their series in Flink are unaffected.
 Off Google Cloud it also removes a stall: when a client closes, the exporter detects the platform by connecting to the metadata server's address with no timeout, and where nothing answers there, a close can wait for the operating system's connect timeout (75 seconds, measured on [#1815]({{< param BookRepo >}}/issues/1815) and again on [#1902]({{< param BookRepo >}}/issues/1902), where a client without the exporter closed in under a millisecond).
@@ -1799,7 +1806,7 @@ tests carry a timeout, because a broken admission predicate hangs rather than fa
 
 `BigtableAdvancedMutationTest` checks exact protobuf types, binary qualifiers, input/state values, timestamps and delete-then-write order after schema serialization, writer submission and isolation resubmission.
 It also decodes the failure payload to verify that a dead-letter consumer receives the whole entry.
-Its SDK characterization case pins the `mergeToCell` convenience overload's `raw_value` encoding so an overload encoding change prompts a review of the example.
+Its SDK characterization case pins the `mergeToCell` convenience overload's encoding, `bytes_value` since google-cloud-bigtable 2.91.0, so an overload encoding change prompts a review of the example.
 The emulator write suite seeds multiple versions and checks that delete-then-write preserves other columns while replacing the target column immediately.
 
 The adapter that wraps the client's batcher is unit-tested too

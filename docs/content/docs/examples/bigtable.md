@@ -87,10 +87,10 @@ All updates for one counter bucket use the same row key, qualifier and bucket ti
 
 `addToCell` contributes an input to the family's aggregation function.
 `MergeToCell` contributes an already accumulated state, such as the bytes read from an Int64 Sum cell in another table.
-The Java SDK's `mergeToCell` convenience overload encodes that state as `raw_value`.
-Its typed `Value` model has no `bytes_value` variant either.
+Before google-cloud-bigtable 2.91.0, the Java SDK's `mergeToCell` convenience overload encoded that state as `raw_value`, and its typed `Value` model had no `bytes_value` variant.
 An Int64 Sum write to real Bigtable on 2026-09-05 rejected that input with `INVALID_ARGUMENT: ... must use bytes_value`; ADR-0041 records the observation and the successful `bytes_value` rerun.
-The example therefore builds the protobuf input with `bytes_value` and wraps the mutation through the SDK's public beta `fromProtoUnsafe` and `createFromMutationUnsafe` methods.
+Since 2.91.0 the overload sends `bytes_value` and the typed model has `Value.bytesValue`, but no write through either has been measured against real Bigtable yet.
+The example therefore still builds the protobuf input with `bytes_value` and wraps the mutation through the SDK's public beta `fromProtoUnsafe` and `createFromMutationUnsafe` methods.
 These methods bypass the mutation builder's 200 MiB byte-size guard and permit server-side timestamps on subsequently chained `setCell` calls.
 They must not be used to infer a size bound or retry idempotence; this example supplies one mutation with an explicit timestamp and a service-produced Int64 Sum accumulator.
 `CounterState` carries the destination key, bucket start and those accumulator bytes; the state must match the destination family's aggregate type.

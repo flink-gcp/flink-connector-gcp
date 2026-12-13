@@ -40,7 +40,7 @@ Nested condition filters are not exposed because CheckAndMutateRow does not supp
 
 SetCell, DeleteCells, DeleteFamily, DeleteRow, AddToCell and MergeToCell retain their order.
 Aggregate values distinguish raw bytes (`raw_value`), typed bytes (`bytes_value`) and a typed int64 (`int_value`).
-ADR-0041's 2026-09-05 service measurement found that Int64 Sum MergeToCell requires `bytes_value`, which SDK 2.82.0's `Value` wrapper cannot represent.
+ADR-0041's 2026-09-05 service measurement found that Int64 Sum MergeToCell requires `bytes_value`, which SDK 2.82.0's `Value` wrapper cannot represent (2.91.0 adds `Value.bytesValue`; the adapter still builds protobufs).
 The adapter builds mutation protobufs and wraps their ordered list through `Mutation.fromProtoUnsafe`; the connector model owns timestamp and per-branch count validation.
 This wrapper is `@BetaApi` in SDK 2.82.0; the dependency remains internal, and compilation plus the ordered wire-mutation tests check it on client upgrades.
 It bypasses the SDK mutation builder's 200 MiB byte-size guard; the connector does not promise a local request-byte bound.

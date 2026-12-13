@@ -143,13 +143,17 @@ public final class BigtableDataClients {
      * Applies the two client-metrics choices to settings built by {@link #settings}.
      *
      * <p>On the classic stub path they are independent in the client (2.85.0, {@code
-     * BigtableClientContext}). The built-in Cloud Monitoring exporter is created whenever internal
+     * BigtableClientContext}). The built-in Cloud Monitoring exporter is created when internal
      * metrics are enabled, whatever the metrics provider; a {@code
      * CustomOpenTelemetryMetricsProvider} adds a second recorder beside it rather than replacing
      * it, and {@code NoopMetricsProvider} does not remove it. So exporting to Flink leaves the
-     * Cloud Monitoring export running, and only {@code disableInternalMetrics()} stops it. On the
-     * session (vRPC) path too, {@code MetricsImpl.newTableTracer} records into the second recorder
-     * whether or not internal metrics are on.
+     * Cloud Monitoring export running, and {@code disableInternalMetrics()} is how this method
+     * stops it. Since 2.91.0 the client also leaves the exporter out by itself ({@code
+     * shouldEnableBuiltinMetrics}) unless a metrics endpoint is set: without credentials, and,
+     * logging a {@code WARNING}, beside a data endpoint outside the universe domain or off port
+     * 443, or a regional, Private Service Connect, private or restricted one. On the session (vRPC)
+     * path too, {@code MetricsImpl.newTableTracer} records into the second recorder whether or not
+     * internal metrics are on.
      *
      * <p>The provider is set on the emulator path too. The emulator builder sets {@code
      * NoopMetricsProvider}, and a later provider replaces it: the client then records against the
