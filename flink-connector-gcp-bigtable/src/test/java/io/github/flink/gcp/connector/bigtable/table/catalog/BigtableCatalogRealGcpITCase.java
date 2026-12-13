@@ -24,6 +24,7 @@ import org.apache.flink.util.CollectionUtil;
 import com.google.bigtable.admin.v2.Type;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.TextFormat;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableRealGcpITCase;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import org.junit.jupiter.api.Tag;
@@ -73,7 +74,11 @@ class BigtableCatalogRealGcpITCase extends AbstractBigtableRealGcpITCase {
         // the service reports a state type, and which one it reports for HLL.
         Map<String, Type> reported;
         try (BigtableServiceCatalogClient client =
-                BigtableServiceCatalogClient.open(PROJECT, destination.getInstance(), null, null)) {
+                BigtableServiceCatalogClient.open(
+                        PROJECT,
+                        destination.getInstance(),
+                        ClientEndpoint.serviceDefault(),
+                        null)) {
             reported = client.columnFamilies(id);
         }
         assertThat(reported).containsOnlyKeys("cf", "totals", "minimums", "maximums", "users");
