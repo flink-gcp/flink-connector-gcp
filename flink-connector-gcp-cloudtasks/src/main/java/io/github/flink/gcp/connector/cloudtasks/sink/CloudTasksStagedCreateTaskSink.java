@@ -189,6 +189,7 @@ public class CloudTasksStagedCreateTaskSink<T>
         try {
             return new CloudTasksStagedCommitter(
                     queue,
+                    config.getEndpoint(),
                     options,
                     config.getWriterOptions(),
                     creator,

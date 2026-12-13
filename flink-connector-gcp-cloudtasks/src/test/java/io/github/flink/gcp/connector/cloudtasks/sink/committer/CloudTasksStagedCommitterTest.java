@@ -26,6 +26,9 @@ import com.google.cloud.tasks.v2.HttpMethod;
 import com.google.cloud.tasks.v2.HttpRequest;
 import com.google.cloud.tasks.v2.Task;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksCommittable;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksStagedOptions;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksStagedOptions.ExpiredEnvelopePolicy;
@@ -152,9 +155,75 @@ class CloudTasksStagedCommitterTest {
                     .isInstanceOf(IOException.class)
                     .hasMessageContaining("status=" + code.name())
                     .hasMessageContaining("transientFailures=2")
-                    .hasMessageContaining("notFoundFailures=0");
+                    .hasMessageContaining("notFoundFailures=0")
+                    .hasMessageNotContaining("endpoint=");
         }
         assertThat(creator.calls).hasSize(2);
+    }
+
+    @Test
+    void anExhaustedCommitNamesAnEmulatorEndpointToo() throws Exception {
+        endpoint =
+                ClientEndpoint.emulator(
+                        EmulatorEndpoint.parse("localhost:8123", "emulatorEndpoint"));
+        creator.script =
+                call -> ApiFutures.immediateFailedFuture(Status.UNAVAILABLE.asRuntimeException());
+        try (var committer = committer(defaults, 1, 2, 5)) {
+            assertThatThrownBy(() -> committer.commit(List.of(request(1, 1000, 3_281_000))))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining(", endpoint=emulator, status=UNAVAILABLE");
+        }
+    }
+
+    @Test
+    void anEmulatorIsNamedWithoutItsTarget() throws Exception {
+        // A gRPC target can carry user information, encoded or not, and query text; none of it is
+        // repeated, and none of it can misname the host the channel dials.
+        for (String target :
+                new String[] {
+                    "dns:///user:secret@localhost:8123",
+                    "dns:///user:secret%40localhost:8123",
+                    "dns:///localhost:8123?tag=ops@other.example:1"
+                }) {
+            endpoint = ClientEndpoint.emulator(EmulatorEndpoint.parse(target, "emulatorEndpoint"));
+            creator.script =
+                    call ->
+                            ApiFutures.immediateFailedFuture(
+                                    Status.UNAVAILABLE.asRuntimeException());
+            try (var committer = committer(defaults, 1, 2, 5)) {
+                assertThatThrownBy(() -> committer.commit(List.of(request(1, 1000, 3_281_000))))
+                        .as(target)
+                        .isInstanceOf(IOException.class)
+                        .hasMessageContaining(", endpoint=emulator, status=UNAVAILABLE")
+                        .hasMessageNotContaining("secret")
+                        .hasMessageNotContaining("example");
+            }
+        }
+    }
+
+    @Test
+    void anExhaustedCommitNamesAConfiguredEndpointButNotTheCause() throws Exception {
+        endpoint =
+                ClientEndpoint.service(
+                        ServiceEndpoint.parse(
+                                "cloudtasks.us-central1.rep.googleapis.com", "endpoint"));
+        creator.script =
+                call ->
+                        ApiFutures.immediateFailedFuture(
+                                Status.UNAVAILABLE
+                                        .withDescription("private vendor payload")
+                                        .asRuntimeException());
+        try (var committer = committer(defaults, 1, 2, 5)) {
+            assertThatThrownBy(() -> committer.commit(List.of(request(1, 1000, 3_281_000))))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining(
+                            "queue="
+                                    + QUEUE
+                                    + ", endpoint=cloudtasks.us-central1.rep.googleapis.com:443,"
+                                    + " status=UNAVAILABLE")
+                    .hasMessageNotContaining("private")
+                    .hasNoCause();
+        }
     }
 
     @Test
@@ -529,6 +598,9 @@ class CloudTasksStagedCommitterTest {
         };
     }
 
+    /** The endpoint {@link #committer} hands the committer; the default unless a test sets one. */
+    private ClientEndpoint endpoint = ClientEndpoint.serviceDefault();
+
     private CloudTasksStagedCommitter committer(
             CloudTasksStagedOptions options,
             int concurrency,
@@ -547,6 +619,7 @@ class CloudTasksStagedCommitterTest {
                         .build();
         return new CloudTasksStagedCommitter(
                 QUEUE,
+                endpoint,
                 options,
                 writer,
                 creator,

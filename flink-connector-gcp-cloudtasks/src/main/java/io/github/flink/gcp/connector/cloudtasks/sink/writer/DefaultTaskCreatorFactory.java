@@ -239,7 +239,7 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
         try (var client = openRetentionClient()) {
             return queueRetention(client.client().getQueue(queuePath));
         } catch (RuntimeException e) {
-            throw retentionReadFailure(e);
+            throw retentionReadFailure(e, endpoint);
         }
     }
 
@@ -276,12 +276,15 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
                                 lease.applyTo(settings).build()));
     }
 
-    static IOException retentionReadFailure(RuntimeException failure) {
+    static IOException retentionReadFailure(RuntimeException failure, ClientEndpoint endpoint) {
         var code = CloudTasksErrorClassifier.statusCode(failure);
         return new IOException(
                 "Cloud Tasks queue retention readback failed: status="
                         + (code == null ? "UNCLASSIFIED" : code)
-                        + "; verify cloudtasks.queues.get, queue configuration and service availability.");
+                        + CloudTasksErrorClassifier.endpointClause(endpoint)
+                        + "; verify cloudtasks.queues.get, queue configuration"
+                        + (endpoint.equals(ClientEndpoint.serviceDefault()) ? "" : ", the endpoint")
+                        + " and service availability.");
     }
 
     /**

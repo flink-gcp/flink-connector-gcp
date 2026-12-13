@@ -156,6 +156,7 @@ The setter refuses `http://`, any other scheme, a path, user information, a port
 
 Every client the sink opens follows the endpoint: the one that creates tasks, in the writer or, under [checkpointed task creation](#checkpointed-task-creation), the committer, and the one that committer opens when it starts to [read the queue's retention](#recovery-window-and-prerequisites).
 That readback calls v2beta3's `GetQueue`, so a proxy in front of the endpoint must pass the v2beta3 API as well as v2 unless `verifyQueueRetention(false)` turns the readback off; otherwise the committer fails to start with the readback's error.
+The committer's failures leave out the client library's exception, which can echo request contents, so beside the status they name a configured endpoint as `endpoint=` and its host and port, and the checkpoint commit names an emulator only as `endpoint=emulator`, since its gRPC target can carry user information; a host that does not resolve, for example, fails the readback or the checkpoint commit with that host and `status=UNAVAILABLE`, or `DEADLINE_EXCEEDED` when the request timeout expires before name resolution gives up.
 The endpoint decides where the connector sends its API calls, not where Cloud Tasks dispatches a task: a task's HTTP URL or App Engine target is unchanged.
 A [Pub/Sub dead-letter queue](#dead-lettering-to-a-pubsub-topic) used as the failed-task handler is a separate client with its own `endpoint(...)`, and does not follow the sink's.
 
@@ -584,7 +585,7 @@ Use one pre-provisioned fixed `queue(...)` and the built-in `FailureHandler.fail
 By default the committer reads the queue's v2beta3 `tombstoneTtl` and requires it to cover `nameRetention`.
 An absent field uses the published one-hour default, so a larger assumption requires an explicit sufficient readback.
 This requires `cloudtasks.queues.get` in addition to task-creation permissions and uses the same credentials as creation.
-Readback RPC failures report the status code, or `UNCLASSIFIED` when none is available, without retaining vendor messages or exception causes.
+Readback RPC failures report the status code, or `UNCLASSIFIED` when none is available, and a configured endpoint, without retaining vendor messages or exception causes.
 An emulator endpoint skips this check because the emulator implements v2 only; a configured [production endpoint](#private-endpoints) does not, and the readback goes to it.
 Setting `verifyQueueRetention(false)` leaves validation to the deployment operator; it does not remove the retention prerequisite.
 The connector never creates queues or changes queue policy, and a current readback cannot prove historical retention.
