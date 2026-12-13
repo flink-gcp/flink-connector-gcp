@@ -408,14 +408,16 @@ releases the group's last lease shuts it down and waits for its threads.**
   libraries, not measured.
   Nor is the built-in Cloud Monitoring export, on by default with real credentials: its exporter
   builds a `MetricServiceClient` from settings of its own (`SpannerCloudMonitoringExporter`,
-  6.127.0), held by a provider that is process-wide per class loader and shut down only by a JVM
-  shutdown hook, so its channels run on gRPC's group for as long as the process does.
-  The first client in the client library's class loader that keeps the export on starts it (with
-  a `lib/` deployment that loader is shared by every job), and
-  `client-metrics.export-to-cloud-monitoring = false` (or the builders' counterpart) keeps only
-  that client out of it; the exporter is absent only if every Spanner client in that class loader
-  turns the export off; a catalog can only stay out of it through `SPANNER_DISABLE_BUILTIN_METRICS`,
-  which sets the client library's default and does not stop a client that turns the export on.
+  6.127.0). Before 6.129.0 that client was held by a provider that is process-wide per class
+  loader and shut down only by a JVM shutdown hook, so its channels ran on gRPC's group for as
+  long as the process did.
+  In those releases the first client in the client library's class loader that kept the export on
+  started it (with a `lib/` deployment that loader is shared by every job), and
+  `client-metrics.export-to-cloud-monitoring = false` (or the builders' counterpart) kept only
+  that client out of it; the exporter was absent only if every Spanner client in that class loader
+  turned the export off. A catalog's only explicit switch is `SPANNER_DISABLE_BUILTIN_METRICS`,
+  which sets the client library's default and does not stop a client that turns the export on;
+  beside a configured endpoint the library decides the export itself, as ADR-0213 records.
   A standalone reproducer (a client in a child class loader that is then closed, all endpoints on
   loopback) measured the consequence: with built-in metrics on, the exporter's JVM shutdown hook
   failed with `NoClassDefFoundError` in the closed loader in 7 of 7 runs, and in none of 7 with

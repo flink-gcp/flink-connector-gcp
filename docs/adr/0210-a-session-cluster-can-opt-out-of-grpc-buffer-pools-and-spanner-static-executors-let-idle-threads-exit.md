@@ -344,8 +344,9 @@ The tools were JVMTI agents loaded with `jcmd JVMTI.agent_load`, and HotSpot's
   [#2355](https://github.com/flink-gcp/flink-connector-gcp/issues/2355).
   These measurements ran against the emulator, where the client starts no Cloud Monitoring
   exporter; against the service with the built-in export on, the default, the exporter's JVM
-  shutdown hook keeps the class loader of the client library that started it whatever this
-  change does ([#2311](https://github.com/flink-gcp/flink-connector-gcp/issues/2311)).
+  shutdown hook kept the class loader of the client library that started it whatever this
+  change did ([#2311](https://github.com/flink-gcp/flink-connector-gcp/issues/2311)), until
+  google-cloud-spanner 6.129.0 made closing the client remove that hook (ADR-0186).
 - While a Spanner client is open, grpc-gcp's executor starts and retires threads instead of keeping
   its two to four core threads.
   A thread exits after a minute without work, and each periodic task's rescheduling starts one
