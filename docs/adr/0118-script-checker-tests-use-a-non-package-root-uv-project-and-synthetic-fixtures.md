@@ -74,8 +74,9 @@ Two survived the first pass, and both exposed non-discriminating tests rather th
 The controls were rewritten before the mutants were counted as killed.
 
 [#1115] moved seven Java-aware checkers to one Tree-sitter-backed parser and added Tree-sitter and its Java grammar to the root project.
-The committed lock gives those commands one parser version, while the project constraint excludes tree-sitter 0.26.0 because its `Point` getter reference-counting regression can crash a large compilation-unit traversal.
-The upstream fix is present on the main branch but was not released when the constraint was added.
+The committed lock gives those commands one parser version.
+The project constraint first excluded tree-sitter 0.26.0 because its `Point` getter reference-counting regression can crash a large compilation-unit traversal.
+Its upstream fix shipped in 0.26.1, and [#2539] raised the constraint's floor to 0.27.0, the release current at that time.
 
 ## Alternatives declined
 
@@ -98,6 +99,7 @@ Buildable members own their package dependencies independently of that root poli
 [#249]: https://github.com/flink-gcp/flink-connector-gcp/issues/249
 [#1115]: https://github.com/flink-gcp/flink-connector-gcp/issues/1115
 [#1185]: https://github.com/flink-gcp/flink-connector-gcp/issues/1185
+[#2539]: https://github.com/flink-gcp/flink-connector-gcp/issues/2539
 
 [#1310]: https://github.com/flink-gcp/flink-connector-gcp/issues/1310
 [#1890]: https://github.com/flink-gcp/flink-connector-gcp/issues/1890
