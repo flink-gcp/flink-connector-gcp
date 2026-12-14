@@ -184,6 +184,9 @@ green; use the clean-state procedures in that guide for such changes.
   PR to the full flow above (ADR-0164).
 - Pin GitHub Actions with `just pin-actions` when adding a workflow or changing an action version.
 - Write commit messages, PR text, issues, code comments, and javadoc in English.
+- A commit an agent wrote or helped write names the model and its version in a `Co-Authored-By`,
+  `Generated-by` or `Assisted-by` trailer, never a bare `AI` or a tool name; a squash copies those
+  trailers from the commits it folds into its message (ADR-0219).
 
 ## Tool routing
 

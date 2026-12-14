@@ -73,6 +73,27 @@ guidance, docs and ADRs remain the only source of truth), and
 [Context7](https://github.com/upstash/context7) for current third-party library documentation,
 asked version-specific questions resolved from this repository's POM and BOM.
 
+### Naming the model
+
+Using an AI model is optional, and a commit written without one needs no marker.
+A commit that a model wrote or helped write names that model and its version in a trailer, and any of three common forms is accepted:
+
+```text
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Generated-by: Claude Opus 5.5
+Assisted-by: GPT-5.4
+```
+
+`Co-Authored-By` lists the model as a co-author on GitHub; a contributor who does not want that writes `Generated-by` or `Assisted-by` instead.
+A bare `AI` or a tool name alone does not say which model produced the change, so it does not count as disclosure.
+Squashing a branch rewrites its commit message, so copy these trailers into the squashed commit's message.
+
+Maintainers may close without review a pull request that, in their judgement, appears to be AI-generated and carries no such trailer.
+No check enforces the trailer; review is where an undisclosed contribution shows.
+Disclosure does not oblige a maintainer's review either: a pull request whose author cannot explain the change or answer review comments in their own words may be closed too.
+The reasoning is recorded in
+[ADR-0219]({{< param BookRepo >}}/blob/main/docs/adr/0219-a-commit-an-ai-model-helped-write-names-the-model-in-a-trailer.md).
+
 ## Shared development assets
 
 The four push/review skills and the Central Portal tool `scripts/central-portal.py` are maintained in [flink-gcp-dev-tools](https://github.com/flink-gcp/flink-gcp-dev-tools).

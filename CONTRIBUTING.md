@@ -23,3 +23,7 @@ documentation site at
 [Contributing](https://flink-gcp.github.io/flink-connector-gcp/docs/development/contributing/),
 and [Development](https://flink-gcp.github.io/flink-connector-gcp/docs/development/) next to it
 covers the toolchain, the build and the test suites.
+
+A commit that an AI model wrote or helped write names the model and its version in a
+`Co-Authored-By`, `Generated-by` or `Assisted-by` trailer. Maintainers may close without review a
+pull request that appears to be AI-generated and carries no such trailer.
