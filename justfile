@@ -48,7 +48,7 @@ import 'dev-tools.just'
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # docs/go.mod pins the shared Hugo module at the same flink-gcp-dev-tools commit.
-dev_tools_revision := "c0d5afb3f0a0e89c1a5a3aaeca26a5730999983c"
+dev_tools_revision := "6ccabcaae1a292c108a943b544670b73bd02bbce"
 
 mvn := "./mvnw -ntp"
 

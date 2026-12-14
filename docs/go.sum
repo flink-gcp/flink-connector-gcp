@@ -1,4 +1,4 @@
 github.com/alex-shpak/hugo-book v0.14.0 h1:edQbxbKHZQoaHidnGR9dZ9EnoEqIV+kPjyEuAaDWvzc=
 github.com/alex-shpak/hugo-book v0.14.0/go.mod h1:3N2fYXAJzb31L13moUOXmPo2DC58VvQYJkGr9VniXfQ=
-github.com/flink-gcp/flink-gcp-dev-tools/hugo v0.0.0-20261108093738-c0d5afb3f0a0 h1:NMjRN43B+uPJZZAkGb0TL3Zzd/J9ZD9wMKO/k5eIkJk=
-github.com/flink-gcp/flink-gcp-dev-tools/hugo v0.0.0-20261108093738-c0d5afb3f0a0/go.mod h1:HM7rQ6jIS5WO6VDdt28kmCyl+y1ofCoA7HSjyn3EOHM=
+github.com/flink-gcp/flink-gcp-dev-tools/hugo v0.0.0-20261214074029-6ccabcaae1a2 h1:5aq+SNTtdQ4sBDPw6K5aCXm1k6NZxIUy6ntoYTLyhDE=
+github.com/flink-gcp/flink-gcp-dev-tools/hugo v0.0.0-20261214074029-6ccabcaae1a2/go.mod h1:HM7rQ6jIS5WO6VDdt28kmCyl+y1ofCoA7HSjyn3EOHM=
