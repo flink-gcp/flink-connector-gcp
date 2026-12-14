@@ -68,7 +68,12 @@ corruption at the top of this page: the squash landed on a moved `origin/main` a
 deleted 660 lines of another PR's merged tests, which only the gate's diffstat caught.
 
 Step 4 takes a message file because the WHAT/WHY belongs in the commit, not only in the PR body;
-write it first. Step 5 needs `--force-with-lease` because steps 3-4 rewrite history the remote
+write it first. Copy into that file the authorship and disclosure trailers of the commits being
+squashed (`Co-Authored-By`, `Generated-by`, `Assisted-by`, `Signed-off-by`): step 4 writes only
+what the file holds, so a trailer it leaves out is gone from the history. An attestation such as
+`Tested-by` or `Reviewed-by` describes the tree it was given on, so it carries over only if it still
+holds for the squashed tree. Step 5 needs `--force-with-lease`
+because steps 3-4 rewrite history the remote
 already has — and note that step 1's `git fetch` updates the remote-tracking ref, which is what
 `--force-with-lease` compares against, so on a branch someone else might also push to, run the
 gate and the push together rather than fetching again in between.
@@ -247,6 +252,9 @@ git reset --hard origin/main
 git checkout "backup/$(git branch --show-current)" -- <the files this change owns>
 git commit -F <message-file>                        # the rebuild is not done until it is a commit
 ```
+
+The message file carries the trailers of the commits on the backup branch, chosen as in step 4 of
+the procedure; `git log --format='%(trailers)' origin/main..backup/<branch>` lists them.
 
 The result is auditable by construction: the branch can only contain what was named. The backup
 branch is named after the one it saves, because this repository runs one worktree per PR and a
