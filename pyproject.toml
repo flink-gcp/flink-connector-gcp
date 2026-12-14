@@ -20,11 +20,7 @@ name = "flink-connector-gcp"
 version = "0.0.0"
 requires-python = ">=3.11"
 dependencies = [
-    # 0.26.0 has a Point getter reference-counting regression. The fix is on
-    # upstream's master branch but has not been released, so keep the bound:
-    # https://github.com/tree-sitter/py-tree-sitter/issues/472
-    # https://github.com/tree-sitter/py-tree-sitter/pull/466
-    "tree-sitter>=0.25.2,<0.26",
+    "tree-sitter>=0.27.0",
     "tree-sitter-java>=0.23.5",
 ]
 
