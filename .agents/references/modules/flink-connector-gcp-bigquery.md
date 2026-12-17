@@ -551,6 +551,11 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   The documented Avro sizing baseline starts with one `stagingUploadChunkBytes` GCS chunk (4 MiB by
   default) per active destination, but
   Parquet also budgets one `maxStagingFileBytes` row group per active destination.
+- **Staging uploads open under `BlobWriteOption.doesNotExist()`** (#2542): the Cloud Storage
+  client retries the request that opens a resumable upload only under a generation precondition,
+  while it retries chunks and finalization in any case. Keep the precondition. Do not replace it
+  with a connector-level retry loop, which would nest a second retry budget around the client's,
+  or with the uniform retry strategy, which would also retry deletes that carry no generation.
 
 ## Exactly-once (`docs/adr/0022`)
 
