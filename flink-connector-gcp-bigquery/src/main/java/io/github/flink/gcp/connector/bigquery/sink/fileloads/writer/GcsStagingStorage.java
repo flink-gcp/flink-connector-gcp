@@ -123,10 +123,20 @@ public final class GcsStagingStorage implements StagingStorage {
         return endpoint;
     }
 
+    /**
+     * {@inheritDoc}
+     *
+     * <p>The upload is opened only if no object of that name exists. The client treats the request
+     * that opens a resumable upload as idempotent only under a generation precondition; without one
+     * it sends that request once, and a transient {@code 503} fails the task. With the precondition
+     * it retries that request within its retry settings, as it retries the chunks and the
+     * finalization sent to the session in any case. The writer gives each staging file a name of
+     * its own, so a {@code 412} means a name collision, and it is thrown rather than retried.
+     */
     @Override
     public WritableByteChannel createObject(String gcsUri, int chunkBytes) throws IOException {
         BlobInfo blobInfo = BlobInfo.newBuilder(BlobId.fromGsUtilUri(gcsUri)).build();
-        WriteChannel channel = storage().writer(blobInfo);
+        WriteChannel channel = storage().writer(blobInfo, Storage.BlobWriteOption.doesNotExist());
         // The writer's staging uploader relies on this client's behaviour: it aligns its buffer to
         // 256 KiB, which FileLoadsOptions already requires, so the buffer is exactly one chunk, and
         // a full chunk written while the buffer is empty is sent without being copied. The buffer

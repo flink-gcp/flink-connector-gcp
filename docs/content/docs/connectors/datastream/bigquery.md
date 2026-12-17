@@ -2665,6 +2665,7 @@ Measure close-time heap and CPU before raising the concurrency for Parquet.
 
 Checkpoint finalization does not help a writer with one or two busy destinations, because most of its upload work happens between checkpoints.
 Each open file sends a resumable-upload request every time its upload chunk fills, and a destination that reaches `maxStagingFileBytes` finalizes its file at that roll.
+The Cloud Storage client retries a transient failure, such as a `503`, of each request that opens, sends or finalizes a staging file within its default retry settings, and the writer opens each file only if no object of its name exists.
 With the uploader off both wait on the task thread, so a writer that crosses chunks every few seconds spends part of each one blocked on Cloud Storage rather than encoding records.
 The background staging uploader, on by default, is one upload thread per writer: the task thread submits each full chunk, and each size-rolled, evicted or idle file's close together with its last chunk, to that thread as one upload operation and keeps encoding the next chunk.
 The thread runs the operations in submission order, so a file's chunks stay in order and its close follows its last chunk, and a committable is released only after its file is finalized.
