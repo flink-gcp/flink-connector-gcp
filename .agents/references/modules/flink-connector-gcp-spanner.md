@@ -252,7 +252,8 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   keeps one thread. The client's `MultiplexedSessionDatabaseClient.MAINTAINER_SERVICE` needs no
   adjustment since google-cloud-spanner 6.130.0 (#2518); the same test fails if a client release
   stops building it with remove-on-cancel and a core-thread timeout of at most a minute, and the
-  adjustment then comes back. Remove the rest when #2314 resolves upstream.
+  adjustment then comes back. Remove the rest when #2314 resolves upstream. The class keeps its
+  name although it adjusts one executor today; the rename was declined (ADR-0210, #2550).
 - **The deserialization SPI emits zero or more non-null records synchronously through a collector.**
   The collector is valid only for the deserializer call and must not be retained. Emitting nothing
   increments `recordsSkipped` once for the input row. The progress model is unchanged: a reader

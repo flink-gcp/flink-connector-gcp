@@ -20,11 +20,13 @@ limitations under the License.
 - Date: 2026-11-23; revised by [#2296](https://github.com/flink-gcp/flink-connector-gcp/issues/2296)
   (2026-11-23); revised by [#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518)
   (2026-12-19: google-cloud-spanner 6.130.0 lets the session maintainer's idle thread exit, so the
-  connector adjusts only grpc-gcp's executor)
+  connector adjusts only grpc-gcp's executor); revised by
+  [#2550](https://github.com/flink-gcp/flink-connector-gcp/issues/2550) (2026-12-19: the class keeps its name)
 - Issues: [#2244](https://github.com/flink-gcp/flink-connector-gcp/issues/2244),
   [#2296](https://github.com/flink-gcp/flink-connector-gcp/issues/2296),
   [#2317](https://github.com/flink-gcp/flink-connector-gcp/issues/2317),
-  [#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518)
+  [#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518),
+  [#2550](https://github.com/flink-gcp/flink-connector-gcp/issues/2550)
 - Modules: bigquery, pubsub, bigtable, spanner, firestore, cloudtasks
 - Current behavior: `docs/content/docs/connectors/_index.md` § Memory a finished job leaves on a
   session cluster
@@ -353,6 +355,16 @@ read the bytecode of the released jars and ran the emulator test locally.
   It avoids the retention, but the connector shipped with the job, which the upgrade guidance
   offers as the way to keep one connector release, and the `ADD JAR` the Spanner SQL page shows,
   would keep stopping the JobManager.
+- **Renaming `SpannerStaticExecutors` once it adjusted only grpc-gcp's executor**, for example to
+  `GrpcGcpStaticExecutors` ([#2550](https://github.com/flink-gcp/flink-connector-gcp/issues/2550)).
+  The class governs the two static executors that were found holding a finished job's class
+  loader, and [#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518) changed how
+  many of them need adjusting, not what it governs: the tests still check both, and a client
+  release that undoes the maintainer's fix puts that adjustment back here.
+  The plural is the static-holder form (`SpannerClients`, `GrpcEventLoops`), so the alternative is
+  plural too, and a `GrpcGcp` prefix would read as a sibling of the base module's `GrpcEventLoops`,
+  although grpc-gcp is in the connector only because the Spanner client depends on it.
+  The class's Javadoc states its current scope instead.
 
 ## Consequences
 
