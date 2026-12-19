@@ -34,10 +34,14 @@ if scenario == "bigtable-recovery" {
 		(runPolicy & {
 			run: {id: runID, expiresAt: expires, namespace: "tier3-bigtable", image: applicationImage}
 			delivery: resources: app: (bigtable.#Application & {
-				run: {id: runID, image: applicationImage, phase: trialPhase
-					records:         bigtableRecords, recordsPerSecond: bigtableRecordsPerSecond
-					changeStreamEnd: bigtableChangeStreamEnd
-					parallelism:     renderedParallelism
+				run: {
+					id:               runID
+					image:            applicationImage
+					phase:            trialPhase
+					records:          bigtableRecords
+					recordsPerSecond: bigtableRecordsPerSecond
+					changeStreamEnd:  bigtableChangeStreamEnd
+					parallelism:      renderedParallelism
 				}
 			}).resource & {
 				metadata: annotations: "flink-gcp.io/approval": nonce

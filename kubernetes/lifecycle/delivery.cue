@@ -69,8 +69,8 @@ delivery: resources: {
 	config: {
 		apiVersion: "v1"
 		kind:       "ConfigMap"
-		metadata: sharedMetadata & {name: "lifecycle-\(runID)"}
-		immutable: true
+		metadata:   sharedMetadata & {name: "lifecycle-\(runID)"}
+		immutable:  true
 		data: {
 			for name, content in packageSources {
 				"flink_tier3_\(strings.Replace(name, "/", ".", -1))": content
@@ -83,7 +83,7 @@ delivery: resources: {
 	supervisor: {
 		apiVersion: "batch/v1"
 		kind:       "Job"
-		metadata: sharedMetadata & {name: "lifecycle-\(runID)"}
+		metadata:   sharedMetadata & {name: "lifecycle-\(runID)"}
 		spec: {
 			parallelism: 1
 			completions: 1
@@ -111,14 +111,14 @@ delivery: resources: {
 						seccompProfile: type: "RuntimeDefault"
 					}
 					containers: [{
-						name:  "supervisor"
-						image: images.lifecycleTools
-						command: ["python3", "-m", "flink_tier3", "supervisor"]
+						name:       "supervisor"
+						image:      images.lifecycleTools
+						command:    ["python3", "-m", "flink_tier3", "supervisor"]
 						workingDir: "/lifecycle"
-						env: [{name: "POD_UID", valueFrom: fieldRef: fieldPath: "metadata.uid"}]
+						env:        [{name: "POD_UID", valueFrom: fieldRef: fieldPath: "metadata.uid"}]
 						resources: {
 							requests: {cpu: "1", memory: "2Gi", "ephemeral-storage": "128Mi"}
-							limits: {cpu: "1", memory: "2Gi", "ephemeral-storage": "128Mi"}
+							limits:   {cpu: "1", memory: "2Gi", "ephemeral-storage": "128Mi"}
 						}
 						securityContext: {
 							allowPrivilegeEscalation: false

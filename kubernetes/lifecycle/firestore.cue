@@ -34,8 +34,12 @@ if scenario == "firestore-recovery" {
 		(runPolicy & {
 			run: {id: runID, expiresAt: expires, namespace: "tier3-firestore", image: applicationImage}
 			delivery: resources: app: (firestore.#Application & {
-				run: {id: runID, image: applicationImage, phase: trialPhase
-					records:              firestoreRecords, recordsPerSecond: firestoreRecordsPerSecond
+				run: {
+					id:                   runID
+					image:                applicationImage
+					phase:                trialPhase
+					records:              firestoreRecords
+					recordsPerSecond:     firestoreRecordsPerSecond
 					seedRecordsPerSecond: firestoreSeedRecordsPerSecond
 					parallelism:          renderedParallelism
 				}

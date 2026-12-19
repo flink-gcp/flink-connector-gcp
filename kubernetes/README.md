@@ -170,7 +170,7 @@ They export the lifecycle delivery through `cue export` with synthetic dispatch 
 The other tests render the disposable deliveries with the `render` command of `cli_tool.cue` to test the package defaults, the run policy and inheritance.
 To render the lifecycle delivery offline, use the `flink-tier3 render` command that the [lifecycle runbook](lifecycle/README.md#local-verification-and-evidence) gives; it prints JSON resources, which are build output and stay outside source control.
 
-CUE is pinned to 0.17.1, and native Kubernetes definitions to `cue.dev/x/k8s.io@v0.6.0` in `cue.mod/module.cue`.
+CUE is pinned to 0.18.1, and native Kubernetes definitions to `cue.dev/x/k8s.io@v0.6.0` in `cue.mod/module.cue`.
 The first load can download that module from the public CUE registry.
 These static checks do not implement Kubernetes admission, all CRD CEL rules or the disabled Operator webhook's semantic checks.
 Server dry-run and a bounded lifecycle smoke test remain necessary before a real workload is accepted.

@@ -131,7 +131,7 @@ import (
 					name: "flink-main-container"
 					resources: {
 						requests: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
-						limits: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
+						limits:   {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
 					}
 				}]
 			}
@@ -142,7 +142,7 @@ import (
 					name: "flink-main-container"
 					resources: {
 						requests: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
-						limits: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
+						limits:   {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
 					}
 				}]
 			}
