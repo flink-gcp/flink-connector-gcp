@@ -241,17 +241,18 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   built-in Cloud Monitoring export beside an endpoint is the library's decision; do not turn it off
   for every endpoint, which would override `SPANNER_MONITORING_HOST`. The table layer refuses the
   `endpoint`/`emulator-endpoint` pair in `validateCredentialsMode`, which the catalog shares.
-- **`SpannerClients.open` also lets the client library's two static executors drop their idle
-  threads** (`SpannerStaticExecutors`, `docs/adr/0210`, #2296): grpc-gcp's
-  `SHARED_BACKGROUND_SERVICE` and the client's `MultiplexedSessionDatabaseClient.MAINTAINER_SERVICE`
+- **`SpannerClients.open` also lets grpc-gcp's static executor drop its idle threads**
+  (`SpannerStaticExecutors`, `docs/adr/0210`, #2296): `GcpManagedChannel.SHARED_BACKGROUND_SERVICE`
   would otherwise hold every finished job's class loader (a separate TaskManager-side retention
   after change-stream jobs is Flink's compiled-class cache, #2317; the Flink report is tracked by
-  #2355). Never shut them down: the fields are final, and a client opened later in the same class
-  loader schedules on them. A field the reflection cannot read only logs;
-  `SpannerStaticExecutorsTest` is the tripwire on a
-  `libraries-bom` bump, and `SpannerStaticExecutorsITCase` keeps the harness's client closed
-  because an open client rightly keeps one thread of each. Remove the adjustment when #2314 and
-  #2315 resolve upstream.
+  #2355). Never shut it down: the field is final, and a client opened later in the same class
+  loader schedules on it. A field the reflection cannot read only logs;
+  `SpannerStaticExecutorsTest` is the tripwire on a `libraries-bom` bump, and
+  `SpannerStaticExecutorsITCase` keeps the harness's client closed because an open client rightly
+  keeps one thread. The client's `MultiplexedSessionDatabaseClient.MAINTAINER_SERVICE` needs no
+  adjustment since google-cloud-spanner 6.130.0 (#2518); the same test fails if a client release
+  stops building it with remove-on-cancel and a core-thread timeout of at most a minute, and the
+  adjustment then comes back. Remove the rest when #2314 resolves upstream.
 - **The deserialization SPI emits zero or more non-null records synchronously through a collector.**
   The collector is valid only for the deserializer call and must not be retained. Emitting nothing
   increments `recordsSkipped` once for the input row. The progress model is unchanged: a reader

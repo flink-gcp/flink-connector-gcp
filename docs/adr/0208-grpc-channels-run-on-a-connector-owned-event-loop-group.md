@@ -1195,9 +1195,11 @@ The log pattern ended with `%throwable`, which formats without loading classes.
   The threads that grew with them belong to executors the client libraries keep in static fields
   and never shut down (grpc-gcp 1.20.0's `gcp-mc-bg` pool, Spanner's `multiplexed-session-maintainer`).
   Heap dumps later showed every strong path to each finished job's class loader running through
-  these threads in both processes; the connector now lets them exit
+  these threads in both processes; they now exit once idle, the first pool's because the connector
+  lets them and the second's because google-cloud-spanner 6.130.0 does
   ([ADR-0210](0210-a-session-cluster-can-opt-out-of-grpc-buffer-pools-and-spanner-static-executors-let-idle-threads-exit.md),
-  [#2296](https://github.com/flink-gcp/flink-connector-gcp/issues/2296)).
+  [#2296](https://github.com/flink-gcp/flink-connector-gcp/issues/2296),
+  [#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518)).
 
 - **The pin** (#2268), measured 2026-11-25 on the same kind of cluster (Flink 2.2.1) with the
   BigQuery emulator: a streaming SQL job wrote ten rows through a default-stream table sink whose

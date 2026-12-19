@@ -343,9 +343,13 @@ that never closes, although each of their few threads can still keep the class l
 that started it; that follows from the heap path and was not measured.
 From 1.5.0 the connector lets those threads exit once they have had nothing to run for a minute,
 without shutting the pools down.
-In the same measurement, 75 seconds after the last of four jobs no thread of either pool was left,
-and the JobManager's four class loaders went at the second full collection, after change-stream
-jobs and after bounded scans; so did the TaskManager's after bounded scans.
+From 1.7.0, whose google-cloud-spanner 6.130.0 does this itself for the pool that maintains
+multiplexed sessions, the connector does it only for grpc-gcp's
+([#2518]({{< param BookRepo >}}/issues/2518)).
+In the measurement above, with the connector adjusting both pools, 75 seconds after the last of
+four jobs no thread of either pool was left, and the JobManager's four class loaders went at the
+second full collection, after change-stream jobs and after bounded scans; so did the TaskManager's
+after bounded scans.
 After change-stream jobs the TaskManager still kept its four class loaders through six full
 collections, held by Flink's cache of generated classes, which the next paragraphs describe.
 That measurement ran against the emulator, where the client starts no Cloud Monitoring exporter.

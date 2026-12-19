@@ -18,10 +18,13 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-11-23; revised by [#2296](https://github.com/flink-gcp/flink-connector-gcp/issues/2296)
-  (2026-11-23)
+  (2026-11-23); revised by [#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518)
+  (2026-12-19: google-cloud-spanner 6.130.0 lets the session maintainer's idle thread exit, so the
+  connector adjusts only grpc-gcp's executor)
 - Issues: [#2244](https://github.com/flink-gcp/flink-connector-gcp/issues/2244),
   [#2296](https://github.com/flink-gcp/flink-connector-gcp/issues/2296),
-  [#2317](https://github.com/flink-gcp/flink-connector-gcp/issues/2317)
+  [#2317](https://github.com/flink-gcp/flink-connector-gcp/issues/2317),
+  [#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518)
 - Modules: bigquery, pubsub, bigtable, spanner, firestore, cloudtasks
 - Current behavior: `docs/content/docs/connectors/_index.md` § Memory a finished job leaves on a
   session cluster
@@ -85,37 +88,51 @@ cluster that runs many short jobs two measured ways out of the retention.**
   A job jar that still bundles the connector, or grpc-netty-shaded for another client, loads its
   own copy first, because Flink resolves classes child-first by default.
 
-**The Spanner connector lets the idle threads of the client library's two static executors exit,
-so that they do not hold a finished job's class loader
-([#2296](https://github.com/flink-gcp/flink-connector-gcp/issues/2296)).**
+**The Spanner connector lets the idle threads of grpc-gcp's static executor exit, so that they do
+not hold a finished job's class loader
+([#2296](https://github.com/flink-gcp/flink-connector-gcp/issues/2296)); the client library has
+done the same for its session maintainer's executor since google-cloud-spanner 6.130.0
+([#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518)).**
 
 - `SpannerClients.open`, which every Spanner client goes through, calls
   `SpannerStaticExecutors.allowIdleThreadsToTimeOut()` before it opens the client.
-  That sets, on both executors, `allowCoreThreadTimeOut(true)` with a keep-alive of 60 seconds, and
-  `setRemoveOnCancelPolicy(true)`, and then purges the queue.
-  The maintainer's executor comes from `Executors.newScheduledThreadPool`, whose policy keeps a
-  cancelled task in the queue, so without the second setting a closed client's maintenance task,
-  scheduled every ten minutes by default, would keep a thread until its next run.
-  The policy covers only later cancellations, so the purge removes a task cancelled before it, as
-  a client closed in the same class loader before the connector's first one leaves.
-  grpc-gcp already removes cancelled tasks.
-- Neither executor is shut down, so a client opened later in the same class loader, after a
+  That sets `allowCoreThreadTimeOut(true)` with a keep-alive of 60 seconds on grpc-gcp's executor,
+  which grpc-gcp already builds to remove cancelled tasks.
+- Connector releases before 1.7.0 set the same on the maintainer's executor, together with
+  `setRemoveOnCancelPolicy(true)` and a purge of the queue.
+  That executor came from `Executors.newScheduledThreadPool`, whose policy keeps a cancelled task
+  in the queue, so a closed client's maintenance task, scheduled every ten minutes by default,
+  would have kept a thread until its next run, and the purge removed a task cancelled before the
+  policy was set.
+  google-cloud-spanner 6.130.0 builds the executor with all three settings and the same 60-second
+  keep-alive ([googleapis/google-cloud-java#15462](https://github.com/googleapis/google-cloud-java/pull/15462)),
+  so the connector no longer touches it
+  ([#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518)).
+  The policy is set before any task can be scheduled, so no task cancelled before it can be left in
+  the queue.
+  A later client's open no longer purges either executor, so a task re-queued after its
+  cancellation (the race under Consequences) stays until it comes due even if another client opens
+  in the same class loader meanwhile; the bound stated there holds either way.
+  `SpannerStaticExecutorsTest` checks that the client library still builds both executors to remove
+  cancelled tasks, and the maintainer's to let its core thread time out after at most the
+  connector's 60 seconds, so a client release that changes any of these fails on its
+  `libraries-bom` bump.
+  `SpannerStaticExecutorsITCase` checks that closing a client takes its maintenance task out of
+  the queue, which the thread's exit also depends on.
+- grpc-gcp's executor is not shut down, so a client opened later in the same class loader, after a
   failover for example, still schedules on it.
   JDK 17's `ThreadPoolExecutor.getTask` lets the last thread exit only when the queue is empty,
   so an open client's periodic task keeps one thread, and `ScheduledThreadPoolExecutor` starts a
   thread again when new work is scheduled.
-- The fields are private and are read by reflection.
-  The maintainer's class is package-private, so its name is built from the package of the public
-  `SpannerOptions`, which also follows the relocation a `flink-sql-connector-gcp-spanner` jar
-  applies.
-  A field a client release renames or retypes is logged once as a warning and the client still
+- The field is private and is read by reflection.
+  A grpc-gcp release that renames or retypes it is logged once as a warning and the client still
   opens, because the cost of missing it is retained memory, not a wrong result.
   `SpannerStaticExecutorsTest` fails instead, on the `libraries-bom` bump that brings such a
   release.
 - It applies wherever the connector opens a client: on TaskManagers, in the JobManager's
   enumerators, and where a Spanner catalog runs, in every deployment.
-  In a `lib/` deployment the executors belong to a class loader that never closes, but each of
-  their threads can still keep the class loader of the job whose thread started it, through the
+  In a `lib/` deployment the executor belongs to a class loader that never closes, but each of
+  its threads can still keep the class loader of the job whose thread started it, through the
   context class loader and the protection domains it inherited.
   The setting lets such a thread go once it is idle; while another job's open client keeps a
   task queued, the executor's last thread stays, and with it that job's class loader, which was
@@ -124,6 +141,7 @@ so that they do not hold a finished job's class loader
   (grpc-gcp) and [#15148](https://github.com/googleapis/google-cloud-java/issues/15148) (the
   maintainer), tracked here by [#2314](https://github.com/flink-gcp/flink-connector-gcp/issues/2314)
   and [#2315](https://github.com/flink-gcp/flink-connector-gcp/issues/2315).
+  The second was fixed in google-cloud-spanner 6.130.0; the first is unchanged in grpc-gcp 1.23.0.
 
 ## Evidence
 
@@ -287,6 +305,22 @@ The tools were JVMTI agents loaded with `jcmd JVMTI.agent_load`, and HotSpot's
   stayed flat; with the unpooled property, direct memory stayed flat over two jobs and metaspace
   still grew by about 25 MB a job.
 
+The [#2518](https://github.com/flink-gcp/flink-connector-gcp/issues/2518) revision (2026-12-19)
+read the bytecode of the released jars and ran the emulator test locally.
+
+- **What the client libraries build**: google-cloud-spanner 6.130.0's static initializer calls
+  `createMaintainerService(60, SECONDS)`, which constructs the `ScheduledThreadPoolExecutor` and
+  calls `setRemoveOnCancelPolicy(true)`, `setKeepAliveTime` and `allowCoreThreadTimeOut(true)`
+  before it returns.
+  grpc-gcp 1.23.0's `createSharedBackgroundService` calls `setRemoveOnCancelPolicy(true)` and
+  never `allowCoreThreadTimeOut`.
+- **The maintainer without the connector's adjustment**: `SpannerStaticExecutorsITCase`, extended
+  for the run to wait for `multiplexed-session-maintainer` threads, saw one while the client was
+  open and none about 59 s after grpc-gcp's threads had exited under the test's one-second
+  keep-alive (two runs).
+- **The tripwire**: `SpannerStaticExecutorsTest` against `libraries-bom` 26.95.0
+  (google-cloud-spanner 6.129.0) failed on the maintainer's core-thread timeout.
+
 ## Alternatives declined
 
 - **The unpooled allocator by default**, set through `ChannelOption.ALLOCATOR` in the event-loop
@@ -309,9 +343,9 @@ The tools were JVMTI agents loaded with `jcmd JVMTI.agent_load`, and HotSpot's
   It would also have made this fix wait for
   [#2268](https://github.com/flink-gcp/flink-connector-gcp/issues/2268).
 - **Turning off the grpc-gcp extension** (`SpannerOptions.Builder.disableGrpcGcpExtension()`).
-  It removes only the `gcp-mc-bg` executor, and the heap dumps show that the maintainer's thread
-  alone keeps every loader; it would also change how the client pools its channels, which no
-  measurement here covers.
+  It removes only the `gcp-mc-bg` executor, and the heap dumps showed that the maintainer's thread
+  alone kept every loader before google-cloud-spanner 6.130.0; it would also change how the client
+  pools its channels, which no measurement here covers.
 - **Shutting both executors down when the class loader's last Spanner client closes.**
   The fields are final and a shut-down executor rejects new work, so a client opened afterwards in
   the same class loader, as a failover does, would fail.
@@ -359,12 +393,15 @@ The tools were JVMTI agents loaded with `jcmd JVMTI.agent_load`, and HotSpot's
   draining); neither the churn nor the delay was measured.
 - A periodic task that is running at the moment its client closes can be queued once more after
   the cancellation, because JDK 17's `reExecutePeriodic` re-queues it without checking; the last
-  thread then stays until that run comes due (ten minutes for the maintainer by default) and exits
-  a keep-alive later.
-  The connector cannot close that window from outside the client library, so the thread can stay
-  for up to the task's period plus the keep-alive after the close, nearly eleven minutes for the
-  maintainer by default.
-- The adjustment rests on two private fields, and can be removed once the upstream issues are
-  resolved.
+  thread then stays until that run comes due and exits a keep-alive later.
+  Neither the connector nor the executor's settings close that window, so the thread can stay for
+  up to the task's period plus the keep-alive after the close.
+  This holds for grpc-gcp's executor under the connector's settings, and for the maintainer's under
+  the client library's, where it comes to nearly eleven minutes by default (a ten-minute
+  maintenance period).
+- The adjustment rests on one private field, grpc-gcp's, and can be removed once
+  [#2314](https://github.com/flink-gcp/flink-connector-gcp/issues/2314) is resolved upstream.
 - A job that uses the Spanner client library from its own class loader without the connector
-  still keeps the executors' threads, and with them its class loader.
+  still keeps grpc-gcp's executor threads, which the client uses unless the extension is turned
+  off, and with them its class loader.
+  From google-cloud-spanner 6.130.0 the maintainer's thread no longer keeps it.

@@ -40,24 +40,33 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.lang.reflect.Field;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Map;
-import java.util.TreeMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.RunnableScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Once the connector's Spanner client has closed, no thread of the client library's two static
- * executors stays to hold the job's class loader (docs/adr/0210, #2296).
+ * Once the connector's Spanner client has closed, no thread of grpc-gcp's static executor stays to
+ * hold the job's class loader (docs/adr/0210, #2296).
  *
  * <p>Not an {@link AbstractSpannerEmulatorITCase}: that harness keeps a client of its own open for
- * the whole class, and an open client's periodic tasks rightly keep one thread of each executor.
- * The harness client here only creates the instance and the database and is closed before the test.
- * It does not go through {@link SpannerClients}, so its threads stay under the client library's own
- * policy until the test's {@code SpannerClients.open} applies the connector's: without that, they
- * never exit, and the last assertion fails.
+ * the whole class, and an open client's periodic tasks rightly keep one thread of the executor. The
+ * harness client here only creates the instance and the database and is closed before the test. It
+ * does not go through {@link SpannerClients}, so its threads stay under grpc-gcp's own policy until
+ * the test's {@code SpannerClients.open} applies the connector's: without that, the keep-alive
+ * assertion fails, and the threads never exit.
+ *
+ * <p>The Spanner client's session-maintenance executor lets its idle thread exit by itself since
+ * google-cloud-spanner 6.130.0, after a keep-alive the shortened one here does not reach; {@code
+ * SpannerStaticExecutorsTest} checks how the client library builds it. What this test checks there
+ * is the other half the thread's exit depends on: that closing the client takes its maintenance
+ * task out of the queue, since a queued task keeps the last thread (#2518).
  */
 @Testcontainers
 @Timeout(300)
@@ -67,10 +76,8 @@ class SpannerStaticExecutorsITCase {
     private static final String INSTANCE = "it-instance";
     private static final String DATABASE = "executors";
 
-    /** The two executors' thread-name prefixes (grpc-gcp 1.20.0, google-cloud-spanner 6.127.0). */
+    /** The executor's thread-name prefix (grpc-gcp 1.23.0). */
     private static final String GRPC_GCP_THREADS = "gcp-mc-bg-";
-
-    private static final String MAINTAINER_THREADS = "multiplexed-session-maintainer-";
 
     /**
      * How long the threads get to exit: the shortened keep-alive, plus whatever a client an earlier
@@ -122,12 +129,12 @@ class SpannerStaticExecutorsITCase {
                 read(
                         Class.forName("com.google.cloud.spanner.MultiplexedSessionDatabaseClient"),
                         "MAINTAINER_SERVICE");
-        // getTaskCount() includes the queue, and the open below purges tasks earlier stock
-        // clients in this fork cancelled; purge them first so the baseline does not count them.
-        grpcGcp.purge();
-        maintainer.purge();
         long grpcGcpTasks = grpcGcp.getTaskCount();
-        long maintainerTasks = maintainer.getTaskCount();
+        // Tasks are compared by identity, so that clients an earlier class in this reused fork is
+        // still closing cannot make the checks below pass or fail by changing the queue's size.
+        Set<Runnable> queuedBefore = Collections.newSetFromMap(new IdentityHashMap<>());
+        queuedBefore.addAll(maintainer.getQueue());
+        List<Runnable> maintenance = new ArrayList<>();
         DatabaseDestination database = DatabaseDestination.of(PROJECT, INSTANCE, DATABASE);
         GrpcEventLoops.LeasedClient<Spanner> leased =
                 SpannerClients.open(
@@ -144,9 +151,6 @@ class SpannerStaticExecutorsITCase {
             assertThat(grpcGcp.getKeepAliveTime(TimeUnit.SECONDS))
                     .as("grpc-gcp's keep-alive after this open")
                     .isOne();
-            assertThat(maintainer.getKeepAliveTime(TimeUnit.SECONDS))
-                    .as("the maintainer's keep-alive after this open")
-                    .isOne();
             try (ResultSet rows =
                     leased.client()
                             .getDatabaseClient(DatabaseId.of(PROJECT, INSTANCE, DATABASE))
@@ -154,34 +158,48 @@ class SpannerStaticExecutorsITCase {
                             .executeQuery(Statement.of("SELECT 1"))) {
                 assertThat(rows.next()).isTrue();
             }
-            // This client scheduled work on both executors, so the check below can fail; threads
-            // an earlier class left would not show that.
+            // This client scheduled work on the executor, so the check below can fail; threads an
+            // earlier class left would not show that.
             assertThat(grpcGcp.getTaskCount())
                     .as("tasks this client scheduled on grpc-gcp's executor")
                     .isGreaterThan(grpcGcpTasks);
-            assertThat(maintainer.getTaskCount())
-                    .as("tasks this client scheduled on the maintainer's executor")
-                    .isGreaterThan(maintainerTasks);
             assertThat(threads())
-                    .as("the client library's executor threads while the client is open")
-                    .containsKeys(GRPC_GCP_THREADS, MAINTAINER_THREADS);
+                    .as("grpc-gcp's executor threads while the client is open")
+                    .isPositive();
+            // The database client queued its periodic maintenance task, so the check after the
+            // close can fail.
+            for (Runnable task : maintainer.getQueue()) {
+                if (!queuedBefore.contains(task)
+                        && task instanceof RunnableScheduledFuture
+                        && ((RunnableScheduledFuture<?>) task).isPeriodic()) {
+                    maintenance.add(task);
+                }
+            }
+            assertThat(maintenance)
+                    .as("periodic tasks this client queued on the session maintainer's executor")
+                    .isNotEmpty();
         } finally {
             leased.close();
         }
 
         long deadline = System.nanoTime() + EXIT_BUDGET.toNanos();
-        Map<String, Integer> left = threads();
-        while (!left.isEmpty() && System.nanoTime() < deadline) {
+        int left = threads();
+        while (left > 0 && System.nanoTime() < deadline) {
             Thread.sleep(100);
             left = threads();
         }
         assertThat(left)
                 .as(
-                        "the client library's executor threads %s after the client closed, with"
-                                + " %s and %s tasks queued (grpc-gcp's, the maintainer's); a"
-                                + " client an earlier class in this fork left open would keep one",
-                        EXIT_BUDGET, grpcGcp.getQueue().size(), maintainer.getQueue().size())
-                .isEmpty();
+                        "grpc-gcp's executor threads %s after the client closed, with %s tasks"
+                                + " queued; a client an earlier class in this fork left open would"
+                                + " keep one",
+                        EXIT_BUDGET, grpcGcp.getQueue().size())
+                .isZero();
+        assertThat(maintainer.getQueue())
+                .as(
+                        "this client's maintenance tasks still queued after it closed; a queued"
+                                + " task keeps the executor's last thread until it comes due")
+                .doesNotContainAnyElementsOf(maintenance);
     }
 
     private static ScheduledThreadPoolExecutor read(Class<?> owner, String name) throws Exception {
@@ -190,19 +208,14 @@ class SpannerStaticExecutorsITCase {
         return (ScheduledThreadPoolExecutor) field.get(null);
     }
 
-    /** Counts the live threads of the two executors by name prefix. */
-    private static Map<String, Integer> threads() {
-        Map<String, Integer> counts = new TreeMap<>();
+    /** Counts the live threads of the executor by name prefix. */
+    private static int threads() {
+        int count = 0;
         for (Thread thread : Thread.getAllStackTraces().keySet()) {
-            if (!thread.isAlive()) {
-                continue;
-            }
-            for (String prefix : new String[] {GRPC_GCP_THREADS, MAINTAINER_THREADS}) {
-                if (thread.getName().startsWith(prefix)) {
-                    counts.merge(prefix, 1, Integer::sum);
-                }
+            if (thread.isAlive() && thread.getName().startsWith(GRPC_GCP_THREADS)) {
+                count++;
             }
         }
-        return counts;
+        return count;
     }
 }
