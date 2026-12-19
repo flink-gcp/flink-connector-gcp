@@ -363,10 +363,10 @@ class BigtableAuthorizedViewRealGcpITCase extends AbstractBigtableRealGcpITCase 
     private static List<RowKeySample> sample(TableDestination table, @Nullable String view)
             throws Exception {
         DataClientRowKeySampler sampler =
-                new DataClientRowKeySampler(null, view, ClientEndpoint.serviceDefault());
+                new DataClientRowKeySampler(null, ClientEndpoint.serviceDefault());
         try {
             sampler.useCredentials(viewOnly);
-            return sampler.sample(table);
+            return sampler.sample(BigtableReadTarget.table(table, view));
         } finally {
             sampler.close();
         }
@@ -376,11 +376,15 @@ class BigtableAuthorizedViewRealGcpITCase extends AbstractBigtableRealGcpITCase 
             TableDestination table, @Nullable String view, @Nullable Filters.Filter filter)
             throws Exception {
         DataClientRowStreamOpener opener =
-                new DataClientRowStreamOpener(null, view, ClientEndpoint.serviceDefault(), false);
+                new DataClientRowStreamOpener(null, ClientEndpoint.serviceDefault(), false);
         List<Row> rows = new ArrayList<>();
         try {
             opener.useCredentials(viewOnly);
-            RowStream stream = opener.open(table, ByteStringRange.unbounded(), filter);
+            RowStream stream =
+                    opener.open(
+                            BigtableReadTarget.table(table, view),
+                            ByteStringRange.unbounded(),
+                            filter);
             try {
                 for (MeasuredRow row = stream.next(); row != null; row = stream.next()) {
                     rows.add(row.row());

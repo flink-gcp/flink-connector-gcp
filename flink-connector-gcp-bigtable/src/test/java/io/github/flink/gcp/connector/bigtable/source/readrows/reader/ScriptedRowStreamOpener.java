@@ -21,8 +21,8 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.BoundType;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.TestRows;
 
 import javax.annotation.Nullable;
@@ -102,7 +102,7 @@ public final class ScriptedRowStreamOpener implements RowStreamOpener {
 
     @Override
     public RowStream open(
-            TableDestination table, ByteStringRange range, @Nullable Filters.Filter filter) {
+            BigtableReadTarget target, ByteStringRange range, @Nullable Filters.Filter filter) {
         State state = state();
         // The interface says the caller guarantees a non-empty range, and the reader relies on it.
         // A double that accepted one would let a regression past every test but the single

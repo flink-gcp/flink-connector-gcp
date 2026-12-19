@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0178: The Bigtable catalog maps an instance's tables and column families to Flink tables
 
 - Status: Accepted
-- Date: 2026-10-03; authorized views added by ADR-0217 (2026-12-12)
+- Date: 2026-10-03; authorized views added by ADR-0217 (2026-12-12); materialized views added by ADR-0223 (2026-12-19)
 - Issues: [#1216](https://github.com/flink-gcp/flink-connector-gcp/issues/1216), [#1212](https://github.com/flink-gcp/flink-connector-gcp/issues/1212)
 - Modules: bigtable
 - Refines: four answers of ADR-0168 — "a required `default-database`" (Scope), "a column whose type the connector cannot carry fails `getTable`" (Schema), "no catalog option has a default" (Key type), and the type-mapping table's "Read back through the catalog as" column, which this catalog replaces with a table from family value type to column type (Documentation)
@@ -100,7 +100,7 @@ Every other option is per statement, as ADR-0168 decides.
 The catalog resolves no Change Streams table: a table with a change stream is listed and resolved as an ordinary table, and its change stream is read through a hand-declared table.
 A Change Streams table's schema is the fixed envelope (`BigtableChangeStreamEnvelopeSchema.DATA_TYPE`) or the selected-cell shape, and the factory rejects any other physical schema, so the hint that turns a Spanner catalog table into its change-stream source cannot turn this one.
 A second listed name per table would invent a naming convention and choose the changelog mode, which ADR-0106 makes the user's explicit choice.
-Authorized views and materialized views are not listed either: `listTables` does not return them, and the connector reads tables.
+Authorized views and materialized views are not listed either: `listTables` does not return them. A materialized view is read through a hand-declared table ([ADR-0223](0223-bigtable-sources-read-a-continuous-materialized-view-in-place-of-a-table.md)): its admin resource carries only its query, so the catalog would have no schema to derive.
 
 The catalog table reads aggregate state.
 Contributing to an aggregate family takes an aggregate input table, which ADR-0156 keeps sink-only and which declares every physical family's aggregate type; the catalog emits no `sink.aggregate.column-family-types`, which the source path rejects.

@@ -29,6 +29,7 @@ import com.google.cloud.bigtable.data.v2.models.ChangeStreamRecord;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
@@ -300,7 +301,7 @@ class BigtableSourceClientMetricsTest {
 
         @Override
         public RowStream open(
-                TableDestination table, ByteStringRange range, @Nullable Filters.Filter filter) {
+                BigtableReadTarget target, ByteStringRange range, @Nullable Filters.Filter filter) {
             throw new UnsupportedOperationException("This opener records client metrics only.");
         }
 
@@ -334,7 +335,7 @@ class BigtableSourceClientMetricsTest {
         @Nullable private ClientMetrics clientMetrics;
 
         @Override
-        public List<RowKeySample> sample(TableDestination table) {
+        public List<RowKeySample> sample(BigtableReadTarget target) {
             throw new UnsupportedOperationException("This sampler records client metrics only.");
         }
 

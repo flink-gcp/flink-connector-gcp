@@ -45,9 +45,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * A local Bigtable data service that records every request it receives and answers each with the
  * smallest successful reply: no rows, one empty sample, every mutation applied, an unmatched
- * condition, and an empty modified row. A request that names both a table and an authorized view,
- * or neither, is refused with {@code INVALID_ARGUMENT}, so a connector that sent either would fail
- * here rather than pass.
+ * condition, and an empty modified row. A request that names more than one of a table, an
+ * authorized view and a materialized view, or none, is refused with {@code INVALID_ARGUMENT}, so a
+ * connector that sent either would fail here rather than pass.
  *
  * <p>It exists for what the emulator cannot show: the emulator answered every view-scoped data
  * request tried with {@code NOT_FOUND: table ""}, so whether a request names the view is observable
@@ -100,7 +100,16 @@ public final class RecordingBigtableService implements AutoCloseable {
 
         /** Refuses a request that does not name exactly one target, as the service does. */
         private boolean namesOneTarget(String table, String view, StreamObserver<?> response) {
-            if (table.isEmpty() == view.isEmpty()) {
+            return namesOneTarget(table, view, "", response);
+        }
+
+        private boolean namesOneTarget(
+                String table, String view, String materializedView, StreamObserver<?> response) {
+            int named =
+                    (table.isEmpty() ? 0 : 1)
+                            + (view.isEmpty() ? 0 : 1)
+                            + (materializedView.isEmpty() ? 0 : 1);
+            if (named != 1) {
                 response.onError(
                         io.grpc.Status.INVALID_ARGUMENT
                                 .withDescription("expected exactly one of table and view names")
@@ -114,7 +123,10 @@ public final class RecordingBigtableService implements AutoCloseable {
         public void readRows(ReadRowsRequest request, StreamObserver<ReadRowsResponse> response) {
             requests.add(request);
             if (!namesOneTarget(
-                    request.getTableName(), request.getAuthorizedViewName(), response)) {
+                    request.getTableName(),
+                    request.getAuthorizedViewName(),
+                    request.getMaterializedViewName(),
+                    response)) {
                 return;
             }
             response.onCompleted();
@@ -125,7 +137,10 @@ public final class RecordingBigtableService implements AutoCloseable {
                 SampleRowKeysRequest request, StreamObserver<SampleRowKeysResponse> response) {
             requests.add(request);
             if (!namesOneTarget(
-                    request.getTableName(), request.getAuthorizedViewName(), response)) {
+                    request.getTableName(),
+                    request.getAuthorizedViewName(),
+                    request.getMaterializedViewName(),
+                    response)) {
                 return;
             }
             response.onNext(

@@ -21,7 +21,7 @@ import org.apache.flink.util.FlinkRuntimeException;
 import com.google.api.gax.core.CredentialsProvider;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.source.BigtableSourceConfig;
 import io.github.flink.gcp.connector.bigtable.source.TestSources;
 import io.github.flink.gcp.connector.bigtable.source.readrows.BigtableScanEnumeratorState;
@@ -337,7 +337,7 @@ class BigtableScanSplitEnumeratorTest {
         }
 
         @Override
-        public List<RowKeySample> sample(TableDestination table) {
+        public List<RowKeySample> sample(BigtableReadTarget target) {
             started.countDown();
             await(released);
             if (failure != null) {

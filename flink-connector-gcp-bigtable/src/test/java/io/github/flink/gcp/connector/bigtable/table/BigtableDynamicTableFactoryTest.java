@@ -46,6 +46,7 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableMutateRowsSink;
@@ -1094,8 +1095,10 @@ class BigtableDynamicTableFactoryTest {
         // emulator endpoint to the map it is given.
         assertThat(source(withView)).isNotEqualTo(source(minimalOptions()));
         assertThat(source(withView).copy()).isEqualTo(source(withView));
-        assertThat(builtSource(SCHEMA, withView).getAuthorizedViewId()).isEqualTo("orders-view");
-        assertThat(builtSource(SCHEMA, minimalOptions()).getAuthorizedViewId()).isNull();
+        assertThat(builtSource(SCHEMA, withView).getTarget().getAuthorizedViewId())
+                .isEqualTo("orders-view");
+        assertThat(builtSource(SCHEMA, minimalOptions()).getTarget().getAuthorizedViewId())
+                .isNull();
     }
 
     @Test
@@ -2293,7 +2296,7 @@ class BigtableDynamicTableFactoryTest {
                         ((io.github.flink.gcp.connector.bigtable.source.readrows.reader
                                                 .DataClientRowStreamOpener)
                                         config.getOpener())
-                                .settings(DESTINATION)
+                                .settings(BigtableReadTarget.table(DESTINATION, null))
                                 .getStubSettings()
                                 .getEndpoint())
                 .isEqualTo(DATA_ENDPOINT + ":443");

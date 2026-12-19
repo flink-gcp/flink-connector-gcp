@@ -25,6 +25,7 @@ import com.google.api.gax.rpc.StatusCode;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
@@ -78,8 +79,7 @@ class ProfileEndpointCheckWiringTest {
     void aLookupChecksItsProfileBeforeItOpensItsClient() {
         BigtableDataClientRowLookup lookup =
                 new BigtableDataClientRowLookup(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         Filters.FILTERS.pass(),
                         Collections.singletonList(ByteStringRange.unbounded()),
                         "boost",
@@ -104,8 +104,7 @@ class ProfileEndpointCheckWiringTest {
     void aFullCacheChecksItsProfileBeforeItsFirstLoad() {
         BigtableFullCacheInputFormat format =
                 new BigtableFullCacheInputFormat(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         SCHEMA,
                         null,
                         "null",

@@ -24,6 +24,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import io.github.flink.gcp.connector.bigtable.BigtableMetricNames;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.source.TestRows;
 import io.github.flink.gcp.connector.bigtable.source.TestSources;
 import io.github.flink.gcp.connector.bigtable.source.readrows.RowRangeSplit;
@@ -63,8 +64,7 @@ class BigtableSplitReaderTest {
             long maxBytesPerFetch,
             @Nullable Filters.Filter filter) {
         return new BigtableSplitReader(
-                TestSources.TABLE,
-                null,
+                BigtableReadTarget.table(TestSources.TABLE, null),
                 opener,
                 filter,
                 maxRowsPerFetch,

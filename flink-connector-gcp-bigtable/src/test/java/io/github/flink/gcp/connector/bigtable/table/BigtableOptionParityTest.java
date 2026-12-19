@@ -157,6 +157,8 @@ class BigtableOptionParityTest {
         // 'project' and 'instance' reach this same setter through TableDestination.of, as on the
         // sink side.
         map.put("table", BigtableConnectorOptions.TABLE);
+        // 'project' and 'instance' reach it too, beside the view id.
+        map.put("materializedView", BigtableConnectorOptions.MATERIALIZED_VIEW_ID);
         map.put("prefix", BigtableConnectorOptions.SCAN_ROW_PREFIX);
         map.put("appProfileId", BigtableConnectorOptions.SCAN_APP_PROFILE_ID);
         map.put("authorizedViewId", BigtableConnectorOptions.AUTHORIZED_VIEW_ID);

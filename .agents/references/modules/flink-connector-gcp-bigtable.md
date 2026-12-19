@@ -448,9 +448,10 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   the one id to every table its resolver names. Destination identity, metric labels, `TableRowKey`
   ordering and every serializer stay table-only.
 - **Every data request builds its target through `BigtableTargets.of(table, view)`**; a new
-  `TableId.of(...)` on a data path is a bypass that reads or writes the table behind the view. The
-  sampler, opener, batcher factory and lookup classes carry the view as a constructor argument, and
-  the single-row runtimes resolve it once into `DestinationState.target`.
+  `TableId.of(...)` on a data path is a bypass that reads or writes the table behind the view. A read
+  reaches it through `BigtableReadTarget.toTargetId()` (see Materialized views below); the batcher
+  factory carries the view as a constructor argument, and the single-row runtimes resolve it once
+  into `DestinationState.target`.
 - **Refused with a view, each where its surface assembles**: Change Streams (the protos carry no view
   name), `CREATE_IF_NEEDED` (the writer re-checks it, so a view's `NOT_FOUND` never enters the table
   repair), `sink.write-mode = aggregate` (its family-type check reads table metadata) and
@@ -462,6 +463,35 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   asserting both `table_name` and `authorized_view_name`; service behaviour is in
   `BigtableAuthorizedViewRealGcpITCase`, which impersonates the role-less `e2e-bigtable-view-only`
   account (#2473) granted on a view of its own ephemeral instance.
+
+## Materialized views (`docs/adr/0223`, #1998)
+
+- **Every bounded read addresses a `BigtableReadTarget`**: a table, a table through an authorized
+  view, or a continuous materialized view. The scan's sampler, opener, split reader, the
+  profile-endpoint check, both lookups and the `FULL` cache take one per call or per instance and
+  build the request target with `toTargetId()`; none builds a `TableId` of its own. Writes and
+  Change Streams keep `TableDestination`, which a materialized view never reaches.
+- **A materialized view replaces the table; it does not sit beside it.** `materializedView(project,
+  instance, id)` on `BigtableSourceBuilder` and the Table key `materialized-view-id` are refused
+  beside `table` / `authorized-view-id`, by the sink factory, and under `scan.mode =
+  change-stream`. `table` is no longer in `requiredOptions()`: the factory's `requireTable` keeps
+  Flink's wording for every path that still needs it.
+- **A view's cells are read as stored.** A materialized-view Table source passes a `null` null
+  literal to `RowToRowDataConverter`, which then uses the plain decoders (no empty-cell or
+  `null-string-literal` NULL), and the factory admits only `BOOLEAN`, `BIGINT`, `DOUBLE`, character
+  and binary strings, with a string or binary row key: any other type would decode a view's
+  eight-byte values under another layout without failing (a `TIMESTAMP` output is microseconds).
+  Structured row keys are read as raw bytes and never decoded; the catalog lists no view.
+- **The view's row marker is skipped by the same `null` literal.** Every view row carries one
+  `default:` cell with an empty qualifier and value; the converter drops exactly that cell in view
+  mode, because a `MAP` over `default` would show a `""` entry or fail a fixed-width decode. A
+  table's empty qualifier is data, so never widen the skip to tables, and never hand a table
+  source a `null` literal.
+- **Lineage** reports kind `bigtable-materialized-view`, name `materializedViews/{id}`.
+- **The emulator crashes on a materialized view admin RPC** (#2551, upstream
+  googleapis/google-cloud-go#21201): no test may send one to it. Targets are proven on
+  `RecordingBigtableService`, which accepts exactly one of the three names; the service's answers
+  are measured by `BigtableTableSourceRealGcpITCase`'s materialized view tests.
 
 ## Scan source (`docs/adr/0080`, `0083`)
 

@@ -20,7 +20,7 @@ import org.apache.flink.annotation.Internal;
 
 import com.google.api.gax.core.CredentialsProvider;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 
 import javax.annotation.Nullable;
 
@@ -58,11 +58,11 @@ public interface RowKeySampler extends AutoCloseable {
      * blocking implementation is fine. The samples may arrive in any order and may include the
      * service's empty "end of table" key; interpreting them is the planner's job.
      *
-     * @param table the table to sample
-     * @return the samples, possibly empty when the table is small enough to have one section
+     * @param target the table, authorized view or materialized view to sample
+     * @return the samples, possibly empty when the target is small enough to have one section
      * @throws IOException if the call fails
      */
-    List<RowKeySample> sample(TableDestination table) throws IOException;
+    List<RowKeySample> sample(BigtableReadTarget target) throws IOException;
 
     /**
      * Receives the provider the owning enumerator loaded, before the first {@link #sample}.

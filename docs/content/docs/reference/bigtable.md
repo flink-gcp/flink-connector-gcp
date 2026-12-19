@@ -286,13 +286,14 @@ Bigtable, whose rejection names what it refused.
 
 | Option | Default | What it does |
 |---|---|---|
-| `table` | **required** | The table to read |
+| `table` | **required**, unless `materializedView` is set | The table to read |
 | `deserializer` | **required** | Turns a row into zero or more non-null records. Emit synchronously during the call; do not retain the collector. Emitting nothing skips the row |
 | `rowRange` | *unset ⇒ the whole table* | Adds a row-key range to read. Repeatable and additive; overlapping ranges are merged, and an empty one is rejected at `build()`. Takes a `ByteStringRange`, or an inclusive start and an exclusive end as `ByteString`s or as UTF-8 text |
 | `prefix` | *unset ⇒ the whole table* | Adds every row whose key starts with a prefix — sugar for the range that prefix describes. Repeatable, and combinable with `rowRange` |
 | `filter` | — | One server-side `Filters.Filter`, applied to every split. What it excludes never leaves the server. Last writer wins; a filter too large for the service is rejected at `build()` |
 | `appProfileId` | *unset ⇒ the instance's default profile* | The application profile the client routes through. A [Data Boost]({{< relref "docs/connectors/datastream/bigtable" >}}#serverless-reads-with-data-boost) profile is named here like any other |
 | `authorizedViewId` | *unset ⇒ the table is read directly* | An [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of the table that every read goes through, the row-key sample included, as a bare id |
+| `materializedView` | *unset ⇒ `table` is read* | A [continuous materialized view]({{< relref "docs/connectors/datastream/bigtable" >}}#materialized-views) to read instead of a table, given as project, instance and bare view id. Every read addresses it, the row-key sample included. Rejected at `build()` beside `table` and `authorizedViewId` |
 | `maxRowsPerFetch` | `1000` | Maximum input rows one fetch hands to Flink's element queue. The fetch returns when this count or `maxBytesPerFetch` is reached |
 | `maxBytesPerFetch` | `8 MiB` | Target maximum decoded input bytes one fetch hands to Flink's element queue. One row larger than the target is handed over alone |
 | `serviceAccountKeyFile` | *unset ⇒ application-default credentials* | Reads a service-account JSON key when the JobManager's enumerator or a TaskManager's reader starts. Every eligible process must see the same path. Rejected beside `emulatorEndpoint`; see the [deployment note]({{< relref "docs/connectors/datastream/bigtable" >}}#credential-file-deployment) |

@@ -35,10 +35,9 @@ import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
-import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TableEndpoints;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
@@ -70,8 +69,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
 
     private static final long serialVersionUID = 1L;
 
-    private final TableDestination destination;
-    @Nullable private final String authorizedViewId;
+    private final BigtableReadTarget target;
     private final Filters.Filter filter;
     private final List<ByteStringRange> ranges;
     @Nullable private final String appProfileId;
@@ -103,11 +101,10 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
     @Nullable private transient ServerStream<Row> stream;
 
     BigtableFullCacheInputFormat(
-            TableDestination destination,
-            @Nullable String authorizedViewId,
+            BigtableReadTarget target,
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
-            String nullStringLiteral,
+            @Nullable String nullStringLiteral,
             TrailingBytes trailingBytes,
             Filters.Filter filter,
             List<ByteStringRange> ranges,
@@ -117,8 +114,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
             @Nullable String emulatorEndpoint,
             @Nullable RowStreamOpener rowStreamOpener,
             boolean exportClientMetricsToCloudMonitoring) {
-        this.destination = destination;
-        this.authorizedViewId = authorizedViewId;
+        this.target = target;
         this.filter = filter;
         this.ranges = ranges;
         this.appProfileId = appProfileId;
@@ -165,15 +161,14 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
                 if (probe == null) {
                     ProfileEndpointChecks.checkServed(
                             "The Bigtable FULL lookup cache",
-                            destination,
-                            authorizedViewId,
+                            target,
                             appProfileId,
                             dataEndpoint,
                             () -> credentials);
                 } else {
                     ProfileEndpointChecks.checkServed(
                             "The Bigtable FULL lookup cache",
-                            BigtableTargets.describe(destination, authorizedViewId),
+                            target.toString(),
                             appProfileId,
                             dataEndpoint,
                             probe);
@@ -209,7 +204,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
             @Nullable CredentialsProvider credentials) {
         BigtableDataSettings.Builder settings =
                 BigtableDataClients.settings(
-                        destination,
+                        target,
                         appProfileId,
                         TableEndpoints.data(endpoint, emulatorEndpoint),
                         credentials);
@@ -228,7 +223,13 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
 
     @Override
     public RowData nextRecord(RowData reuse) {
-        return converter.convert(rows.next());
+        return convert(rows.next());
+    }
+
+    /** Converts one loaded row; visible so a test can check the conversion a load applies. */
+    @VisibleForTesting
+    RowData convert(Row row) {
+        return converter.convert(row);
     }
 
     private void advanceRange() {
@@ -237,10 +238,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
             rows = rowStreamOpener.open(range);
             return;
         }
-        Query query =
-                Query.create(BigtableTargets.of(destination, authorizedViewId))
-                        .range(range)
-                        .filter(filter);
+        Query query = Query.create(target.toTargetId()).range(range).filter(filter);
         stream = client.client().readRows(query);
         rows = stream.iterator();
     }

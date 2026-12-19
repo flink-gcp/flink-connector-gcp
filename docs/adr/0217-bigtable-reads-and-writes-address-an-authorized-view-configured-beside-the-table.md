@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0217: Bigtable reads and writes address an authorized view configured beside the table
 
 - Status: Accepted
-- Date: 2026-12-12; revised by [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474) (2026-12-12)
+- Date: 2026-12-12; revised by [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474) (2026-12-12); materialized views pointed to ADR-0223 (2026-12-19)
 - Issues: [#1997](https://github.com/flink-gcp/flink-connector-gcp/issues/1997), [#2473](https://github.com/flink-gcp/flink-connector-gcp/issues/2473), [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474)
 - Modules: base (`lineage.internal`), bigtable (`connector.bigtable`, `.source`, `.sink`, `.table`, `.table.function`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md` § Authorized views, and the `authorized-view-id` row of `docs/content/docs/connectors/table/bigtable.md` § Options
@@ -111,5 +111,5 @@ One internal helper, `BigtableTargets.of(TableDestination, String)`, turns the p
   It changes no hidden cell, and a view-only principal cannot see the row either, so the documentation states it rather than the connector refusing it.
   The refusal is the service's and loud, so the connector adds no planning check of its own for it.
 - A sink writing through a view needs the view on every table its resolver names; the service refuses a write to a table without it.
-- Materialized views, which `ReadRowsRequest` can also name, are not covered: they are instance-scoped, read-only and defined by a query, so they do not fit a setting that names a view of the configured table.
+- Materialized views, which `ReadRowsRequest` can also name, are not covered here: they are instance-scoped, read-only and defined by a query, so they do not fit a setting that names a view of the configured table. [ADR-0223](0223-bigtable-sources-read-a-continuous-materialized-view-in-place-of-a-table.md) lets the bounded sources read one in place of the table.
 - [ADR-0073](0073-bigtable-auto-creation-parks-not-found-and-repairs-through-an-ensure.md), [ADR-0080](0080-the-bigtable-scan-source-splits-by-sampled-row-key-range.md), [ADR-0092](0092-the-bigtable-table-source-serves-projection-as-a-family-filter.md), [ADR-0095](0095-the-bigtable-lookup-source-is-row-key-only-and-flink-owns-its-caches.md), [ADR-0160](0160-lineage-reports-configured-resources-through-a-shared-listener-contract.md), [ADR-0163](0163-bigtable-checkpointed-writes-stage-immutable-mutations-and-retain-row-markers.md) and [ADR-0178](0178-the-bigtable-catalog-maps-an-instances-tables-and-column-families-to-flink-tables.md) carry the parts of this decision that refine them.

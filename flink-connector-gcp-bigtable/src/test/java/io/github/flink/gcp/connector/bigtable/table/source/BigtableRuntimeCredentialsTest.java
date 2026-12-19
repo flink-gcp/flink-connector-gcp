@@ -23,6 +23,7 @@ import org.apache.flink.table.types.logical.RowType;
 
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
@@ -59,8 +60,7 @@ class BigtableRuntimeCredentialsTest {
     void synchronousLookupLoadsTheConfiguredCredential() {
         BigtableRowDataLookupFunction function =
                 new BigtableRowDataLookupFunction(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         SCHEMA,
                         null,
                         "null",
@@ -82,8 +82,7 @@ class BigtableRuntimeCredentialsTest {
     void asynchronousLookupLoadsTheConfiguredCredential() {
         BigtableRowDataAsyncLookupFunction function =
                 new BigtableRowDataAsyncLookupFunction(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         SCHEMA,
                         null,
                         "null",
@@ -105,8 +104,7 @@ class BigtableRuntimeCredentialsTest {
     void fullCacheLoadsTheConfiguredCredential() {
         BigtableFullCacheInputFormat input =
                 new BigtableFullCacheInputFormat(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         SCHEMA,
                         null,
                         "null",
@@ -131,8 +129,7 @@ class BigtableRuntimeCredentialsTest {
         // check behind the @Internal constructor, which is reached by constructing it directly.
         BigtableRowDataLookupFunction function =
                 new BigtableRowDataLookupFunction(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         SCHEMA,
                         null,
                         "null",
@@ -156,8 +153,7 @@ class BigtableRuntimeCredentialsTest {
     void theFullCacheScanNamesTheOptionKeyWhenTheEndpointIsMalformed() {
         BigtableFullCacheInputFormat input =
                 new BigtableFullCacheInputFormat(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         SCHEMA,
                         null,
                         "null",

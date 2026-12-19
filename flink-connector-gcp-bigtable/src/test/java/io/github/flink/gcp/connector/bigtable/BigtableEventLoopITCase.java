@@ -156,7 +156,7 @@ class BigtableEventLoopITCase extends AbstractBigtableEmulatorITCase {
         TableDestination destination = createTable("event-loop-sampler");
         seedRows(destination, "k1", "k2");
         DataClientRowKeySampler sampler =
-                new DataClientRowKeySampler(null, null, ClientEndpoint.emulator(endpoint()));
+                new DataClientRowKeySampler(null, ClientEndpoint.emulator(endpoint()));
         try {
             AtomicBoolean heldAtReturn = new AtomicBoolean();
             assertThat(
@@ -164,7 +164,10 @@ class BigtableEventLoopITCase extends AbstractBigtableEmulatorITCase {
                                     GrpcEventLoops::isRunning,
                                     GrpcEventLoops::loopsStartedWhileRunning,
                                     () -> {
-                                        List<RowKeySample> keys = sampler.sample(destination);
+                                        List<RowKeySample> keys =
+                                                sampler.sample(
+                                                        BigtableReadTarget.table(
+                                                                destination, null));
                                         heldAtReturn.set(GrpcEventLoops.isRunning());
                                         assertThat(keys).isNotEmpty();
                                     }))

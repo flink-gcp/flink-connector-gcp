@@ -41,6 +41,7 @@ import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
@@ -189,8 +190,8 @@ class BigtableLookupCacheTest {
         openedInsideInterruptibleReleases = false;
         BigtableFullCacheInputFormat inputFormat =
                 new BigtableFullCacheInputFormat(
-                        TableDestination.of("project", "instance", "table"),
-                        null,
+                        BigtableReadTarget.table(
+                                TableDestination.of("project", "instance", "table"), null),
                         SCHEMA,
                         null,
                         "null",
@@ -227,8 +228,8 @@ class BigtableLookupCacheTest {
                         .snapshot(row("second", "new"));
         BigtableFullCacheInputFormat inputFormat =
                 new BigtableFullCacheInputFormat(
-                        TableDestination.of("project", "instance", "table"),
-                        null,
+                        BigtableReadTarget.table(
+                                TableDestination.of("project", "instance", "table"), null),
                         SCHEMA,
                         null,
                         "null",

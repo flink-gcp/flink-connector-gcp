@@ -24,6 +24,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableEmulatorITCase;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
@@ -67,8 +68,7 @@ class BigtableFullCacheInputFormatITCase extends AbstractBigtableEmulatorITCase 
         }
         BigtableFullCacheInputFormat format =
                 new BigtableFullCacheInputFormat(
-                        destination,
-                        null,
+                        BigtableReadTarget.table(destination, null),
                         SCHEMA,
                         null,
                         "null",

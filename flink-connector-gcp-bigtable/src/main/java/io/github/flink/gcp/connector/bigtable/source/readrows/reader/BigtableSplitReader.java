@@ -30,9 +30,8 @@ import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
-import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.readrows.RowRangeSplit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -67,9 +66,9 @@ public class BigtableSplitReader implements SplitReader<Row, RowRangeSplit> {
 
     private static final Logger LOG = LoggerFactory.getLogger(BigtableSplitReader.class);
 
-    private final TableDestination table;
+    private final BigtableReadTarget target;
 
-    /** The table, and the authorized view it is read through if any, as messages name them. */
+    /** The target as messages name it. */
     private final String described;
 
     private final RowStreamOpener opener;
@@ -103,9 +102,7 @@ public class BigtableSplitReader implements SplitReader<Row, RowRangeSplit> {
     /**
      * Creates the split reader.
      *
-     * @param table the table being read
-     * @param authorizedViewId the authorized view the opener reads through, or {@code null}; used
-     *     only to name the target in failures and logs
+     * @param target the table, authorized view or materialized view being read
      * @param opener opens the {@code ReadRows} calls; shared with this subtask's other split
      *     readers and closed by the source reader, not here
      * @param filter the server-side filter to apply, or {@code null} for none
@@ -114,8 +111,7 @@ public class BigtableSplitReader implements SplitReader<Row, RowRangeSplit> {
      * @param metrics the reader's metrics
      */
     public BigtableSplitReader(
-            TableDestination table,
-            @Nullable String authorizedViewId,
+            BigtableReadTarget target,
             RowStreamOpener opener,
             @Nullable Filters.Filter filter,
             int maxRowsPerFetch,
@@ -125,8 +121,8 @@ public class BigtableSplitReader implements SplitReader<Row, RowRangeSplit> {
                 maxRowsPerFetch > 0, "maxRowsPerFetch must be positive: %s", maxRowsPerFetch);
         Preconditions.checkArgument(
                 maxBytesPerFetch > 0, "maxBytesPerFetch must be positive: %s", maxBytesPerFetch);
-        this.table = Preconditions.checkNotNull(table, "table must not be null");
-        this.described = BigtableTargets.describe(table, authorizedViewId);
+        this.target = Preconditions.checkNotNull(target, "target must not be null");
+        this.described = target.toString();
         this.opener = Preconditions.checkNotNull(opener, "opener must not be null");
         this.filter = filter;
         this.maxRowsPerFetch = maxRowsPerFetch;
@@ -375,7 +371,7 @@ public class BigtableSplitReader implements SplitReader<Row, RowRangeSplit> {
             }
             ByteStringRange range = remaining();
             LOG.info("Opening a read of {} over {}.", described, RowRanges.format(range));
-            RowStream opened = opener.open(table, range, filter);
+            RowStream opened = opener.open(target, range, filter);
             stream = opened;
             if (cancelled) {
                 // A wake-up that landed while the call was being opened. Cancelling here is what

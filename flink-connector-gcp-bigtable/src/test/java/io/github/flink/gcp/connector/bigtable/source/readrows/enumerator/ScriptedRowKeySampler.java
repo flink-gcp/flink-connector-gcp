@@ -18,7 +18,7 @@ package io.github.flink.gcp.connector.bigtable.source.readrows.enumerator;
 
 import com.google.api.gax.core.CredentialsProvider;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 
 import javax.annotation.Nullable;
 
@@ -83,11 +83,11 @@ public final class ScriptedRowKeySampler implements RowKeySampler {
     }
 
     @Override
-    public List<RowKeySample> sample(TableDestination table) throws IOException {
+    public List<RowKeySample> sample(BigtableReadTarget target) throws IOException {
         if (closed) {
             throw new IOException(
                     "The Bigtable row key sampler for "
-                            + table
+                            + target
                             + " was closed before it was used.");
         }
         calls.incrementAndGet();

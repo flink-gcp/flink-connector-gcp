@@ -129,6 +129,7 @@ The `upsert`, `keep-latest` and `aggregate` modes report their MutateRows destin
 Metadata inspection does not start aggregate family validation, evaluate a conditional predicate or infer whether an RPC changed a row.
 Projection, filtering, row ranges, app profiles and column families retain the same table identity.
 With `authorized-view-id`, the dataset is still the table's, and the facet's identity adds the view as `authorizedView`.
+With `materialized-view-id`, the facet names the view instead (kind `bigtable-materialized-view`, with the project, instance and `materializedView`), because a view's cells are its query's output rather than a table's.
 Change Streams names only the configured data table, and its lineage boundedness follows the configured end timestamp.
 
 Lookup joins and the result-emitting Async SQL functions do not contribute Bigtable Source/Sink lineage through FLIP-314.
@@ -354,6 +355,7 @@ The catalog lists tables and no authorized views, and it derives a table's schem
 An `OPTIONS('authorized-view-id' = ...)` hint on a catalog table makes that statement read or write through the view, but the schema is still the table's, every family included.
 A read projects every column it selects onto a family filter, so a `SELECT *` through a view that excludes any family is refused with `PERMISSION_DENIED`; select only the exposed families.
 A principal granted only the view cannot look the table up at all, so it declares the table by hand with the families the view exposes.
+The catalog lists no [materialized views](#materialized-views) either, because a view carries no column types to derive a schema from; a view is declared by hand, and an `OPTIONS('materialized-view-id' = ...)` hint on a catalog table is refused beside the `table` the catalog sets.
 
 ### Choosing the key type
 
@@ -1023,6 +1025,35 @@ admin API quota, node limit or node storage limit, and another point read clears
 connector adds no lookup-specific metrics; Flink owns cache metrics and the Bigtable client owns
 RPC metrics.
 
+## Materialized views
+
+`materialized-view-id` reads a [continuous materialized view]({{< relref "docs/connectors/datastream/bigtable" >}}#materialized-views) of the instance instead of a table.
+The table sets it with `project` and `instance` and leaves `table` out, and every scan and lookup, a `FULL` cache's load included, reads the view.
+A view is read-only and Change Streams cannot name one, so a table with the option cannot be written to, cannot set `scan.mode` = `change-stream`, and cannot set `table` or `authorized-view-id` beside it.
+
+{{< sql-snippet file="flink/BigtableTableReference.sql" tag="materialized-view" >}}
+
+The view writes its columns to the family `default`, each under its alias, so the table declares `default` as a `ROW` of the columns it reads, or as a [`MAP`](#map-column-families).
+A source family the query selects whole, as `data` in `SELECT ..., data FROM ...`, keeps its own name and the source cells' bytes instead, so the table declares it as a family of its own.
+The row key is the query's `_key` column, or the structured key Bigtable composes without one, which reads as its bytes.
+A view's cells hold its query's GoogleSQL values, so a column can only be a type that reads them as stored:
+
+| View column | Flink column |
+|---|---|
+| `INT64` | `BIGINT` |
+| `FLOAT64` | `DOUBLE` |
+| `BOOL` | `BOOLEAN` |
+| `STRING` | `STRING`, `VARCHAR` or `CHAR` |
+| `BYTES` | `BYTES`, `VARBINARY` or `BINARY` |
+| `TIMESTAMP` | `BIGINT`, holding microseconds since the epoch |
+
+The row-key column is a character or binary string.
+Any other type is refused, naming the column, when a statement reading the table is planned (as every [schema rejection](#the-schema) is, not at `CREATE TABLE`): a `TIMESTAMP(3)` column would read the view's microseconds as milliseconds, and the view stores no four-byte value for `INT` or `FLOAT` to read.
+
+The [null convention](#nulls) is not applied, because a view's query writes its cells rather than this connector.
+Only a column with no cell reads as `NULL`: an empty string reads as an empty string, a string equal to `null-string-literal` reads as that string, and an empty cell in a `BIGINT`, `DOUBLE` or `BOOLEAN` column fails the read, naming the cell.
+Every row of a view also carries a marker cell in `default` whose qualifier and value are both empty; the source leaves it out, so a `MAP` over `default` holds only the view's columns.
+
 ## Change Streams
 
 Set `scan.mode = change-stream` to read the table's mutation log through the DataStream Change
@@ -1308,7 +1339,8 @@ DataStream builder.
 |---|---|---|
 | `project` | String | The project part of `table(...)`; a bare project id |
 | `instance` | String | The instance part of `table(...)` |
-| `table` | String | The table part of `table(...)`. One SQL table writes to one Bigtable table: per-record routing has no SQL surface and stays on the DataStream API |
+| `table` | String | The table part of `table(...)`. One SQL table writes to one Bigtable table: per-record routing has no SQL surface and stays on the DataStream API. Required, except on a table that reads `materialized-view-id` instead |
+| `materialized-view-id` | String | `materializedView(...)` on the source builder, with `project` and `instance`: a [continuous materialized view](#materialized-views) of the instance that every scan and lookup reads instead of a table, as a bare id, so the data requests need permissions on the view alone. Rejected beside `table` and `authorized-view-id`, with `scan.mode` = `change-stream`, and on a table that is written to |
 | `authorized-view-id` | String | `authorizedViewId(...)` on the source and sink builders: an [authorized view]({{< relref "docs/connectors/datastream/bigtable" >}}#authorized-views) of `table` that every scan, lookup and write goes through, as a bare id, so the data requests need permissions on the view alone; the default Cloud Monitoring export of client metrics, while it runs, also needs `monitoring.timeSeries.create` on the project unless `client-metrics.export-to-cloud-monitoring` is `false`. Rejected with `scan.mode` = `change-stream`, `sink.create-disposition` = `create-if-needed`, `sink.write-mode` = `aggregate` and `sink.delivery-guarantee` = `exactly-once`, each of which reads or changes the table itself |
 | `service-account-key-file` | String | Shared credential path mapped to `serviceAccountKeyFile(...)` for the sink, the scan and change-stream sources, and every lookup cache mode. Unset keeps ADC. Every eligible TaskManager must see the path; either source also needs it on the JobManager. The option is rejected beside `emulator-endpoint`; see the [deployment note]({{< relref "docs/connectors/datastream/bigtable" >}}#credential-file-deployment) |
 | `client-metrics.export-to-flink` | Boolean | `exportClientMetricsToFlink(...)`: reports the client's own per-method RPC metrics on the metric group of the component that owns the client: the writer (the committer under `sink.delivery-guarantee = 'exactly-once'`), the scan and change-stream readers and enumerators, or a lookup function. Every write mode, scan mode and lookup cache mode takes it, but a `FULL` lookup cache reports nothing to Flink, which gives the cache's loader no metric group. See [Client-library metrics]({{< relref "docs/connectors/datastream/bigtable" >}}#client-library-metrics) |

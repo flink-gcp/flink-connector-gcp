@@ -102,8 +102,7 @@ public final class ProfileEndpointChecks {
      * serve, sending the calls on a client of their own each.
      *
      * @param component what is starting, as the message names it, such as "The Bigtable lookup"
-     * @param table the table the component reads
-     * @param authorizedViewId the authorized view it reads through, or {@code null}
+     * @param target the table, authorized view or materialized view the component reads
      * @param appProfileId the application profile it routes through, or {@code null}
      * @param endpoint its Data API endpoint
      * @param credentials loads its credentials, or supplies {@code null} for application-default
@@ -112,8 +111,7 @@ public final class ProfileEndpointChecks {
      */
     public static void checkServed(
             String component,
-            TableDestination table,
-            @Nullable String authorizedViewId,
+            BigtableReadTarget target,
             @Nullable String appProfileId,
             ClientEndpoint endpoint,
             SupplierWithException<CredentialsProvider, IOException> credentials)
@@ -124,10 +122,10 @@ public final class ProfileEndpointChecks {
         CredentialsProvider loaded = credentials.get();
         checkServed(
                 component,
-                BigtableTargets.describe(table, authorizedViewId),
+                target.toString(),
                 appProfileId,
                 endpoint,
-                profile -> sampleOnce(table, authorizedViewId, profile, endpoint, loaded));
+                profile -> sampleOnce(target, profile, endpoint, loaded));
     }
 
     /**
@@ -136,7 +134,8 @@ public final class ProfileEndpointChecks {
      * that closing the enumerator cancels them, and the module's tests script them.
      *
      * @param component what is starting, as the message names it
-     * @param target the table or authorized view the calls sample, as the message names it
+     * @param target the table, authorized view or materialized view the calls sample, as the
+     *     message names it
      * @param appProfileId the application profile it routes through, or {@code null}
      * @param endpoint its Data API endpoint
      * @param probe sends each call
@@ -174,19 +173,19 @@ public final class ProfileEndpointChecks {
      * Builds the settings of a client that samples once, without retries and within a bounded time:
      * the answer to compare is the first one, not the last of ten minutes.
      *
-     * @param table the table to sample
+     * @param target what to sample
      * @param appProfileId the profile, or {@code null} for the instance's default
      * @param endpoint the Data API endpoint
      * @param credentials the credentials, or {@code null} for application-default credentials
      * @return the settings
      */
     public static BigtableDataSettings.Builder probeSettings(
-            TableDestination table,
+            BigtableReadTarget target,
             @Nullable String appProfileId,
             ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentials) {
         BigtableDataSettings.Builder settings =
-                BigtableDataClients.settings(table, appProfileId, endpoint, credentials);
+                BigtableDataClients.settings(target, appProfileId, endpoint, credentials);
         settings.stubSettings()
                 .sampleRowKeysSettings()
                 .setRetryableCodes(Collections.emptySet())
@@ -208,8 +207,7 @@ public final class ProfileEndpointChecks {
 
     @Nullable
     private static StatusCode.Code sampleOnce(
-            TableDestination table,
-            @Nullable String authorizedViewId,
+            BigtableReadTarget target,
             @Nullable String appProfileId,
             ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentials)
@@ -220,10 +218,9 @@ public final class ProfileEndpointChecks {
         PerCallClientRunner runner = new PerCallClientRunner("Bigtable profile check");
         try {
             runner.call(
-                    () -> probeSettings(table, appProfileId, endpoint, credentials),
+                    () -> probeSettings(target, appProfileId, endpoint, credentials),
                     BigtableClients::openData,
-                    client ->
-                            client.sampleRowKeysAsync(BigtableTargets.of(table, authorizedViewId)));
+                    client -> client.sampleRowKeysAsync(target.toTargetId()));
             return null;
         } catch (ApiException e) {
             return e.getStatusCode().getCode();

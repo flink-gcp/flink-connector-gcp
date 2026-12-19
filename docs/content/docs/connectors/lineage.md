@@ -25,7 +25,7 @@ limitations under the License.
 The shared lineage contract describes the physical resources known from a connector's configuration.
 It does not discover resources at runtime or infer them by inspecting records.
 [BigQuery DataStream]({{< relref "docs/connectors/datastream/bigquery#lineage" >}}) and [Table/SQL]({{< relref "docs/connectors/table/bigquery#lineage" >}}) implement this contract for configured table inputs and fixed outputs, including explicitly named view materialization and default-stream CDC.
-[Bigtable DataStream]({{< relref "docs/connectors/datastream/bigtable#lineage" >}}) and [Table/SQL]({{< relref "docs/connectors/table/bigtable#lineage" >}}) implement configured-table lineage for scans, Change Streams and all sink write modes.
+[Bigtable DataStream]({{< relref "docs/connectors/datastream/bigtable#lineage" >}}) and [Table/SQL]({{< relref "docs/connectors/table/bigtable#lineage" >}}) implement configured-table lineage for scans, Change Streams and all sink write modes; a scan of a continuous materialized view reports the view.
 The common graph and listener tests establish the shared contract.
 Pub/Sub and Bigtable also test extraction against their builder-returned Source/Sink objects and SQL planners.
 Pub/Sub covers multiple subscriptions and ordering-key routing; Bigtable covers scans, bounded and unbounded Change Streams, and every Table write mode.
@@ -54,6 +54,7 @@ The constructors are internal integration plumbing, not a supported manual datas
 | Pub/Sub topic | `pubsub` | `topic:{project}:{topic}` |
 | Pub/Sub subscription | `pubsub` | `subscription:{project}:{subscription}` |
 | Bigtable table | `bigtable://{project}/{instance}` | `{table}` |
+| Bigtable continuous materialized view | `bigtable://{project}/{instance}` | `materializedViews/{view}` |
 | Spanner table | `spanner://{project}:{instance}` | `{database}.{schema}.{table}`; omit an absent schema |
 | Spanner Change Stream | `spanner://{project}:{instance}` | `{database}/changeStreams/{stream}` |
 | Cloud Tasks queue | `cloudtasks://{project}/{location}` | `{queue}` |

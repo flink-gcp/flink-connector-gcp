@@ -26,7 +26,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.CellValueCodec;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
@@ -59,11 +59,10 @@ final class BigtableRowDataLookup implements Serializable {
 
     /** Creates the support, reading through a client of its own. */
     BigtableRowDataLookup(
-            TableDestination destination,
-            @Nullable String authorizedViewId,
+            BigtableReadTarget target,
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
-            String nullStringLiteral,
+            @Nullable String nullStringLiteral,
             TrailingBytes trailingBytes,
             Filters.Filter filter,
             List<ByteStringRange> ranges,
@@ -79,8 +78,7 @@ final class BigtableRowDataLookup implements Serializable {
                 nullStringLiteral,
                 trailingBytes,
                 new BigtableDataClientRowLookup(
-                        destination,
-                        authorizedViewId,
+                        target,
                         filter,
                         ranges,
                         appProfileId,
@@ -95,7 +93,7 @@ final class BigtableRowDataLookup implements Serializable {
     BigtableRowDataLookup(
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
-            String nullStringLiteral,
+            @Nullable String nullStringLiteral,
             TrailingBytes trailingBytes,
             BigtableRowLookup lookup) {
         this.rowKeyEncoder = CellValueCodec.encoder(schema.getRowKeyType());

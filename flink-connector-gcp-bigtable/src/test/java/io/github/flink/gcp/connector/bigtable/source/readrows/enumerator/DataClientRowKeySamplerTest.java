@@ -26,6 +26,7 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.TestSources;
@@ -51,16 +52,17 @@ class DataClientRowKeySamplerTest {
 
     private static final TableDestination TABLE = TableDestination.of("p", "i", "orders");
 
+    private static final BigtableReadTarget TARGET = BigtableReadTarget.table(TABLE, null);
+
     @Test
     void carriesTheApplicationProfileAndTheEmulatorEndpointToTheClient() throws Exception {
         BigtableDataSettings settings =
                 new DataClientRowKeySampler(
                                 "boost-profile",
-                                null,
                                 ClientEndpoint.emulator(
                                         EmulatorEndpoint.parse(
                                                 "bigtable.example:9035", "emulatorEndpoint")))
-                        .settings(TABLE);
+                        .settings(TARGET);
 
         assertThat(settings.getProjectId()).isEqualTo("p");
         assertThat(settings.getInstanceId()).isEqualTo("i");
@@ -72,13 +74,13 @@ class DataClientRowKeySamplerTest {
     void theFactoryCarriesTheClientMetricsChoicesToEverySamplersClient() throws Exception {
         DataClientRowKeySampler sampler =
                 (DataClientRowKeySampler)
-                        new DefaultRowKeySamplerFactory(null, null, ClientEndpoint.serviceDefault())
+                        new DefaultRowKeySamplerFactory(null, ClientEndpoint.serviceDefault())
                                 .create();
         ClientMetrics metrics = ClientMetrics.create("method");
 
-        ClientMetricsSettings.assertExportsNothing(sampler.settings(TABLE));
+        ClientMetricsSettings.assertExportsNothing(sampler.settings(TARGET));
         sampler.useClientMetrics(metrics);
-        ClientMetricsSettings.assertRecordsOnlyInto(sampler.settings(TABLE), metrics);
+        ClientMetricsSettings.assertRecordsOnlyInto(sampler.settings(TARGET), metrics);
     }
 
     /**
@@ -94,7 +96,6 @@ class DataClientRowKeySamplerTest {
         DefaultRowKeySamplerFactory factory =
                 new DefaultRowKeySamplerFactory(
                         "boost-profile",
-                        null,
                         ClientEndpoint.emulator(
                                 EmulatorEndpoint.parse(
                                         "bigtable.example:9035", "emulatorEndpoint")));
@@ -104,7 +105,7 @@ class DataClientRowKeySamplerTest {
                         InstantiationUtil.serializeObject(factory), getClass().getClassLoader());
 
         DataClientRowKeySampler sampler = (DataClientRowKeySampler) back.create();
-        assertThat(sampler.settings(TABLE).getAppProfileId()).isEqualTo("boost-profile");
+        assertThat(sampler.settings(TARGET).getAppProfileId()).isEqualTo("boost-profile");
         assertThat(java.io.Serializable.class.isAssignableFrom(RowKeySampler.class))
                 .as("a serializable sampler could be parked on the configuration again")
                 .isFalse();
@@ -122,14 +123,14 @@ class DataClientRowKeySamplerTest {
                                         .getConfig()
                                         .getSamplerFactory()
                                         .create())
-                        .settings(TABLE));
+                        .settings(TARGET));
         ClientMetricsSettings.assertExportsNothing(
                 ((DataClientRowKeySampler)
                                 TestSources.scanWithoutEmulator(b -> b)
                                         .getConfig()
                                         .getSamplerFactory()
                                         .create())
-                        .settings(TABLE));
+                        .settings(TARGET));
     }
 
     @Test
@@ -143,17 +144,17 @@ class DataClientRowKeySamplerTest {
                                 .getSamplerFactory()
                                 .create();
 
-        assertThat(sampler.settings(TABLE).getAppProfileId()).isEqualTo("boost-profile");
+        assertThat(sampler.settings(TARGET).getAppProfileId()).isEqualTo("boost-profile");
     }
 
     @Test
     void injectsTheRuntimeCredentialProvider() throws Exception {
         DataClientRowKeySampler sampler =
-                new DataClientRowKeySampler(null, null, ClientEndpoint.serviceDefault());
+                new DataClientRowKeySampler(null, ClientEndpoint.serviceDefault());
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         sampler.useCredentials(provider);
 
-        assertThat(sampler.settings(TABLE).getStubSettings().getCredentialsProvider())
+        assertThat(sampler.settings(TARGET).getStubSettings().getCredentialsProvider())
                 .isSameAs(provider);
     }
 
@@ -161,8 +162,7 @@ class DataClientRowKeySamplerTest {
     void closingWithoutHavingSampledReleasesNothingAndFailsNothing() {
         assertThatCode(
                         () ->
-                                new DataClientRowKeySampler(
-                                                null, null, ClientEndpoint.serviceDefault())
+                                new DataClientRowKeySampler(null, ClientEndpoint.serviceDefault())
                                         .close())
                 .doesNotThrowAnyException();
     }
@@ -172,12 +172,11 @@ class DataClientRowKeySamplerTest {
         DataClientRowKeySampler sampler =
                 new DataClientRowKeySampler(
                         null,
-                        null,
                         ClientEndpoint.emulator(
                                 EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")));
         sampler.close();
 
-        assertThatThrownBy(() -> sampler.sample(TABLE))
+        assertThatThrownBy(() -> sampler.sample(TARGET))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("Bigtable row key sampler")
                 .hasMessageContaining("was closed; the job is shutting down");
@@ -189,7 +188,6 @@ class DataClientRowKeySamplerTest {
         DataClientRowKeySampler sampler =
                 new DataClientRowKeySampler(
                         "boost",
-                        "view",
                         ClientEndpoint.service(
                                 ServiceEndpoint.parse(
                                         "bigtable.us-central1.rep.googleapis.com", "endpoint")));
@@ -205,7 +203,7 @@ class DataClientRowKeySamplerTest {
                 });
 
         // Refused before any client opens: a sample would need application-default credentials.
-        assertThatThrownBy(() -> sampler.sample(TABLE))
+        assertThatThrownBy(() -> sampler.sample(BigtableReadTarget.table(TABLE, "view")))
                 .isInstanceOf(IOException.class)
                 .hasMessageStartingWith(
                         "The Bigtable scan cannot start: the configured endpoint"
@@ -221,14 +219,13 @@ class DataClientRowKeySamplerTest {
         DataClientRowKeySampler sampler =
                 new DataClientRowKeySampler(
                         "boost",
-                        null,
                         ClientEndpoint.service(
                                 ServiceEndpoint.parse(
                                         "bigtable.us-central1.rep.googleapis.com", "endpoint")));
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         sampler.useCredentials(provider);
 
-        BigtableDataSettings settings = sampler.probeSettings(TABLE, null);
+        BigtableDataSettings settings = sampler.probeSettings(TARGET, null);
         assertThat(settings.getStubSettings().getCredentialsProvider()).isSameAs(provider);
         assertThat(settings.getAppProfileId()).isEmpty();
         assertThat(settings.getStubSettings().sampleRowKeysSettings().getRetryableCodes())

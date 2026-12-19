@@ -47,8 +47,8 @@ import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.table.LookupKeyFilter;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.BigtableSource;
 import io.github.flink.gcp.connector.bigtable.source.BigtableSourceBuilder;
 import io.github.flink.gcp.connector.bigtable.source.readrows.BigtableScanSource;
@@ -101,12 +101,11 @@ public final class BigtableDynamicSource
                 SupportsFilterPushDown {
 
     private final BigtableTableSchema schema;
-    private final TableDestination destination;
+    private final BigtableReadTarget target;
     @Nullable private final String lineageTableName;
     private final String nullStringLiteral;
     private final TrailingBytes trailingBytes;
     @Nullable private final String appProfileId;
-    @Nullable private final String authorizedViewId;
     @Nullable private final Integer maxRowsPerFetch;
     @Nullable private final Long maxBytesPerFetch;
     @Nullable private final String serviceAccountKeyFile;
@@ -135,15 +134,13 @@ public final class BigtableDynamicSource
     private BigtableDynamicSource(Builder builder) {
         this.lineageTableName = builder.lineageTableName;
         this.schema = Preconditions.checkNotNull(builder.schema, "schema must not be null");
-        this.destination =
-                Preconditions.checkNotNull(builder.destination, "destination must not be null");
+        this.target = Preconditions.checkNotNull(builder.target, "target must not be null");
         this.nullStringLiteral =
                 Preconditions.checkNotNull(
                         builder.nullStringLiteral, "nullStringLiteral must not be null");
         this.trailingBytes =
                 Preconditions.checkNotNull(builder.trailingBytes, "trailingBytes must not be null");
         this.appProfileId = builder.appProfileId;
-        this.authorizedViewId = builder.authorizedViewId;
         this.maxRowsPerFetch = builder.maxRowsPerFetch;
         this.maxBytesPerFetch = builder.maxBytesPerFetch;
         this.serviceAccountKeyFile = builder.serviceAccountKeyFile;
@@ -217,13 +214,22 @@ public final class BigtableDynamicSource
         TypeInformation<RowData> producedTypeInfo = context.createTypeInformation(producedDataType);
         RowToRowDataConverter converter =
                 new RowToRowDataConverter(
-                        schema, projectedFields, nullStringLiteral, trailingBytes);
+                        schema, projectedFields, cellNullLiteral(), trailingBytes);
         List<ByteStringRange> ranges = readRanges();
         BigtableSourceBuilder<RowData> builder =
                 BigtableSource.<RowData>builder()
-                        .table(destination)
                         .deserializer(new RowDataDeserializationSchema(converter, producedTypeInfo))
                         .filter(readFilter(ranges.isEmpty()));
+        if (target.isMaterializedView()) {
+            builder.materializedView(
+                    target.getProject(), target.getInstance(), target.getMaterializedViewId());
+        } else {
+            builder.table(target.getTable());
+            OptionSetters.accept(
+                    BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key(),
+                    target.getAuthorizedViewId(),
+                    builder::authorizedViewId);
+        }
         // No range means "the whole table" to the DataStream builder. An empty SQL
         // intersection instead scans the configured bounds through a block filter.
         List<ByteStringRange> runtimeRanges = ranges.isEmpty() ? configuredRanges() : ranges;
@@ -233,10 +239,6 @@ public final class BigtableDynamicSource
         if (appProfileId != null) {
             builder.appProfileId(appProfileId);
         }
-        OptionSetters.accept(
-                BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key(),
-                authorizedViewId,
-                builder::authorizedViewId);
         OptionSetters.accept(
                 BigtableConnectorOptions.SCAN_MAX_ROWS_PER_FETCH.key(),
                 maxRowsPerFetch,
@@ -282,11 +284,10 @@ public final class BigtableDynamicSource
             return FullCachingLookupProvider.of(
                     InputFormatProvider.of(
                             new BigtableFullCacheInputFormat(
-                                    destination,
-                                    authorizedViewId,
+                                    target,
                                     schema,
                                     projectedFields,
-                                    nullStringLiteral,
+                                    cellNullLiteral(),
                                     trailingBytes,
                                     filter,
                                     ranges,
@@ -303,11 +304,10 @@ public final class BigtableDynamicSource
             AsyncLookupFunction function =
                     equalityKeys.wrap(
                             new BigtableRowDataAsyncLookupFunction(
-                                    destination,
-                                    authorizedViewId,
+                                    target,
                                     schema,
                                     projectedFields,
-                                    nullStringLiteral,
+                                    cellNullLiteral(),
                                     trailingBytes,
                                     filter,
                                     ranges,
@@ -326,11 +326,10 @@ public final class BigtableDynamicSource
         LookupFunction function =
                 equalityKeys.wrap(
                         new BigtableRowDataLookupFunction(
-                                destination,
-                                authorizedViewId,
+                                target,
                                 schema,
                                 projectedFields,
-                                nullStringLiteral,
+                                cellNullLiteral(),
                                 trailingBytes,
                                 filter,
                                 ranges,
@@ -459,16 +458,28 @@ public final class BigtableDynamicSource
         return false;
     }
 
+    /**
+     * Returns the literal a character-string cell reads as {@code NULL} by, or {@code null} for a
+     * materialized view: a view's cells follow no null convention, so its empty cell and a cell
+     * holding the literal are values, and only a qualifier with no cell is {@code NULL}. A {@code
+     * null} also has {@link RowToRowDataConverter} skip each view row's marker cell, so this is the
+     * one place a converter learns it reads a view, and every path (scan, both lookups, the {@code
+     * FULL} load) takes its literal from here.
+     */
+    @Nullable
+    private String cellNullLiteral() {
+        return target.isMaterializedView() ? null : nullStringLiteral;
+    }
+
     @Override
     public DynamicTableSource copy() {
         return builder()
                 .schema(schema)
-                .destination(destination)
+                .target(target)
                 .lineageTableName(lineageTableName)
                 .nullStringLiteral(nullStringLiteral)
                 .trailingBytes(trailingBytes)
                 .appProfileId(appProfileId)
-                .authorizedViewId(authorizedViewId)
                 .maxRowsPerFetch(maxRowsPerFetch)
                 .maxBytesPerFetch(maxBytesPerFetch)
                 .serviceAccountKeyFile(serviceAccountKeyFile)
@@ -503,12 +514,11 @@ public final class BigtableDynamicSource
         }
         BigtableDynamicSource that = (BigtableDynamicSource) o;
         return schema.equals(that.schema)
-                && destination.equals(that.destination)
+                && target.equals(that.target)
                 && Objects.equals(lineageTableName, that.lineageTableName)
                 && nullStringLiteral.equals(that.nullStringLiteral)
                 && trailingBytes == that.trailingBytes
                 && Objects.equals(appProfileId, that.appProfileId)
-                && Objects.equals(authorizedViewId, that.authorizedViewId)
                 && Objects.equals(maxRowsPerFetch, that.maxRowsPerFetch)
                 && Objects.equals(maxBytesPerFetch, that.maxBytesPerFetch)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
@@ -533,12 +543,11 @@ public final class BigtableDynamicSource
     public int hashCode() {
         return Objects.hash(
                 schema,
-                destination,
+                target,
                 lineageTableName,
                 nullStringLiteral,
                 trailingBytes,
                 appProfileId,
-                authorizedViewId,
                 maxRowsPerFetch,
                 maxBytesPerFetch,
                 serviceAccountKeyFile,
@@ -561,11 +570,10 @@ public final class BigtableDynamicSource
     public static final class Builder {
 
         private BigtableTableSchema schema;
-        private TableDestination destination;
+        private BigtableReadTarget target;
         private String nullStringLiteral;
         private TrailingBytes trailingBytes;
         @Nullable private String appProfileId;
-        @Nullable private String authorizedViewId;
         @Nullable private Integer maxRowsPerFetch;
         @Nullable private Long maxBytesPerFetch;
         @Nullable private String serviceAccountKeyFile;
@@ -606,11 +614,12 @@ public final class BigtableDynamicSource
         }
 
         /**
-         * @param destination the table to scan
+         * @param target the table, the table through one of its authorized views, or the
+         *     materialized view every scan and lookup reads
          * @return this builder
          */
-        public Builder destination(TableDestination destination) {
-            this.destination = destination;
+        public Builder target(BigtableReadTarget target) {
+            this.target = target;
             return this;
         }
 
@@ -638,16 +647,6 @@ public final class BigtableDynamicSource
          */
         public Builder appProfileId(@Nullable String appProfileId) {
             this.appProfileId = appProfileId;
-            return this;
-        }
-
-        /**
-         * @param authorizedViewId the authorized view of the destination every read addresses, or
-         *     {@code null} to read the table itself
-         * @return this builder
-         */
-        public Builder authorizedViewId(@Nullable String authorizedViewId) {
-            this.authorizedViewId = authorizedViewId;
             return this;
         }
 

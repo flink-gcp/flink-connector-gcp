@@ -30,9 +30,8 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
-import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 
 import javax.annotation.Nullable;
 
@@ -47,7 +46,7 @@ import java.util.List;
  * the real implementation of a seam.
  *
  * <p>The sampler runs on the coordinator's side of the job, so its client lives only as long as the
- * one call it is opened for: {@link #sample(TableDestination)} opens a client, samples and closes
+ * one call it is opened for: {@link #sample(BigtableReadTarget)} opens a client, samples and closes
  * it, and {@link #close()} cancels a sample still in flight (ADR-0208, {@link
  * PerCallClientRunner}). The enumerator samples a table once and then has no further use for a
  * client, so nothing is lost by not keeping one.
@@ -76,12 +75,11 @@ import java.util.List;
 @Internal
 public final class DataClientRowKeySampler implements RowKeySampler {
 
-    @Nullable private final String authorizedViewId;
     @Nullable private final String appProfileId;
     private final ClientEndpoint endpoint;
 
     /**
-     * Runs each sample on a client of its own: {@link #sample(TableDestination)} runs on the
+     * Runs each sample on a client of its own: {@link #sample(BigtableReadTarget)} runs on the
      * executor {@code SplitEnumeratorContext#callAsync} hands the work to, while {@link #close()}
      * can run on another thread, normally Flink's closer thread, the one it starts to close the
      * source coordinator.
@@ -102,39 +100,32 @@ public final class DataClientRowKeySampler implements RowKeySampler {
      *
      * @param appProfileId the application profile to route through, or {@code null} for the
      *     instance's default
-     * @param authorizedViewId the authorized view of the sampled table to sample through, or {@code
-     *     null} to sample the table itself
      * @param endpoint the Data API endpoint
      */
-    public DataClientRowKeySampler(
-            @Nullable String appProfileId,
-            @Nullable String authorizedViewId,
-            ClientEndpoint endpoint) {
-        this.authorizedViewId = authorizedViewId;
+    public DataClientRowKeySampler(@Nullable String appProfileId, ClientEndpoint endpoint) {
         this.appProfileId = appProfileId;
         this.endpoint = endpoint;
     }
 
     @Override
-    public List<RowKeySample> sample(TableDestination table) throws IOException {
+    public List<RowKeySample> sample(BigtableReadTarget target) throws IOException {
         // Before the sample, which the client would retry for ten minutes when a regional
         // endpoint answers a Data Boost profile UNAVAILABLE (#2496).
         ProfileEndpointChecks.checkServed(
                 "The Bigtable scan",
-                BigtableTargets.describe(table, authorizedViewId),
+                target.toString(),
                 appProfileId,
                 endpoint,
-                probe != null ? probe : profile -> sampleOnce(table, profile));
-        // The TargetId overload, not the String one: that one is deprecated. The target is the
-        // authorized view the readers read when one is configured: a principal granted only the
-        // view cannot sample the table, and the split boundaries need not match the view's rows.
+                probe != null ? probe : profile -> sampleOnce(target, profile));
+        // The TargetId overload, not the String one: that one is deprecated. The target is what
+        // the readers read, an authorized view or a materialized view included: a principal
+        // granted only the view cannot sample the table, and the split boundaries need not match
+        // the view's rows.
         List<KeyOffset> keyOffsets =
                 runner.call(
-                        () -> settingsBuilder(table),
+                        () -> settingsBuilder(target),
                         BigtableClients::openData,
-                        client ->
-                                client.sampleRowKeysAsync(
-                                        BigtableTargets.of(table, authorizedViewId)));
+                        client -> client.sampleRowKeysAsync(target.toTargetId()));
         List<RowKeySample> samples = new ArrayList<>(keyOffsets.size());
         for (KeyOffset keyOffset : keyOffsets) {
             samples.add(RowKeySample.of(keyOffset.getKey(), keyOffset.getOffsetBytes()));
@@ -147,14 +138,13 @@ public final class DataClientRowKeySampler implements RowKeySampler {
      * {@link #close()} cancels it as it cancels the sample.
      */
     @Nullable
-    private StatusCode.Code sampleOnce(TableDestination table, @Nullable String profile)
+    private StatusCode.Code sampleOnce(BigtableReadTarget target, @Nullable String profile)
             throws IOException {
         try {
             runner.call(
-                    () -> probeSettingsBuilder(table, profile),
+                    () -> probeSettingsBuilder(target, profile),
                     BigtableClients::openData,
-                    client ->
-                            client.sampleRowKeysAsync(BigtableTargets.of(table, authorizedViewId)));
+                    client -> client.sampleRowKeysAsync(target.toTargetId()));
             return null;
         } catch (ApiException e) {
             return e.getStatusCode().getCode();
@@ -172,13 +162,13 @@ public final class DataClientRowKeySampler implements RowKeySampler {
      * the runtime credentials and the profile reach them, and the retries turned off.
      */
     @VisibleForTesting
-    BigtableDataSettings probeSettings(TableDestination table, @Nullable String profile) {
-        return probeSettingsBuilder(table, profile).build();
+    BigtableDataSettings probeSettings(BigtableReadTarget target, @Nullable String profile) {
+        return probeSettingsBuilder(target, profile).build();
     }
 
     private BigtableDataSettings.Builder probeSettingsBuilder(
-            TableDestination table, @Nullable String profile) {
-        return ProfileEndpointChecks.probeSettings(table, profile, endpoint, credentials);
+            BigtableReadTarget target, @Nullable String profile) {
+        return ProfileEndpointChecks.probeSettings(target, profile, endpoint, credentials);
     }
 
     @Override
@@ -197,13 +187,13 @@ public final class DataClientRowKeySampler implements RowKeySampler {
      * client looks exactly like one that does.
      */
     @VisibleForTesting
-    public BigtableDataSettings settings(TableDestination table) throws IOException {
-        return settingsBuilder(table).build();
+    public BigtableDataSettings settings(BigtableReadTarget target) throws IOException {
+        return settingsBuilder(target).build();
     }
 
-    private BigtableDataSettings.Builder settingsBuilder(TableDestination table) {
+    private BigtableDataSettings.Builder settingsBuilder(BigtableReadTarget target) {
         BigtableDataSettings.Builder settings =
-                BigtableDataClients.settings(table, appProfileId, endpoint, credentials);
+                BigtableDataClients.settings(target, appProfileId, endpoint, credentials);
         BigtableDataClients.applyClientMetrics(settings, clientMetrics, false);
         return settings;
     }

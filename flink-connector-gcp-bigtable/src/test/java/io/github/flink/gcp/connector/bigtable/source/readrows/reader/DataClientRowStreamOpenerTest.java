@@ -24,6 +24,7 @@ import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.TestSources;
@@ -46,14 +47,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Timeout(30)
 class DataClientRowStreamOpenerTest {
 
-    private static final TableDestination TABLE = TableDestination.of("p", "i", "orders");
+    private static final BigtableReadTarget TABLE =
+            BigtableReadTarget.table(TableDestination.of("p", "i", "orders"), null);
 
     @Test
     void carriesTheApplicationProfileAndTheEmulatorEndpointToTheClient() throws Exception {
         BigtableDataSettings settings =
                 new DataClientRowStreamOpener(
                                 "boost-profile",
-                                null,
                                 ClientEndpoint.emulator(
                                         EmulatorEndpoint.parse(
                                                 "bigtable.example:9035", "emulatorEndpoint")),
@@ -69,7 +70,7 @@ class DataClientRowStreamOpenerTest {
     @Test
     void carriesTheClientMetricsChoicesToTheClient() throws Exception {
         DataClientRowStreamOpener opener =
-                new DataClientRowStreamOpener(null, null, ClientEndpoint.serviceDefault(), false);
+                new DataClientRowStreamOpener(null, ClientEndpoint.serviceDefault(), false);
         ClientMetrics metrics = ClientMetrics.create("method");
 
         ClientMetricsSettings.assertExportsNothing(opener.settings(TABLE));
@@ -82,7 +83,6 @@ class DataClientRowStreamOpenerTest {
         DataClientRowStreamOpener opener =
                 new DataClientRowStreamOpener(
                         "boost-profile",
-                        null,
                         ClientEndpoint.emulator(
                                 EmulatorEndpoint.parse(
                                         "bigtable.example:9035", "emulatorEndpoint")),
@@ -97,7 +97,7 @@ class DataClientRowStreamOpenerTest {
 
     @Test
     void recordsIntoTheClientMetricsBesideTheCloudMonitoringExport() throws Exception {
-        var seam = new DataClientRowStreamOpener(null, null, ClientEndpoint.serviceDefault(), true);
+        var seam = new DataClientRowStreamOpener(null, ClientEndpoint.serviceDefault(), true);
         ClientMetrics metrics = ClientMetrics.create("method");
 
         ClientMetricsSettings.assertAsShipped(seam.settings(TABLE));
@@ -137,7 +137,7 @@ class DataClientRowStreamOpenerTest {
     @Test
     void injectsTheRuntimeCredentialProvider() throws Exception {
         DataClientRowStreamOpener opener =
-                new DataClientRowStreamOpener(null, null, ClientEndpoint.serviceDefault(), true);
+                new DataClientRowStreamOpener(null, ClientEndpoint.serviceDefault(), true);
         NoCredentialsProvider provider = NoCredentialsProvider.create();
         opener.useCredentials(provider);
 
@@ -150,7 +150,7 @@ class DataClientRowStreamOpenerTest {
         assertThatCode(
                         () ->
                                 new DataClientRowStreamOpener(
-                                                null, null, ClientEndpoint.serviceDefault(), true)
+                                                null, ClientEndpoint.serviceDefault(), true)
                                         .close())
                 .doesNotThrowAnyException();
     }
@@ -159,7 +159,6 @@ class DataClientRowStreamOpenerTest {
     void refusesToBuildAClientAfterItHasBeenClosed() throws IOException {
         DataClientRowStreamOpener opener =
                 new DataClientRowStreamOpener(
-                        null,
                         null,
                         ClientEndpoint.emulator(
                                 EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")),

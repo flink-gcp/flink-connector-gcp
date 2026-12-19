@@ -25,6 +25,7 @@ import com.google.bigtable.v2.ReadRowsRequest;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.RecordingBigtableService;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
@@ -80,8 +81,7 @@ class AuthorizedViewLookupWireTest {
         try (RecordingBigtableService service = new RecordingBigtableService()) {
             BigtableDataClientRowLookup lookup =
                     new BigtableDataClientRowLookup(
-                            TABLE,
-                            view,
+                            BigtableReadTarget.table(TABLE, view),
                             Filters.FILTERS.pass(),
                             Collections.singletonList(ByteStringRange.unbounded()),
                             null,
@@ -107,8 +107,7 @@ class AuthorizedViewLookupWireTest {
         try (RecordingBigtableService service = new RecordingBigtableService()) {
             BigtableFullCacheInputFormat format =
                     new BigtableFullCacheInputFormat(
-                            TABLE,
-                            view,
+                            BigtableReadTarget.table(TABLE, view),
                             SCHEMA,
                             null,
                             "null",
