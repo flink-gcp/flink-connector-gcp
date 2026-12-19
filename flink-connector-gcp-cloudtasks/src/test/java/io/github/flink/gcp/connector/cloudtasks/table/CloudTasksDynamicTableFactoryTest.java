@@ -31,6 +31,7 @@ import org.apache.flink.table.runtime.connector.sink.SinkRuntimeProviderContext;
 import com.google.cloud.tasks.v2.Task;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksCreateTaskSink;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksStagedCreateTaskSink;
 import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksWriterOptions;
@@ -319,6 +320,42 @@ class CloudTasksDynamicTableFactoryTest {
                                                         new SinkRuntimeProviderContext(false)))
                                 .createSink();
         assertThat(stagedSink.getConfig().isExportClientMetricsToFlink()).isTrue();
+    }
+
+    @Test
+    void mapsOpenTelemetryTracingInBothDeliveryModes() {
+        Map<String, String> eager = minimalOptions();
+        eager.put("opentelemetry-tracing.enabled", "true");
+        Map<String, String> staged = minimalOptions();
+        staged.put("opentelemetry-tracing.enabled", "true");
+        staged.put("emulator-endpoint", "localhost:8123");
+        staged.put("sink.delivery-guarantee", "exactly-once");
+        Map<String, String> off = minimalOptions();
+        off.put("opentelemetry-tracing.enabled", "false");
+
+        assertThat(runtimeSink(minimalOptions()).getConfig().getOpenTelemetrySupplier()).isNull();
+        assertThat(runtimeSink(off).getConfig().getOpenTelemetrySupplier()).isNull();
+        assertThat(runtimeSink(eager).getConfig().getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        CloudTasksStagedCreateTaskSink<?> stagedSink =
+                (CloudTasksStagedCreateTaskSink<?>)
+                        ((SinkV2Provider)
+                                        FactoryMocks.createTableSink(SCHEMA, staged)
+                                                .getSinkRuntimeProvider(
+                                                        new SinkRuntimeProviderContext(false)))
+                                .createSink();
+        assertThat(stagedSink.getConfig().getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+    }
+
+    @Test
+    void openTelemetryTracingTakesPartInPlannerEqualityAndSurvivesCopy() {
+        Map<String, String> on = minimalOptions();
+        on.put("opentelemetry-tracing.enabled", "true");
+        DynamicTableSink traced = FactoryMocks.createTableSink(SCHEMA, on);
+
+        assertThat(traced).isNotEqualTo(FactoryMocks.createTableSink(SCHEMA, minimalOptions()));
+        assertThat(traced.copy()).isEqualTo(traced).hasSameHashCodeAs(traced);
     }
 
     @Test

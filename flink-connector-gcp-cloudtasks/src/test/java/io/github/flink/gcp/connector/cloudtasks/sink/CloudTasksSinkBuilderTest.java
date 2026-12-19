@@ -25,7 +25,9 @@ import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -60,6 +62,42 @@ class CloudTasksSinkBuilderTest {
         assertThat(config.getServiceAccountKeyFile()).isNull();
         assertThat(config.getEndpoint()).isEqualTo(ClientEndpoint.serviceDefault());
         assertThat(config.isExportClientMetricsToFlink()).isFalse();
+        assertThat(config.getOpenTelemetrySupplier()).isNull();
+    }
+
+    @Test
+    void carriesTheTracingSupplierIntoBothModesThroughJobGraphSerialization() throws Exception {
+        // The no-argument form's supplier is the global one's enum constant, so it is the same
+        // object after the round trip; the eager writer and the staged committer each read it.
+        Sink<String> eager =
+                CloudTasksSink.<String>builder()
+                        .queue(QUEUE)
+                        .serializer(SERIALIZER)
+                        .enableOpenTelemetryTracing()
+                        .build();
+        Sink<String> staged =
+                CloudTasksSink.<String>builder()
+                        .queue(QUEUE)
+                        .serializer(SERIALIZER)
+                        .deliveryGuarantee(CloudTasksDeliveryGuarantee.EXACTLY_ONCE)
+                        .enableOpenTelemetryTracing(OpenTelemetry::noop)
+                        .build();
+
+        assertThat(config(roundTrip(eager)).getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(
+                        ((CloudTasksStagedCreateTaskSink<String>) roundTrip(staged))
+                                .getConfig()
+                                .getOpenTelemetrySupplier()
+                                .get())
+                .isSameAs(OpenTelemetry.noop());
+    }
+
+    @Test
+    void rejectsANullOpenTelemetrySupplier() {
+        assertThatThrownBy(() -> CloudTasksSink.<String>builder().enableOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("openTelemetrySupplier must not be null");
     }
 
     @Test

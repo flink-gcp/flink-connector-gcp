@@ -423,6 +423,22 @@ public final class CloudTasksConnectorOptions {
                                     + " the writer or, with exactly-once delivery, the"
                                     + " committer.");
 
+    /**
+     * Whether the Cloud Tasks client library records OpenTelemetry spans for the calls the sink
+     * makes, into the global OpenTelemetry instance of each TaskManager, such as an OpenTelemetry
+     * Java agent's. Not available in the flink-sql-connector-gcp-cloudtasks jar.
+     */
+    public static final ConfigOption<Boolean> OPENTELEMETRY_TRACING_ENABLED =
+            ConfigOptions.key("opentelemetry-tracing.enabled")
+                    .booleanType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Whether the Cloud Tasks client library records OpenTelemetry spans for"
+                                    + " the calls the sink makes, into the global OpenTelemetry"
+                                    + " instance of each TaskManager, such as an OpenTelemetry"
+                                    + " Java agent's. Not available in the"
+                                    + " flink-sql-connector-gcp-cloudtasks jar.");
+
     /** The cap on outstanding task creations per sink subtask. */
     public static final ConfigOption<Integer> SINK_IN_FLIGHT_MAX_TASKS =
             ConfigOptions.key("sink.in-flight.max-tasks")

@@ -35,6 +35,7 @@ import io.github.flink.gcp.connector.cloudtasks.sink.writer.TaskCreator;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.TimeSource;
 import io.grpc.Deadline;
 import io.grpc.Status;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -141,7 +142,9 @@ final class StagedCreationTestSink extends CloudTasksStagedCreateTaskSink<String
 
     @Override
     protected TaskCreator createTaskCreator(
-            DefaultTaskCreatorFactory factory, @Nullable ClientMetrics clientMetrics) {
+            DefaultTaskCreatorFactory factory,
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry) {
         Probe probe = PROBES.get(runId);
         return new TaskCreator() {
             private boolean closed;

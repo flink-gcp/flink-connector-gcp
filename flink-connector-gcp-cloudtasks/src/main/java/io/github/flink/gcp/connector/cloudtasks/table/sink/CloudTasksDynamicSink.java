@@ -65,6 +65,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
     @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final Boolean exportClientMetricsToFlink;
+    private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
 
     private List<String> metadataKeys = Collections.emptyList();
@@ -95,6 +96,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 null,
                 emulatorEndpoint,
                 null,
+                false,
                 parallelism);
     }
 
@@ -113,6 +115,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
             @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable Boolean exportClientMetricsToFlink,
+            boolean openTelemetryTracing,
             @Nullable Integer parallelism) {
         this.logicalTableName =
                 Preconditions.checkNotNull(logicalTableName, "logicalTableName must not be null");
@@ -132,6 +135,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
         this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
+        this.openTelemetryTracing = openTelemetryTracing;
         this.parallelism = parallelism;
     }
 
@@ -224,6 +228,9 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
         if (exportClientMetricsToFlink != null) {
             builder.exportClientMetricsToFlink(exportClientMetricsToFlink);
         }
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         if (deliveryGuarantee == CloudTasksDeliveryGuarantee.EXACTLY_ONCE) {
             CloudTasksStagedCreateTaskSink<RowData> sink =
                     (CloudTasksStagedCreateTaskSink<RowData>) builder.build();
@@ -288,6 +295,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                         endpoint,
                         emulatorEndpoint,
                         exportClientMetricsToFlink,
+                        openTelemetryTracing,
                         parallelism);
         copy.metadataKeys = metadataKeys;
         return copy;
@@ -321,6 +329,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(exportClientMetricsToFlink, that.exportClientMetricsToFlink)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(parallelism, that.parallelism)
                 && metadataKeys.equals(that.metadataKeys);
     }
@@ -342,6 +351,7 @@ public final class CloudTasksDynamicSink implements DynamicTableSink, SupportsWr
                 endpoint,
                 emulatorEndpoint,
                 exportClientMetricsToFlink,
+                openTelemetryTracing,
                 parallelism,
                 metadataKeys);
     }

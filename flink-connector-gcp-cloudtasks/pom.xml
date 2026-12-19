@@ -113,9 +113,9 @@ limitations under the License.
         <dependency>
             <!-- base.metrics's OpenTelemetry API, which base declares optional so that only an
                  adopting connector carries it (ADR-0186), and the type gax's
-                 OpenTelemetryMetricsFactory records into. gax declares it optional as well, so
-                 nothing else brings it here. Version managed by the root opentelemetry-bom
-                 import. -->
+                 OpenTelemetryMetricsFactory and OpenTelemetryTracingFactory record into
+                 (ADR-0220). gax declares it optional as well, so nothing else brings it here.
+                 Version managed by the root opentelemetry-bom import. -->
             <groupId>io.opentelemetry</groupId>
             <artifactId>opentelemetry-api</artifactId>
         </dependency>
@@ -137,6 +137,14 @@ limitations under the License.
             <!-- Inspect dispatched JWT claims as JSON rather than matching their encoding. -->
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- An OpenTelemetry SDK with an in-memory span exporter, so the tracing tests read the
+                 spans the client records. Test scope only: nothing of the SDK is bundled.
+                 Version managed by the root opentelemetry-bom import. -->
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk-testing</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

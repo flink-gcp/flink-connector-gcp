@@ -24,6 +24,8 @@ import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.cloudtasks.CloudTasksTracing;
 import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
 
 import javax.annotation.Nullable;
@@ -58,6 +60,7 @@ public class CloudTasksSinkBuilder<T> {
     @Nullable private ServiceEndpoint endpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
     private boolean exportClientMetricsToFlink;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
 
     CloudTasksSinkBuilder() {}
 
@@ -246,6 +249,42 @@ public class CloudTasksSinkBuilder<T> {
     }
 
     /**
+     * Enables the Cloud Tasks client library's OpenTelemetry tracing, recording into the global
+     * OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public CloudTasksSinkBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables the Cloud Tasks client library's OpenTelemetry tracing, recording into the instance
+     * the supplier returns. Optional; when unset the client records no spans.
+     *
+     * <p>The client records spans for each {@code CreateTask} call. A call the sink retries is
+     * recorded again as a new call. Under {@link CloudTasksDeliveryGuarantee#EXACTLY_ONCE} the
+     * committer also records the queue-retention check it makes when it starts.
+     *
+     * <p>The component that owns the client calls the supplier once, on the TaskManager, and fails
+     * to start if the instance it returns has a no-op tracer provider: the at-least-once writer, or
+     * the committer under {@link CloudTasksDeliveryGuarantee#EXACTLY_ONCE}. A Pub/Sub dead-letter
+     * queue set as the {@link #failedTaskHandler(FailureHandler)} does not follow this setting; it
+     * has a switch of its own.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public CloudTasksSinkBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Selects eager creation or checkpointed named creation within the documented recovery window.
      *
      * @param deliveryGuarantee the task-creation mode
@@ -274,6 +313,9 @@ public class CloudTasksSinkBuilder<T> {
      * Builds the sink.
      *
      * @return the sink
+     * @throws IllegalStateException if a required setting is missing, the delivery, credential or
+     *     endpoint settings conflict, or OpenTelemetry tracing is enabled in the SQL connector jar,
+     *     whose relocated OpenTelemetry API nothing outside the jar can supply
      */
     public Sink<T> build() {
         Preconditions.checkState(serializer != null, "A serializer is required.");
@@ -295,6 +337,7 @@ public class CloudTasksSinkBuilder<T> {
                 "channelPoolSize(...) cannot be combined with emulatorEndpoint(...): an emulator"
                         + " always uses one plaintext channel, so the pool would be silently"
                         + " ignored. Remove one of the two settings.");
+        CloudTasksTracing.TRACING.checkAvailable(openTelemetrySupplier);
         CloudTasksSinkConfig<T> config =
                 new CloudTasksSinkConfig<>(
                         destinationResolver,
@@ -304,7 +347,8 @@ public class CloudTasksSinkBuilder<T> {
                         failedTaskHandler,
                         serviceAccountKeyFile,
                         ClientEndpoint.of(endpoint, emulatorEndpoint),
-                        exportClientMetricsToFlink);
+                        exportClientMetricsToFlink,
+                        openTelemetrySupplier);
         if (deliveryGuarantee == CloudTasksDeliveryGuarantee.EXACTLY_ONCE) {
             Preconditions.checkState(
                     destinationResolver instanceof FixedDestinationResolver,
