@@ -925,10 +925,10 @@ job pointed at a missing instance fails when the repair's own creation is refuse
 The client ships retry settings for `MutateRows` — per entry, for the transient codes
 (`UNAVAILABLE`, `DEADLINE_EXCEEDED`, …), with its own exponential backoff — and this sink leaves
 them alone rather than adding a loop around them. That is the opposite of the
-[Cloud Tasks]({{< relref "docs/connectors/datastream/cloudtasks" >}}) sink, whose generated client
-retries `CreateTask` on nothing at all and therefore has to; the difference is in the clients, not
-in a preference. What reaches this writer is a failure the client already gave up on, so it is
-classified and either routed or fatal — never retried again.
+[Cloud Tasks]({{< relref "docs/connectors/datastream/cloudtasks" >}}) sink, whose generated
+client's retry settings name no status for `CreateTask`, so that sink adds its own retry loop; the
+difference is in the clients, not in a preference. What reaches this writer is a failure the
+client already gave up on, so it is classified and either routed or fatal — never retried again.
 
 ## Single-row request writes
 

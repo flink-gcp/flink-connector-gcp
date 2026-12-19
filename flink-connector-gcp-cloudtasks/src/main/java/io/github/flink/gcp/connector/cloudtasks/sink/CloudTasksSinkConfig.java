@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
 
 import javax.annotation.Nullable;
@@ -44,6 +45,7 @@ public final class CloudTasksSinkConfig<T> implements Serializable {
     @Nullable private final String serviceAccountKeyFile;
     private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToFlink;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     CloudTasksSinkConfig(
             DestinationResolver<? super T> destinationResolver,
@@ -53,7 +55,8 @@ public final class CloudTasksSinkConfig<T> implements Serializable {
             FailureHandler<? super FailedTask> failedTaskHandler,
             @Nullable String serviceAccountKeyFile,
             ClientEndpoint endpoint,
-            boolean exportClientMetricsToFlink) {
+            boolean exportClientMetricsToFlink,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.destinationResolver = destinationResolver;
         this.serializer = serializer;
         this.taskIdExtractor = taskIdExtractor;
@@ -62,6 +65,7 @@ public final class CloudTasksSinkConfig<T> implements Serializable {
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.endpoint = endpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the per-record destination resolver. */
@@ -107,5 +111,14 @@ public final class CloudTasksSinkConfig<T> implements Serializable {
     /** Returns whether the client's RPC metrics are exported through Flink's metric system. */
     public boolean isExportClientMetricsToFlink() {
         return exportClientMetricsToFlink;
+    }
+
+    /**
+     * Returns the supplier of the instance the client library records its spans into, or {@code
+     * null} when OpenTelemetry tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

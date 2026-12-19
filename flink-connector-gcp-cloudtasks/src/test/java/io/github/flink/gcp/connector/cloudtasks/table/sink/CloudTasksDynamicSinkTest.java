@@ -138,6 +138,7 @@ class CloudTasksDynamicSinkTest {
         private String emulatorEndpoint;
         private Integer parallelism;
         private Boolean exportClientMetricsToFlink;
+        private boolean openTelemetryTracing;
 
         private SinkArgs logicalTableName(String name) {
             this.logicalTableName = name;
@@ -205,6 +206,11 @@ class CloudTasksDynamicSinkTest {
             return this;
         }
 
+        private SinkArgs openTelemetryTracing(boolean openTelemetryTracing) {
+            this.openTelemetryTracing = openTelemetryTracing;
+            return this;
+        }
+
         private CloudTasksDynamicSink build() {
             return new CloudTasksDynamicSink(
                     logicalTableName,
@@ -221,6 +227,7 @@ class CloudTasksDynamicSinkTest {
                     endpoint,
                     emulatorEndpoint,
                     exportClientMetricsToFlink,
+                    openTelemetryTracing,
                     parallelism);
         }
     }
@@ -578,7 +585,8 @@ class CloudTasksDynamicSinkTest {
                         variedSink(builder -> builder.endpoint("cloudtasks-psc.p.googleapis.com")))
                 .isNotEqualTo(variedSink(builder -> builder.emulatorEndpoint("localhost:8123")))
                 .isNotEqualTo(variedSink(builder -> builder.parallelism(3)))
-                .isNotEqualTo(variedSink(builder -> builder.exportClientMetricsToFlink(true)));
+                .isNotEqualTo(variedSink(builder -> builder.exportClientMetricsToFlink(true)))
+                .isNotEqualTo(variedSink(builder -> builder.openTelemetryTracing(true)));
     }
 
     @Test

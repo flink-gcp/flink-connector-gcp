@@ -30,8 +30,9 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
  * settings carry its public {@code OpenTelemetryMetricsFactory} (gax 2.87.0): one double histogram,
  * {@code gcp.client.request.duration} in seconds, recorded once per call as it succeeds, fails or
  * is cancelled, with the full gRPC method name as {@code rpc.method}. A call is gax's whole
- * operation, retries included, but the client retries {@code CreateTask} on nothing, so each one is
- * a single attempt. The histogram maps to its count and its millisecond sum.
+ * operation, recorded once whatever its attempts: the client's retry settings name no status for
+ * {@code CreateTask}, but gax can still retry an attempt itself. The histogram maps to its count
+ * and its millisecond sum.
  *
  * <p>The connector's components call one RPC through the client, so only {@code CreateTask} is
  * registered.

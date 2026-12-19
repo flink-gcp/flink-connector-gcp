@@ -537,7 +537,7 @@ A serializer returning `null` still skips and increments `recordsSkipped`.
 The original schedule time is preserved; when it is already past after checkpoint and commit latency, the task is immediately eligible for dispatch under the queue's pacing and state.
 
 The committer treats `ALREADY_EXISTS` as collision success.
-It owns the same transient and separate `NOT_FOUND` retry budgets as the eager writer; the GAPIC client's `CreateTask` retries remain disabled.
+It owns the same transient and separate `NOT_FOUND` retry budgets as the eager writer; the GAPIC client's retry settings still name no status for `CreateTask`.
 An exhausted retry budget or terminal failure throws, leaving the checkpoint's envelopes available for recovery, including tasks whose creation already succeeded.
 The next incarnation replays those names and receives collision success for the tasks the service remembers.
 
@@ -929,7 +929,7 @@ With `exportClientMetricsToFlink(true)` (`client-metrics.export-to-flink` in SQL
 gax records into an OpenTelemetry instance the connector supplies, which adds each value straight into a Flink counter, so every configured Flink metric reporter sees them and nothing is sent to any other service on their behalf.
 
 The creation client calls one RPC, `CreateTask`, so the component registers one `rpcMethod.CreateTask` subgroup when it opens.
-The queue-retention check that the `EXACTLY_ONCE` committer makes when it starts, one `GetQueue` call through a separate client, is not measured.
+The queue-retention check that the `EXACTLY_ONCE` committer makes when it starts, one `GetQueue` call through a separate client, is not measured; [tracing](#opentelemetry-tracing) records it.
 A reporter that reads group variables as tags (Prometheus, Datadog, OTLP) sees the method as a tag on one metric name, as it sees `CODE` under `errorClass`.
 
 | Metric | Type | Meaning |
@@ -937,12 +937,50 @@ A reporter that reads group variables as tags (Prometheus, Datadog, OTLP) sees t
 | `rpcMethod.METHOD.operations` | counter | calls the client completed, successful, failed or cancelled |
 | `rpcMethod.METHOD.operationTimeMillis` | counter | their total duration in milliseconds, from the call to its result, as the client measured it |
 
-A call is what gax calls an operation, and would span its retries, but the client retries `CreateTask` on nothing (the sink owns retrying), so each call is one attempt.
+A call is what gax calls an operation, and `operations` counts it once whatever its attempts: the client's retry settings name no status for `CreateTask`, since the sink owns retrying, but gax can still retry an attempt itself.
 A retry the sink makes is a call of its own, so in the at-least-once writer `operations` can exceed `numRecordsSend`, which counts each record once; the committer's `operations` also counts the calls a restored envelope makes again.
 The duration arrives as a sum beside the count, so a backend divides the rate of the sum by the rate of the count for the mean latency over any window; no percentile is kept.
 The counters move as each call completes, and both the count and the sum include failed calls: the status gax attaches is aggregated out, because `errorClass.CODE.errors` already counts failures by status.
 A count and its sum are added separately, so a report taken while a call completes can see it in one and not yet in the other; over a rate window the difference vanishes.
 Against the emulator the client records the same way.
+
+## OpenTelemetry tracing
+
+The Cloud Tasks client library can record OpenTelemetry spans for the calls it makes.
+`enableOpenTelemetryTracing()` on `CloudTasksSink.builder()` turns that on, and so does `'opentelemetry-tracing.enabled' = 'true'` on a [table]({{< relref "docs/connectors/table/cloudtasks" >}}#queue-body-and-writer-identity).
+Left unset, the client records no spans.
+
+### Where the instance comes from
+
+Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
+An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Cloud Tasks sink starts.
+`enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead; `OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`.
+The Pub/Sub page describes [what either choice requires]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) of the job, which is the same for every connector: the class loader a global must be registered in, and why a supplied SDK must outlive the components that call it.
+
+The component that owns the client calls the supplier once, on the TaskManager, as it starts: the at-least-once writer, or the committer under `EXACTLY_ONCE`, which uses the instance for its queue-retention check as well as for its creation client.
+The `EXACTLY_ONCE` writer opens no client and never calls it.
+A component whose instance has a no-op tracer provider fails to start, naming the cause, because that is what the global instance is when no agent is attached and nothing registered one.
+
+The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
+The option and the builder methods are refused there when the job is planned; use the plain `flink-connector-gcp-cloudtasks` artifact with its dependencies for tracing.
+A [Pub/Sub dead-letter queue](#dead-lettering-to-a-pubsub-topic) does not follow the sink's setting; it has a switch of its own.
+
+### What the client records
+
+The client has no tracing of its own, so the spans are those of gax, the library beneath it, and gax marks its tracing as not yet stable: their names and attributes may change with the library.
+For each `CreateTask` call gax starts an operation span, of kind `INTERNAL`, and a child of kind `CLIENT` for each attempt.
+Both carry the `rpc.method` attribute `google.cloud.tasks.v2.CloudTasks/CreateTask` and the queue's resource name, and a failed attempt's span records the error the client received, message included.
+The client's retry settings name no status for `CreateTask`, but gax can still retry an attempt itself, so a call can carry more than one attempt span.
+A retry the sink makes is a call of its own, with spans of its own.
+The sampler of the instance decides which spans are recorded and exported.
+gax warns that its spans can carry sensitive data, such as resource names, URLs and error messages, so review what an exporter sends before pointing it at a shared backend.
+
+The `EXACTLY_ONCE` committer's queue-retention check records the same pair for its one `GetQueue` call, whose `rpc.method` is `google.cloud.tasks.v2beta3.CloudTasks/GetQueue`.
+That client retries `GetQueue` itself on `UNAVAILABLE` and `DEADLINE_EXCEEDED`, so the call can have more than one attempt span.
+With [client metrics](#client-rpc-metrics) on as well, a `CreateTask` call is both traced and counted.
+
+The client can send trace context to Cloud Tasks with a request, as a W3C `traceparent` header.
+The connector writes no trace context into a task or into the request the task dispatches.
 
 ## Tuning
 

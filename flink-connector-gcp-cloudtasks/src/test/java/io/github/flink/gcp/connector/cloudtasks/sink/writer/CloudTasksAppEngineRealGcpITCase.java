@@ -289,7 +289,7 @@ class CloudTasksAppEngineRealGcpITCase {
                 new CloudTasksWriter<>(
                         TestSinkConfigs.config(builder),
                         new DefaultTaskCreatorFactory(null, ClientEndpoint.serviceDefault(), null)
-                                .create(null),
+                                .create(null, null),
                         new FakeMailboxExecutor(),
                         TestSinkWriterMetricGroup.create())) {
             for (String record : records) {

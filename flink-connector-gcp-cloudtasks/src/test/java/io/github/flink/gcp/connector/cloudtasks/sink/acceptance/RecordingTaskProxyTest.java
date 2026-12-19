@@ -58,7 +58,7 @@ class RecordingTaskProxyTest {
                                     ClientEndpoint.emulator(
                                             EmulatorEndpoint.parse(proxy.endpoint(), "proxy")),
                                     null)
-                            .create(null)) {
+                            .create(null, null)) {
                 var response =
                         creator.createTask(
                                 CreateTaskRequest.getDefaultInstance(),

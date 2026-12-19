@@ -28,6 +28,9 @@ import io.github.flink.gcp.connector.cloudtasks.sink.committer.CloudTasksStagedC
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.DefaultTaskCreatorFactory;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.TaskCreator;
 import io.github.flink.gcp.connector.testutils.TestSinkCommitterMetricGroup;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -40,6 +43,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -129,6 +133,67 @@ class CloudTasksStagedRetentionTest {
         }
     }
 
+    @Test
+    void theCommitterResolvesTheSupplierOnceForTheReadbackAndItsCreator() throws Exception {
+        var factory = new RecordingFactory();
+        SUPPLIER_CALLS.set(0);
+        try (var ignored =
+                sink(
+                                CloudTasksStagedOptions.builder().build(),
+                                builder ->
+                                        builder.enableOpenTelemetryTracing(
+                                                CloudTasksStagedRetentionTest::countedSdk),
+                                factory,
+                                false)
+                        .createCommitter(context())) {
+            assertThat(SUPPLIER_CALLS).hasValue(1);
+            assertThat(factory.readbackInstances).containsExactly(SDK);
+            assertThat(factory.creatorInstances).containsExactly(SDK);
+        }
+    }
+
+    @Test
+    void withoutTracingTheReadbackAndTheCreatorGetNoInstance() throws Exception {
+        var factory = new RecordingFactory();
+        try (var ignored =
+                sink(CloudTasksStagedOptions.builder().build(), false, factory)
+                        .createCommitter(context())) {
+            assertThat(factory.readbackInstances).containsExactly((OpenTelemetry) null);
+            assertThat(factory.creatorInstances).containsExactly((OpenTelemetry) null);
+        }
+    }
+
+    @Test
+    void aNoOpInstanceFailsTheCommitterBeforeTheReadback() {
+        var factory = new RecordingFactory();
+        var sink =
+                sink(
+                        CloudTasksStagedOptions.builder().build(),
+                        builder -> builder.enableOpenTelemetryTracing(OpenTelemetry::noop),
+                        factory,
+                        false);
+
+        assertThatThrownBy(() -> sink.createCommitter(context()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
+        assertThat(factory.reads).isZero();
+        assertThat(factory.creators).isZero();
+    }
+
+    /** One SDK for the whole class: the tests only compare it by identity and never export. */
+    private static final OpenTelemetry SDK =
+            OpenTelemetrySdk.builder()
+                    .setTracerProvider(SdkTracerProvider.builder().build())
+                    .build();
+
+    private static final AtomicInteger SUPPLIER_CALLS = new AtomicInteger();
+
+    /** The supplier the tracing tests take; a static method reference captures nothing. */
+    private static OpenTelemetry countedSdk() {
+        SUPPLIER_CALLS.incrementAndGet();
+        return SDK;
+    }
+
     private static CloudTasksStagedCreateTaskSink<String> sink(
             CloudTasksStagedOptions options, boolean emulator, RecordingFactory factory) {
         return sink(options, emulator, factory, false);
@@ -209,14 +274,18 @@ class CloudTasksStagedRetentionTest {
         private int creators;
         private int closed;
         private final List<ClientMetrics> clientMetrics = new ArrayList<>();
+        private final List<OpenTelemetry> readbackInstances = new ArrayList<>();
+        private final List<OpenTelemetry> creatorInstances = new ArrayList<>();
 
         private RecordingFactory() {
             super(null, ClientEndpoint.serviceDefault(), null);
         }
 
         @Override
-        public Duration readQueueRetention(String queue) throws IOException {
+        public Duration readQueueRetention(String queue, @Nullable OpenTelemetry openTelemetry)
+                throws IOException {
             reads++;
+            readbackInstances.add(openTelemetry);
             assertThat(queue).isEqualTo("projects/p/locations/l/queues/q");
             if (failReadback) {
                 throw new IOException("injected readback failure");
@@ -225,9 +294,11 @@ class CloudTasksStagedRetentionTest {
         }
 
         @Override
-        public TaskCreator create(@Nullable ClientMetrics clientMetrics) {
+        public TaskCreator create(
+                @Nullable ClientMetrics clientMetrics, @Nullable OpenTelemetry openTelemetry) {
             creators++;
             this.clientMetrics.add(clientMetrics);
+            creatorInstances.add(openTelemetry);
             return new TaskCreator() {
                 @Override
                 public com.google.api.core.ApiFuture<Task> createTask(
