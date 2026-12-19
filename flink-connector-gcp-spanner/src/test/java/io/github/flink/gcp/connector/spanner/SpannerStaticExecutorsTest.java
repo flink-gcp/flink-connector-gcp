@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.time.Duration;
-import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -31,13 +30,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The two client-library executors are reached and adjusted against the client version in use
- * (#2296).
+ * grpc-gcp's executor is reached and adjusted against the client version in use, and the Spanner
+ * client builds its session-maintenance executor so that it needs no adjustment (#2296, #2518).
  *
- * <p>{@link SpannerStaticExecutors} only logs a field it cannot read, so that a client release that
- * renames one still opens its clients; this test is what fails instead, on the libraries-bom bump
- * that brings such a release. It reads both fields itself rather than trusting what the class
- * reached.
+ * <p>{@link SpannerStaticExecutors} only logs a field it cannot read, so that a grpc-gcp release
+ * that renames it still opens its clients; this test is what fails instead, on the libraries-bom
+ * bump that brings such a release. It reads the fields itself rather than trusting what the class
+ * reached, and the maintainer's, which the class does not touch, to check how the client library
+ * builds it.
  */
 class SpannerStaticExecutorsTest {
 
@@ -55,61 +55,61 @@ class SpannerStaticExecutorsTest {
     }
 
     @Test
-    void bothExecutorsAllowTheirIdleThreadsToTimeOut() throws Exception {
+    void grpcGcpsExecutorAllowsItsIdleThreadsToTimeOut() throws Exception {
         ScheduledThreadPoolExecutor grpcGcp = grpcGcpExecutor();
-        ScheduledThreadPoolExecutor maintainer = maintainerExecutor();
         int grpcGcpCore = grpcGcp.getCorePoolSize();
 
         SpannerStaticExecutors.allowIdleThreadsToTimeOut();
 
-        for (ScheduledThreadPoolExecutor executor :
-                new ScheduledThreadPoolExecutor[] {grpcGcp, maintainer}) {
-            // The JDK's defaults are false, 10 ms and false (grpc-gcp sets the removal policy
-            // itself).
-            assertThat(executor.allowsCoreThreadTimeOut()).isTrue();
-            assertThat(executor.getKeepAliveTime(TimeUnit.NANOSECONDS))
-                    .isEqualTo(SpannerStaticExecutors.KEEP_ALIVE.toNanos());
-            assertThat(executor.getRemoveOnCancelPolicy()).isTrue();
-            // A client opened later in the same class loader schedules on the same executor.
-            assertThat(executor.isShutdown()).isFalse();
-        }
-        // The pools keep their sizes; only their idle threads may now exit.
+        // The JDK's defaults are false and 10 ms.
+        assertThat(grpcGcp.allowsCoreThreadTimeOut()).isTrue();
+        assertThat(grpcGcp.getKeepAliveTime(TimeUnit.NANOSECONDS))
+                .isEqualTo(SpannerStaticExecutors.KEEP_ALIVE.toNanos());
+        // A client opened later in the same class loader schedules on the same executor.
+        assertThat(grpcGcp.isShutdown()).isFalse();
+        // The pool keeps its size; only its idle threads may now exit.
         assertThat(grpcGcp.getCorePoolSize()).isEqualTo(grpcGcpCore);
-        assertThat(maintainer.getCorePoolSize()).isOne();
     }
 
     @Test
-    void aTaskCancelledBeforeThePolicyLeavesTheQueue() throws Exception {
-        // A client closed in this class loader before the connector's first open cancels its
-        // maintenance task while the client library's removal policy is still off; the policy
-        // alone does not remove what was cancelled before it, and the task would keep the last
-        // thread until its next run, ten minutes later by default.
+    void theClientLibraryBuildsWhatTheConnectorNoLongerSets() throws Exception {
+        // Nothing in this module sets these any more, so a client release that stops setting one
+        // brings a finished job's class loader back on a session cluster: a cancelled task keeps
+        // the last thread until its next run, a core thread that never times out keeps it for
+        // good, and a longer keep-alive keeps it longer (docs/adr/0210). Restore the adjustment in
+        // SpannerStaticExecutors if this fails.
         ScheduledThreadPoolExecutor maintainer = maintainerExecutor();
-        maintainer.setRemoveOnCancelPolicy(false);
-        ScheduledFuture<?> task = maintainer.schedule(() -> {}, 10, TimeUnit.MINUTES);
-        task.cancel(false);
-        assertThat(maintainer.getQueue().contains(task))
-                .as("cancelled with the policy off")
+        assertThat(maintainer.allowsCoreThreadTimeOut())
+                .as("the session maintainer lets its core thread time out")
                 .isTrue();
-
-        SpannerStaticExecutors.allowIdleThreadsToTimeOut();
-
-        assertThat(maintainer.getQueue().contains(task)).as("queued after the purge").isFalse();
+        // No longer than the connector set before the client library did.
+        assertThat(maintainer.getKeepAliveTime(TimeUnit.NANOSECONDS))
+                .as("the session maintainer's keep-alive, in nanoseconds")
+                .isLessThanOrEqualTo(SpannerStaticExecutors.KEEP_ALIVE.toNanos());
+        assertThat(maintainer.getRemoveOnCancelPolicy())
+                .as("the session maintainer drops a cancelled task")
+                .isTrue();
+        assertThat(grpcGcpExecutor().getRemoveOnCancelPolicy())
+                .as("grpc-gcp's executor drops a cancelled task")
+                .isTrue();
     }
 
     @Test
-    void theTestKeepAliveReachesTheExecutorsAtTheNextCall() throws Exception {
+    void theTestKeepAliveReachesOnlyGrpcGcpsExecutorAtTheNextCall() throws Exception {
+        long maintainerKeepAlive = maintainerExecutor().getKeepAliveTime(TimeUnit.NANOSECONDS);
         SpannerStaticExecutors.keepAliveForTesting(Duration.ofMillis(250));
 
         SpannerStaticExecutors.allowIdleThreadsToTimeOut();
 
-        assertThat(maintainerExecutor().getKeepAliveTime(TimeUnit.MILLISECONDS)).isEqualTo(250);
         assertThat(grpcGcpExecutor().getKeepAliveTime(TimeUnit.MILLISECONDS)).isEqualTo(250);
+        assertThat(maintainerExecutor().getKeepAliveTime(TimeUnit.NANOSECONDS))
+                .as("the session maintainer's keep-alive, which the client library sets")
+                .isEqualTo(maintainerKeepAlive);
     }
 
     @Test
-    void theTestKeepAliveRefusesWhatTheExecutorsWouldThrowOn() {
-        // A zero or negative keep-alive makes the executors throw, and every client open with them.
+    void theTestKeepAliveRefusesWhatTheExecutorWouldThrowOn() {
+        // A zero or negative keep-alive makes the executor throw, and every client open with it.
         assertThatThrownBy(() -> SpannerStaticExecutors.keepAliveForTesting(Duration.ZERO))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> SpannerStaticExecutors.keepAliveForTesting(Duration.ofMillis(-1)))
@@ -127,17 +127,14 @@ class SpannerStaticExecutorsTest {
             assertThat(
                             SpannerStaticExecutors.reach(
                                     () -> {
-                                        throw new ClassNotFoundException("relocated away");
+                                        throw new NoClassDefFoundError("grpc-gcp missing");
                                     },
-                                    "MAINTAINER_SERVICE"))
+                                    "SHARED_BACKGROUND_SERVICE"))
                     .isNull();
 
             assertThat(capture.getMessages())
                     .hasSize(4)
-                    .allMatch(
-                            m ->
-                                    m.startsWith(
-                                            "Could not reach the Spanner client library's executor"));
+                    .allMatch(m -> m.startsWith("Could not reach grpc-gcp's executor"));
             assertThat(capture.getMessages().get(0)).contains(Holder.class.getName() + ".MISSING");
         }
         assertThat(SpannerStaticExecutors.reach(() -> Holder.class, "EXECUTOR"))
