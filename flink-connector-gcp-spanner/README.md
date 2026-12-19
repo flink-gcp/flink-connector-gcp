@@ -16,6 +16,7 @@ Both dialects, GoogleSQL and PostgreSQL.
 | DataStream bounded batch source (`PartitionQuery`, Data Boost) | Implemented ([#221](https://github.com/flink-gcp/flink-connector-gcp/issues/221)) |
 | DataStream Change Streams source, both dialects, including real-GCP recovery acceptance | Implemented ([#534](https://github.com/flink-gcp/flink-connector-gcp/issues/534), [#536](https://github.com/flink-gcp/flink-connector-gcp/issues/536), [#535](https://github.com/flink-gcp/flink-connector-gcp/issues/535)) |
 | Bounded Change Streams read up to a commit timestamp, DataStream and Table API | Implemented ([#1842](https://github.com/flink-gcp/flink-connector-gcp/issues/1842)) |
+| Debezium-shaped Change Streams envelopes, DataStream and Table API | Implemented ([#2195](https://github.com/flink-gcp/flink-connector-gcp/issues/2195)) |
 | Table API / SQL sink, native type mapping, and DDL factory | Implemented ([#502](https://github.com/flink-gcp/flink-connector-gcp/issues/502)) |
 | Table API / SQL bounded scan and projection | Implemented ([#503](https://github.com/flink-gcp/flink-connector-gcp/issues/503)) |
 | Table API / SQL lookup source | Implemented ([#504](https://github.com/flink-gcp/flink-connector-gcp/issues/504)) |
@@ -78,7 +79,8 @@ boundary are recorded in
 The Table Change Streams source's transaction and mod metadata vocabulary follows
 [debezium-connector-spanner](https://github.com/debezium/debezium-connector-spanner) (Apache-2.0)
 where the same Spanner fields exist; [ADR-0105](../docs/adr/0105-the-spanner-table-change-stream-source-emits-full-or-keyed-changelogs.md)
-records the exact mapping.
+records the metadata mapping and [ADR-0221](../docs/adr/0221-spanner-change-streams-emit-one-debezium-envelope-per-mod.md)
+records the envelope contract.
 The Spanner sink's retry handling was designed by comparison with this repository's Cloud Tasks and Bigtable sinks.
 It follows Cloud Tasks' connector-owned loop rather than Bigtable's SDK-batcher adapter.
 [ADR-0075](../docs/adr/0075-the-spanner-sink-batch-writes-and-owns-the-whole-retry-loop.md) records the resulting Spanner-specific retry boundary.

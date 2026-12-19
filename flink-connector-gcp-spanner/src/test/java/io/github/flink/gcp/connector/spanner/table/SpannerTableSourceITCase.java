@@ -219,6 +219,68 @@ class SpannerTableSourceITCase extends AbstractSpannerEmulatorITCase {
                         Row.ofKind(RowKind.DELETE, 1L, "Grace"));
     }
 
+    @Test
+    void envelopesPreserveBothKeyPartsAcrossInsertUpdateAndDelete() throws Exception {
+        DatabaseDestination database =
+                createDatabase(
+                        Dialect.GOOGLE_STANDARD_SQL,
+                        "CREATE TABLE records (tenant STRING(20) NOT NULL, id INT64 NOT NULL, name STRING(64)) PRIMARY KEY (tenant, id)",
+                        "CREATE CHANGE STREAM changes FOR records",
+                        "ALTER CHANGE STREAM changes SET OPTIONS (value_capture_type = 'NEW_ROW_AND_OLD_VALUES')");
+        Instant start =
+                commit(
+                        database,
+                        Mutation.newInsertBuilder("records")
+                                .set("tenant")
+                                .to("a")
+                                .set("id")
+                                .to(1L)
+                                .set("name")
+                                .to("Ada")
+                                .build());
+        commit(
+                database,
+                Mutation.newUpdateBuilder("records")
+                        .set("tenant")
+                        .to("a")
+                        .set("id")
+                        .to(1L)
+                        .set("name")
+                        .to("Grace")
+                        .build());
+        commit(database, Mutation.delete("records", Key.of("a", 1L)));
+
+        TableEnvironment table = TableEnvironment.create(EnvironmentSettings.inStreamingMode());
+        table.getConfig().set("parallelism.default", "1");
+        String ddl =
+                changeStreamTableDdl(
+                        database,
+                        Dialect.GOOGLE_STANDARD_SQL,
+                        null,
+                        "records",
+                        start.toEpochMilli());
+        table.executeSql(
+                """
+                CREATE TABLE cdc (
+                    key_tenant STRING, key_id BIGINT, op STRING,
+                    `before` ROW<tenant STRING, id BIGINT, name STRING>,
+                    `after` ROW<tenant STRING, id BIGINT, name STRING>,
+                    `source` ROW<mod_number INT, `table` STRING>,
+                    n INT METADATA FROM 'mod-number' VIRTUAL
+                """
+                        + ddl.substring(ddl.indexOf(") WITH")).replace("'full'", "'envelope'"));
+        assertThat(
+                        firstRows(
+                                table,
+                                "SELECT key_tenant, key_id, op, c.`before`.name, c.`after`.name, c.`source`.`table`, c.`source`.mod_number, n FROM cdc AS c",
+                                3,
+                                ROW_DEADLINE))
+                .containsExactly(
+                        Row.of("a", 1L, "c", null, "Ada", "records", 0, 0),
+                        Row.of("a", 1L, "u", "Ada", "Grace", "records", 0, 0),
+                        Row.of("a", 1L, "d", "Grace", null, "records", 0, 0));
+    }
+
     @ParameterizedTest
     @EnumSource(Dialect.class)
     void boundedChangeStreamTableFinishesWithEveryChangeUpToTheBound(Dialect dialect)

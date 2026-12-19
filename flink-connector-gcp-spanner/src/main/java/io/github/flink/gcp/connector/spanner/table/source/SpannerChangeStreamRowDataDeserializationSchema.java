@@ -27,14 +27,13 @@ import org.apache.flink.util.Preconditions;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
 import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecord;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerChangeStreamDeserializationSchema;
-import io.github.flink.gcp.connector.spanner.table.ChangeStreamChangelogMode;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 
 import javax.annotation.Nullable;
 
 import java.io.IOException;
+import java.time.InstantSource;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /** Collects the atomic row batch produced from one Spanner data-change record. */
@@ -51,32 +50,13 @@ final class SpannerChangeStreamRowDataDeserializationSchema
     SpannerChangeStreamRowDataDeserializationSchema(
             SpannerTableSchemaConverter schema,
             SpannerTableName table,
-            ChangeStreamChangelogMode changelogMode,
-            TypeInformation<RowData> producedType) {
-        this(schema, table, changelogMode, null, new ReadableMetadata[0], producedType);
-    }
-
-    /**
-     * @param schema the watched columns, over which each record is validated and converted
-     * @param coordinateColumns the coordinate columns that widen each converted row to the declared
-     *     physical row, or {@code null} when the table declares none
-     */
-    SpannerChangeStreamRowDataDeserializationSchema(
-            SpannerTableSchemaConverter schema,
-            SpannerTableName table,
-            ChangeStreamChangelogMode changelogMode,
-            @Nullable ChangeStreamCoordinateColumns coordinateColumns,
+            ChangeStreamRowLayout layout,
             ReadableMetadata[] metadata,
             TypeInformation<RowData> producedType) {
         this.converter =
                 new DataChangeRecordToRowDataConverter(
-                        schema,
-                        table,
-                        changelogMode,
-                        coordinateColumns == null
-                                ? Collections.emptySet()
-                                : coordinateColumns.getColumnNames());
-        this.coordinateColumns = coordinateColumns;
+                        schema, table, layout, InstantSource.system());
+        this.coordinateColumns = layout.coordinateColumns();
         this.metadata = Preconditions.checkNotNull(metadata, "metadata must not be null").clone();
         this.producedType =
                 Preconditions.checkNotNull(producedType, "producedType must not be null");

@@ -232,15 +232,15 @@ public final class SpannerConnectorOptions {
                     .withDescription("The Spanner change stream read in change-stream mode.");
 
     /**
-     * The emitted changelog: full includes UPDATE_BEFORE rows, while upsert emits insert,
-     * update-after, and key-only delete rows.
+     * Full includes UPDATE_BEFORE rows, upsert emits inserts, update-after rows and key-only
+     * deletes, and envelope emits one Debezium-shaped insert per mod.
      */
     public static final ConfigOption<ChangeStreamChangelogMode> SCAN_CHANGE_STREAM_CHANGELOG_MODE =
             ConfigOptions.key("scan.change-stream.changelog-mode")
                     .enumType(ChangeStreamChangelogMode.class)
                     .noDefaultValue()
                     .withDescription(
-                            "The emitted changelog: full includes UPDATE_BEFORE rows, while upsert emits insert, update-after, and key-only delete rows.");
+                            "Full includes UPDATE_BEFORE rows, upsert emits inserts, update-after rows and key-only deletes, and envelope emits one Debezium-shaped insert per mod.");
 
     /**
      * The physical TIMESTAMP_LTZ(9) column the change-stream source fills with the record's commit

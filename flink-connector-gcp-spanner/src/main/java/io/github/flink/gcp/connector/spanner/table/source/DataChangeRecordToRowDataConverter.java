@@ -35,7 +35,6 @@ import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecor
 import io.github.flink.gcp.connector.spanner.source.changestream.Mod;
 import io.github.flink.gcp.connector.spanner.source.changestream.ModType;
 import io.github.flink.gcp.connector.spanner.source.changestream.ValueCaptureType;
-import io.github.flink.gcp.connector.spanner.table.ChangeStreamChangelogMode;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 
 import javax.annotation.Nullable;
@@ -43,6 +42,8 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -86,37 +87,30 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
 
     private final SpannerTableSchemaConverter schema;
     private final SpannerTableName table;
-    private final ChangeStreamChangelogMode changelogMode;
+    private final ChangeStreamRowLayout layout;
     private final StructToRowDataConverter rowConverter;
     private final boolean[] primaryKeyFields;
     private final Set<String> coordinateColumns;
+    private final InstantSource clock;
 
     DataChangeRecordToRowDataConverter(
             SpannerTableSchemaConverter schema,
             SpannerTableName table,
-            ChangeStreamChangelogMode changelogMode) {
-        this(schema, table, changelogMode, Collections.emptySet());
-    }
-
-    /**
-     * @param coordinateColumns the declared columns the source fills with a change-stream
-     *     coordinate, which a record must not carry: the coordinate would silently replace the
-     *     watched value (ADR-0127's silent per-record failure)
-     */
-    DataChangeRecordToRowDataConverter(
-            SpannerTableSchemaConverter schema,
-            SpannerTableName table,
-            ChangeStreamChangelogMode changelogMode,
-            Set<String> coordinateColumns) {
+            ChangeStreamRowLayout layout,
+            InstantSource clock) {
+        this.clock = clock;
         this.schema = schema;
         this.table = table;
-        this.changelogMode = changelogMode;
+        this.layout = layout;
         this.rowConverter = new StructToRowDataConverter(schema, null);
         this.primaryKeyFields = new boolean[schema.getColumns().size()];
         for (int index : schema.getPrimaryKeyIndexes()) {
             primaryKeyFields[index] = true;
         }
-        this.coordinateColumns = new HashSet<>(coordinateColumns);
+        // Refuse watched columns a coordinate would silently replace (ADR-0127).
+        ChangeStreamCoordinateColumns coordinates = layout.coordinateColumns();
+        this.coordinateColumns =
+                coordinates == null ? Set.of() : new HashSet<>(coordinates.getColumnNames());
     }
 
     List<ConvertedRow> convert(DataChangeRecord record) throws IOException {
@@ -127,10 +121,12 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
             }
             validateCaptureType(record);
             validateSchema(record);
+            Instant processingTime =
+                    layout instanceof DebeziumEnvelopeLayout ? clock.instant() : null;
             List<ConvertedRow> rows = new ArrayList<>();
             for (int index = 0; index < record.getMods().size(); index++) {
                 modIndex = index;
-                appendRows(record, record.getMods().get(index), index, rows);
+                appendRows(record, record.getMods().get(index), index, processingTime, rows);
             }
             return rows;
         } catch (RecordRefusal refusal) {
@@ -142,15 +138,20 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
 
     private void validateCaptureType(DataChangeRecord record) {
         ValueCaptureType capture = record.getValueCaptureType();
-        if (changelogMode == ChangeStreamChangelogMode.FULL) {
-            require(
-                    capture == ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
-                    "full changelog mode requires NEW_ROW_AND_OLD_VALUES value capture");
-        } else {
-            require(
-                    capture == ValueCaptureType.NEW_ROW
-                            || capture == ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
-                    "upsert changelog mode requires NEW_ROW or NEW_ROW_AND_OLD_VALUES value capture");
+        switch (layout.mode()) {
+            case FULL ->
+                    require(
+                            capture == ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                            "full changelog mode requires NEW_ROW_AND_OLD_VALUES value capture");
+            case ENVELOPE ->
+                    require(
+                            capture == ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                            "Debezium envelopes require NEW_ROW_AND_OLD_VALUES value capture");
+            case UPSERT ->
+                    require(
+                            capture == ValueCaptureType.NEW_ROW
+                                    || capture == ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                            "upsert changelog mode requires NEW_ROW or NEW_ROW_AND_OLD_VALUES value capture");
         }
     }
 
@@ -168,7 +169,13 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
             require(actual != null, "the record omits a declared table column");
             validateType(actual.getTypeDescriptorJson(), expected.getSpannerType());
         }
-        if (changelogMode == ChangeStreamChangelogMode.UPSERT) {
+        boolean verifyKey =
+                switch (layout.mode()) {
+                    case FULL -> false;
+                    case UPSERT -> true;
+                    case ENVELOPE -> schema.hasPrimaryKey();
+                };
+        if (verifyKey) {
             Set<String> actualKey = new HashSet<>();
             for (DataChangeRecord.ColumnType column : record.getColumnTypes()) {
                 if (column.isPrimaryKey()) {
@@ -179,7 +186,11 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
             for (int index : schema.getPrimaryKeyIndexes()) {
                 expectedKey.add(schema.getColumns().get(index).getName());
             }
-            require(actualKey.equals(expectedKey), "record primary key differs from the table DDL");
+            require(
+                    actualKey.equals(expectedKey),
+                    layout instanceof DebeziumEnvelopeLayout
+                            ? "record primary key differs from the fields selected by key_ copies in SQL or primaryKey(...) in DataStream"
+                            : "record primary key differs from the table DDL");
         }
     }
 
@@ -212,81 +223,68 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
     }
 
     private void appendRows(
-            DataChangeRecord record, Mod mod, int modNumber, List<ConvertedRow> rows) {
+            DataChangeRecord record,
+            Mod mod,
+            int modNumber,
+            @Nullable Instant processingTime,
+            List<ConvertedRow> rows) {
         JsonObject keys = object(mod.getKeysJson(), "keys");
-        if (changelogMode == ChangeStreamChangelogMode.UPSERT) {
-            if (record.getModType() == ModType.DELETE) {
-                rows.add(new ConvertedRow(row(keys, null, false, RowKind.DELETE), modNumber));
-            } else {
-                rows.add(
-                        new ConvertedRow(
-                                row(
-                                        keys,
-                                        object(
-                                                required(
-                                                        mod.getNewValuesJson().orElse(null),
-                                                        "new_values"),
-                                                "new_values"),
-                                        true,
-                                        record.getModType() == ModType.INSERT
-                                                ? RowKind.INSERT
-                                                : RowKind.UPDATE_AFTER),
-                                modNumber));
-            }
-            return;
-        }
-        switch (record.getModType()) {
-            case INSERT:
-                rows.add(
-                        new ConvertedRow(
-                                row(
-                                        keys,
-                                        object(
-                                                required(
-                                                        mod.getNewValuesJson().orElse(null),
-                                                        "new_values"),
-                                                "new_values"),
-                                        true,
-                                        RowKind.INSERT),
-                                modNumber));
-                return;
-            case UPDATE:
-                JsonObject afterValues =
-                        object(
+        ModType type = record.getModType();
+        JsonObject newValues =
+                type == ModType.DELETE
+                        ? null
+                        : object(
                                 required(mod.getNewValuesJson().orElse(null), "new_values"),
                                 "new_values");
-                JsonObject beforeValues = afterValues.deepCopy();
-                JsonObject oldValues =
-                        object(
-                                required(mod.getOldValuesJson().orElse(null), "old_values"),
-                                "old_values");
-                for (Map.Entry<String, JsonElement> old : oldValues.entrySet()) {
-                    beforeValues.add(old.getKey(), old.getValue());
+        RowData before =
+                switch (layout.mode()) {
+                    case UPSERT -> type == ModType.DELETE ? row(keys, null, false) : null;
+                    case FULL, ENVELOPE ->
+                            type == ModType.INSERT
+                                    ? null
+                                    : row(keys, beforeValues(mod, newValues), true);
+                };
+        RowData after = newValues == null ? null : row(keys, newValues, true);
+
+        switch (layout.mode()) {
+            case ENVELOPE ->
+                    rows.add(
+                            new ConvertedRow(
+                                    ((DebeziumEnvelopeLayout) layout)
+                                            .project(
+                                                    record,
+                                                    modNumber,
+                                                    processingTime,
+                                                    before,
+                                                    after),
+                                    modNumber));
+            case FULL, UPSERT -> {
+                if (before != null) {
+                    before.setRowKind(
+                            type == ModType.DELETE ? RowKind.DELETE : RowKind.UPDATE_BEFORE);
+                    rows.add(new ConvertedRow(before, modNumber));
                 }
-                rows.add(
-                        new ConvertedRow(
-                                row(keys, beforeValues, true, RowKind.UPDATE_BEFORE), modNumber));
-                rows.add(
-                        new ConvertedRow(
-                                row(keys, afterValues, true, RowKind.UPDATE_AFTER), modNumber));
-                return;
-            case DELETE:
-                rows.add(
-                        new ConvertedRow(
-                                row(
-                                        keys,
-                                        object(
-                                                required(
-                                                        mod.getOldValuesJson().orElse(null),
-                                                        "old_values"),
-                                                "old_values"),
-                                        true,
-                                        RowKind.DELETE),
-                                modNumber));
-                return;
-            default:
-                throw new IllegalStateException("Unhandled modification type.");
+                if (after != null) {
+                    after.setRowKind(
+                            type == ModType.INSERT ? RowKind.INSERT : RowKind.UPDATE_AFTER);
+                    rows.add(new ConvertedRow(after, modNumber));
+                }
+            }
         }
+    }
+
+    private static JsonObject beforeValues(Mod mod, @Nullable JsonObject newValues) {
+        JsonObject old =
+                object(required(mod.getOldValuesJson().orElse(null), "old_values"), "old_values");
+        if (newValues == null) {
+            return old;
+        }
+        // On an update Spanner reports old values only for the columns that changed.
+        JsonObject before = newValues.deepCopy();
+        for (Map.Entry<String, JsonElement> entry : old.entrySet()) {
+            before.add(entry.getKey(), entry.getValue());
+        }
+        return before;
     }
 
     /** One staged changelog row and the position of the mod that produced it. */
@@ -308,8 +306,7 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
         }
     }
 
-    private RowData row(
-            JsonObject keys, @Nullable JsonObject values, boolean requireComplete, RowKind kind) {
+    private RowData row(JsonObject keys, @Nullable JsonObject values, boolean requireComplete) {
         Struct.Builder builder = Struct.newBuilder();
         for (SpannerTableSchemaConverter.Column column : schema.getColumns()) {
             JsonElement encoded = keys.get(column.getName());
@@ -323,9 +320,7 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
             }
             builder.set(column.getName()).to(value(encoded, column.getSpannerType()));
         }
-        RowData row = rowConverter.convert(builder.build());
-        row.setRowKind(kind);
-        return row;
+        return rowConverter.convert(builder.build());
     }
 
     private static Value value(JsonElement json, Type type) {
@@ -612,7 +607,7 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
      * A record this converter's own checks refuse. Its message is a constant sentence, never a
      * value from the record, which is what lets {@code failure(...)} repeat it.
      */
-    private static final class RecordRefusal extends RuntimeException {
+    static final class RecordRefusal extends RuntimeException {
         private static final long serialVersionUID = 1L;
 
         RecordRefusal(String reason) {

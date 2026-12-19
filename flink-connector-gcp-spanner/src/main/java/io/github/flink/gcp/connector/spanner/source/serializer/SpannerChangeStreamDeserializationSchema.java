@@ -43,6 +43,23 @@ import java.io.Serializable;
 public interface SpannerChangeStreamDeserializationSchema<T>
         extends Serializable, ResultTypeQueryable<T> {
 
+    /** Emits each raw record once, using the connector's field serializer for network and state. */
+    static SpannerChangeStreamDeserializationSchema<DataChangeRecord> identity() {
+        return new SpannerChangeStreamDeserializationSchema<DataChangeRecord>() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void deserialize(DataChangeRecord record, Collector<DataChangeRecord> out) {
+                out.collect(record);
+            }
+
+            @Override
+            public TypeInformation<DataChangeRecord> getProducedType() {
+                return TypeInformation.of(DataChangeRecord.class);
+            }
+        };
+    }
+
     /**
      * Prepares this deserializer, once per reader, before any change record reaches it.
      *

@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.spanner.table;
 
+import org.apache.flink.api.common.functions.util.ListCollector;
 import org.apache.flink.api.connector.sink2.Sink;
 import org.apache.flink.api.connector.source.Boundedness;
 import org.apache.flink.api.connector.source.Source;
@@ -57,6 +58,10 @@ import io.github.flink.gcp.connector.spanner.source.SpannerChangeStreamSourceCon
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceConfig;
 import io.github.flink.gcp.connector.spanner.source.TestSources;
 import io.github.flink.gcp.connector.spanner.source.batch.SpannerBatchReadSource;
+import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecord;
+import io.github.flink.gcp.connector.spanner.source.changestream.Mod;
+import io.github.flink.gcp.connector.spanner.source.changestream.ModType;
+import io.github.flink.gcp.connector.spanner.source.changestream.ValueCaptureType;
 import io.github.flink.gcp.connector.spanner.table.sink.RowDataSerializationSchema;
 import io.github.flink.gcp.connector.spanner.table.sink.SpannerDynamicSink;
 import io.github.flink.gcp.connector.spanner.table.source.SpannerChangeStreamDynamicSource;
@@ -68,9 +73,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -966,6 +973,210 @@ class SpannerDynamicTableFactoryTest {
                 .isInstanceOf(SpannerChangeStreamSource.class);
     }
 
+    private static final DataType IMAGE =
+            DataTypes.ROW(
+                    DataTypes.FIELD("id", DataTypes.BIGINT()),
+                    DataTypes.FIELD("name", DataTypes.STRING()));
+
+    private static ResolvedSchema envelope(Column... extra) {
+        List<Column> columns =
+                new ArrayList<>(
+                        List.of(
+                                Column.physical("after", IMAGE),
+                                Column.physical("op", DataTypes.STRING().notNull()),
+                                Column.physical("before", IMAGE)));
+        columns.addAll(List.of(extra));
+        return ResolvedSchema.of(columns);
+    }
+
+    @Test
+    void plansAnInsertOnlyEnvelopeWithImageMarkersAndReadableMetadata() {
+        Map<String, String> options = changeStreamOptions("envelope");
+        options.put("json-field-paths", "name");
+        options.put("generated-columns", "id");
+        var dynamic =
+                (SpannerChangeStreamDynamicSource)
+                        source(
+                                envelope(
+                                        Column.physical("ts_ns", DataTypes.BIGINT().notNull()),
+                                        Column.physical("key_id", DataTypes.BIGINT()),
+                                        Column.physical(
+                                                "source",
+                                                DataTypes.ROW(
+                                                                DataTypes.FIELD(
+                                                                        "mod_number",
+                                                                        DataTypes.INT()),
+                                                                DataTypes.FIELD(
+                                                                        "table",
+                                                                        DataTypes.STRING()
+                                                                                .notNull()))
+                                                        .notNull())),
+                                options);
+        assertThat(dynamic.getChangelogMode().getContainedKinds())
+                .containsExactly(org.apache.flink.types.RowKind.INSERT);
+        assertThat(dynamic.listReadableMetadata())
+                .isEqualTo(
+                        ((SupportsReadingMetadata) source(SCHEMA, changeStreamOptions("full")))
+                                .listReadableMetadata());
+        assertThat(dynamic.copy()).isEqualTo(dynamic).hasSameHashCodeAs(dynamic);
+        assertThat(dynamic.getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE))
+                .isInstanceOf(SourceProvider.class);
+    }
+
+    @Test
+    void refusesInvalidEnvelopeLayoutsAndIncompatibleOptions() {
+        Map<String, String> options = changeStreamOptions("envelope");
+        Column before = Column.physical("before", IMAGE);
+        Column after = Column.physical("after", IMAGE);
+        Column op = Column.physical("op", DataTypes.STRING());
+        assertThatThrownBy(() -> source(ResolvedSchema.of(before, after), options))
+                .hasStackTraceContaining("missing required op STRING");
+        assertThatThrownBy(() -> source(ResolvedSchema.of(before, op), options))
+                .hasStackTraceContaining("after must be a ROW");
+        assertThatThrownBy(
+                        () ->
+                                source(
+                                        ResolvedSchema.of(
+                                                Column.physical("before", IMAGE.notNull()),
+                                                after,
+                                                op),
+                                        options))
+                .hasStackTraceContaining("identical nullable ROW");
+        assertThatThrownBy(
+                        () ->
+                                source(
+                                        ResolvedSchema.of(
+                                                before,
+                                                Column.physical(
+                                                        "after",
+                                                        DataTypes.ROW(
+                                                                DataTypes.FIELD(
+                                                                        "other",
+                                                                        DataTypes.STRING()))),
+                                                op),
+                                        options))
+                .hasStackTraceContaining("identical nullable ROW");
+        for (var entry :
+                Map.of(
+                                Column.physical(
+                                                "source",
+                                                DataTypes.ROW(
+                                                        DataTypes.FIELD(
+                                                                "version", DataTypes.STRING()))),
+                                        "unknown source field 'version'. Allowed source fields are [connector, ts_ms",
+                                Column.physical(
+                                                "source",
+                                                DataTypes.ROW(
+                                                        DataTypes.FIELD("ts_ns", DataTypes.INT()))),
+                                        "source.ts_ns must be BIGINT",
+                                Column.physical("ts_ms", DataTypes.INT()), "ts_ms must be BIGINT",
+                                Column.physical("other", DataTypes.STRING()),
+                                        "unexpected column 'other'",
+                                Column.physical("key_other", DataTypes.STRING()),
+                                        "key_other must copy",
+                                Column.physical("key_id", DataTypes.BIGINT().notNull()),
+                                        "key_id must copy an image field of the same type and nullability",
+                                Column.physical("key_name", DataTypes.BIGINT()),
+                                        "key_name must copy")
+                        .entrySet()) {
+            assertThatThrownBy(() -> source(envelope(entry.getKey()), options))
+                    .hasStackTraceContaining(entry.getValue());
+        }
+        assertThatThrownBy(() -> source(withPrimaryKey(), options))
+                .hasStackTraceContaining("envelope does not allow a PRIMARY KEY")
+                .hasStackTraceContaining("Write a CREATE TABLE statement")
+                .hasStackTraceContaining("OPTIONS hint on a catalog table");
+        for (String coordinate : List.of("sequence", "commit-timestamp", "mod-number")) {
+            String key = "scan.change-stream." + coordinate + "-column";
+            Map<String, String> invalid = changeStreamOptions("envelope");
+            invalid.put(key, "id");
+            assertThatThrownBy(() -> source(envelope(), invalid))
+                    .hasStackTraceContaining(
+                            key
+                                    + " is incompatible with scan.change-stream.changelog-mode=envelope");
+        }
+        Map<String, String> json = changeStreamOptions("envelope");
+        json.put("json-field-paths", "name");
+        assertThatThrownBy(
+                        () ->
+                                source(
+                                        envelope(Column.physical("key_name", DataTypes.STRING())),
+                                        json))
+                .hasStackTraceContaining("Envelope key copy 'key_name' maps to JSON");
+        Map<String, String> generated = changeStreamOptions("envelope");
+        generated.put("generated-columns", "id");
+        assertThatThrownBy(() -> source(envelope(), generated))
+                .hasStackTraceContaining("Declare key_<column> copies")
+                .hasStackTraceContaining("omit these fields from the schema and generated-columns");
+        options.put("scan.change-stream.name", " changes");
+        assertThatThrownBy(() -> source(envelope(), options))
+                .hasStackTraceContaining("scan.change-stream.name must not have leading");
+    }
+
+    @Test
+    void namesTheEnvelopeOptionAndExplainsHowToReferToImageFields() {
+        for (String option :
+                List.of(
+                        "json-field-paths",
+                        "uuid-field-paths",
+                        "proto-type-names",
+                        "enum-type-names",
+                        "generated-columns")) {
+            Map<String, String> options = changeStreamOptions("envelope");
+            options.put(
+                    option,
+                    option.endsWith("-type-names") ? "before.name:example.Name" : "before.name");
+            assertThatThrownBy(() -> source(envelope(), options))
+                    .hasStackTraceContaining(option + " names unknown image fields [before.name]")
+                    .hasStackTraceContaining("without the 'before.' or 'after.' prefix");
+        }
+    }
+
+    @Test
+    void verifiesTheCompleteKeyCopySetAgainstRecordMetadata() {
+        var dynamic =
+                (ScanTableSource)
+                        source(
+                                envelope(Column.physical("key_name", DataTypes.STRING())),
+                                changeStreamOptions("envelope"));
+        var provider =
+                (SourceProvider)
+                        dynamic.getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE);
+        var reader =
+                TestSources.changeStreamConfig(runtimeSource(provider.createSource()))
+                        .getDeserializer();
+        for (boolean nameIsKey : List.of(true, false)) {
+            DataChangeRecord change =
+                    DataChangeRecord.builder()
+                            .tableName("people")
+                            .columnTypes(
+                                    List.of(
+                                            new DataChangeRecord.ColumnType(
+                                                    "id", "{\"code\":\"INT64\"}", true, 1),
+                                            new DataChangeRecord.ColumnType(
+                                                    "name", "{\"code\":\"STRING\"}", nameIsKey, 2)))
+                            .valueCaptureType(ValueCaptureType.NEW_ROW_AND_OLD_VALUES)
+                            .modType(ModType.INSERT)
+                            .mods(List.of(new Mod("{\"id\":\"1\"}", "{\"name\":\"Ada\"}", null)))
+                            .recordSequence("01")
+                            .serverTransactionId("tx")
+                            .commitTimestamp(Instant.EPOCH)
+                            .numberOfRecordsInTransaction(1)
+                            .numberOfPartitionsInTransaction(1)
+                            .transactionTag("")
+                            .systemTransaction(false)
+                            .lastRecordInTransactionInPartition(true)
+                            .build();
+            assertThatThrownBy(
+                            () ->
+                                    reader.deserialize(
+                                            change, new ListCollector<>(new ArrayList<>())))
+                    .hasNoCause()
+                    .hasMessageContaining("record primary key differs")
+                    .hasMessageContaining("key_ copies");
+        }
+    }
+
     @Test
     void validatesChangeStreamModeOptionsAndUpsertKeys() throws Exception {
         Map<String, String> missingName = options();
@@ -1155,13 +1366,13 @@ class SpannerDynamicTableFactoryTest {
                 .isNotNull()
                 .isEqualTo(
                         org.assertj.core.util.introspection.PropertyOrFieldSupport.EXTRACTION
-                                .getValueOf("coordinateColumns", dynamic));
+                                .getValueOf("layout.coordinateColumns", dynamic));
         assertThat(config.getDeserializer())
                 .extracting("converter.coordinateColumns")
                 .asInstanceOf(org.assertj.core.api.InstanceOfAssertFactories.COLLECTION)
                 .containsExactlyInAnyOrder("commit_ts", "record_sequence", "mod_number");
         assertThat(dynamic)
-                .extracting("coordinateColumns")
+                .extracting("layout.coordinateColumns")
                 .hasFieldOrPropertyWithValue("commitTimestampIndex", 0)
                 .hasFieldOrPropertyWithValue("sequenceIndex", 2)
                 .hasFieldOrPropertyWithValue("modNumberIndex", 4)
@@ -1252,7 +1463,9 @@ class SpannerDynamicTableFactoryTest {
 
         assertThatThrownBy(() -> source(coordinateSchema(), options))
                 .hasStackTraceContaining(
-                        "are valid only when scan.change-stream.changelog-mode=upsert");
+                        "are valid only when scan.change-stream.changelog-mode=upsert")
+                .hasStackTraceContaining(
+                        "Read the commit-timestamp, sequence and mod-number metadata columns instead");
     }
 
     @Test

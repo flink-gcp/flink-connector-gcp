@@ -41,7 +41,6 @@ import io.github.flink.gcp.connector.spanner.SpannerTableName;
 import io.github.flink.gcp.connector.spanner.source.PartitionHandoff;
 import io.github.flink.gcp.connector.spanner.source.SpannerChangeStreamSource;
 import io.github.flink.gcp.connector.spanner.source.SpannerChangeStreamSourceBuilder;
-import io.github.flink.gcp.connector.spanner.table.ChangeStreamChangelogMode;
 import io.github.flink.gcp.connector.spanner.table.ChangeStreamStartPositionMapper;
 import io.github.flink.gcp.connector.spanner.table.DirectedReadOptionMapper;
 import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
@@ -67,12 +66,11 @@ import java.util.Objects;
 public final class SpannerChangeStreamDynamicSource
         implements ScanTableSource, SupportsReadingMetadata, SupportsSourceWatermark {
     private final SpannerTableSchemaConverter schema;
-    @Nullable private final ChangeStreamCoordinateColumns coordinateColumns;
+    private final ChangeStreamRowLayout layout;
     private final DatabaseDestination database;
     private final SpannerTableName table;
     @Nullable private final SpannerTableLineage lineage;
     private final String changeStreamName;
-    private final ChangeStreamChangelogMode changelogMode;
     private final StartPosition startPosition;
     @Nullable private final StartPosition resumeFallback;
     @Nullable private final Instant boundedTimestamp;
@@ -92,29 +90,20 @@ public final class SpannerChangeStreamDynamicSource
     private DataType producedDataType;
     private List<String> metadataKeys;
 
-    public static SpannerChangeStreamDynamicSource from(
-            SpannerTableSchemaConverter schema,
-            DataType producedDataType,
-            ReadableConfig config,
-            SpannerTableName table) {
-        return from(schema, null, producedDataType, config, table, null);
-    }
-
     /**
      * @param schema the watched columns, over which each record is validated and converted
-     * @param coordinateColumns the coordinate columns that widen each converted row to {@code
-     *     producedDataType}, or {@code null} when the table declares none
+     * @param layout the resolved output mode and its physical projection
      */
     public static SpannerChangeStreamDynamicSource from(
             SpannerTableSchemaConverter schema,
-            @Nullable ChangeStreamCoordinateColumns coordinateColumns,
+            ChangeStreamRowLayout layout,
             DataType producedDataType,
             ReadableConfig config,
             SpannerTableName table,
             @Nullable SpannerTableLineage lineage) {
         return new SpannerChangeStreamDynamicSource(
                 schema,
-                coordinateColumns,
+                layout,
                 DatabaseDestination.of(
                         config.get(SpannerConnectorOptions.PROJECT),
                         config.get(SpannerConnectorOptions.INSTANCE),
@@ -123,7 +112,6 @@ public final class SpannerChangeStreamDynamicSource
                 producedDataType,
                 Collections.emptyList(),
                 config.get(SpannerConnectorOptions.SCAN_CHANGE_STREAM_NAME),
-                config.get(SpannerConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE),
                 ChangeStreamStartPositionMapper.startup(config),
                 ChangeStreamStartPositionMapper.resumeFallback(config),
                 config.getOptional(SpannerConnectorOptions.SCAN_BOUNDED_TIMESTAMP_MILLIS)
@@ -148,13 +136,12 @@ public final class SpannerChangeStreamDynamicSource
 
     private SpannerChangeStreamDynamicSource(
             SpannerTableSchemaConverter schema,
-            @Nullable ChangeStreamCoordinateColumns coordinateColumns,
+            ChangeStreamRowLayout layout,
             DatabaseDestination database,
             SpannerTableName table,
             DataType producedDataType,
             List<String> metadataKeys,
             String changeStreamName,
-            ChangeStreamChangelogMode changelogMode,
             StartPosition startPosition,
             @Nullable StartPosition resumeFallback,
             @Nullable Instant boundedTimestamp,
@@ -172,7 +159,7 @@ public final class SpannerChangeStreamDynamicSource
             SpannerClientMetricsConfig clientMetrics,
             @Nullable SpannerTableLineage lineage) {
         this.schema = schema;
-        this.coordinateColumns = coordinateColumns;
+        this.layout = layout;
         this.database = database;
         this.table = table;
         this.producedDataType = producedDataType;
@@ -182,7 +169,6 @@ public final class SpannerChangeStreamDynamicSource
                                 Preconditions.checkNotNull(
                                         metadataKeys, "metadataKeys must not be null")));
         this.changeStreamName = changeStreamName;
-        this.changelogMode = changelogMode;
         this.startPosition = startPosition;
         this.resumeFallback = resumeFallback;
         this.boundedTimestamp = boundedTimestamp;
@@ -227,15 +213,17 @@ public final class SpannerChangeStreamDynamicSource
 
     @Override
     public ChangelogMode getChangelogMode() {
-        if (changelogMode == ChangeStreamChangelogMode.UPSERT) {
-            return CrossVersionChangelogMode.upsert();
-        }
-        return ChangelogMode.newBuilder()
-                .addContainedKind(RowKind.INSERT)
-                .addContainedKind(RowKind.UPDATE_BEFORE)
-                .addContainedKind(RowKind.UPDATE_AFTER)
-                .addContainedKind(RowKind.DELETE)
-                .build();
+        return switch (layout.mode()) {
+            case UPSERT -> CrossVersionChangelogMode.upsert();
+            case ENVELOPE -> ChangelogMode.insertOnly();
+            case FULL ->
+                    ChangelogMode.newBuilder()
+                            .addContainedKind(RowKind.INSERT)
+                            .addContainedKind(RowKind.UPDATE_BEFORE)
+                            .addContainedKind(RowKind.UPDATE_AFTER)
+                            .addContainedKind(RowKind.DELETE)
+                            .build();
+        };
     }
 
     @Override
@@ -249,12 +237,7 @@ public final class SpannerChangeStreamDynamicSource
                         .changeStreamName(changeStreamName)
                         .deserializer(
                                 new SpannerChangeStreamRowDataDeserializationSchema(
-                                        schema,
-                                        table,
-                                        changelogMode,
-                                        coordinateColumns,
-                                        selectedMetadata,
-                                        producedType))
+                                        schema, table, layout, selectedMetadata, producedType))
                         .startPosition(startPosition);
         OptionSetters.accept(
                 SpannerConnectorOptions.SCAN_CHANGE_STREAM_ABSENT_RETENTION_FALLBACK.key(),
@@ -309,13 +292,12 @@ public final class SpannerChangeStreamDynamicSource
     public DynamicTableSource copy() {
         return new SpannerChangeStreamDynamicSource(
                 schema,
-                coordinateColumns,
+                layout,
                 database,
                 table,
                 producedDataType,
                 metadataKeys,
                 changeStreamName,
-                changelogMode,
                 startPosition,
                 resumeFallback,
                 boundedTimestamp,
@@ -351,13 +333,12 @@ public final class SpannerChangeStreamDynamicSource
         return maxConcurrentQueriesPerSubtask == that.maxConcurrentQueriesPerSubtask
                 && Objects.equals(lineage, that.lineage)
                 && schema.equals(that.schema)
-                && Objects.equals(coordinateColumns, that.coordinateColumns)
+                && layout.equals(that.layout)
                 && database.equals(that.database)
                 && table.equals(that.table)
                 && producedDataType.equals(that.producedDataType)
                 && metadataKeys.equals(that.metadataKeys)
                 && changeStreamName.equals(that.changeStreamName)
-                && changelogMode == that.changelogMode
                 && startPosition.equals(that.startPosition)
                 && Objects.equals(resumeFallback, that.resumeFallback)
                 && Objects.equals(boundedTimestamp, that.boundedTimestamp)
@@ -378,13 +359,12 @@ public final class SpannerChangeStreamDynamicSource
     public int hashCode() {
         return Objects.hash(
                 schema,
-                coordinateColumns,
+                layout,
                 database,
                 table,
                 producedDataType,
                 metadataKeys,
                 changeStreamName,
-                changelogMode,
                 startPosition,
                 resumeFallback,
                 boundedTimestamp,

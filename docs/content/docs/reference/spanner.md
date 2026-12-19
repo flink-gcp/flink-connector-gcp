@@ -192,3 +192,20 @@ Its partition lifecycle, checkpoint recovery, and delivery semantics are under [
 | `emulatorEndpoint` | *unset ⇒ the real service* | `host:port` of a Spanner emulator. Setting it also stops the client looking for credentials. Rejected beside `endpoint` |
 | `exportClientMetricsToFlink` | `false` | Reports the client's own per-method RPC metrics on the coordinator's and each reader's metric group as `rpcMethod.METHOD.*`, so Flink's metric reporters see them; see [Client-library metrics]({{< relref "docs/connectors/datastream/spanner" >}}#client-library-metrics). Does not stop the Cloud Monitoring export. Against the emulator they stay at zero |
 | `exportClientMetricsToCloudMonitoring` | `true` | Whether the coordinator's and readers' clients take part in the client's built-in export of client-side metrics to Cloud Monitoring, each through an exporter of its own that closing the client stops. `false` keeps them out of the export. `SPANNER_DISABLE_BUILTIN_METRICS` still applies while this is left alone. Beside an `endpoint` other than the service's default host the client library turns the export off itself unless `SPANNER_MONITORING_HOST` names a monitoring host |
+
+## `DebeziumEnvelopeFunction.builder()`
+
+The change-stream API is `@PublicEvolving`. Expect changes at a minor release, announced in the release notes.
+Use one [adapter per watched table]({{< relref "docs/connectors/datastream/spanner" >}}#debezium-envelopes) from `source.changestream.debezium`.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `database` | **required** | The source's `DatabaseDestination` supplies the project, instance and database IDs |
+| `changeStreamName` | **required** | The stream name written to the envelope |
+| `table` | **required** | Native API table name, including its schema where applicable |
+| `dialect` | `GOOGLE_STANDARD_SQL` | Table matching and type mapping |
+| `imageType` | **required** | Watched columns as a Flink `RowType` |
+| `primaryKey` | **required** | All primary-key column names in serialization order |
+| `jsonFieldPaths` / `uuidFieldPaths` | Empty lists | STRING image paths carrying JSON or JSONB, or UUID respectively |
+| `protoTypeNames` / `enumTypeNames` | Empty maps | Image paths to fully qualified PROTO or ENUM type names |
+| `generatedColumns` | Empty list | Generated image columns, which must be key parts |

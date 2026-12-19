@@ -17,12 +17,13 @@
 package io.github.flink.gcp.connector.spanner.source;
 
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
-import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.RestartStrategyOptions;
+import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.table.api.DataTypes;
+import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.util.CloseableIterator;
-import org.apache.flink.util.Collector;
 
 import com.google.cloud.Timestamp;
 import com.google.cloud.spanner.Dialect;
@@ -35,7 +36,9 @@ import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecord;
 import io.github.flink.gcp.connector.spanner.source.changestream.ValueCaptureType;
+import io.github.flink.gcp.connector.spanner.source.changestream.debezium.DebeziumEnvelopeFunction;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerChangeStreamDeserializationSchema;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -201,6 +204,69 @@ class SpannerChangeStreamSourceEmulatorITCase extends AbstractSpannerEmulatorITC
         assertThat(records).hasSize(1);
     }
 
+    @Test
+    void splitsOneRawReadAcrossTwoTableAdapters() throws Exception {
+        DatabaseDestination database =
+                createDatabase(
+                        Dialect.GOOGLE_STANDARD_SQL,
+                        singersDdl(Dialect.GOOGLE_STANDARD_SQL),
+                        "CREATE TABLE albums (album_id INT64 NOT NULL) PRIMARY KEY (album_id)",
+                        "CREATE CHANGE STREAM changes FOR singers, albums",
+                        "ALTER CHANGE STREAM changes SET OPTIONS (value_capture_type = 'NEW_ROW_AND_OLD_VALUES')");
+        Instant commit =
+                instant(
+                        client(database)
+                                .write(
+                                        List.of(
+                                                Mutation.newInsertBuilder("singers")
+                                                        .set("id")
+                                                        .to(1L)
+                                                        .set("name")
+                                                        .to("Ada")
+                                                        .build(),
+                                                Mutation.newInsertBuilder("albums")
+                                                        .set("album_id")
+                                                        .to(42L)
+                                                        .build())));
+        DataStream<DataChangeRecord> raw = rawStream(database, commit, commit, ignored -> {});
+        DebeziumEnvelopeFunction.Builder builder =
+                DebeziumEnvelopeFunction.builder().database(database).changeStreamName("changes");
+        DebeziumEnvelopeFunction singers =
+                builder.table("singers")
+                        .primaryKey("id")
+                        .imageType(
+                                (RowType)
+                                        DataTypes.ROW(
+                                                        DataTypes.FIELD("id", DataTypes.BIGINT()),
+                                                        DataTypes.FIELD("name", DataTypes.STRING()))
+                                                .getLogicalType())
+                        .build();
+        DebeziumEnvelopeFunction albums =
+                builder.table("albums")
+                        .primaryKey("album_id")
+                        .imageType(
+                                (RowType)
+                                        DataTypes.ROW(
+                                                        DataTypes.FIELD(
+                                                                "album_id", DataTypes.BIGINT()))
+                                                .getLogicalType())
+                        .build();
+
+        DataStream<String> names =
+                raw.flatMap(singers)
+                        .rebalance()
+                        .map(row -> row.getRow(1, 2).getString(1).toString());
+        DataStream<String> ids =
+                raw.flatMap(albums)
+                        .rebalance()
+                        .map(row -> Long.toString(row.getRow(1, 1).getLong(0)));
+        try (CloseableIterator<String> results = names.union(ids).executeAndCollect()) {
+            List<String> values = new ArrayList<>();
+            results.forEachRemaining(values::add);
+            assertThat(values).containsExactlyInAnyOrder("Ada", "42");
+        }
+    }
+
     private static List<DataChangeRecord> run(
             DatabaseDestination database, Instant start, Instant end) throws Exception {
         return run(database, start, end, ignored -> {});
@@ -212,6 +278,21 @@ class SpannerChangeStreamSourceEmulatorITCase extends AbstractSpannerEmulatorITC
             Instant end,
             Consumer<SpannerChangeStreamSourceBuilder<DataChangeRecord>> configure)
             throws Exception {
+        List<DataChangeRecord> records = new ArrayList<>();
+        try (CloseableIterator<DataChangeRecord> collected =
+                rawStream(database, start, end, configure).executeAndCollect()) {
+            collected.forEachRemaining(records::add);
+        }
+        return records.stream()
+                .sorted(java.util.Comparator.comparing(DataChangeRecord::getCommitTimestamp))
+                .collect(Collectors.toList());
+    }
+
+    private static DataStream<DataChangeRecord> rawStream(
+            DatabaseDestination database,
+            Instant start,
+            Instant end,
+            Consumer<SpannerChangeStreamSourceBuilder<DataChangeRecord>> configure) {
         Configuration configuration = new Configuration();
         configuration.set(RestartStrategyOptions.RESTART_STRATEGY, "none");
         StreamExecutionEnvironment env =
@@ -222,7 +303,7 @@ class SpannerChangeStreamSourceEmulatorITCase extends AbstractSpannerEmulatorITC
                 SpannerChangeStreamSource.<DataChangeRecord>builder()
                         .database(database)
                         .changeStreamName("changes")
-                        .deserializer(new IdentityDeserializer())
+                        .deserializer(SpannerChangeStreamDeserializationSchema.identity())
                         .startPosition(StartPosition.at(start))
                         .heartbeatInterval(Duration.ofSeconds(1))
                         .maxConcurrentQueriesPerSubtask(2)
@@ -235,15 +316,7 @@ class SpannerChangeStreamSourceEmulatorITCase extends AbstractSpannerEmulatorITC
         configure.accept(builder);
         SpannerChangeStreamSource<DataChangeRecord> source = builder.build();
 
-        List<DataChangeRecord> records = new ArrayList<>();
-        try (CloseableIterator<DataChangeRecord> collected =
-                env.fromSource(source, WatermarkStrategy.noWatermarks(), "spanner-change-stream")
-                        .executeAndCollect()) {
-            collected.forEachRemaining(records::add);
-        }
-        return records.stream()
-                .sorted(java.util.Comparator.comparing(DataChangeRecord::getCommitTimestamp))
-                .collect(Collectors.toList());
+        return env.fromSource(source, WatermarkStrategy.noWatermarks(), "spanner-change-stream");
     }
 
     private static String singersDdl(Dialect dialect) {
@@ -272,21 +345,5 @@ class SpannerChangeStreamSourceEmulatorITCase extends AbstractSpannerEmulatorITC
 
     private static Instant instant(Timestamp timestamp) {
         return Instant.ofEpochSecond(timestamp.getSeconds(), timestamp.getNanos());
-    }
-
-    private static final class IdentityDeserializer
-            implements SpannerChangeStreamDeserializationSchema<DataChangeRecord> {
-
-        private static final long serialVersionUID = 1L;
-
-        @Override
-        public void deserialize(DataChangeRecord record, Collector<DataChangeRecord> out) {
-            out.collect(record);
-        }
-
-        @Override
-        public TypeInformation<DataChangeRecord> getProducedType() {
-            return TypeInformation.of(DataChangeRecord.class);
-        }
     }
 }

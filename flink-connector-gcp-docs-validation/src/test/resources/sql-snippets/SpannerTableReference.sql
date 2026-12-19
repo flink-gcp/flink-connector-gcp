@@ -127,3 +127,43 @@ WITH (
   'enum-type-names' = 'status:example.events.Status'
 )
 -- end::schema-markers[]
+
+-- tag::change-stream-envelope[]
+CREATE TABLE order_envelopes (
+  key_order_id BIGINT,
+  `before` ROW<order_id BIGINT, status STRING>,
+  `after` ROW<order_id BIGINT, status STRING>,
+  op STRING,
+  `source` ROW<connector STRING, ts_ns BIGINT, `sequence` STRING, mod_number INT>,
+  ts_ms BIGINT
+) WITH (
+  'connector' = 'spanner',
+  'project' = 'my-project',
+  'instance' = 'my-instance',
+  'database' = 'orders-db',
+  'table' = 'orders',
+  'scan.mode' = 'change-stream',
+  'scan.change-stream.name' = 'sales_changes',
+  'scan.change-stream.changelog-mode' = 'envelope'
+);
+
+CREATE TABLE order_topic (
+  key_order_id BIGINT,
+  `before` ROW<order_id BIGINT, status STRING>,
+  `after` ROW<order_id BIGINT, status STRING>,
+  op STRING,
+  `source` ROW<connector STRING, ts_ns BIGINT, `sequence` STRING, mod_number INT>,
+  ts_ms BIGINT
+) WITH (
+  'connector' = 'kafka',
+  'topic' = 'orders-v2',
+  'properties.bootstrap.servers' = 'kafka:9092',
+  'key.format' = 'json',
+  'key.fields' = 'key_order_id',
+  'key.fields-prefix' = 'key_',
+  'value.format' = 'json',
+  'value.fields-include' = 'EXCEPT_KEY'
+);
+
+INSERT INTO order_topic SELECT * FROM order_envelopes;
+-- end::change-stream-envelope[]
