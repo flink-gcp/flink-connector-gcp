@@ -102,6 +102,7 @@ public final class BigQueryDynamicSink implements DynamicTableSink, SupportsWrit
     @Nullable private final CdcTableReconciliationPolicy cdcTableReconciliationPolicy;
     @Nullable private final String location;
     @Nullable private final String parentProject;
+    private final boolean openTelemetryTracing;
     @Nullable private final SchemaUpdateOptions schemaUpdateOptions;
     @Nullable private final DefaultStreamOptions defaultStreamOptions;
     @Nullable private final BufferedStreamOptions bufferedStreamOptions;
@@ -146,6 +147,7 @@ public final class BigQueryDynamicSink implements DynamicTableSink, SupportsWrit
         this.cdcTableReconciliationPolicy = builder.cdcTableReconciliationPolicy;
         this.location = builder.location;
         this.parentProject = builder.parentProject;
+        this.openTelemetryTracing = builder.openTelemetryTracing;
         this.schemaUpdateOptions = builder.schemaUpdateOptions;
         this.defaultStreamOptions = builder.defaultStreamOptions;
         this.bufferedStreamOptions = builder.bufferedStreamOptions;
@@ -335,6 +337,9 @@ public final class BigQueryDynamicSink implements DynamicTableSink, SupportsWrit
                 BigQueryConnectorOptions.SINK_PARENT_PROJECT.key(),
                 parentProject,
                 builder::parentProject);
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         if (schemaUpdateOptions != null) {
             builder.schemaUpdateOptions(schemaUpdateOptions);
         }
@@ -387,6 +392,7 @@ public final class BigQueryDynamicSink implements DynamicTableSink, SupportsWrit
                 .cdcTableReconciliationPolicy(cdcTableReconciliationPolicy)
                 .location(location)
                 .parentProject(parentProject)
+                .openTelemetryTracing(openTelemetryTracing)
                 .schemaUpdateOptions(schemaUpdateOptions)
                 .defaultStreamOptions(defaultStreamOptions)
                 .bufferedStreamOptions(bufferedStreamOptions)
@@ -431,6 +437,7 @@ public final class BigQueryDynamicSink implements DynamicTableSink, SupportsWrit
                 && cdcTableReconciliationPolicy == that.cdcTableReconciliationPolicy
                 && Objects.equals(location, that.location)
                 && Objects.equals(parentProject, that.parentProject)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(schemaUpdateOptions, that.schemaUpdateOptions)
                 && Objects.equals(defaultStreamOptions, that.defaultStreamOptions)
                 && Objects.equals(bufferedStreamOptions, that.bufferedStreamOptions)
@@ -463,6 +470,7 @@ public final class BigQueryDynamicSink implements DynamicTableSink, SupportsWrit
                         cdcTableReconciliationPolicy,
                         location,
                         parentProject,
+                        openTelemetryTracing,
                         schemaUpdateOptions,
                         defaultStreamOptions,
                         bufferedStreamOptions,
@@ -505,6 +513,7 @@ public final class BigQueryDynamicSink implements DynamicTableSink, SupportsWrit
         @Nullable private CdcTableReconciliationPolicy cdcTableReconciliationPolicy;
         @Nullable private String location;
         @Nullable private String parentProject;
+        private boolean openTelemetryTracing;
         @Nullable private SchemaUpdateOptions schemaUpdateOptions;
         @Nullable private DefaultStreamOptions defaultStreamOptions;
         @Nullable private BufferedStreamOptions bufferedStreamOptions;
@@ -650,6 +659,18 @@ public final class BigQueryDynamicSink implements DynamicTableSink, SupportsWrit
          */
         public Builder parentProject(@Nullable String parentProject) {
             this.parentProject = parentProject;
+            return this;
+        }
+
+        /**
+         * Sets whether the client library records OpenTelemetry spans for the sink's REST calls
+         * into each TaskManager's global instance. Off when not set.
+         *
+         * @param openTelemetryTracing whether tracing is on
+         * @return this builder
+         */
+        public Builder openTelemetryTracing(boolean openTelemetryTracing) {
+            this.openTelemetryTracing = openTelemetryTracing;
             return this;
         }
 

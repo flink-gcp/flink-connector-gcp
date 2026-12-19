@@ -191,6 +191,53 @@ An upload opened at a regional endpoint was given a session URL on the same host
 The default-stream sink keeps the client library's connection pool with an endpoint set.
 The client library keys the pool by endpoint as well as by location and credentials, so writers sent to different endpoints never share a connection, even within one TaskManager ([ADR-0029]({{< param BookRepo >}}/blob/main/docs/adr/0029-the-builder-takes-two-emulator-endpoints-one-per-transport.md), [ADR-0213]({{< param BookRepo >}}/blob/main/docs/adr/0213-connectors-reach-a-configured-production-endpoint-over-tls.md)).
 
+## OpenTelemetry tracing
+
+The BigQuery client library can record OpenTelemetry spans for the calls it makes to the BigQuery API (REST).
+`enableOpenTelemetryTracing()` on `BigQuerySink.builder()` turns that on for the sink, and so does `'sink.opentelemetry-tracing.enabled' = 'true'` on a [table]({{< relref "docs/connectors/table/bigquery" >}}#sink-options).
+Left unset, the client records no spans.
+
+### What the sink traces
+
+The traced calls are the sink's REST calls: table creation, schema look-ups and updates, the CDC table contract, and under `FILE_LOADS` the load, copy and query jobs, their polling, the location look-ups and the temporary tables.
+Some of the sink's traffic stays untraced.
+The conditional label update that moves a CDC table between states is sent outside the client library, so the library's tracing never sees it.
+The Storage Write API connections and the Cloud Storage staging of `FILE_LOADS` belong to other client libraries, which this setting does not reach.
+A source's calls are not traced either.
+
+### Where the instance comes from
+
+Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
+An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs, for example through `env.java.opts.taskmanager`, provides that instance, and so does code that registers a global SDK on the TaskManager before the job's BigQuery sink writers and committers start.
+Such code must run in the class loader the connector loads the OpenTelemetry API from, which is the job's own when the job jar bundles the API, as the plain artifact's dependencies do.
+A global the job's `main()` registers does not reach a TaskManager in another JVM, because `main()` runs on the client or the JobManager.
+
+`enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead.
+`OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`, which the plain artifact depends on.
+The supplier is serialized with the job and called on the TaskManager: once by each Storage Write API writer as it starts, and under `FILE_LOADS` once by each committer as it is created, whose commit workers then share the instance.
+A `FILE_LOADS` writer only stages files and does not call it.
+The connector never closes the instance, so the supplier must return one that outlives the writer or committer, such as one held in a static field; the [Pub/Sub page]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) describes what such an SDK needs on a session cluster.
+
+A writer or committer whose instance has a no-op tracer provider fails to start, naming the cause.
+That is what the global instance is when no agent is attached and nothing registered one, and tracing that was asked for and then records nothing would otherwise go unnoticed.
+
+The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
+The option and the builder method are refused there when the job is planned; use the plain `flink-connector-gcp-bigquery` artifact with its dependencies for tracing.
+
+### What the client records
+
+The spans are the client library's, and their names and attributes may change with it.
+Each call records three nested spans: one named after the API method, such as `com.google.cloud.bigquery.BigQuery.createTable`, one for the library's retry helper, and one for the request, of kind `CLIENT`, such as `com.google.cloud.bigquery.BigQueryRpc.createTable`.
+A retried call repeats them.
+The connector polls a job with one `getJob` call at a time, so a `FILE_LOADS` job records a span per poll and no span covers the whole time the job runs.
+
+The spans carry resource names, job ids and locations, and the request span carries the full request URL, with only its user information and a few signature parameters redacted.
+A failed call records the exception and the service's error message.
+The library's own documentation advises reviewing these contents before exporting them.
+
+A traced call also sends its span's context to BigQuery in a `traceparent` request header.
+It does so whenever the context is valid, which includes a span the sampler does not record.
+
 ## Source
 
 `BigQuerySource` reads a table through the **Storage Read API** — the same gRPC service the
