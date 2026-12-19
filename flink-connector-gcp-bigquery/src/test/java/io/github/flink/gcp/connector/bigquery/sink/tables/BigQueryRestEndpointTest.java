@@ -62,7 +62,7 @@ class BigQueryRestEndpointTest {
     void aConfiguredEndpointIsTheClientsHostBesideTheKeyFilesCredentials() throws Exception {
         BigQueryOptions options =
                 BigQueryTableAdmin.productionOptions(
-                        ServiceAccountKeyFiles.create(tempDir).toString(), REGIONAL, "p");
+                        ServiceAccountKeyFiles.create(tempDir).toString(), REGIONAL, "p", null);
 
         assertThat(options.getHost()).isEqualTo(ROOT);
         assertThat(options.getCredentials()).isInstanceOf(ServiceAccountCredentials.class);
@@ -79,7 +79,7 @@ class BigQueryRestEndpointTest {
 
     @Test
     void withoutAnEndpointTheDefaultHostStays() throws Exception {
-        assertThat(BigQueryTableAdmin.productionOptions(null, null, "p").getHost())
+        assertThat(BigQueryTableAdmin.productionOptions(null, null, "p", null).getHost())
                 .isEqualTo(BigQueryOptions.newBuilder().setProjectId("p").build().getHost());
     }
 
@@ -121,7 +121,8 @@ class BigQueryRestEndpointTest {
                                     ServiceAccountKeyFiles.create(tempDir).toString(),
                                     ServiceEndpoint.parse(
                                             "127.0.0.1:" + server.port(), "restEndpoint"),
-                                    "p")
+                                    "p",
+                                    null)
                             .toBuilder()
                             .setCredentials(GoogleCredentials.create(new AccessToken("t", null)))
                             .setRetrySettings(ServiceOptions.getNoRetrySettings())
@@ -165,7 +166,7 @@ class BigQueryRestEndpointTest {
                     }
                 };
         return BigQueryTableAdmin.productionOptions(
-                        ServiceAccountKeyFiles.create(tempDir).toString(), REGIONAL, "p")
+                        ServiceAccountKeyFiles.create(tempDir).toString(), REGIONAL, "p", null)
                 .toBuilder()
                 .setCredentials(NoCredentials.getInstance())
                 .setTransportOptions(

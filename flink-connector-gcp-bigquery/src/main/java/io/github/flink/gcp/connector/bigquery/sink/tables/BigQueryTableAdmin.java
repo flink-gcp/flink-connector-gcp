@@ -51,6 +51,7 @@ import io.github.flink.gcp.connector.bigquery.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigquery.sink.TableCreateOptions;
 import io.github.flink.gcp.connector.bigquery.sink.TableCreateOptionsProvider;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -113,12 +114,19 @@ public class BigQueryTableAdmin implements TableAdmin {
     /** Error reason of the per-table metadata-update quota. */
     static final String REASON_RATE_LIMIT_EXCEEDED = "rateLimitExceeded";
 
+    /**
+     * The instrumentation scope of the tracer the REST clients record with: the package the client
+     * library names its spans after.
+     */
+    static final String INSTRUMENTATION_SCOPE = "com.google.cloud.bigquery";
+
     private BigQuery client;
 
     @Nullable private final String serviceAccountKeyFile;
     private final ClientEndpoint endpoint;
     @Nullable private final String location;
     @Nullable private final String jobProject;
+    @Nullable private final OpenTelemetry openTelemetry;
     private final BigQueryCdcTableService cdcService;
     private final CdcTableProvisioner cdcTableProvisioner;
 
@@ -155,7 +163,30 @@ public class BigQueryTableAdmin implements TableAdmin {
             ClientEndpoint endpoint,
             @Nullable String location,
             @Nullable String jobProject) {
-        this(null, serviceAccountKeyFile, endpoint, location, jobProject);
+        this(serviceAccountKeyFile, endpoint, location, jobProject, null);
+    }
+
+    /**
+     * Creates an admin with optional credentials, REST endpoint, query-job location, query-job
+     * project and tracing.
+     *
+     * @param serviceAccountKeyFile the configured key-file path, or {@code null} for ADC
+     * @param endpoint where the REST calls go: the default endpoint, a production endpoint or an
+     *     emulator
+     * @param location the location the CDC statements run in, or {@code null} to let the service
+     *     infer it
+     * @param jobProject the project the CDC statements run in and are billed to, or {@code null}
+     *     for each destination's own project
+     * @param openTelemetry the instance the client records its spans into, or {@code null} for no
+     *     tracing
+     */
+    public BigQueryTableAdmin(
+            @Nullable String serviceAccountKeyFile,
+            ClientEndpoint endpoint,
+            @Nullable String location,
+            @Nullable String jobProject,
+            @Nullable OpenTelemetry openTelemetry) {
+        this(null, serviceAccountKeyFile, endpoint, location, jobProject, openTelemetry);
     }
 
     /**
@@ -164,13 +195,13 @@ public class BigQueryTableAdmin implements TableAdmin {
      * @param client the BigQuery REST client
      */
     public BigQueryTableAdmin(BigQuery client) {
-        this(client, null, ClientEndpoint.serviceDefault(), null, null);
+        this(client, null, ClientEndpoint.serviceDefault(), null, null, null);
     }
 
     /** Creates an admin using the given client whose CDC statements run in {@code jobProject}. */
     @VisibleForTesting
     BigQueryTableAdmin(BigQuery client, @Nullable String jobProject) {
-        this(client, null, ClientEndpoint.serviceDefault(), null, jobProject);
+        this(client, null, ClientEndpoint.serviceDefault(), null, jobProject, null);
     }
 
     private BigQueryTableAdmin(
@@ -178,12 +209,14 @@ public class BigQueryTableAdmin implements TableAdmin {
             @Nullable String serviceAccountKeyFile,
             ClientEndpoint endpoint,
             @Nullable String location,
-            @Nullable String jobProject) {
+            @Nullable String jobProject,
+            @Nullable OpenTelemetry openTelemetry) {
         this.client = client;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.location = location;
         this.jobProject = jobProject;
+        this.openTelemetry = openTelemetry;
         this.cdcService = new BigQueryCdcTableService(this::client, location, jobProject);
         this.cdcTableProvisioner = new CdcTableProvisioner(cdcService);
     }
@@ -591,11 +624,11 @@ public class BigQueryTableAdmin implements TableAdmin {
      * the only one that carries every REST field attribute {@link #mergeSchema} preserves.
      *
      * <p>The derived client carries the original's credentials, host, transport and retry settings,
-     * but not its header provider, which this one replaces, nor the BigQuery-specific options
-     * (location, OpenTelemetry tracing, result retry algorithm, ...), which {@link
-     * BigQueryOptions#toBuilder()} does not copy. The connector's clients set none of them; merging
-     * the original header provider would need the {@code @InternalApi} {@code
-     * getMergedHeaderProvider}.
+     * but not its header provider, which this one replaces. {@link BigQueryOptions#toBuilder()}
+     * does not copy the BigQuery-specific options either (location, OpenTelemetry tracing, result
+     * retry algorithm, ...). Of those the connector's clients set only tracing, which is copied
+     * here, so the patch is traced when the original's calls are; merging the original header
+     * provider would need the {@code @InternalApi} {@code getMergedHeaderProvider}.
      *
      * <p>A {@code null} etag returns the client unchanged and the update is unconditional. BigQuery
      * returns an etag with every table; the emulator the integration tests use returns none.
@@ -609,8 +642,11 @@ public class BigQueryTableAdmin implements TableAdmin {
         if (etag == null) {
             return client;
         }
-        return client.getOptions().toBuilder()
+        BigQueryOptions original = client.getOptions();
+        return original.toBuilder()
                 .setHeaderProvider(FixedHeaderProvider.create(IF_MATCH_HEADER, etag))
+                .setEnableOpenTelemetryTracing(original.isOpenTelemetryTracingEnabled())
+                .setOpenTelemetryTracer(original.getOpenTelemetryTracer())
                 .build()
                 .getService();
     }
@@ -794,7 +830,12 @@ public class BigQueryTableAdmin implements TableAdmin {
 
     private BigQuery client(TableDestination destination) throws IOException {
         if (client == null) {
-            client = restClient(serviceAccountKeyFile, endpoint, destination.getProject());
+            client =
+                    restClient(
+                            serviceAccountKeyFile,
+                            endpoint,
+                            destination.getProject(),
+                            openTelemetry);
         }
         return client;
     }
@@ -824,16 +865,42 @@ public class BigQueryTableAdmin implements TableAdmin {
     public static BigQuery restClient(
             @Nullable String serviceAccountKeyFile, ClientEndpoint endpoint, String project)
             throws IOException {
+        return restClient(serviceAccountKeyFile, endpoint, project, null);
+    }
+
+    /**
+     * Builds a BigQuery REST client as {@link #restClient(String, ClientEndpoint, String)} does,
+     * recording its spans into the given instance.
+     *
+     * @param serviceAccountKeyFile the configured key-file path, or {@code null} for ADC
+     * @param endpoint where the client's calls go
+     * @param project the project the client's requests name; see {@link #emulatorOptions}
+     * @param openTelemetry the instance the client records its spans into, or {@code null} for no
+     *     tracing
+     * @return the client
+     * @throws IOException if the configured key file cannot be loaded
+     */
+    public static BigQuery restClient(
+            @Nullable String serviceAccountKeyFile,
+            ClientEndpoint endpoint,
+            String project,
+            @Nullable OpenTelemetry openTelemetry)
+            throws IOException {
         if (endpoint.isEmulator()) {
-            return emulatorOptions(endpoint.getEmulatorEndpoint(), project).getService();
+            return emulatorOptions(endpoint.getEmulatorEndpoint(), project, openTelemetry)
+                    .getService();
         }
-        return productionOptions(serviceAccountKeyFile, endpoint.getServiceEndpoint(), project)
+        return productionOptions(
+                        serviceAccountKeyFile,
+                        endpoint.getServiceEndpoint(),
+                        project,
+                        openTelemetry)
                 .getService();
     }
 
     /**
      * Builds the options of a production REST client, the non-emulator branch of {@link
-     * #restClient}.
+     * #restClient(String, ClientEndpoint, String, OpenTelemetry)}.
      *
      * <p>A configured endpoint is the client's host, {@code https://host:port}, after which the
      * library puts its {@code bigquery/v2} path; the client reaches it over TLS with the same
@@ -848,6 +915,8 @@ public class BigQueryTableAdmin implements TableAdmin {
      * @param endpoint the configured production endpoint, or {@code null} for the API's default
      * @param project the project the client's requests name, or {@code null} for the one the
      *     library resolves from the environment and the credentials
+     * @param openTelemetry the instance the client records its spans into, or {@code null} for no
+     *     tracing
      * @return the options
      * @throws IOException if the configured key file cannot be loaded
      * @throws IllegalArgumentException if no project is given and the library resolves none
@@ -855,9 +924,11 @@ public class BigQueryTableAdmin implements TableAdmin {
     public static BigQueryOptions productionOptions(
             @Nullable String serviceAccountKeyFile,
             @Nullable ServiceEndpoint endpoint,
-            @Nullable String project)
+            @Nullable String project,
+            @Nullable OpenTelemetry openTelemetry)
             throws IOException {
         BigQueryOptions.Builder options = BigQueryOptions.newBuilder();
+        enableTracing(options, openTelemetry);
         if (project != null) {
             options.setProjectId(project);
         }
@@ -883,18 +954,39 @@ public class BigQueryTableAdmin implements TableAdmin {
      * since every request made here names its table in full (see {@link #toTableId}); that is also
      * why one cached client stays correct across destinations in several projects.
      *
-     * <p>The emulator branch of {@link #restClient}; visible for its test.
+     * <p>The emulator branch of {@link #restClient(String, ClientEndpoint, String, OpenTelemetry)};
+     * visible for its test.
      *
      * @param endpoint the emulator's REST endpoint
      * @param project the project id to satisfy the builder with
+     * @param openTelemetry the instance the client records its spans into, or {@code null} for no
+     *     tracing
      * @return the options
      */
     @VisibleForTesting
-    static BigQueryOptions emulatorOptions(EmulatorEndpoint endpoint, String project) {
-        return BigQueryOptions.newBuilder()
-                .setHost("http://" + endpoint.getTarget())
-                .setProjectId(project)
-                .setCredentials(NoCredentials.getInstance())
-                .build();
+    static BigQueryOptions emulatorOptions(
+            EmulatorEndpoint endpoint, String project, @Nullable OpenTelemetry openTelemetry) {
+        BigQueryOptions.Builder options =
+                BigQueryOptions.newBuilder()
+                        .setHost("http://" + endpoint.getTarget())
+                        .setProjectId(project)
+                        .setCredentials(NoCredentials.getInstance());
+        enableTracing(options, openTelemetry);
+        return options.build();
+    }
+
+    /**
+     * Turns on the client library's tracing into the given instance; a {@code null} one leaves both
+     * settings at their defaults, off.
+     *
+     * <p>The library records only when the flag is on and a tracer is set, and does nothing,
+     * without a sign, when only the flag is: both are set together here, from one instance.
+     */
+    private static void enableTracing(
+            BigQueryOptions.Builder options, @Nullable OpenTelemetry openTelemetry) {
+        if (openTelemetry != null) {
+            options.setEnableOpenTelemetryTracing(true)
+                    .setOpenTelemetryTracer(openTelemetry.getTracer(INSTRUMENTATION_SCOPE));
+        }
     }
 }

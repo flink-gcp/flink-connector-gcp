@@ -984,6 +984,21 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   That target bounds neither the retained response block nor decoded-object heap, and Flink may hold
   `(source.reader.element.queue.capacity + 2)` batches per reader.
 
+## OpenTelemetry tracing (`docs/adr/0222`, `docs/adr/0214`, #2457)
+
+- REST tracing is the client library's: set `setEnableOpenTelemetryTracing(true)` and
+  `setOpenTelemetryTracer` together, through `BigQueryTableAdmin`'s option factories, never the
+  flag alone, which records nothing silently. A client derived through
+  `BigQueryOptions#toBuilder()` loses both; copy them back, as `conditionedOn` does.
+- Resolve the sink's supplier through `BigQueryTracing.SINK.resolve` once per Storage Write writer
+  (inside the failure-handler guard) and once per `FILE_LOADS` committer, outside the lazy worker
+  factory. The `FILE_LOADS` writer makes no REST call and must not resolve it.
+- The table key is `sink.opentelemetry-tracing.enabled`, direction-prefixed because the source's
+  REST calls run on the JobManager. Do not trace the query runner from the sink's setting; its
+  own switch is #2558.
+- The CDC conditional label update bypasses the library and stays untraced; Storage Read/Write
+  tracing is #2553's question.
+
 ## Metrics (`docs/adr/0034`; conventions in the base module's detailed guidance)
 
 - Three writer metrics classes so no writer registers a metric it cannot increment;

@@ -28,6 +28,7 @@ import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageMetadata;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.bigquery.BigQueryLineage;
+import io.github.flink.gcp.connector.bigquery.BigQueryTracing;
 import io.github.flink.gcp.connector.bigquery.sink.BigQueryLineageSink;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkConfig;
 import io.github.flink.gcp.connector.bigquery.sink.CrossVersionSink;
@@ -164,6 +165,9 @@ public class BigQueryDefaultStreamSink<T> implements CrossVersionSink<T>, BigQue
      * green, the failure appearing as a job losing a race it usually wins. Same argument as {@code
      * BufferedStreamCommitter.getCreateDisposition}.
      *
+     * <p>Called once per writer, inside the guard that closes the failure handler, so it is where
+     * the writer calls the OpenTelemetry supplier and refuses a no-op instance.
+     *
      * @return the admin
      */
     @VisibleForTesting
@@ -173,7 +177,8 @@ public class BigQueryDefaultStreamSink<T> implements CrossVersionSink<T>, BigQue
                         config.getServiceAccountKeyFile(),
                         config.getRestEndpoint(),
                         config.getLocation(),
-                        config.getParentProject()),
+                        config.getParentProject(),
+                        BigQueryTracing.SINK.resolve(config.getOpenTelemetrySupplier())),
                 options.toRecoverySchedule());
     }
 

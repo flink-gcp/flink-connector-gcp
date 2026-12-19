@@ -43,6 +43,7 @@ import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContex
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.util.InstantiationUtil;
 
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkConfig;
 import io.github.flink.gcp.connector.bigquery.sink.CdcTableOptions;
 import io.github.flink.gcp.connector.bigquery.sink.CdcTableReconciliationPolicy;
@@ -1524,6 +1525,26 @@ class BigQueryDynamicTableFactoryTest {
             assertThat(configOf(built(options)).getParentProject())
                     .as("parent project under %s", writeMethod)
                     .isEqualTo("jobs-project");
+        }
+    }
+
+    @Test
+    void theTracingOptionReachesTheBuiltSinkUnderEveryWriteMethod() {
+        for (WriteMethod writeMethod : WriteMethod.values()) {
+            Map<String, String> options = optionsFor(writeMethod);
+            assertThat(configOf(built(options)).getOpenTelemetrySupplier())
+                    .as("no tracing under %s", writeMethod)
+                    .isNull();
+
+            options.put("sink.opentelemetry-tracing.enabled", "true");
+            assertThat(configOf(built(options)).getOpenTelemetrySupplier())
+                    .as("tracing under %s", writeMethod)
+                    .isSameAs(OpenTelemetrySupplier.global());
+
+            options.put("sink.opentelemetry-tracing.enabled", "false");
+            assertThat(configOf(built(options)).getOpenTelemetrySupplier())
+                    .as("tracing turned off under %s", writeMethod)
+                    .isNull();
         }
     }
 

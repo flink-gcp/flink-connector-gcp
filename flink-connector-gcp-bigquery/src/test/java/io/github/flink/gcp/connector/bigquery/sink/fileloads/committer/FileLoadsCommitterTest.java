@@ -28,6 +28,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.Empty;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigquery.BigQueryMetricNames;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySink;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkBuilder;
@@ -58,6 +59,9 @@ import io.github.flink.gcp.connector.bigquery.sink.tables.TableAdmin;
 import io.github.flink.gcp.connector.testutils.LogCapture;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import io.github.flink.gcp.connector.testutils.TestSinkCommitterMetricGroup;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -455,7 +459,7 @@ class FileLoadsCommitterTest {
         BigQuerySinkConfig<Object> config =
                 ((BigQueryFileLoadsSink<Object>) builder.build()).getConfig();
 
-        BigQuery client = FileLoadsCommitter.jobClient(config);
+        BigQuery client = FileLoadsCommitter.jobClient(config, null);
 
         assertThat(client.getOptions().getHost())
                 .isEqualTo("https://bigquery.us-central1.rep.googleapis.com:443");
@@ -504,6 +508,71 @@ class FileLoadsCommitterTest {
         Field sharedJobs = BigQueryLoadJobRunner.class.getDeclaredField("sharedJobs");
         assertThat(sharedJobs.trySetAccessible()).isTrue();
         assertThat(sharedJobs.get(secondRunner)).isSameAs(sharedJobs.get(firstRunner));
+    }
+
+    /**
+     * The committer calls the supplier once, when its worker factory is built, and every worker's
+     * client records into that one instance; the workers are created lazily on executor threads, so
+     * a call per worker would run user code once per thread.
+     */
+    @Test
+    void theCommitterCallsTheSupplierOnceAndEveryWorkersClientIsTraced() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        try (OpenTelemetrySdk sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build()) {
+            BigQuerySinkConfig<Object> config =
+                    tracedConfig(
+                            () -> {
+                                calls.incrementAndGet();
+                                return sdk;
+                            });
+
+            DestinationCommitExecutor.WorkerFactory factory =
+                    FileLoadsCommitter.productionWorkerFactory(config, fileLoadsOptions());
+            assertThat(calls).hasValue(1);
+            BigQuery first = ((BigQueryLoadJobRunner) factory.create().runner()).getClient();
+            BigQuery second = ((BigQueryLoadJobRunner) factory.create().runner()).getClient();
+
+            assertThat(calls).hasValue(1);
+            for (BigQuery client : List.of(first, second)) {
+                assertThat(client.getOptions().isOpenTelemetryTracingEnabled()).isTrue();
+                assertThat(client.getOptions().getOpenTelemetryTracer()).isNotNull();
+            }
+        }
+    }
+
+    /** Refused when the committer is created, not at the first commit a checkpoint brings. */
+    @Test
+    void aCommitterWhoseInstanceCannotRecordFailsBeforeAnyWorkerExists() throws Exception {
+        BigQuerySinkConfig<Object> config = tracedConfig(OpenTelemetry::noop);
+
+        assertThatThrownBy(
+                        () ->
+                                FileLoadsCommitter.productionWorkerFactory(
+                                        config, fileLoadsOptions()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider, so the BigQuery client");
+    }
+
+    private BigQuerySinkConfig<Object> tracedConfig(OpenTelemetrySupplier supplier)
+            throws IOException {
+        return ((BigQueryFileLoadsSink<Object>)
+                        BigQuerySink.builder()
+                                .writeMethod(WriteMethod.FILE_LOADS)
+                                .table(T1)
+                                .serializer(new SchemaOnlySerializer())
+                                .serviceAccountKeyFile(
+                                        ServiceAccountKeyFiles.create(tempDir).toString())
+                                .fileLoadsOptions(fileLoadsOptions())
+                                .enableOpenTelemetryTracing(supplier)
+                                .build())
+                .getConfig();
+    }
+
+    private static FileLoadsOptions fileLoadsOptions() {
+        return FileLoadsOptions.builder().stagingPath("gs://bucket/prefix").build();
     }
 
     private static FileLoadsCommittable file(String name) {

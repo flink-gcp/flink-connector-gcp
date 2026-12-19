@@ -37,6 +37,7 @@ import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
+import io.github.flink.gcp.connector.bigquery.BigQueryTracing;
 import io.github.flink.gcp.connector.bigquery.sink.CreateDisposition;
 import io.github.flink.gcp.connector.bigquery.sink.SchemaUpdateOptions;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
@@ -150,6 +151,7 @@ public class BigQueryDynamicTableFactory
                         BigQueryConnectorOptions.SINK_CREATE_DISPOSITION,
                         BigQueryConnectorOptions.SINK_LOCATION,
                         BigQueryConnectorOptions.SINK_PARENT_PROJECT,
+                        BigQueryConnectorOptions.SINK_OPENTELEMETRY_TRACING_ENABLED,
                         BigQueryConnectorOptions.SINK_CDC_ENABLED,
                         BigQueryConnectorOptions.SINK_CDC_DEBEZIUM_MYSQL_SOURCE_UUIDS,
                         BigQueryConnectorOptions.SINK_CDC_TICDC_CLUSTER_ID,
@@ -331,6 +333,7 @@ public class BigQueryDynamicTableFactory
                 .parentProject(
                         config.getOptional(BigQueryConnectorOptions.SINK_PARENT_PROJECT)
                                 .orElse(null))
+                .openTelemetryTracing(sinkOpenTelemetryTracing(config))
                 .schemaUpdateOptions(schemaUpdateOptions)
                 .defaultStreamOptions(DefaultStreamOptionsMapper.map(config))
                 .bufferedStreamOptions(bufferedStreamOptions)
@@ -1119,5 +1122,24 @@ public class BigQueryDynamicTableFactory
                         + "' or '"
                         + BigQueryConnectorOptions.SCAN_PARENT_PROJECT.key()
                         + "'.");
+    }
+
+    /**
+     * Reads whether the client library's OpenTelemetry tracing of the sink's REST calls is on,
+     * refusing it in the SQL connector jar, where nothing outside the jar can supply the instance
+     * the client would record into (ADR-0214). The builder refuses it too, but under its method's
+     * name, and only at plan-to-runtime translation.
+     */
+    private static boolean sinkOpenTelemetryTracing(ReadableConfig config) {
+        boolean enabled =
+                config.getOptional(BigQueryConnectorOptions.SINK_OPENTELEMETRY_TRACING_ENABLED)
+                        .orElse(false);
+        String refusal =
+                BigQueryTracing.SINK.optionRefusal(
+                        enabled, BigQueryConnectorOptions.SINK_OPENTELEMETRY_TRACING_ENABLED);
+        if (refusal != null) {
+            throw new ValidationException(refusal);
+        }
+        return enabled;
     }
 }
