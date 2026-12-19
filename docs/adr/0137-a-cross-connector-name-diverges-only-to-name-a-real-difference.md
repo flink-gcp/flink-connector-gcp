@@ -393,8 +393,8 @@ divergence-bearing rows — identical-by-construction rows are summarized below)
 | batch by count | — | `sink.batching.element-count-threshold` | — | `sink.batching.element-count-threshold` | `sink.buffer-flush.max-mutations`, `…max-cells` |
 | batch by bytes | `sink.*.max-append-request-bytes` | `sink.batching.request-byte-threshold` | — | `sink.batching.request-byte-threshold` | `sink.buffer-flush.max-size` |
 | batch latency | `sink.default-stream.flush-interval` | `sink.batching.delay-threshold` | — | — | — (`sink.buffer-flush.max-commit-delay` removed by [#2064]) |
-| connector-owned retry budget | `sink.*.recovery.*` / `recovery*` | `sink.recovery.*` / `recovery*` | **`sink.retry.*` / `retry*`** | `sink.recovery.*` / `recovery*` | **`sink.retry.*` / `retry*`** |
-| total SDK retry budget | `sink.*.retry.max-duration` / `maxRetryDuration` | `sink.retry.total-timeout` / `retryTotalTimeout` | — | — | — |
+| connector-owned retry budget | `sink.*.recovery.*` / `recovery*`; FILE_LOADS committer, named after what each paces: `sink.file-loads.{schema-reconcile,staging-delete}.*` / `schemaReconcile*`, `stagingDelete*` | `sink.recovery.*` / `recovery*` | **`sink.retry.*` / `retry*`** | `sink.recovery.*` / `recovery*` | **`sink.retry.*` / `retry*`** |
+| total SDK retry budget | `sink.*.retry.max-duration` / `maxRetryDuration`; FILE_LOADS staging (gax): `sink.file-loads.staging-retry.total-timeout` / `stagingRetryTotalTimeout` | `sink.retry.total-timeout` / `retryTotalTimeout` | — | — | — |
 | sink failure handler | **`failureHandler`** | `failedMessageHandler` | `failedTaskHandler` | `failedMutationHandler` | `failedMutationHandler` |
 | source deserializer setter | `deserializer` | **`deserializationSchema`** | — | `deserializer` | `deserializer` |
 | fixed sink destination setter | `table(…)` | `topic(…)` | `queue(…)` | `table(…)` | `database(…)` |

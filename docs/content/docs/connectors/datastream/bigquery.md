@@ -2609,9 +2609,10 @@ reloads that preserve schema and constraints, or `WRITE_EMPTY`), `tempDataset`,
 `maxOpenDestinations`, `maxPendingFiles`, `destinationIdleTimeout`, `maxSerializedRowBytes`), the
 writer's `maxConcurrentCheckpointFinalizations`, the staging upload's `stagingUploadChunkBytes` and
 `backgroundStagingUploadEnabled` and `maxInFlightUploadOperations`, the committer-wide `maxConcurrentDestinations`,
-and the committer's two backoff schedules
-(`loadJobPoll*` for job completion polling, `schemaReconcile*` for the etag-race reconcile) — all
-described below.
+the Cloud Storage client's `stagingRetry*` settings for uploads,
+and the committer's three backoff schedules
+(`loadJobPoll*` for job completion polling, `schemaReconcile*` for the etag-race reconcile,
+`stagingDelete*` for retrying a staged file's deletion) — all described below.
 
 **Performance and quota tuning.** FILE_LOADS has two synchronous boundaries.
 Each writer subtask must finish its Cloud Storage objects before its checkpoint committables can
@@ -2665,7 +2666,7 @@ Measure close-time heap and CPU before raising the concurrency for Parquet.
 
 Checkpoint finalization does not help a writer with one or two busy destinations, because most of its upload work happens between checkpoints.
 Each open file sends a resumable-upload request every time its upload chunk fills, and a destination that reaches `maxStagingFileBytes` finalizes its file at that roll.
-The Cloud Storage client retries a transient failure, such as a `503`, of each request that opens, sends or finalizes a staging file within its default retry settings, and the writer opens each file only if no object of its name exists.
+The Cloud Storage client retries a transient failure, such as a `503`, of each request that opens, sends or finalizes a staging file within the [staging retry settings](#staging-retries), and the writer opens each file only if no object of its name exists.
 With the uploader off both wait on the task thread, so a writer that crosses chunks every few seconds spends part of each one blocked on Cloud Storage rather than encoding records.
 The background staging uploader, on by default, is one upload thread per writer: the task thread submits each full chunk, and each size-rolled, evicted or idle file's close together with its last chunk, to that thread as one upload operation and keeps encoding the next chunk.
 The thread runs the operations in submission order, so a file's chunks stay in order and its close follows its last chunk, and a committable is released only after its file is finalized.
@@ -3459,13 +3460,14 @@ disabled the provided schema *is* the table's, so no tightening is ever sent.
 temporary-table cleanup complete normally — best-effort; on destination execution failure or
 cleanup interruption they are deliberately kept so a Flink restart retries deterministically.
 Files the sink could not delete are logged at WARN as `Failed to delete N of M staging objects`,
-with the first file the service refused as the cause, such as a 403 from a missing
-`storage.objects.delete` permission. A commit interrupted, as on cancellation, while it waits
+with one failed file's error as the cause, such as a 403 from a missing
+`storage.objects.delete` permission, or a transient error that outlasted the retries described
+under [Staging retries](#staging-retries). A commit interrupted, as on cancellation, while it waits
 for the previous commit's background deletion (`backgroundStagingDeleteEnabled`, below) deletes
 none of its files and logs them at WARN as `Did not delete N staging objects` instead.
 A batch request that fails as a whole is logged separately as
-`Could not complete a batched delete`, with its own error, and any of its files left without an
-answer are counted in N. With a [staging endpoint](#regional-and-private-endpoints) no batch is
+`Could not complete a batched delete`, with its own error, each time it fails, and any of its files
+left without an answer, and not retried, are counted in N. With a [staging endpoint](#regional-and-private-endpoints) no batch is
 sent, and the files deleted one request at a time are counted as a batch's files would be. A file Cloud Storage reports as not found (404) is not counted and is
 logged only at DEBUG: a commit restored onto loads an earlier attempt completed may find that
 attempt's files deleted.
@@ -3513,8 +3515,12 @@ initially supports at about 1,000 writes a second and raises gradually, and whic
 uploads share.
 At about 15 to 25 deletions a second per batch in flight, a setting above about 32 can approach
 that rate.
-A deletion the service refuses or throttles is counted in `stagingFilesNotDeleted` and left to the
-lifecycle rule above; it never fails the commit.
+A deletion that fails transiently, with an error the Cloud Storage client marks retryable, such as
+a `503` or a `429` throttle, or with no HTTP answer at all, such as a reset connection, is sent
+again on the committer's [deletion budget](#staging-retries), as is every file of a batch
+request that fails as a whole that way.
+A deletion the service refuses, or one still failing when that budget is spent, is counted in
+`stagingFilesNotDeleted` and left to the lifecycle rule above; it never fails the commit.
 
 With `backgroundStagingDeleteEnabled`, a commit returns once its jobs have succeeded and its
 temporary-table cleanup has returned, and its files are deleted in the background.
@@ -3900,7 +3906,7 @@ retry itself; it names the stream, the attempt and the backoff.
 | `currentCommitDurationMillis` | gauge | elapsed milliseconds of the current non-empty commit attempt; zero while idle |
 | `lastCommitDurationMillis` | gauge | elapsed milliseconds of the most recently completed or failed non-empty commit attempt |
 | `stagingFilesDeleted` | counter | staged files a commit's deletion removed; a file that was already gone is not counted |
-| `stagingFilesNotDeleted` | counter | staged files whose deletion was refused, failed, went unconfirmed, or was abandoned when the committer closed or was interrupted. They are left to the staging bucket's lifecycle rule; a file whose deletion went unconfirmed, as when a batch request's response was cut short, may already be gone |
+| `stagingFilesNotDeleted` | counter | staged files whose deletion was refused, kept failing until the [deletion budget](#staging-retries) was spent, went unconfirmed, or was abandoned when the committer closed or was interrupted. They are left to the staging bucket's lifecycle rule; a file whose deletion went unconfirmed, as when a batch request's response was cut short, may already be gone |
 | `pendingStagingFileDeletions` | gauge | staged files handed to deletion whose outcome is not known yet; nonzero between commits only with `backgroundStagingDeleteEnabled`, or after a commit's wait for its deletion was interrupted |
 
 It is what turns "this checkpoint took a while" into "this checkpoint issued *N* load jobs", against
@@ -4077,6 +4083,52 @@ sink writing the same destination, or external tooling. Raise the budget when th
 deployment (BigQuery allows about five metadata updates per table per ten seconds); exhausting it
 fails the commit. This is a different wait from the default-stream writer's 0–500 ms etag spread
 described under [Tuning](#tuning) above, which is not configurable.
+
+### Staging retries
+
+The five `stagingRetry*` settings of `FileLoadsOptions` are the retry settings of the sink's Cloud
+Storage client, and they govern the calls it retries itself: opening, writing and finalizing a
+staged file's upload.
+Their defaults are the client library's own (1 s first delay, multiplied by 2.0 up to 32 s, at
+most 6 attempts and 50 s for one call), pinned in the connector so a library update does not change
+them.
+The client adds a random jitter to each delay, and it checks the time budget between attempts, so a
+request already sent when the budget runs out is still answered, within the client's HTTP
+timeouts.
+An upload call still failing when they are spent fails the task, as one failing at its first
+attempt did before, and the job's restart strategy decides what follows.
+Raising `stagingRetryMaxAttempts` and `stagingRetryTotalTimeout` rides out a longer outage, at the
+cost of a longer wait before a failure is reported, while an upload on the task thread holds back
+the records behind it.
+`stagingRetryTotalTimeout` set to zero sets no time limit, so only the attempts end the retries, and
+`stagingRetryMaxAttempts` set to 1 turns the retries off.
+`stagingRetryInitialDelay` set to zero removes every delay, not only the first, because each later
+delay grows from the one before it.
+
+The client does not retry a deletion that fails transiently, because it does not retry the
+requests inside a batch and treats a deletion without a generation as unsafe to repeat; it resends
+one only after refreshing its credentials.
+The committer therefore sends a deletion that failed transiently again, on a budget of its own, the
+three `stagingDelete*` settings.
+Each attempt is one pass over the files of a delete batch, up to 100, that are still failing: one
+batch request or, with a [staging endpoint](#regional-and-private-endpoints), one request per file.
+Between passes the committer backs off from `stagingDeleteInitialBackoff`, doubling up to
+`stagingDeleteMaxBackoff`, with ±25% jitter, and `stagingDeleteMaxAttempts` bounds the passes, the
+first included, so 1 turns the deletion retries off.
+With the defaults (1 s, 32 s and 6 attempts) a batch whose files keep failing waits about 31 s in
+all, on average, plus the time its requests take, before they are left to the bucket's lifecycle
+rule.
+Repeating a deletion is safe here because a staged file is uploaded once, only if no object of its
+name exists, and never rewritten; a repeat that finds the file gone counts it as not found.
+
+The deletion budget is apart from the client's because the two failures cost different things.
+A deletion still failing is only left to the lifecycle rule, but a synchronous deletion holds the
+commit back while it retries, so this budget bounds how long a Cloud Storage outage can delay a
+commit.
+Lower `stagingDeleteMaxAttempts` or `stagingDeleteMaxBackoff` to keep commits short during an
+outage, or raise them to leave fewer files to the lifecycle rule.
+With `backgroundStagingDeleteEnabled` the retries run off the commit's path, but the next commit
+still waits for them after its own jobs have finished.
 
 ## Testing
 

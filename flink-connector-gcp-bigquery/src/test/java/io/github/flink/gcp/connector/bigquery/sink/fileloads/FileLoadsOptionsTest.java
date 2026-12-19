@@ -16,6 +16,10 @@
 
 package io.github.flink.gcp.connector.bigquery.sink.fileloads;
 
+import com.google.api.gax.retrying.RetrySettings;
+import com.google.cloud.NoCredentials;
+import com.google.cloud.ServiceOptions;
+import com.google.cloud.storage.StorageOptions;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.bigquery.sink.WriteDisposition;
 import org.junit.jupiter.api.Test;
@@ -60,6 +64,166 @@ class FileLoadsOptionsTest {
                 .isEqualTo(FileLoadsOptions.DEFAULT_SCHEMA_RECONCILE_MAX_BACKOFF);
         assertThat(options.getSchemaReconcileMaxAttempts())
                 .isEqualTo(FileLoadsOptions.DEFAULT_SCHEMA_RECONCILE_MAX_ATTEMPTS);
+        assertThat(options.getStagingRetryInitialDelay())
+                .isEqualTo(FileLoadsOptions.DEFAULT_STAGING_RETRY_INITIAL_DELAY);
+        assertThat(options.getStagingRetryDelayMultiplier())
+                .isEqualTo(FileLoadsOptions.DEFAULT_STAGING_RETRY_DELAY_MULTIPLIER);
+        assertThat(options.getStagingRetryMaxDelay())
+                .isEqualTo(FileLoadsOptions.DEFAULT_STAGING_RETRY_MAX_DELAY);
+        assertThat(options.getStagingRetryMaxAttempts())
+                .isEqualTo(FileLoadsOptions.DEFAULT_STAGING_RETRY_MAX_ATTEMPTS);
+        assertThat(options.getStagingRetryTotalTimeout())
+                .isEqualTo(FileLoadsOptions.DEFAULT_STAGING_RETRY_TOTAL_TIMEOUT);
+        assertThat(options.getStagingDeleteInitialBackoff())
+                .isEqualTo(FileLoadsOptions.DEFAULT_STAGING_DELETE_INITIAL_BACKOFF);
+        assertThat(options.getStagingDeleteMaxBackoff())
+                .isEqualTo(FileLoadsOptions.DEFAULT_STAGING_DELETE_MAX_BACKOFF);
+        assertThat(options.getStagingDeleteMaxAttempts())
+                .isEqualTo(FileLoadsOptions.DEFAULT_STAGING_DELETE_MAX_ATTEMPTS);
+    }
+
+    /**
+     * The staging retry defaults are pinned rather than inherited, so this fails when a library
+     * update moves the client's own defaults, and the pinned values then need a decision.
+     */
+    @Test
+    void theStagingRetryDefaultsAreTheCloudStorageClientsOwn() {
+        RetrySettings library = ServiceOptions.getDefaultRetrySettings();
+
+        assertThat(FileLoadsOptions.DEFAULT_STAGING_RETRY_INITIAL_DELAY)
+                .isEqualTo(library.getInitialRetryDelayDuration());
+        assertThat(FileLoadsOptions.DEFAULT_STAGING_RETRY_DELAY_MULTIPLIER)
+                .isEqualTo(library.getRetryDelayMultiplier());
+        assertThat(FileLoadsOptions.DEFAULT_STAGING_RETRY_MAX_DELAY)
+                .isEqualTo(library.getMaxRetryDelayDuration());
+        assertThat(FileLoadsOptions.DEFAULT_STAGING_RETRY_MAX_ATTEMPTS)
+                .isEqualTo(library.getMaxAttempts());
+        assertThat(FileLoadsOptions.DEFAULT_STAGING_RETRY_TOTAL_TIMEOUT)
+                .isEqualTo(library.getTotalTimeoutDuration());
+        // The Cloud Storage client starts from those defaults rather than from its own.
+        assertThat(
+                        StorageOptions.newBuilder()
+                                .setProjectId("p")
+                                .setCredentials(NoCredentials.getInstance())
+                                .build()
+                                .getRetrySettings())
+                .isEqualTo(library);
+    }
+
+    @Test
+    void rejectsInvalidStagingRetryKnobs() {
+        assertThatThrownBy(
+                        () ->
+                                FileLoadsOptions.builder()
+                                        .stagingRetryInitialDelay(Duration.ofNanos(500_000)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingRetryInitialDelay must be at least 1 millisecond");
+        assertThatThrownBy(
+                        () ->
+                                FileLoadsOptions.builder()
+                                        .stagingRetryInitialDelay(Duration.ofDays(365L * 300)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingRetryInitialDelay must be at most");
+        assertThatThrownBy(() -> FileLoadsOptions.builder().stagingRetryDelayMultiplier(0.99))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingRetryDelayMultiplier must be at least 1.0");
+        assertThatThrownBy(
+                        () ->
+                                FileLoadsOptions.builder()
+                                        .stagingRetryMaxDelay(Duration.ofNanos(500_000)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingRetryMaxDelay must be at least 1 millisecond");
+        assertThatThrownBy(
+                        () ->
+                                FileLoadsOptions.builder()
+                                        .stagingRetryMaxDelay(Duration.ofDays(365L * 300)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingRetryMaxDelay must be at most");
+        assertThatThrownBy(() -> FileLoadsOptions.builder().stagingRetryMaxAttempts(0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingRetryMaxAttempts must be positive");
+        assertThatThrownBy(
+                        () ->
+                                FileLoadsOptions.builder()
+                                        .stagingRetryTotalTimeout(Duration.ofMillis(-1)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingRetryTotalTimeout must not be negative");
+        assertThatThrownBy(
+                        () ->
+                                FileLoadsOptions.builder()
+                                        .stagingRetryTotalTimeout(
+                                                Duration.ofSeconds(Long.MAX_VALUE)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(
+                        "stagingRetryTotalTimeout must be convertible to milliseconds without"
+                                + " overflow");
+        assertThatThrownBy(
+                        () ->
+                                base().stagingRetryInitialDelay(Duration.ofSeconds(5))
+                                        .stagingRetryMaxDelay(Duration.ofSeconds(1))
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("stagingRetryMaxDelay must be >= stagingRetryInitialDelay");
+    }
+
+    @Test
+    void rejectsInvalidStagingDeleteKnobs() {
+        assertThatThrownBy(
+                        () ->
+                                FileLoadsOptions.builder()
+                                        .stagingDeleteInitialBackoff(Duration.ofNanos(500_000)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingDeleteInitialBackoff must be at least 1 millisecond");
+        assertThatThrownBy(() -> FileLoadsOptions.builder().stagingDeleteMaxBackoff(Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingDeleteMaxBackoff must be at least 1 millisecond");
+        assertThatThrownBy(() -> FileLoadsOptions.builder().stagingDeleteMaxAttempts(0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("stagingDeleteMaxAttempts must be positive");
+        assertThatThrownBy(
+                        () ->
+                                base().stagingDeleteInitialBackoff(Duration.ofSeconds(5))
+                                        .stagingDeleteMaxBackoff(Duration.ofSeconds(1))
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "stagingDeleteMaxBackoff must be >= stagingDeleteInitialBackoff");
+    }
+
+    /**
+     * The client compares the budget as a {@code Duration}, so a sub-millisecond one is kept as a
+     * very short budget rather than refused or truncated to the zero that means no limit.
+     */
+    @Test
+    void aSubMillisecondBudgetIsKeptAsAShortBudget() {
+        assertThat(
+                        base().stagingRetryTotalTimeout(Duration.ofNanos(500_000))
+                                .build()
+                                .getStagingRetryTotalTimeout())
+                .isEqualTo(Duration.ofNanos(500_000));
+    }
+
+    /** The budget is never converted to nanoseconds, so it has no nanosecond ceiling. */
+    @Test
+    void aBudgetBeyondTheNanosecondRangeIsAccepted() {
+        assertThat(
+                        base().stagingRetryTotalTimeout(Duration.ofDays(365L * 300))
+                                .build()
+                                .getStagingRetryTotalTimeout())
+                .isEqualTo(Duration.ofDays(365L * 300));
+    }
+
+    @Test
+    void zeroIsAcceptedWhereTheClientGivesItAMeaning() {
+        FileLoadsOptions options =
+                base().stagingRetryInitialDelay(Duration.ZERO)
+                        .stagingRetryMaxDelay(Duration.ZERO)
+                        .stagingRetryTotalTimeout(Duration.ZERO)
+                        .build();
+
+        assertThat(options.getStagingRetryInitialDelay()).isZero();
+        assertThat(options.getStagingRetryMaxDelay()).isZero();
+        assertThat(options.getStagingRetryTotalTimeout()).isZero();
     }
 
     @Test
@@ -123,6 +287,23 @@ class FileLoadsOptionsTest {
         assertThat(schedule.jitterRatio()).isEqualTo(RetrySchedule.DEFAULT_JITTER_RATIO);
         assertThat(schedule.backoffMs(1)).isBetween(750L, 1250L);
         assertThat(schedule.backoffMs(2)).isBetween(1500L, 2500L);
+    }
+
+    @Test
+    void theStagingDeleteScheduleIsDerivedFromTheKnobs() {
+        RetrySchedule schedule =
+                FileLoadsOptions.builder()
+                        .stagingPath("gs://bucket")
+                        .stagingDeleteInitialBackoff(Duration.ofSeconds(2))
+                        .stagingDeleteMaxBackoff(Duration.ofSeconds(5))
+                        .stagingDeleteMaxAttempts(4)
+                        .build()
+                        .toStagingDeleteSchedule();
+
+        assertThat(schedule.maxAttempts()).isEqualTo(4);
+        assertThat(schedule.jitterRatio()).isEqualTo(RetrySchedule.DEFAULT_JITTER_RATIO);
+        assertThat(schedule.backoffMs(1)).isBetween(1500L, 2500L);
+        assertThat(schedule.backoffMs(3)).isBetween(3750L, 6250L);
     }
 
     @Test
@@ -190,6 +371,23 @@ class FileLoadsOptionsTest {
         assertThat(base().schemaReconcileMaxBackoff(Duration.ofMinutes(1)).build())
                 .isNotEqualTo(defaults);
         assertThat(base().schemaReconcileMaxAttempts(3).build()).isNotEqualTo(defaults);
+        assertThat(base().stagingRetryInitialDelay(Duration.ofMillis(500)).build())
+                .isNotEqualTo(defaults);
+        assertThat(base().stagingRetryDelayMultiplier(1.5).build()).isNotEqualTo(defaults);
+        assertThat(base().stagingRetryMaxDelay(Duration.ofSeconds(10)).build())
+                .isNotEqualTo(defaults);
+        assertThat(base().stagingRetryMaxAttempts(3).build()).isNotEqualTo(defaults);
+        assertThat(base().stagingRetryTotalTimeout(Duration.ofMinutes(5)).build())
+                .isNotEqualTo(defaults);
+        assertThat(base().stagingRetryMaxAttempts(3).build().hashCode())
+                .isNotEqualTo(defaults.hashCode());
+        assertThat(base().stagingDeleteInitialBackoff(Duration.ofMillis(500)).build())
+                .isNotEqualTo(defaults);
+        assertThat(base().stagingDeleteMaxBackoff(Duration.ofSeconds(10)).build())
+                .isNotEqualTo(defaults);
+        assertThat(base().stagingDeleteMaxAttempts(3).build()).isNotEqualTo(defaults);
+        assertThat(base().stagingDeleteMaxAttempts(3).build().hashCode())
+                .isNotEqualTo(defaults.hashCode());
         assertThat(base().maxOpenDestinations(8).build()).isNotEqualTo(defaults);
         assertThat(base().maxPendingFiles(20_000).build()).isNotEqualTo(defaults);
         assertThat(base().maxConcurrentCheckpointFinalizations(4).build()).isNotEqualTo(defaults);
@@ -233,6 +431,14 @@ class FileLoadsOptionsTest {
                 .contains("schemaReconcileInitialBackoff=PT0.5S")
                 .contains("schemaReconcileMaxBackoff=PT10S")
                 .contains("schemaReconcileMaxAttempts=10")
+                .contains("stagingRetryInitialDelay=PT1S")
+                .contains("stagingRetryDelayMultiplier=2.0")
+                .contains("stagingRetryMaxDelay=PT32S")
+                .contains("stagingRetryMaxAttempts=6")
+                .contains("stagingRetryTotalTimeout=PT50S")
+                .contains("stagingDeleteInitialBackoff=PT1S")
+                .contains("stagingDeleteMaxBackoff=PT32S")
+                .contains("stagingDeleteMaxAttempts=6")
                 .contains("maxStagingFileBytes=16777216")
                 .contains("maxLoadJobBytes=12094627905536")
                 .contains("maxOpenDestinations=16")

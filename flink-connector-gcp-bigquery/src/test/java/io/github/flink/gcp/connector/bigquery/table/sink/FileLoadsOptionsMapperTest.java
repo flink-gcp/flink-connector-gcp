@@ -123,6 +123,30 @@ class FileLoadsOptionsMapperTest {
                 "schemaReconcileMaxAttempts",
                 BigQueryConnectorOptions.SINK_FILE_LOADS_SCHEMA_RECONCILE_MAX_ATTEMPTS);
         SETTER_TO_OPTION.put(
+                "stagingRetryInitialDelay",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_INITIAL_DELAY);
+        SETTER_TO_OPTION.put(
+                "stagingRetryDelayMultiplier",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_DELAY_MULTIPLIER);
+        SETTER_TO_OPTION.put(
+                "stagingRetryMaxDelay",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_MAX_DELAY);
+        SETTER_TO_OPTION.put(
+                "stagingRetryMaxAttempts",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_MAX_ATTEMPTS);
+        SETTER_TO_OPTION.put(
+                "stagingRetryTotalTimeout",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_TOTAL_TIMEOUT);
+        SETTER_TO_OPTION.put(
+                "stagingDeleteInitialBackoff",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_DELETE_INITIAL_BACKOFF);
+        SETTER_TO_OPTION.put(
+                "stagingDeleteMaxBackoff",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_DELETE_MAX_BACKOFF);
+        SETTER_TO_OPTION.put(
+                "stagingDeleteMaxAttempts",
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_DELETE_MAX_ATTEMPTS);
+        SETTER_TO_OPTION.put(
                 "perDestinationMetrics",
                 BigQueryConnectorOptions.SINK_FILE_LOADS_METRICS_PER_DESTINATION);
     }
@@ -185,6 +209,18 @@ class FileLoadsOptionsMapperTest {
     }
 
     @Test
+    void theWrongFamilyScanSeesEveryOptionOfTheFamily() {
+        // presentKeys feeds the factory's wrong-family check: a key missing from its list would be
+        // accepted and ignored on a table of another write method instead of rejected.
+        Set<String> scanned =
+                FileLoadsOptionsMapper.FAMILY.stream()
+                        .map(ConfigOption::key)
+                        .collect(Collectors.toSet());
+
+        assertThat(scanned).isEqualTo(OptionFamilies.declaredKeysUnder(PREFIX));
+    }
+
+    @Test
     void aMissingStagingPathIsReportedInOptionKeys() {
         // The one rule this mapper owns. FileLoadsOptions.build() rejects it too, naming
         // stagingPath("gs://...") — a builder method a SQL user cannot call.
@@ -230,6 +266,14 @@ class FileLoadsOptionsMapperTest {
         options.put(key("schemaReconcileInitialBackoff"), "1 s");
         options.put(key("schemaReconcileMaxBackoff"), "20 s");
         options.put(key("schemaReconcileMaxAttempts"), "3");
+        options.put(key("stagingRetryInitialDelay"), "2 s");
+        options.put(key("stagingRetryDelayMultiplier"), "1.5");
+        options.put(key("stagingRetryMaxDelay"), "16 s");
+        options.put(key("stagingRetryMaxAttempts"), "10");
+        options.put(key("stagingRetryTotalTimeout"), "2 min");
+        options.put(key("stagingDeleteInitialBackoff"), "3 s");
+        options.put(key("stagingDeleteMaxBackoff"), "12 s");
+        options.put(key("stagingDeleteMaxAttempts"), "4");
         options.put(key("perDestinationMetrics"), "true");
 
         FileLoadsOptions mapped = map(options);
@@ -256,7 +300,81 @@ class FileLoadsOptionsMapperTest {
         assertThat(mapped.getSchemaReconcileInitialBackoff()).isEqualTo(Duration.ofSeconds(1));
         assertThat(mapped.getSchemaReconcileMaxBackoff()).isEqualTo(Duration.ofSeconds(20));
         assertThat(mapped.getSchemaReconcileMaxAttempts()).isEqualTo(3);
+        assertThat(mapped.getStagingRetryInitialDelay()).isEqualTo(Duration.ofSeconds(2));
+        assertThat(mapped.getStagingRetryDelayMultiplier()).isEqualTo(1.5);
+        assertThat(mapped.getStagingRetryMaxDelay()).isEqualTo(Duration.ofSeconds(16));
+        assertThat(mapped.getStagingRetryMaxAttempts()).isEqualTo(10);
+        assertThat(mapped.getStagingRetryTotalTimeout()).isEqualTo(Duration.ofMinutes(2));
+        assertThat(mapped.getStagingDeleteInitialBackoff()).isEqualTo(Duration.ofSeconds(3));
+        assertThat(mapped.getStagingDeleteMaxBackoff()).isEqualTo(Duration.ofSeconds(12));
+        assertThat(mapped.getStagingDeleteMaxAttempts()).isEqualTo(4);
         assertThat(mapped.isPerDestinationMetrics()).isTrue();
+    }
+
+    @Test
+    void stagingDeleteRejectionsNameTheTableOptionKeys() {
+        Map<String, String> backoff = staged();
+        backoff.put(key("stagingDeleteInitialBackoff"), "500000 ns");
+        assertThatThrownBy(() -> map(backoff))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(
+                        "Option '" + key("stagingDeleteInitialBackoff") + "' is invalid")
+                .hasMessageContaining("stagingDeleteInitialBackoff must be at least 1 millisecond");
+
+        Map<String, String> maxBackoff = staged();
+        maxBackoff.put(key("stagingDeleteMaxBackoff"), "0 s");
+        assertThatThrownBy(() -> map(maxBackoff))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Option '" + key("stagingDeleteMaxBackoff") + "' is invalid")
+                .hasMessageContaining("stagingDeleteMaxBackoff must be at least 1 millisecond");
+
+        Map<String, String> attempts = staged();
+        attempts.put(key("stagingDeleteMaxAttempts"), "0");
+        assertThatThrownBy(() -> map(attempts))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Option '" + key("stagingDeleteMaxAttempts") + "' is invalid")
+                .hasMessageContaining("stagingDeleteMaxAttempts must be positive");
+    }
+
+    @Test
+    void stagingRetryRejectionsNameTheTableOptionKeys() {
+        Map<String, String> delay = staged();
+        delay.put(key("stagingRetryInitialDelay"), "500000 ns");
+        assertThatThrownBy(() -> map(delay))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Option '" + key("stagingRetryInitialDelay") + "' is invalid")
+                .hasMessageContaining("stagingRetryInitialDelay must be at least 1 millisecond");
+
+        Map<String, String> multiplier = staged();
+        multiplier.put(key("stagingRetryDelayMultiplier"), "0.5");
+        assertThatThrownBy(() -> map(multiplier))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(
+                        "Option '" + key("stagingRetryDelayMultiplier") + "' is invalid")
+                .hasMessageContaining("stagingRetryDelayMultiplier must be at least 1.0");
+
+        Map<String, String> maxDelay = staged();
+        maxDelay.put(key("stagingRetryMaxDelay"), "500000 ns");
+        assertThatThrownBy(() -> map(maxDelay))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Option '" + key("stagingRetryMaxDelay") + "' is invalid")
+                .hasMessageContaining("stagingRetryMaxDelay must be at least 1 millisecond");
+
+        Map<String, String> attempts = staged();
+        attempts.put(key("stagingRetryMaxAttempts"), "0");
+        assertThatThrownBy(() -> map(attempts))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Option '" + key("stagingRetryMaxAttempts") + "' is invalid")
+                .hasMessageContaining("stagingRetryMaxAttempts must be positive");
+
+        Map<String, String> budget = staged();
+        budget.put(key("stagingRetryTotalTimeout"), "300000000000 d");
+        assertThatThrownBy(() -> map(budget))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Option '" + key("stagingRetryTotalTimeout") + "' is invalid")
+                .hasMessageContaining(
+                        "stagingRetryTotalTimeout must be convertible to milliseconds without"
+                                + " overflow");
     }
 
     @Test

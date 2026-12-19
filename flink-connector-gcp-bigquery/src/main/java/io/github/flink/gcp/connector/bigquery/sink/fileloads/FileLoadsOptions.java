@@ -38,11 +38,11 @@ import java.util.regex.Pattern;
 /**
  * Options specific to {@link WriteMethod#FILE_LOADS}: where staging files go on Cloud Storage, how
  * loaded rows land in tables that already hold data, where oversized loads stage their temporary
- * tables, how checkpoint-triggered loads are paced in streaming execution, and the two schedules
+ * tables, how checkpoint-triggered loads are paced in streaming execution, and the three schedules
  * the committer backs off on.
  *
- * <p>The two schedules pace different things. {@code loadJobPoll*} is how often a submitted load or
- * copy job's completion is checked — the caller's own {@code jobs.get} rate and how promptly a
+ * <p>The three schedules pace different things. {@code loadJobPoll*} is how often a submitted load
+ * or copy job's completion is checked — the caller's own {@code jobs.get} rate and how promptly a
  * finished job is noticed — and has deliberately <b>no attempt cap</b>: batch loads may
  * legitimately run for hours, and bounding the polling would fail a load that was progressing
  * normally. Overall timeouts are the Flink job's to enforce.
@@ -52,6 +52,13 @@ import java.util.regex.Pattern;
  * committer runs one task per distinct table, so the same table is never reconciled by two of its
  * workers. They come from anything else updating the same table at the same time: a second Flink
  * job, a Storage Write API sink writing the same destination, or external tooling.
+ *
+ * <p>{@code stagingDelete*} is the budget for retrying the deletion of a staged file that failed
+ * transiently after a commit. It is the committer's own, apart from the {@code stagingRetry*}
+ * settings of the Cloud Storage client's upload calls, because the two failures cost different
+ * things: an upload that outlasts its retries fails the task, while a deletion that outlasts its
+ * retries leaves its file to the bucket's lifecycle rule, and a synchronous deletion holds the
+ * commit back while it retries.
  *
  * <p>Set via {@link BigQuerySinkBuilder#fileLoadsOptions(FileLoadsOptions)}; required when building
  * a {@code FILE_LOADS} sink and rejected for every other write method.
@@ -103,6 +110,41 @@ public final class FileLoadsOptions implements Serializable {
 
     /** Default for {@link Builder#schemaReconcileMaxAttempts(int)}. */
     public static final int DEFAULT_SCHEMA_RECONCILE_MAX_ATTEMPTS = 10;
+
+    /**
+     * Default for {@link Builder#stagingRetryInitialDelay(Duration)}. Each of the five {@code
+     * DEFAULT_STAGING_RETRY_*} constants is the Cloud Storage client's own default, read from
+     * {@code ServiceOptions.getDefaultRetrySettings()}. They are pinned here rather than inherited,
+     * so a later library default does not silently change how long an upload rides out a Cloud
+     * Storage outage.
+     */
+    public static final Duration DEFAULT_STAGING_RETRY_INITIAL_DELAY = Duration.ofSeconds(1);
+
+    /** Default for {@link Builder#stagingRetryDelayMultiplier(double)}. */
+    public static final double DEFAULT_STAGING_RETRY_DELAY_MULTIPLIER = 2.0;
+
+    /** Default for {@link Builder#stagingRetryMaxDelay(Duration)}. */
+    public static final Duration DEFAULT_STAGING_RETRY_MAX_DELAY = Duration.ofSeconds(32);
+
+    /** Default for {@link Builder#stagingRetryMaxAttempts(int)}. */
+    public static final int DEFAULT_STAGING_RETRY_MAX_ATTEMPTS = 6;
+
+    /** Default for {@link Builder#stagingRetryTotalTimeout(Duration)}. */
+    public static final Duration DEFAULT_STAGING_RETRY_TOTAL_TIMEOUT = Duration.ofSeconds(50);
+
+    /**
+     * Default for {@link Builder#stagingDeleteInitialBackoff(Duration)}. With the three {@code
+     * DEFAULT_STAGING_DELETE_*} constants, a delete batch whose files keep failing backs off for
+     * about 31 s in all, 1, 2, 4, 8 and 16 s on average before its five retries, before its files
+     * are left to the staging bucket's lifecycle rule.
+     */
+    public static final Duration DEFAULT_STAGING_DELETE_INITIAL_BACKOFF = Duration.ofSeconds(1);
+
+    /** Default for {@link Builder#stagingDeleteMaxBackoff(Duration)}. */
+    public static final Duration DEFAULT_STAGING_DELETE_MAX_BACKOFF = Duration.ofSeconds(32);
+
+    /** Default for {@link Builder#stagingDeleteMaxAttempts(int)}. */
+    public static final int DEFAULT_STAGING_DELETE_MAX_ATTEMPTS = 6;
 
     /**
      * Default for {@link Builder#maxStagingFileBytes(long)}: 16 MiB, chosen from measured load
@@ -267,6 +309,14 @@ public final class FileLoadsOptions implements Serializable {
     private final Duration schemaReconcileInitialBackoff;
     private final Duration schemaReconcileMaxBackoff;
     private final int schemaReconcileMaxAttempts;
+    private final Duration stagingRetryInitialDelay;
+    private final double stagingRetryDelayMultiplier;
+    private final Duration stagingRetryMaxDelay;
+    private final int stagingRetryMaxAttempts;
+    private final Duration stagingRetryTotalTimeout;
+    private final Duration stagingDeleteInitialBackoff;
+    private final Duration stagingDeleteMaxBackoff;
+    private final int stagingDeleteMaxAttempts;
     private final boolean perDestinationMetrics;
 
     private FileLoadsOptions(Builder builder) {
@@ -275,6 +325,14 @@ public final class FileLoadsOptions implements Serializable {
         this.schemaReconcileInitialBackoff = builder.schemaReconcileInitialBackoff;
         this.schemaReconcileMaxBackoff = builder.schemaReconcileMaxBackoff;
         this.schemaReconcileMaxAttempts = builder.schemaReconcileMaxAttempts;
+        this.stagingRetryInitialDelay = builder.stagingRetryInitialDelay;
+        this.stagingRetryDelayMultiplier = builder.stagingRetryDelayMultiplier;
+        this.stagingRetryMaxDelay = builder.stagingRetryMaxDelay;
+        this.stagingRetryMaxAttempts = builder.stagingRetryMaxAttempts;
+        this.stagingRetryTotalTimeout = builder.stagingRetryTotalTimeout;
+        this.stagingDeleteInitialBackoff = builder.stagingDeleteInitialBackoff;
+        this.stagingDeleteMaxBackoff = builder.stagingDeleteMaxBackoff;
+        this.stagingDeleteMaxAttempts = builder.stagingDeleteMaxAttempts;
         this.stagingPath = builder.stagingPath;
         this.stagingEndpoint = builder.stagingEndpoint;
         this.tempDataset = builder.tempDataset;
@@ -480,6 +538,49 @@ public final class FileLoadsOptions implements Serializable {
         return schemaReconcileMaxAttempts;
     }
 
+    /** Returns the first delay of the staging client's retries. */
+    public Duration getStagingRetryInitialDelay() {
+        return stagingRetryInitialDelay;
+    }
+
+    /** Returns the factor the staging client's retry delays grow by. */
+    public double getStagingRetryDelayMultiplier() {
+        return stagingRetryDelayMultiplier;
+    }
+
+    /** Returns the ceiling the staging client's retry delays grow to. */
+    public Duration getStagingRetryMaxDelay() {
+        return stagingRetryMaxDelay;
+    }
+
+    /** Returns how many attempts the staging client makes at one upload call. */
+    public int getStagingRetryMaxAttempts() {
+        return stagingRetryMaxAttempts;
+    }
+
+    /**
+     * Returns the wall-clock budget the staging client spends retrying one upload call, or {@code
+     * Duration.ZERO} for no time limit.
+     */
+    public Duration getStagingRetryTotalTimeout() {
+        return stagingRetryTotalTimeout;
+    }
+
+    /** Returns the first backoff of the staged-file deletion budget. */
+    public Duration getStagingDeleteInitialBackoff() {
+        return stagingDeleteInitialBackoff;
+    }
+
+    /** Returns the backoff cap of the staged-file deletion budget. */
+    public Duration getStagingDeleteMaxBackoff() {
+        return stagingDeleteMaxBackoff;
+    }
+
+    /** Returns the maximum number of attempts of the staged-file deletion budget. */
+    public int getStagingDeleteMaxAttempts() {
+        return stagingDeleteMaxAttempts;
+    }
+
     /** Returns whether per-destination send counters are registered. */
     public boolean isPerDestinationMetrics() {
         return perDestinationMetrics;
@@ -505,6 +606,16 @@ public final class FileLoadsOptions implements Serializable {
                 schemaReconcileInitialBackoff.toMillis(),
                 schemaReconcileMaxBackoff.toMillis(),
                 schemaReconcileMaxAttempts,
+                RetrySchedule.DEFAULT_JITTER_RATIO);
+    }
+
+    /** Returns the staged-file deletion budget the {@code stagingDelete*} knobs describe. */
+    @Internal
+    public RetrySchedule toStagingDeleteSchedule() {
+        return new RetrySchedule(
+                stagingDeleteInitialBackoff.toMillis(),
+                stagingDeleteMaxBackoff.toMillis(),
+                stagingDeleteMaxAttempts,
                 RetrySchedule.DEFAULT_JITTER_RATIO);
     }
 
@@ -545,6 +656,15 @@ public final class FileLoadsOptions implements Serializable {
                 && schemaReconcileInitialBackoff.equals(that.schemaReconcileInitialBackoff)
                 && schemaReconcileMaxBackoff.equals(that.schemaReconcileMaxBackoff)
                 && schemaReconcileMaxAttempts == that.schemaReconcileMaxAttempts
+                && stagingRetryInitialDelay.equals(that.stagingRetryInitialDelay)
+                && Double.compare(stagingRetryDelayMultiplier, that.stagingRetryDelayMultiplier)
+                        == 0
+                && stagingRetryMaxDelay.equals(that.stagingRetryMaxDelay)
+                && stagingRetryMaxAttempts == that.stagingRetryMaxAttempts
+                && stagingRetryTotalTimeout.equals(that.stagingRetryTotalTimeout)
+                && stagingDeleteInitialBackoff.equals(that.stagingDeleteInitialBackoff)
+                && stagingDeleteMaxBackoff.equals(that.stagingDeleteMaxBackoff)
+                && stagingDeleteMaxAttempts == that.stagingDeleteMaxAttempts
                 && perDestinationMetrics == that.perDestinationMetrics;
     }
 
@@ -579,6 +699,14 @@ public final class FileLoadsOptions implements Serializable {
                 schemaReconcileInitialBackoff,
                 schemaReconcileMaxBackoff,
                 schemaReconcileMaxAttempts,
+                stagingRetryInitialDelay,
+                stagingRetryDelayMultiplier,
+                stagingRetryMaxDelay,
+                stagingRetryMaxAttempts,
+                stagingRetryTotalTimeout,
+                stagingDeleteInitialBackoff,
+                stagingDeleteMaxBackoff,
+                stagingDeleteMaxAttempts,
                 perDestinationMetrics);
     }
 
@@ -640,6 +768,22 @@ public final class FileLoadsOptions implements Serializable {
                 + schemaReconcileMaxBackoff
                 + ", schemaReconcileMaxAttempts="
                 + schemaReconcileMaxAttempts
+                + ", stagingRetryInitialDelay="
+                + stagingRetryInitialDelay
+                + ", stagingRetryDelayMultiplier="
+                + stagingRetryDelayMultiplier
+                + ", stagingRetryMaxDelay="
+                + stagingRetryMaxDelay
+                + ", stagingRetryMaxAttempts="
+                + stagingRetryMaxAttempts
+                + ", stagingRetryTotalTimeout="
+                + stagingRetryTotalTimeout
+                + ", stagingDeleteInitialBackoff="
+                + stagingDeleteInitialBackoff
+                + ", stagingDeleteMaxBackoff="
+                + stagingDeleteMaxBackoff
+                + ", stagingDeleteMaxAttempts="
+                + stagingDeleteMaxAttempts
                 + ", perDestinationMetrics="
                 + perDestinationMetrics
                 + "}";
@@ -686,6 +830,14 @@ public final class FileLoadsOptions implements Serializable {
         private Duration schemaReconcileInitialBackoff = DEFAULT_SCHEMA_RECONCILE_INITIAL_BACKOFF;
         private Duration schemaReconcileMaxBackoff = DEFAULT_SCHEMA_RECONCILE_MAX_BACKOFF;
         private int schemaReconcileMaxAttempts = DEFAULT_SCHEMA_RECONCILE_MAX_ATTEMPTS;
+        private Duration stagingRetryInitialDelay = DEFAULT_STAGING_RETRY_INITIAL_DELAY;
+        private double stagingRetryDelayMultiplier = DEFAULT_STAGING_RETRY_DELAY_MULTIPLIER;
+        private Duration stagingRetryMaxDelay = DEFAULT_STAGING_RETRY_MAX_DELAY;
+        private int stagingRetryMaxAttempts = DEFAULT_STAGING_RETRY_MAX_ATTEMPTS;
+        private Duration stagingRetryTotalTimeout = DEFAULT_STAGING_RETRY_TOTAL_TIMEOUT;
+        private Duration stagingDeleteInitialBackoff = DEFAULT_STAGING_DELETE_INITIAL_BACKOFF;
+        private Duration stagingDeleteMaxBackoff = DEFAULT_STAGING_DELETE_MAX_BACKOFF;
+        private int stagingDeleteMaxAttempts = DEFAULT_STAGING_DELETE_MAX_ATTEMPTS;
         private boolean perDestinationMetrics;
 
         private Builder() {}
@@ -1326,6 +1478,184 @@ public final class FileLoadsOptions implements Serializable {
         }
 
         /**
+         * Sets the first delay of the staging client's retries. Defaults to {@link
+         * FileLoadsOptions#DEFAULT_STAGING_RETRY_INITIAL_DELAY}.
+         *
+         * <p>The five {@code stagingRetry*} settings are the Cloud Storage client's retry settings,
+         * and they govern the calls the client retries itself: opening, writing and finalizing a
+         * staging upload. Together they bound how long an upload rides out a Cloud Storage outage
+         * before it fails the task. The client does not retry a deletion that fails transiently;
+         * the committer retries one on its own budget, the {@code stagingDelete*} settings,
+         * starting with {@link #stagingDeleteInitialBackoff(Duration)}.
+         *
+         * <p><b>{@code Duration.ZERO} is settable</b> and removes every delay, not only the first:
+         * each later delay grows from the one before it, so it stays zero. A positive
+         * sub-millisecond value is refused, because the client sleeps for each retry delay in whole
+         * milliseconds and it would silently become that zero (ADR-0068).
+         *
+         * @param stagingRetryInitialDelay the first retry delay, at least 1 ms or {@code
+         *     Duration.ZERO}, and at most {@code Duration.ofNanos(Long.MAX_VALUE)}
+         * @return this builder
+         */
+        public Builder stagingRetryInitialDelay(Duration stagingRetryInitialDelay) {
+            OptionChecks.checkAtLeastOneMilliOrZero(
+                    stagingRetryInitialDelay, "stagingRetryInitialDelay");
+            // The client's retrier converts each retry delay to nanoseconds, so both delay
+            // settings are bounded there (ADR-0068). The budget is compared, never converted to
+            // nanoseconds.
+            this.stagingRetryInitialDelay =
+                    OptionChecks.checkExpressibleInNanos(
+                            stagingRetryInitialDelay, "stagingRetryInitialDelay");
+            return this;
+        }
+
+        /**
+         * Sets the factor the staging client's retry delays grow by. Defaults to {@link
+         * FileLoadsOptions#DEFAULT_STAGING_RETRY_DELAY_MULTIPLIER}. See {@link
+         * #stagingRetryInitialDelay(Duration)} for what the staging retry settings govern.
+         *
+         * @param stagingRetryDelayMultiplier the multiplier, at least 1.0
+         * @return this builder
+         */
+        public Builder stagingRetryDelayMultiplier(double stagingRetryDelayMultiplier) {
+            Preconditions.checkArgument(
+                    stagingRetryDelayMultiplier >= 1.0,
+                    "stagingRetryDelayMultiplier must be at least 1.0: %s",
+                    stagingRetryDelayMultiplier);
+            this.stagingRetryDelayMultiplier = stagingRetryDelayMultiplier;
+            return this;
+        }
+
+        /**
+         * Caps the staging client's retry delays. Must be at least the initial delay. Defaults to
+         * {@link FileLoadsOptions#DEFAULT_STAGING_RETRY_MAX_DELAY}. See {@link
+         * #stagingRetryInitialDelay(Duration)} for what the staging retry settings govern.
+         *
+         * <p><b>{@code Duration.ZERO} is settable</b>, with a zero {@link
+         * #stagingRetryInitialDelay(Duration)}, and clamps every retry delay to none. A positive
+         * sub-millisecond value is refused, because the client sleeps for each retry delay in whole
+         * milliseconds and it would silently become that zero (ADR-0068).
+         *
+         * @param stagingRetryMaxDelay the delay cap, at least 1 ms or {@code Duration.ZERO}, and at
+         *     most {@code Duration.ofNanos(Long.MAX_VALUE)}
+         * @return this builder
+         */
+        public Builder stagingRetryMaxDelay(Duration stagingRetryMaxDelay) {
+            OptionChecks.checkAtLeastOneMilliOrZero(stagingRetryMaxDelay, "stagingRetryMaxDelay");
+            this.stagingRetryMaxDelay =
+                    OptionChecks.checkExpressibleInNanos(
+                            stagingRetryMaxDelay, "stagingRetryMaxDelay");
+            return this;
+        }
+
+        /**
+         * Caps the attempts the staging client makes at one upload call, the first one included, so
+         * {@code 1} turns retries off. Defaults to {@link
+         * FileLoadsOptions#DEFAULT_STAGING_RETRY_MAX_ATTEMPTS}. See {@link
+         * #stagingRetryInitialDelay(Duration)} for what the staging retry settings govern.
+         *
+         * @param stagingRetryMaxAttempts the attempt cap, positive
+         * @return this builder
+         */
+        public Builder stagingRetryMaxAttempts(int stagingRetryMaxAttempts) {
+            Preconditions.checkArgument(
+                    stagingRetryMaxAttempts > 0,
+                    "stagingRetryMaxAttempts must be positive: %s",
+                    stagingRetryMaxAttempts);
+            this.stagingRetryMaxAttempts = stagingRetryMaxAttempts;
+            return this;
+        }
+
+        /**
+         * Sets the wall-clock budget the staging client spends retrying one upload call, whichever
+         * attempt it is on. The client checks it between attempts, so a request already sent when
+         * it runs out is still answered, within the client's HTTP timeouts. Defaults to {@link
+         * FileLoadsOptions#DEFAULT_STAGING_RETRY_TOTAL_TIMEOUT}. See {@link
+         * #stagingRetryInitialDelay(Duration)} for what the staging retry settings govern.
+         *
+         * <p><b>{@code Duration.ZERO} means no time limit</b>, which is the client's own reading of
+         * it: only {@link #stagingRetryMaxAttempts(int)} then ends the retries. The client compares
+         * a positive budget as a {@code Duration}, without truncating it, so a sub-millisecond one
+         * is a very short budget rather than a zero (ADR-0068).
+         *
+         * @param stagingRetryTotalTimeout the retry budget, zero or positive, and at most {@code
+         *     Duration.ofMillis(Long.MAX_VALUE)}
+         * @return this builder
+         */
+        public Builder stagingRetryTotalTimeout(Duration stagingRetryTotalTimeout) {
+            Preconditions.checkNotNull(
+                    stagingRetryTotalTimeout, "stagingRetryTotalTimeout must not be null");
+            Preconditions.checkArgument(
+                    !stagingRetryTotalTimeout.isNegative(),
+                    "stagingRetryTotalTimeout must not be negative: %s",
+                    stagingRetryTotalTimeout);
+            // gax's RetrySettings checks the budget with toMillis() when the client's settings are
+            // built, which would otherwise throw there.
+            Preconditions.checkArgument(
+                    stagingRetryTotalTimeout.compareTo(Duration.ofMillis(Long.MAX_VALUE)) <= 0,
+                    "stagingRetryTotalTimeout must be convertible to milliseconds without"
+                            + " overflow: %s",
+                    stagingRetryTotalTimeout);
+            this.stagingRetryTotalTimeout = stagingRetryTotalTimeout;
+            return this;
+        }
+
+        /**
+         * Sets the first backoff before the committer sends again the deletions of staged files
+         * that failed transiently after a commit. Defaults to {@link
+         * FileLoadsOptions#DEFAULT_STAGING_DELETE_INITIAL_BACKOFF}.
+         *
+         * <p>The three {@code stagingDelete*} settings are the committer's budget for those
+         * retries, which the Cloud Storage client does not make. The backoff doubles up to {@link
+         * #stagingDeleteMaxBackoff(Duration)}, and {@link #stagingDeleteMaxAttempts(int)} bounds
+         * the attempts, the first one included, at the deletion of one delete batch of up to 100
+         * files. A deletion still failing when they are spent leaves its file to the bucket's
+         * lifecycle rule; a synchronous deletion holds the commit back while it retries.
+         *
+         * @param stagingDeleteInitialBackoff the first backoff, at least 1 ms
+         * @return this builder
+         */
+        public Builder stagingDeleteInitialBackoff(Duration stagingDeleteInitialBackoff) {
+            this.stagingDeleteInitialBackoff =
+                    OptionChecks.checkAtLeastOneMilli(
+                            stagingDeleteInitialBackoff, "stagingDeleteInitialBackoff");
+            return this;
+        }
+
+        /**
+         * Caps the backoff of the staged-file deletion budget. Must be at least the initial
+         * backoff. Defaults to {@link FileLoadsOptions#DEFAULT_STAGING_DELETE_MAX_BACKOFF}. See
+         * {@link #stagingDeleteInitialBackoff(Duration)} for what the budget governs.
+         *
+         * @param stagingDeleteMaxBackoff the backoff cap, at least 1 ms
+         * @return this builder
+         */
+        public Builder stagingDeleteMaxBackoff(Duration stagingDeleteMaxBackoff) {
+            this.stagingDeleteMaxBackoff =
+                    OptionChecks.checkAtLeastOneMilli(
+                            stagingDeleteMaxBackoff, "stagingDeleteMaxBackoff");
+            return this;
+        }
+
+        /**
+         * Caps the attempts at deleting a delete batch's staged files, the first one included, so
+         * {@code 1} turns the deletion retries off. Defaults to {@link
+         * FileLoadsOptions#DEFAULT_STAGING_DELETE_MAX_ATTEMPTS}. See {@link
+         * #stagingDeleteInitialBackoff(Duration)} for what the budget governs.
+         *
+         * @param stagingDeleteMaxAttempts the attempt cap, positive
+         * @return this builder
+         */
+        public Builder stagingDeleteMaxAttempts(int stagingDeleteMaxAttempts) {
+            Preconditions.checkArgument(
+                    stagingDeleteMaxAttempts > 0,
+                    "stagingDeleteMaxAttempts must be positive: %s",
+                    stagingDeleteMaxAttempts);
+            this.stagingDeleteMaxAttempts = stagingDeleteMaxAttempts;
+            return this;
+        }
+
+        /**
          * Registers per-table {@code recordsSend} and {@code sendErrors} counters beside the
          * writer's totals. Defaults to {@code false}.
          *
@@ -1406,6 +1736,16 @@ public final class FileLoadsOptions implements Serializable {
                     "schemaReconcileMaxBackoff must be >= schemaReconcileInitialBackoff: %s < %s",
                     schemaReconcileMaxBackoff,
                     schemaReconcileInitialBackoff);
+            Preconditions.checkState(
+                    stagingRetryMaxDelay.compareTo(stagingRetryInitialDelay) >= 0,
+                    "stagingRetryMaxDelay must be >= stagingRetryInitialDelay: %s < %s",
+                    stagingRetryMaxDelay,
+                    stagingRetryInitialDelay);
+            Preconditions.checkState(
+                    stagingDeleteMaxBackoff.compareTo(stagingDeleteInitialBackoff) >= 0,
+                    "stagingDeleteMaxBackoff must be >= stagingDeleteInitialBackoff: %s < %s",
+                    stagingDeleteMaxBackoff,
+                    stagingDeleteInitialBackoff);
             return new FileLoadsOptions(this);
         }
 

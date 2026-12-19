@@ -116,7 +116,9 @@ public class BigQueryFileLoadsSink<T>
                 config,
                 options,
                 new GcsStagingStorage(
-                        config.getServiceAccountKeyFile(), options.getStagingEndpoint()));
+                        config.getServiceAccountKeyFile(),
+                        options.getStagingEndpoint(),
+                        GcsStagingStorage.retrySettings(options)));
     }
 
     @VisibleForTesting

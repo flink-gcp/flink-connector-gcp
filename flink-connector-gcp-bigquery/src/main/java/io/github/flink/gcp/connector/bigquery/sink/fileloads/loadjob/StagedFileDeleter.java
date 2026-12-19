@@ -22,6 +22,7 @@ import org.apache.flink.util.ExceptionUtils;
 import org.apache.flink.util.Preconditions;
 import org.apache.flink.util.concurrent.ExecutorThreadFactory;
 
+import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.committer.FileLoadsCommitterMetrics;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.writer.StagingStorage;
 import org.slf4j.Logger;
@@ -90,6 +91,7 @@ public final class StagedFileDeleter implements AutoCloseable {
     private static final long CLOSE_TIMEOUT_SECONDS = 30;
 
     private final StagingStorage storage;
+    private final RetrySchedule retries;
     private final int maxConcurrentBatches;
     private final boolean background;
     private final FileLoadsCommitterMetrics metrics;
@@ -106,17 +108,20 @@ public final class StagedFileDeleter implements AutoCloseable {
      * Creates a deleter.
      *
      * @param storage the staging storage the files are deleted from
+     * @param retries the schedule a deletion that failed transiently is retried on
      * @param maxConcurrentBatches the delete batches in flight at once, positive
      * @param background whether {@link #delete} returns before the deletion completes
      * @param metrics the committer metrics the outcome is counted in
      */
     public StagedFileDeleter(
             StagingStorage storage,
+            RetrySchedule retries,
             int maxConcurrentBatches,
             boolean background,
             FileLoadsCommitterMetrics metrics) {
         this(
                 storage,
+                retries,
                 maxConcurrentBatches,
                 background,
                 metrics,
@@ -126,12 +131,14 @@ public final class StagedFileDeleter implements AutoCloseable {
     @VisibleForTesting
     StagedFileDeleter(
             StagingStorage storage,
+            RetrySchedule retries,
             int maxConcurrentBatches,
             boolean background,
             FileLoadsCommitterMetrics metrics,
             long closeTimeoutNanos) {
         this(
                 storage,
+                retries,
                 maxConcurrentBatches,
                 background,
                 metrics,
@@ -142,6 +149,7 @@ public final class StagedFileDeleter implements AutoCloseable {
     @VisibleForTesting
     StagedFileDeleter(
             StagingStorage storage,
+            RetrySchedule retries,
             int maxConcurrentBatches,
             boolean background,
             FileLoadsCommitterMetrics metrics,
@@ -152,6 +160,7 @@ public final class StagedFileDeleter implements AutoCloseable {
                 "maxConcurrentBatches must be positive: %s",
                 maxConcurrentBatches);
         this.storage = Preconditions.checkNotNull(storage);
+        this.retries = Preconditions.checkNotNull(retries);
         this.maxConcurrentBatches = maxConcurrentBatches;
         this.background = background;
         this.metrics = Preconditions.checkNotNull(metrics);
@@ -164,8 +173,9 @@ public final class StagedFileDeleter implements AutoCloseable {
      * thread, for the orchestrator constructors tests build without a committer.
      */
     @VisibleForTesting
-    static StagedFileDeleter serial(StagingStorage storage, FileLoadsCommitterMetrics metrics) {
-        return new StagedFileDeleter(storage, 1, false, metrics);
+    static StagedFileDeleter serial(
+            StagingStorage storage, RetrySchedule retries, FileLoadsCommitterMetrics metrics) {
+        return new StagedFileDeleter(storage, retries, 1, false, metrics);
     }
 
     /**
@@ -447,7 +457,7 @@ public final class StagedFileDeleter implements AutoCloseable {
             StagingStorage.DeletionResult result = null;
             Throwable thrown = null;
             try {
-                result = storage.deleteObjects(batch);
+                result = storage.deleteObjects(batch, retries);
             } catch (Throwable t) {
                 thrown = t;
             }

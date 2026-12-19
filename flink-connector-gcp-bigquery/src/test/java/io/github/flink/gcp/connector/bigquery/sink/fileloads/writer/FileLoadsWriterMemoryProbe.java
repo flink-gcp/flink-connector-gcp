@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigquery.sink.fileloads.writer;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.FileLoadsCommittable;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.FileLoadsOptions;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.writer.FileLoadsWriterTest.TestRow;
@@ -98,7 +99,7 @@ final class FileLoadsWriterMemoryProbe {
         }
 
         @Override
-        public DeletionResult deleteObjects(List<String> gcsUris) {
+        public DeletionResult deleteObjects(List<String> gcsUris, RetrySchedule retries) {
             return DeletionResult.allDeleted(gcsUris.size());
         }
 

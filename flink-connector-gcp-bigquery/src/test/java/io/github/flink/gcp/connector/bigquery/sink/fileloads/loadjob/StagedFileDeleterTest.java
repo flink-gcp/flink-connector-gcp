@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigquery.sink.fileloads.loadjob;
 
 import org.apache.flink.metrics.SimpleCounter;
 
+import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.committer.FileLoadsCommitterMetrics;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.writer.StagingStorage;
 import io.github.flink.gcp.connector.testutils.LogCapture;
@@ -49,6 +50,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @Timeout(60)
 class StagedFileDeleterTest {
+
+    /** The deleter hands this to every call; the recording storage ignores it otherwise. */
+    private static final RetrySchedule RETRIES = new RetrySchedule(1, 1, 1, 0);
 
     private static final long TEST_TIMEOUT_SECONDS = 10;
 
@@ -109,12 +113,15 @@ class StagedFileDeleterTest {
     @Test
     void oneSlotDeletesOnTheCallersThreadAndStartsNone() {
         RecordingStorage storage = new RecordingStorage(RecordingStorage::deleteAll);
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 1, false, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 1, false, metrics);
 
         deleter.delete(uris(250), 7L);
 
         assertThat(storage.threads).containsOnly(Thread.currentThread().getName());
         assertThat(storage.batchSizes).containsExactly(83, 83, 84);
+        assertThat(storage.schedules)
+                .as("every batch retries on the deleter's schedule")
+                .containsExactly(RETRIES);
         assertThat(metrics.stagingFilesDeleted().getCount()).isEqualTo(250);
         assertThat(metrics.pendingStagingFileDeletions()).isZero();
         deleter.close();
@@ -123,7 +130,7 @@ class StagedFileDeleterTest {
     @Test
     void aSingleBatchRunsOnTheCallersThreadWhateverTheSlots() {
         RecordingStorage storage = new RecordingStorage(RecordingStorage::deleteAll);
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 8, false, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 8, false, metrics);
 
         deleter.delete(uris(15), 7L);
 
@@ -145,7 +152,7 @@ class StagedFileDeleterTest {
                                     ? RecordingStorage.deleteAll(batch)
                                     : RecordingStorage.failAll(batch);
                         });
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 4, false, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 4, false, metrics);
 
         try (LogCapture logs = LogCapture.of(StagedFileDeleter.class, LogCapture.Level.INFO)) {
             deleter.delete(uris(400), 7L);
@@ -181,7 +188,7 @@ class StagedFileDeleterTest {
                                         ? new StagingStorage.DeletionResult(
                                                 batch.size() - 3, 1, 2, refused)
                                         : RecordingStorage.deleteAll(batch));
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 1, false, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 1, false, metrics);
 
         try (LogCapture logs = LogCapture.of(StagedFileDeleter.class, LogCapture.Level.DEBUG)) {
             deleter.delete(uris(200), 7L);
@@ -215,7 +222,7 @@ class StagedFileDeleterTest {
                             }
                             throw new AssertionError("not JVM-fatal");
                         });
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 2, true, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 2, true, metrics);
         try {
             deleter.delete(uris(40), null);
             deleter.delete(uris("next", 20), null);
@@ -236,7 +243,7 @@ class StagedFileDeleterTest {
                                 !batch.get(0).startsWith("gs://b/first") || await(release)
                                         ? RecordingStorage.deleteAll(batch)
                                         : RecordingStorage.failAll(batch));
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 2, true, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 2, true, metrics);
         AtomicBoolean nextReturned = new AtomicBoolean();
         Thread next =
                 new Thread(
@@ -276,7 +283,7 @@ class StagedFileDeleterTest {
                         batch -> {
                             throw new OutOfMemoryError("staging delete");
                         });
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 2, false, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 2, false, metrics);
         try {
             assertThatThrownBy(() -> deleter.delete(uris(40), 1L))
                     .isInstanceOf(OutOfMemoryError.class)
@@ -295,7 +302,7 @@ class StagedFileDeleterTest {
                         batch -> {
                             throw new OutOfMemoryError("staging delete");
                         });
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 1, false, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 1, false, metrics);
 
         assertThatThrownBy(() -> deleter.delete(uris(250), 1L))
                 .isInstanceOf(OutOfMemoryError.class);
@@ -325,7 +332,7 @@ class StagedFileDeleterTest {
                                     ? RecordingStorage.deleteAll(batch)
                                     : RecordingStorage.failAll(batch);
                         });
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 2, false, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 2, false, metrics);
         try {
             assertThatThrownBy(() -> deleter.delete(uris(40), 1L))
                     .isInstanceOf(OutOfMemoryError.class);
@@ -357,7 +364,7 @@ class StagedFileDeleterTest {
                             fatalThread.set(Thread.currentThread());
                             throw new OutOfMemoryError("staging delete");
                         });
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 2, true, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 2, true, metrics);
         AtomicReference<Throwable> nextFailure = new AtomicReference<>();
         Thread next =
                 new Thread(
@@ -396,6 +403,7 @@ class StagedFileDeleterTest {
         StagedFileDeleter deleter =
                 new StagedFileDeleter(
                         storage,
+                        RETRIES,
                         4,
                         false,
                         metrics,
@@ -429,7 +437,7 @@ class StagedFileDeleterTest {
                                 await(release)
                                         ? RecordingStorage.deleteAll(batch)
                                         : RecordingStorage.failAll(batch));
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 1, true, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 1, true, metrics);
         deleter.delete(uris(30), 1L);
 
         Thread closer = new Thread(deleter::close);
@@ -464,7 +472,8 @@ class StagedFileDeleterTest {
                             }
                         });
         StagedFileDeleter deleter =
-                new StagedFileDeleter(storage, 1, true, metrics, TimeUnit.MILLISECONDS.toNanos(50));
+                new StagedFileDeleter(
+                        storage, RETRIES, 1, true, metrics, TimeUnit.MILLISECONDS.toNanos(50));
         deleter.delete(uris(300), 1L);
 
         try (LogCapture warnings = LogCapture.of(StagedFileDeleter.class)) {
@@ -491,7 +500,12 @@ class StagedFileDeleterTest {
         RecordingStorage storage = new RecordingStorage(RecordingStorage::deleteAll);
         StagedFileDeleter deleter =
                 new StagedFileDeleter(
-                        storage, 4, true, metrics, TimeUnit.SECONDS.toNanos(TEST_TIMEOUT_SECONDS));
+                        storage,
+                        RETRIES,
+                        4,
+                        true,
+                        metrics,
+                        TimeUnit.SECONDS.toNanos(TEST_TIMEOUT_SECONDS));
         deleter.delete(uris(100), 1L);
         awaitPendingDrained();
 
@@ -511,7 +525,7 @@ class StagedFileDeleterTest {
                                 await(release)
                                         ? RecordingStorage.deleteAll(batch)
                                         : RecordingStorage.failAll(batch));
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 1, true, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 1, true, metrics);
         AtomicBoolean interruptedAfter = new AtomicBoolean();
         try {
             deleter.delete(uris("first", 50), 1L);
@@ -546,7 +560,7 @@ class StagedFileDeleterTest {
                                 await(release)
                                         ? RecordingStorage.deleteAll(batch)
                                         : RecordingStorage.failAll(batch));
-        StagedFileDeleter deleter = new StagedFileDeleter(storage, 2, false, metrics);
+        StagedFileDeleter deleter = new StagedFileDeleter(storage, RETRIES, 2, false, metrics);
         AtomicBoolean interruptedAfter = new AtomicBoolean();
         try {
             Thread committer =
@@ -654,6 +668,7 @@ class StagedFileDeleterTest {
         private final List<Integer> batchSizes = new CopyOnWriteArrayList<>();
         private final List<String> uris = new CopyOnWriteArrayList<>();
         private final Set<String> threads = ConcurrentHashMap.newKeySet();
+        private final Set<RetrySchedule> schedules = ConcurrentHashMap.newKeySet();
 
         private RecordingStorage(Function<List<String>, DeletionResult> answer) {
             this.answer = answer;
@@ -673,10 +688,11 @@ class StagedFileDeleterTest {
         }
 
         @Override
-        public DeletionResult deleteObjects(List<String> gcsUris) {
+        public DeletionResult deleteObjects(List<String> gcsUris, RetrySchedule retries) {
             batchSizes.add(gcsUris.size());
             uris.addAll(gcsUris);
             threads.add(Thread.currentThread().getName());
+            schedules.add(retries);
             return answer.apply(gcsUris);
         }
 

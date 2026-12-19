@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigquery.table.sink;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.configuration.ConfigOption;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.table.api.ValidationException;
@@ -56,7 +57,8 @@ import java.util.Optional;
 public final class FileLoadsOptionsMapper {
 
     /** Every key of the family, for the "is any of these set?" scan. */
-    private static final List<ConfigOption<?>> FAMILY =
+    @VisibleForTesting
+    static final List<ConfigOption<?>> FAMILY =
             Arrays.asList(
                     BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_PATH,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_ENDPOINT,
@@ -84,6 +86,14 @@ public final class FileLoadsOptionsMapper {
                     BigQueryConnectorOptions.SINK_FILE_LOADS_SCHEMA_RECONCILE_INITIAL_BACKOFF,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_SCHEMA_RECONCILE_MAX_BACKOFF,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_SCHEMA_RECONCILE_MAX_ATTEMPTS,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_INITIAL_DELAY,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_DELAY_MULTIPLIER,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_MAX_DELAY,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_MAX_ATTEMPTS,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_TOTAL_TIMEOUT,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_DELETE_INITIAL_BACKOFF,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_DELETE_MAX_BACKOFF,
+                    BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_DELETE_MAX_ATTEMPTS,
                     BigQueryConnectorOptions.SINK_FILE_LOADS_METRICS_PER_DESTINATION);
 
     private FileLoadsOptionsMapper() {}
@@ -237,6 +247,39 @@ public final class FileLoadsOptionsMapper {
                 config,
                 BigQueryConnectorOptions.SINK_FILE_LOADS_SCHEMA_RECONCILE_MAX_ATTEMPTS,
                 builder::schemaReconcileMaxAttempts);
+
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_INITIAL_DELAY,
+                builder::stagingRetryInitialDelay);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_DELAY_MULTIPLIER,
+                builder::stagingRetryDelayMultiplier);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_MAX_DELAY,
+                builder::stagingRetryMaxDelay);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_MAX_ATTEMPTS,
+                builder::stagingRetryMaxAttempts);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_RETRY_TOTAL_TIMEOUT,
+                builder::stagingRetryTotalTimeout);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_DELETE_INITIAL_BACKOFF,
+                builder::stagingDeleteInitialBackoff);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_DELETE_MAX_BACKOFF,
+                builder::stagingDeleteMaxBackoff);
+        OptionSetters.apply(
+                config,
+                BigQueryConnectorOptions.SINK_FILE_LOADS_STAGING_DELETE_MAX_ATTEMPTS,
+                builder::stagingDeleteMaxAttempts);
 
         OptionSetters.apply(
                 config,

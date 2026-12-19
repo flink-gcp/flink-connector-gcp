@@ -222,7 +222,9 @@ public final class LoadJobOrchestrator {
                 config,
                 options,
                 StagedFileDeleter.serial(
-                        storage, FileLoadsCommitterMetrics.unregistered(loadJobsSubmitted)),
+                        storage,
+                        options.toStagingDeleteSchedule(),
+                        FileLoadsCommitterMetrics.unregistered(loadJobsSubmitted)),
                 flinkJobId,
                 checkpointId,
                 null,

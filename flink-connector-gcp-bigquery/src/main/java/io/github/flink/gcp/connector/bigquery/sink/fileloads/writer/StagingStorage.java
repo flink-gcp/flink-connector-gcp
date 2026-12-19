@@ -19,6 +19,8 @@ package io.github.flink.gcp.connector.bigquery.sink.fileloads.writer;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 
+import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+
 import javax.annotation.Nullable;
 
 import java.io.IOException;
@@ -36,8 +38,8 @@ public interface StagingStorage extends Serializable, AutoCloseable {
 
     /**
      * The most objects one Cloud Storage batch request accepts, and so the most the committer's
-     * staged-file deleter passes to one {@link #deleteObjects(List)} call: one call is one request
-     * in flight.
+     * staged-file deleter passes to one {@link #deleteObjects(List, RetrySchedule)} call: one call
+     * is one request in flight.
      */
     int MAX_OBJECTS_PER_DELETE_CALL = 100;
 
@@ -64,10 +66,14 @@ public interface StagingStorage extends Serializable, AutoCloseable {
      * deleter, so an implementation must tolerate concurrent calls. The deleter, not the
      * implementation, reports the outcome.
      *
+     * <p>A deletion that fails transiently is sent again on {@code retries}, the committer's budget
+     * for it; an implementation whose deletions cannot fail transiently ignores it.
+     *
      * @param gcsUris the object URIs to delete
+     * @param retries the schedule a deletion that failed transiently is retried on
      * @return how many of the objects were deleted, were already gone, or could not be deleted
      */
-    DeletionResult deleteObjects(List<String> gcsUris);
+    DeletionResult deleteObjects(List<String> gcsUris, RetrySchedule retries);
 
     /**
      * Releases whatever client this staging area holds. Called once per instance at task teardown,
@@ -88,7 +94,7 @@ public interface StagingStorage extends Serializable, AutoCloseable {
     @Override
     void close() throws Exception;
 
-    /** The outcome of one {@link #deleteObjects(List)} call. */
+    /** The outcome of one {@link #deleteObjects(List, RetrySchedule)} call. */
     final class DeletionResult {
 
         private final int deleted;

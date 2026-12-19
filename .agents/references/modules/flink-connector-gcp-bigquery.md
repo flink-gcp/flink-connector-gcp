@@ -556,6 +556,25 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   while it retries chunks and finalization in any case. Keep the precondition. Do not replace it
   with a connector-level retry loop, which would nest a second retry budget around the client's,
   or with the uniform retry strategy, which would also retry deletes that carry no generation.
+- **The staging client's retry settings are the five `stagingRetry*` options** (#2544), pinned at
+  google-cloud-core's `ServiceOptions.getDefaultRetrySettings()` values; `FileLoadsOptionsTest`
+  fails when a BOM bump moves the library's, and the pinned values then need a decision.
+  `GcsStagingStorage.retrySettings(FileLoadsOptions)` starts from the library's settings, so the
+  RPC timeouts stay the library's. They govern uploads only; the budget knob is
+  `stagingRetryTotalTimeout`, gax's word (ADR-0137), not the Storage Write `maxRetryDuration`.
+- **Deletions retry in `GcsStagingStorage.deleteObjects` on the committer's own budget** (#2543,
+  `docs/adr/0018`): `stagingDelete{InitialBackoff,MaxBackoff,MaxAttempts}`, mapped by
+  `FileLoadsOptions.toStagingDeleteSchedule()` and handed by `StagedFileDeleter` to every
+  `StagingStorage.deleteObjects(List, RetrySchedule)` call, because `RetrySchedule` is not
+  serializable and the storage crosses the job graph. The client retries neither a batch's
+  requests nor a delete without a generation, so the objects whose deletion failed with an error
+  the client's default `StorageRetryStrategy` idempotent handler retries
+  (`GcsStagingStorage.isTransient`), or that a batch request failing as a whole left unanswered,
+  are re-sent, one pass per attempt. Classify with that handler, not with `isRetryable()`, which
+  misses a reset TLS connection. Do not drive these retries with the client's `RetrySettings`
+  through gax, the change's first form: its full jitter breaks ADR-0039 and SDK-named knobs on a
+  connector-owned loop break ADR-0028. Do not make the gated streaming IT tolerate leftovers the
+  sink counted: a sink whose every deletion fails would pass it.
 
 ## Exactly-once (`docs/adr/0022`)
 

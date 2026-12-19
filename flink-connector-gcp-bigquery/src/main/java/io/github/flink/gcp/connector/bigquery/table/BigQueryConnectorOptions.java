@@ -1445,6 +1445,90 @@ public final class BigQueryConnectorOptions {
                                     + " updates the same table concurrently.");
 
     /**
+     * The first delay of the Cloud Storage client's retries of the calls that upload a staged file.
+     * The client does not retry a transiently failed deletion; the sink.file-loads.staging-delete.*
+     * options govern those retries.
+     */
+    public static final ConfigOption<Duration> SINK_FILE_LOADS_STAGING_RETRY_INITIAL_DELAY =
+            ConfigOptions.key("sink.file-loads.staging-retry.initial-delay")
+                    .durationType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The first delay of the Cloud Storage client's retries of the calls"
+                                    + " that upload a staged file. The client does not retry a"
+                                    + " transiently failed deletion; the"
+                                    + " sink.file-loads.staging-delete.* options govern those"
+                                    + " retries.");
+
+    /** The factor those staging retry delays grow by. */
+    public static final ConfigOption<Double> SINK_FILE_LOADS_STAGING_RETRY_DELAY_MULTIPLIER =
+            ConfigOptions.key("sink.file-loads.staging-retry.delay-multiplier")
+                    .doubleType()
+                    .noDefaultValue()
+                    .withDescription("The factor those staging retry delays grow by.");
+
+    /** The ceiling those staging retry delays grow to. */
+    public static final ConfigOption<Duration> SINK_FILE_LOADS_STAGING_RETRY_MAX_DELAY =
+            ConfigOptions.key("sink.file-loads.staging-retry.max-delay")
+                    .durationType()
+                    .noDefaultValue()
+                    .withDescription("The ceiling those staging retry delays grow to.");
+
+    /** How many attempts the Cloud Storage client makes at one upload call, the first included. */
+    public static final ConfigOption<Integer> SINK_FILE_LOADS_STAGING_RETRY_MAX_ATTEMPTS =
+            ConfigOptions.key("sink.file-loads.staging-retry.max-attempts")
+                    .intType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "How many attempts the Cloud Storage client makes at one upload call,"
+                                    + " the first included.");
+
+    /**
+     * The wall-clock budget the Cloud Storage client spends retrying one upload call, whichever
+     * attempt it is on, checked between attempts. Zero means no time limit.
+     */
+    public static final ConfigOption<Duration> SINK_FILE_LOADS_STAGING_RETRY_TOTAL_TIMEOUT =
+            ConfigOptions.key("sink.file-loads.staging-retry.total-timeout")
+                    .durationType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The wall-clock budget the Cloud Storage client spends retrying one"
+                                    + " upload call, whichever attempt it is on, checked between"
+                                    + " attempts. Zero means no time limit.");
+
+    /**
+     * The first backoff before the committer sends again the deletions of staged files that failed
+     * transiently after a commit.
+     */
+    public static final ConfigOption<Duration> SINK_FILE_LOADS_STAGING_DELETE_INITIAL_BACKOFF =
+            ConfigOptions.key("sink.file-loads.staging-delete.initial-backoff")
+                    .durationType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "The first backoff before the committer sends again the deletions of"
+                                    + " staged files that failed transiently after a commit.");
+
+    /** The ceiling that deletion backoff grows to. */
+    public static final ConfigOption<Duration> SINK_FILE_LOADS_STAGING_DELETE_MAX_BACKOFF =
+            ConfigOptions.key("sink.file-loads.staging-delete.max-backoff")
+                    .durationType()
+                    .noDefaultValue()
+                    .withDescription("The ceiling that deletion backoff grows to.");
+
+    /**
+     * How many attempts the committer makes at deleting a delete batch's staged files, the first
+     * included. A synchronous deletion holds the commit back while it retries.
+     */
+    public static final ConfigOption<Integer> SINK_FILE_LOADS_STAGING_DELETE_MAX_ATTEMPTS =
+            ConfigOptions.key("sink.file-loads.staging-delete.max-attempts")
+                    .intType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "How many attempts the committer makes at deleting a delete batch's"
+                                    + " staged files, the first included. A synchronous deletion"
+                                    + " holds the commit back while it retries.");
+
+    /**
      * Whether the sink reports its write metrics per destination table as well as in total. One SQL
      * table writes to one destination, so this mainly adds the table name to the metric group.
      */
