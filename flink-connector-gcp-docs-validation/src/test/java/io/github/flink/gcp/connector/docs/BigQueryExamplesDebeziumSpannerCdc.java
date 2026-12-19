@@ -214,7 +214,7 @@ final class BigQueryExamplesDebeziumSpannerCdc {
      * ts_ns} directly under the payload is the connector's processing time and must not be copied
      * here.
      */
-    private static Map<String, String> sourceProperties(GenericRecord source) {
+    static Map<String, String> sourceProperties(GenericRecord source) {
         Map<String, String> properties = new HashMap<>(4);
         copySourceProperty(source, properties, "connector");
         copySourceProperty(source, properties, "ts_ns");

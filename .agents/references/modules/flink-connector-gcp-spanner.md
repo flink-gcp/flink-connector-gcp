@@ -314,12 +314,15 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
 
 ## Change Streams coordinator (`docs/adr/0099`, `docs/adr/0094`)
 
-- **The change-stream public surface is `@PublicEvolving`, not `@Public`** (`docs/adr/0141`,
-  `docs/adr/0124`'s revision): `SpannerChangeStreamSource(+Builder)`, the deserialization
-  schema, and `DataChangeRecord`/`Mod`/`ModType`/`ValueCaptureType` moved down whole-group
-  before the `1.0.0` tag — held one tier below `@Public` until the surface has survived a
-  release under real use; the path itself calls no vendor change-stream API (plain SQL over the
-  TVF).
+- **Keep the change-stream public surface at `@PublicEvolving`** (`docs/adr/0141`,
+  `docs/adr/0124` and `docs/adr/0221`). The original group moved down from `@Public` before
+  the `1.0.0` tag and stays at this tier until it has survived a release under real use.
+  It includes `SpannerChangeStreamSource(+Builder)`, `SpannerChangeStreamDeserializationSchema`,
+  `DataChangeRecord`, `Mod`, `ModType` and `ValueCaptureType`. Apply the same tier to
+  `SpannerChangeStreamDeserializationSchema.identity()`, `DebeziumEnvelopeFunction` and
+  `DebeziumEnvelopeKeySerializationSchema`. Treat `source.changestream.debezium` as public API
+  and the `source.changestream.enumerator` and `source.changestream.reader` stages as internal.
+  The path calls no vendor change-stream API (plain SQL over the TVF).
 - The enumerator state is the only partition-lifecycle recovery record; do not add Beam's external
   metadata table. Its version-5 state checkpoints the ledger generation, the bound or its absence,
   only unfinished entries, and split-id proofs for finished parents still named by `CREATED` children. Remove a
@@ -543,7 +546,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   predicate on the index's key. Point reads are gated before the RPC by the primary-key constraint
   alone.
 
-## Table Change Streams CDC (`docs/adr/0105`)
+## Table Change Streams CDC (`docs/adr/0105`, `docs/adr/0221`)
 
 - A single option value a DataStream builder rejects is renamed to its option key through the
   shared `base.table.OptionSetters` (`docs/adr/0133`); a new mapper or translation line goes
@@ -560,7 +563,21 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   copying the complete new row and overlaying the reported old values. Upsert mode accepts
   `NEW_ROW` and `NEW_ROW_AND_OLD_VALUES`, requires the DDL and record primary keys to match, and
   emits key-only deletes.
-- Validate every declared physical column other than a coordinate column (below) against the
+- Keep changelog-mode branches exhaustive. In `envelope` mode require
+  `NEW_ROW_AND_OLD_VALUES`, construct complete images once with full mode, and emit one outer
+  insert per mod. Never pair emitted changelog rows. Keep the whole record staged.
+- Validate the named envelope layout before building the watched schema from its nullable,
+  identical images. Apply type markers to image fields. Refuse SQL primary keys and the three
+  upsert coordinate options. Check any `key_` copies as a complete set against record metadata,
+  taking their values from the after image or the before image for deletes.
+- Keep the source catalogue in `DebeziumEnvelopeLayout` separate from the readable metadata inventory.
+  Preserve Spanner's sequence, the original mod number and checked commit epoch units. Sample the
+  outer processing timestamps once per record. Never use them for change ordering.
+- Split one raw identity stream with per-table `DebeziumEnvelopeFunction` adapters. Use the same
+  converter as SQL, keep table runtime provided, and confine Kafka, registry and format examples
+  and their interoperability tests to docs-validation. Forward key serializer initialization and
+  reject null bytes from a wrapped Flink serializer.
+- Validate every declared watched column (image fields in envelope mode) against the
   record's recursive type descriptor. Ignore
   extra watched columns, but fail on missing declared columns, incompatible native types, named
   type FQNs, capture modes, or absent values needed for a complete row.

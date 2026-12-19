@@ -31,14 +31,16 @@ import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.table.types.logical.VarCharType;
 import org.apache.flink.types.RowKind;
 import org.apache.flink.util.Collector;
+import org.apache.flink.util.InstantiationUtil;
 
 import com.google.cloud.spanner.Dialect;
+import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
 import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecord;
 import io.github.flink.gcp.connector.spanner.source.changestream.Mod;
 import io.github.flink.gcp.connector.spanner.source.changestream.ModType;
 import io.github.flink.gcp.connector.spanner.source.changestream.ValueCaptureType;
-import io.github.flink.gcp.connector.spanner.table.ChangeStreamChangelogMode;
+import io.github.flink.gcp.connector.spanner.source.changestream.debezium.DebeziumEnvelopeFunction;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -52,6 +54,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -63,10 +67,336 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
                     new DataChangeRecord.ColumnType("id", "{\"code\":\"INT64\"}", true, 1),
                     new DataChangeRecord.ColumnType("name", "{\"code\":\"STRING\"}", false, 2));
 
+    private static final DatabaseDestination DATABASE =
+            DatabaseDestination.of("project", "instance", "database");
+    private static final RowType IMAGE =
+            (RowType)
+                    DataTypes.ROW(
+                                    DataTypes.FIELD("id", DataTypes.BIGINT()),
+                                    DataTypes.FIELD("op", DataTypes.STRING()),
+                                    DataTypes.FIELD("name", DataTypes.STRING()),
+                                    DataTypes.FIELD("city", DataTypes.STRING()))
+                            .getLogicalType();
+    private static final List<DataChangeRecord.ColumnType> COMPOSITE =
+            List.of(
+                    COLUMNS.get(0),
+                    column("op", "{\"code\":\"STRING\"}", true, 2),
+                    column("name", "{\"code\":\"STRING\"}", false, 3),
+                    column("city", "{\"code\":\"STRING\"}", false, 4));
+    private static final String KEYS = "{\"id\":\"7\",\"op\":\"east\"}";
+    private static final String VALUES = "{\"name\":null,\"city\":\"Tokyo\"}";
+
+    @Test
+    void envelopesCarryBothClocksAndEverySourceFieldOncePerMod() throws Exception {
+        RowType sourceType = (RowType) DebeziumEnvelopeLayout.valueType(IMAGE).getTypeAt(3);
+        assertThat(sourceType.getFieldNames())
+                .containsExactly(
+                        "connector",
+                        "ts_ms",
+                        "ts_us",
+                        "ts_ns",
+                        "snapshot",
+                        "db",
+                        "sequence",
+                        "project_id",
+                        "instance_id",
+                        "database_id",
+                        "change_stream_name",
+                        "table",
+                        "server_transaction_id",
+                        "number_records_in_transaction",
+                        "number_of_partitions_in_transaction",
+                        "transaction_tag",
+                        "system_transaction",
+                        "value_capture_type",
+                        "mod_number",
+                        "is_last_record_in_transaction_in_partition");
+        Instant now = Instant.ofEpochSecond(23, 123456789);
+        AtomicInteger samples = new AtomicInteger();
+        DebeziumEnvelopeLayout layout =
+                InstantiationUtil.clone(
+                        new DebeziumEnvelopeLayout(
+                                DebeziumEnvelopeLayout.valueType(IMAGE), DATABASE, "changes"));
+        DataChangeRecordToRowDataConverter converter =
+                new DataChangeRecordToRowDataConverter(
+                        SpannerTableSchemaConverter.of(
+                                IMAGE,
+                                new int[] {0, 1},
+                                Dialect.GOOGLE_STANDARD_SQL,
+                                List.of(),
+                                Map.of(),
+                                Map.of()),
+                        table(null, "people"),
+                        layout,
+                        () -> now.plusSeconds(samples.getAndIncrement()));
+        DataChangeRecord input =
+                record(
+                                "People",
+                                COMPOSITE,
+                                ModType.UPDATE,
+                                ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                                List.of(
+                                        new Mod(KEYS, VALUES, "{\"name\":\"Ada\"}"),
+                                        new Mod(
+                                                "{\"id\":\"8\",\"op\":\"west\"}",
+                                                VALUES,
+                                                "{\"name\":\"Grace\"}")))
+                        .toBuilder()
+                        .commitTimestamp(Instant.ofEpochSecond(17, 987654321))
+                        .numberOfRecordsInTransaction(4)
+                        .numberOfPartitionsInTransaction(3)
+                        .systemTransaction(true)
+                        .lastRecordInTransactionInPartition(false)
+                        .transactionTag("billing")
+                        .build();
+        var rows = converter.convert(input);
+        assertThat(samples.get()).isOne();
+        assertThat(rows).hasSize(2);
+        for (int i = 0; i < 2; i++) {
+            RowData row = rows.get(i).getRow();
+            assertThat(row.getRowKind()).isEqualTo(RowKind.INSERT);
+            assertThat(row.getString(2).toString()).isEqualTo("u");
+            assertThat(row.getRow(0, 4).getString(2).toString())
+                    .isEqualTo(i == 0 ? "Ada" : "Grace");
+            assertThat(row.getRow(0, 4).getString(3).toString()).isEqualTo("Tokyo");
+            assertThat(row.getRow(1, 4).isNullAt(2)).isTrue();
+            assertThat(row.getRow(1, 4).getLong(0)).isEqualTo(7L + i);
+            assertThat(row.getLong(4)).isEqualTo(23123L);
+            assertThat(row.getLong(5)).isEqualTo(23123456L);
+            assertThat(row.getLong(6)).isEqualTo(23123456789L);
+            GenericRowData source = (GenericRowData) row.getRow(3, 20);
+            assertThat(source)
+                    .isEqualTo(
+                            GenericRowData.of(
+                                    string("spanner"),
+                                    17987L,
+                                    17987654L,
+                                    17987654321L,
+                                    string("false"),
+                                    string("database"),
+                                    string("0001"),
+                                    string("project"),
+                                    string("instance"),
+                                    string("database"),
+                                    string("changes"),
+                                    string("People"),
+                                    string("tx-1"),
+                                    4L,
+                                    3L,
+                                    string("billing"),
+                                    true,
+                                    string("NEW_ROW_AND_OLD_VALUES"),
+                                    i,
+                                    false));
+        }
+        assertThatThrownBy(
+                        () ->
+                                converter.convert(
+                                        input.toBuilder()
+                                                .commitTimestamp(
+                                                        Instant.ofEpochSecond(10_000_000_000L))
+                                                .build()))
+                .isInstanceOf(IOException.class)
+                .hasNoCause()
+                .hasMessageContaining("envelope timestamp exceeds BIGINT range")
+                .hasMessageContaining("modIndex=0");
+    }
+
+    private static StringData string(String value) {
+        return StringData.fromString(value);
+    }
+
+    @Test
+    void envelopeCopiesCompositeKeyFromTheAvailableImageInDeclaredOrder() throws Exception {
+        RowType value =
+                new RowType(
+                        List.of(
+                                new RowType.RowField("key_op", IMAGE.getTypeAt(1)),
+                                new RowType.RowField("op", DataTypes.STRING().getLogicalType()),
+                                new RowType.RowField("after", IMAGE),
+                                new RowType.RowField("key_id", IMAGE.getTypeAt(0)),
+                                new RowType.RowField(
+                                        "source",
+                                        (RowType)
+                                                DataTypes.ROW(
+                                                                DataTypes.FIELD(
+                                                                        "mod_number",
+                                                                        DataTypes.INT().notNull()),
+                                                                DataTypes.FIELD(
+                                                                        "sequence",
+                                                                        DataTypes.STRING()))
+                                                        .getLogicalType()),
+                                new RowType.RowField("before", IMAGE)));
+        DebeziumEnvelopeLayout layout = new DebeziumEnvelopeLayout(value, DATABASE, "changes");
+        var reader =
+                layout.deserializer(
+                        SpannerTableSchemaConverter.of(
+                                layout.getImageType(),
+                                layout.getKeyIndexes(),
+                                Dialect.GOOGLE_STANDARD_SQL,
+                                List.of(),
+                                Map.of(),
+                                Map.of()),
+                        table(null, "people"),
+                        TypeInformation.of(RowData.class));
+        List<RowData> rows = new ArrayList<>();
+        reader.deserialize(
+                record(
+                        "people",
+                        COMPOSITE,
+                        ModType.INSERT,
+                        ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                        List.of(new Mod(KEYS, VALUES, null))),
+                collector(rows));
+        reader.deserialize(
+                record(
+                        "people",
+                        COMPOSITE,
+                        ModType.DELETE,
+                        ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                        List.of(new Mod(KEYS, null, VALUES))),
+                collector(rows));
+        GenericRowData image = GenericRowData.of(7L, string("east"), null, string("Tokyo"));
+        GenericRowData source = GenericRowData.of(0, string("0001"));
+        assertThat(rows)
+                .containsExactly(
+                        GenericRowData.of(string("east"), string("c"), image, 7L, source, null),
+                        GenericRowData.of(string("east"), string("d"), null, 7L, source, image));
+    }
+
+    @Test
+    void envelopeMetadataPreservesTheOriginalModNumber() throws Exception {
+        DebeziumEnvelopeLayout layout =
+                new DebeziumEnvelopeLayout(
+                        DebeziumEnvelopeLayout.valueType(IMAGE), DATABASE, "changes");
+        var reader =
+                new SpannerChangeStreamRowDataDeserializationSchema(
+                        SpannerTableSchemaConverter.of(
+                                IMAGE,
+                                new int[0],
+                                Dialect.GOOGLE_STANDARD_SQL,
+                                List.of(),
+                                Map.of(),
+                                Map.of()),
+                        table(null, "people"),
+                        layout,
+                        new ReadableMetadata[] {ReadableMetadata.MOD_NUMBER},
+                        TypeInformation.of(RowData.class));
+        List<RowData> rows = new ArrayList<>();
+        reader.deserialize(
+                record(
+                        "people",
+                        COMPOSITE,
+                        ModType.INSERT,
+                        ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                        List.of(
+                                new Mod(KEYS, VALUES, null),
+                                new Mod("{\"id\":\"8\",\"op\":\"west\"}", VALUES, null))),
+                collector(rows));
+        assertThat(rows).extracting(row -> row.getInt(7)).containsExactly(0, 1);
+        assertThat(rows.get(1).getRow(3, 20).getString(15).toString()).isEmpty();
+    }
+
+    private static DebeziumEnvelopeFunction adapter() {
+        return DebeziumEnvelopeFunction.builder()
+                .database(DATABASE)
+                .changeStreamName("changes")
+                .table("people")
+                .imageType(IMAGE)
+                .primaryKey("op", "id")
+                .build();
+    }
+
+    @Test
+    void keySerializerProjectsCompositeKeysInDeclaredOrderForUpdatesAndDeletes() throws Exception {
+        var adapter = adapter();
+        List<RowData> keys = new ArrayList<>();
+        var serializer =
+                adapter.keySerializationSchema(
+                        key -> {
+                            keys.add(key);
+                            return new byte[] {1};
+                        });
+        List<RowData> output = new ArrayList<>();
+        adapter.flatMap(
+                record(
+                        "people",
+                        COMPOSITE,
+                        ModType.UPDATE,
+                        ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                        List.of(new Mod(KEYS, VALUES, "{\"name\":\"Ada\"}"))),
+                collector(output));
+        adapter.flatMap(
+                record(
+                        "people",
+                        COMPOSITE,
+                        ModType.DELETE,
+                        ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                        List.of(new Mod("{\"id\":\"8\",\"op\":\"west\"}", null, VALUES))),
+                collector(output));
+        for (RowData row : output) {
+            assertThat(serializer.serialize(row)).containsExactly(1);
+        }
+        assertThat(keys)
+                .containsExactly(
+                        GenericRowData.of(string("east"), 7L),
+                        GenericRowData.of(string("west"), 8L));
+    }
+
+    @Test
+    void adapterSkipsOtherTablesAndRefusesWholeMalformedRecordsWithoutLeakingValues()
+            throws Exception {
+        DebeziumEnvelopeFunction adapter = InstantiationUtil.clone(adapter());
+        List<RowData> output = new ArrayList<>();
+        DataChangeRecord input =
+                record(
+                        "people",
+                        COMPOSITE,
+                        ModType.INSERT,
+                        ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                        List.of(
+                                new Mod(KEYS, VALUES, null),
+                                new Mod(KEYS, "{\"city\":\"private\"}", null)));
+        adapter.flatMap(input.toBuilder().tableName("other").build(), collector(output));
+        assertThatThrownBy(() -> adapter.flatMap(input, collector(output)))
+                .isInstanceOf(IOException.class)
+                .hasNoCause()
+                .hasMessageContaining("a required row value is absent")
+                .hasMessageContaining("modIndex=1")
+                .hasMessageNotContaining("private");
+        assertThatThrownBy(
+                        () ->
+                                adapter.flatMap(
+                                        input.toBuilder()
+                                                .valueCaptureType(ValueCaptureType.NEW_ROW)
+                                                .build(),
+                                        collector(output)))
+                .hasNoCause()
+                .hasMessageContaining("Debezium envelopes require NEW_ROW_AND_OLD_VALUES");
+        List<DataChangeRecord.ColumnType> columns = new ArrayList<>(COMPOSITE);
+        columns.set(1, column("op", "{\"code\":\"STRING\"}", false, 2));
+        assertThatThrownBy(
+                        () ->
+                                adapter.flatMap(
+                                        input.toBuilder().columnTypes(columns).build(),
+                                        collector(output)))
+                .hasNoCause()
+                .hasMessageContaining("record primary key differs")
+                .hasMessageContaining("primaryKey(...)");
+        assertThat(output).isEmpty();
+        adapter.flatMap(
+                input.toBuilder().mods(input.getMods().subList(0, 1)).build(), collector(output));
+        assertThat(adapter.getKeyType().getFieldNames()).containsExactly("op", "id");
+        assertThatThrownBy(
+                        () -> adapter.keySerializationSchema(key -> null).serialize(output.get(0)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("returned null");
+    }
+
     @Test
     void fullModeEmitsInsertAdjacentUpdatePairAndDelete() throws Exception {
         SpannerChangeStreamRowDataDeserializationSchema deserializer =
-                deserializer(ChangeStreamChangelogMode.FULL, table(null, "people"));
+                deserializer(new ChangeStreamRowLayout.Full(), table(null, "people"));
         List<RowData> rows = new ArrayList<>();
         Collector<RowData> collector = collector(rows);
 
@@ -109,7 +439,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
     void appendsSelectedMetadataInPlannerOrderAndPreservesModIdentity() throws Exception {
         SpannerChangeStreamRowDataDeserializationSchema deserializer =
                 deserializer(
-                        ChangeStreamChangelogMode.FULL,
+                        new ChangeStreamRowLayout.Full(),
                         table(null, "people"),
                         ReadableMetadata.MOD_NUMBER,
                         ReadableMetadata.COMMIT_TIMESTAMP,
@@ -168,7 +498,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
     @Test
     void upsertModeEmitsKeyOnlyDeletesAndValidatesTheRuntimePrimaryKey() throws Exception {
         SpannerChangeStreamRowDataDeserializationSchema deserializer =
-                deserializer(ChangeStreamChangelogMode.UPSERT, table(null, "people"));
+                deserializer(new ChangeStreamRowLayout.Upsert(null), table(null, "people"));
         List<RowData> rows = new ArrayList<>();
         Collector<RowData> collector = collector(rows);
 
@@ -318,8 +648,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
                                 Collections.emptyMap(),
                                 Collections.emptyMap()),
                         table(null, "people"),
-                        ChangeStreamChangelogMode.UPSERT,
-                        coordinateColumns,
+                        new ChangeStreamRowLayout.Upsert(coordinateColumns),
                         new ReadableMetadata[0],
                         TypeInformation.of(RowData.class));
         List<RowData> rows = new ArrayList<>();
@@ -404,8 +733,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
                         Collections.emptyMap(),
                         Collections.emptyMap()),
                 table(null, "people"),
-                ChangeStreamChangelogMode.UPSERT,
-                coordinateColumns,
+                new ChangeStreamRowLayout.Upsert(coordinateColumns),
                 metadata,
                 TypeInformation.of(RowData.class));
     }
@@ -431,7 +759,8 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
                 new SpannerChangeStreamRowDataDeserializationSchema(
                         schema,
                         table(null, "people"),
-                        ChangeStreamChangelogMode.UPSERT,
+                        new ChangeStreamRowLayout.Upsert(null),
+                        new ReadableMetadata[0],
                         TypeInformation.of(RowData.class));
         List<DataChangeRecord.ColumnType> columns =
                 Arrays.asList(
@@ -461,7 +790,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
     @Test
     void stagesTheWholeRecordBeforeCollectingAndSanitizesFailures() {
         SpannerChangeStreamRowDataDeserializationSchema deserializer =
-                deserializer(ChangeStreamChangelogMode.FULL, table(null, "people"));
+                deserializer(new ChangeStreamRowLayout.Full(), table(null, "people"));
         List<RowData> rows = new ArrayList<>();
 
         assertThatThrownBy(
@@ -493,7 +822,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
     @Test
     void aValueThatFailsToParseIsNeitherQuotedNorGivenAsTheReason() {
         SpannerChangeStreamRowDataDeserializationSchema deserializer =
-                deserializer(ChangeStreamChangelogMode.FULL, table(null, "people"));
+                deserializer(new ChangeStreamRowLayout.Full(), table(null, "people"));
 
         assertThatThrownBy(
                         () ->
@@ -520,7 +849,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
     @Test
     void filtersByDialectAwareExactTableNameAndRejectsTypeOrCaptureMismatch() throws Exception {
         SpannerChangeStreamRowDataDeserializationSchema deserializer =
-                deserializer(ChangeStreamChangelogMode.FULL, table("Analytics", "People"));
+                deserializer(new ChangeStreamRowLayout.Full(), table("Analytics", "People"));
         List<RowData> rows = new ArrayList<>();
 
         deserializer.deserialize(
@@ -578,7 +907,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
     void ignoresExtraWatchedColumnsAndRejectsRecordsFromAnOlderMissingColumnSchema()
             throws Exception {
         SpannerChangeStreamRowDataDeserializationSchema deserializer =
-                deserializer(ChangeStreamChangelogMode.FULL, table(null, "people"));
+                deserializer(new ChangeStreamRowLayout.Full(), table(null, "people"));
         List<DataChangeRecord.ColumnType> evolved = new ArrayList<>(COLUMNS);
         evolved.add(new DataChangeRecord.ColumnType("future", "{\"code\":\"STRING\"}", false, 3));
         List<RowData> rows = new ArrayList<>();
@@ -690,7 +1019,8 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
         new SpannerChangeStreamRowDataDeserializationSchema(
                         schema,
                         table(null, "people"),
-                        ChangeStreamChangelogMode.UPSERT,
+                        new ChangeStreamRowLayout.Upsert(null),
+                        new ReadableMetadata[0],
                         TypeInformation.of(RowData.class))
                 .deserialize(
                         record(
@@ -760,7 +1090,8 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
         new SpannerChangeStreamRowDataDeserializationSchema(
                         schema,
                         table(null, "people"),
-                        ChangeStreamChangelogMode.UPSERT,
+                        new ChangeStreamRowLayout.Upsert(null),
+                        new ReadableMetadata[0],
                         TypeInformation.of(RowData.class))
                 .deserialize(
                         record(
@@ -814,7 +1145,8 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
         new SpannerChangeStreamRowDataDeserializationSchema(
                         schema,
                         SpannerTableName.of(null, "people", Dialect.POSTGRESQL),
-                        ChangeStreamChangelogMode.UPSERT,
+                        new ChangeStreamRowLayout.Upsert(null),
+                        new ReadableMetadata[0],
                         TypeInformation.of(RowData.class))
                 .deserialize(
                         record(
@@ -918,7 +1250,8 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
         new SpannerChangeStreamRowDataDeserializationSchema(
                         schema,
                         table(null, "people"),
-                        ChangeStreamChangelogMode.UPSERT,
+                        new ChangeStreamRowLayout.Upsert(null),
+                        new ReadableMetadata[0],
                         TypeInformation.of(RowData.class))
                 .deserialize(
                         record(
@@ -974,7 +1307,8 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
         new SpannerChangeStreamRowDataDeserializationSchema(
                         schema,
                         SpannerTableName.of(null, "people", Dialect.POSTGRESQL),
-                        ChangeStreamChangelogMode.UPSERT,
+                        new ChangeStreamRowLayout.Upsert(null),
+                        new ReadableMetadata[0],
                         TypeInformation.of(RowData.class))
                 .deserialize(
                         record(
@@ -1026,12 +1360,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
     }
 
     private static SpannerChangeStreamRowDataDeserializationSchema deserializer(
-            ChangeStreamChangelogMode mode, SpannerTableName table) {
-        return deserializer(mode, table, new ReadableMetadata[0]);
-    }
-
-    private static SpannerChangeStreamRowDataDeserializationSchema deserializer(
-            ChangeStreamChangelogMode mode, SpannerTableName table, ReadableMetadata... metadata) {
+            ChangeStreamRowLayout layout, SpannerTableName table, ReadableMetadata... metadata) {
         RowType rowType =
                 RowType.of(
                         new org.apache.flink.table.types.logical.LogicalType[] {
@@ -1048,8 +1377,7 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
                         Collections.emptyMap(),
                         Collections.emptyMap()),
                 table,
-                mode,
-                null,
+                layout,
                 metadata,
                 TypeInformation.of(RowData.class));
     }

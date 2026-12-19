@@ -38,12 +38,13 @@ import io.github.flink.gcp.connector.spanner.SpannerTableName;
 import io.github.flink.gcp.connector.spanner.table.sink.SpannerDynamicSink;
 import io.github.flink.gcp.connector.spanner.table.sink.WriterOptionsMapper;
 import io.github.flink.gcp.connector.spanner.table.source.ChangeStreamCoordinateColumns;
+import io.github.flink.gcp.connector.spanner.table.source.ChangeStreamRowLayout;
+import io.github.flink.gcp.connector.spanner.table.source.DebeziumEnvelopeLayout;
 import io.github.flink.gcp.connector.spanner.table.source.SpannerChangeStreamDynamicSource;
 import io.github.flink.gcp.connector.spanner.table.source.SpannerDynamicSource;
 
 import javax.annotation.Nullable;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -200,47 +201,92 @@ public final class SpannerDynamicTableFactory
         ReadableConfig config = helper.getOptions();
         validateCredentialsMode(config);
         DataType physicalType = context.getPhysicalRowDataType();
-        // Resolved before the schema is built: the coordinate columns are not watched table
-        // columns, so the schema the records are validated against leaves them out. Outside
-        // change-stream mode the options are refused by validateSourceMode below.
-        ChangeStreamCoordinateColumns coordinateColumns =
-                config.get(SpannerConnectorOptions.SCAN_MODE) == ScanMode.CHANGE_STREAM
-                        ? ChangeStreamCoordinateColumns.resolve(
-                                (RowType) physicalType.getLogicalType(),
-                                context.getPrimaryKeyIndexes(),
-                                optionalNonBlank(
-                                        config,
-                                        SpannerConnectorOptions
-                                                .SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN),
-                                optionalNonBlank(
-                                        config,
-                                        SpannerConnectorOptions.SCAN_CHANGE_STREAM_SEQUENCE_COLUMN),
-                                optionalNonBlank(
-                                        config,
-                                        SpannerConnectorOptions
-                                                .SCAN_CHANGE_STREAM_MOD_NUMBER_COLUMN))
-                        : null;
-        if (coordinateColumns != null) {
-            rejectCoordinatesInFullMode(config);
-            rejectMarkedCoordinateColumns(config, coordinateColumns);
+        RowType row = (RowType) physicalType.getLogicalType();
+        int[] key = context.getPrimaryKeyIndexes();
+        ChangeStreamRowLayout layout = null;
+        if (config.get(SpannerConnectorOptions.SCAN_MODE) == ScanMode.CHANGE_STREAM) {
+            String stream = changeStreamName(config);
+            ChangeStreamChangelogMode mode =
+                    config.getOptional(SpannerConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE)
+                            .orElseThrow(
+                                    () ->
+                                            new ValidationException(
+                                                    "scan.change-stream.changelog-mode is required when scan.mode=change-stream."));
+            layout =
+                    switch (mode) {
+                        case FULL -> {
+                            rejectCoordinates(
+                                    context,
+                                    "scan.change-stream.changelog-mode=full. Coordinates are valid only when scan.change-stream.changelog-mode=upsert. Read the commit-timestamp, sequence and mod-number metadata columns instead");
+                            yield new ChangeStreamRowLayout.Full();
+                        }
+                        case UPSERT -> {
+                            ChangeStreamCoordinateColumns coordinateColumns =
+                                    ChangeStreamCoordinateColumns.resolve(
+                                            row,
+                                            key,
+                                            optionalNonBlank(
+                                                    config,
+                                                    SpannerConnectorOptions
+                                                            .SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN),
+                                            optionalNonBlank(
+                                                    config,
+                                                    SpannerConnectorOptions
+                                                            .SCAN_CHANGE_STREAM_SEQUENCE_COLUMN),
+                                            optionalNonBlank(
+                                                    config,
+                                                    SpannerConnectorOptions
+                                                            .SCAN_CHANGE_STREAM_MOD_NUMBER_COLUMN));
+                            if (coordinateColumns != null) {
+                                rejectMarkedCoordinateColumns(config, coordinateColumns);
+                                row = coordinateColumns.getDataType();
+                                key = coordinateColumns.getDataPrimaryKeyIndexes();
+                            }
+                            if (key.length == 0) {
+                                throw new ValidationException(
+                                        "scan.change-stream.changelog-mode=upsert requires a PRIMARY KEY declared NOT ENFORCED in the table DDL.");
+                            }
+                            yield new ChangeStreamRowLayout.Upsert(coordinateColumns);
+                        }
+                        case ENVELOPE -> {
+                            rejectCoordinates(
+                                    context, "scan.change-stream.changelog-mode=envelope");
+                            if (key.length != 0) {
+                                throw new ValidationException(
+                                        "scan.change-stream.changelog-mode=envelope does not allow a PRIMARY KEY. Write a CREATE TABLE statement with before and after rows and optional key_<column> copies. An OPTIONS hint on a catalog table retains its PRIMARY KEY.");
+                            }
+                            DebeziumEnvelopeLayout envelope =
+                                    new DebeziumEnvelopeLayout(
+                                            row,
+                                            DatabaseDestination.of(
+                                                    config.get(SpannerConnectorOptions.PROJECT),
+                                                    config.get(SpannerConnectorOptions.INSTANCE),
+                                                    config.get(SpannerConnectorOptions.DATABASE)),
+                                            stream);
+                            row = envelope.getImageType();
+                            key = envelope.getKeyIndexes();
+                            yield envelope;
+                        }
+                    };
         }
         SpannerTableSchemaConverter schema =
-                coordinateColumns == null
-                        ? createSchema(context, config, physicalType)
-                        : createSchema(
-                                config,
-                                coordinateColumns.getDataType(),
-                                coordinateColumns.getDataPrimaryKeyIndexes());
+                createSchema(
+                        config,
+                        row,
+                        key,
+                        layout instanceof DebeziumEnvelopeLayout
+                                ? SpannerTableSchemaConverter.Declaration.ENVELOPE
+                                : SpannerTableSchemaConverter.Declaration.TABLE);
         validateSourceMode(context.getCatalogTable().getOptions(), config, schema);
         // After the check that refuses an option outright; see validateEndpoints.
         validateEndpoints(config);
         // Before anything else parses the name, so a malformed one is reported under the key the
         // DDL wrote.
         SpannerTableName table = tableName(context.getCatalogTable().getOptions(), config);
-        if (config.get(SpannerConnectorOptions.SCAN_MODE) == ScanMode.CHANGE_STREAM) {
+        if (layout != null) {
             return SpannerChangeStreamDynamicSource.from(
                     schema,
-                    coordinateColumns,
+                    layout,
                     physicalType,
                     config,
                     table,
@@ -257,37 +303,6 @@ public final class SpannerDynamicTableFactory
                 physicalType,
                 config,
                 SpannerTableLineage.from(context.getObjectIdentifier().asSummaryString(), config));
-    }
-
-    /**
-     * Refuses a generated column outside the declared primary key: Spanner change streams do not
-     * watch one outside Spanner's primary key, so no record carries its value, and the converter
-     * would fail on the first record rather than invent a {@code NULL} for it (docs/adr/0105). A
-     * generated key column is watched. The check can only see the key the DDL declares, so a table
-     * that leaves Spanner's key undeclared is refused for a generated key column too, and the
-     * message says how to answer that.
-     */
-    private static void rejectUnwatchedGeneratedColumns(SpannerTableSchemaConverter schema) {
-        Set<Integer> key = new HashSet<>();
-        for (int index : schema.getPrimaryKeyIndexes()) {
-            key.add(index);
-        }
-        List<String> unwatched = new ArrayList<>();
-        for (SpannerTableSchemaConverter.Column column : schema.getColumns()) {
-            if (column.isGenerated() && !key.contains(column.getIndex())) {
-                unwatched.add(column.getName());
-            }
-        }
-        if (!unwatched.isEmpty()) {
-            throw new ValidationException(
-                    "scan.mode=change-stream cannot read the generated columns "
-                            + unwatched
-                            + ", which are outside the declared PRIMARY KEY: Spanner change"
-                            + " streams do not watch a generated column outside the primary key,"
-                            + " so no change record carries its value. Declare the table's"
-                            + " Spanner primary key, or read the change stream through a table"
-                            + " that does not declare these columns.");
-        }
     }
 
     /**
@@ -390,18 +405,21 @@ public final class SpannerDynamicTableFactory
                 LookupOptions.FULL_CACHE_PERIODIC_RELOAD_SCHEDULE_MODE,
                 LookupOptions.FULL_CACHE_TIMED_RELOAD_ISO_TIME,
                 LookupOptions.FULL_CACHE_TIMED_RELOAD_INTERVAL_IN_DAYS);
-        requireNonBlank(config, SpannerConnectorOptions.SCAN_CHANGE_STREAM_NAME);
-        ChangeStreamChangelogMode changelog =
-                config.getOptional(SpannerConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE)
-                        .orElseThrow(
-                                () ->
-                                        new ValidationException(
-                                                "scan.change-stream.changelog-mode is required when scan.mode=change-stream."));
-        if (changelog == ChangeStreamChangelogMode.UPSERT && !schema.hasPrimaryKey()) {
+        List<String> unwatched = schema.unwatchedGeneratedColumns();
+        if (!unwatched.isEmpty()) {
+            String remedy =
+                    switch (config.get(SpannerConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE)) {
+                        case FULL, UPSERT ->
+                                ", which are outside the declared PRIMARY KEY. Declare the table's Spanner primary key";
+                        case ENVELOPE ->
+                                ", which have no key_<column> copies. Declare key_<column> copies for the entire Spanner primary key";
+                    };
             throw new ValidationException(
-                    "scan.change-stream.changelog-mode=upsert requires a PRIMARY KEY declared NOT ENFORCED in the table DDL.");
+                    "scan.mode=change-stream cannot read the generated columns "
+                            + unwatched
+                            + remedy
+                            + " or omit these fields from the schema and generated-columns.");
         }
-        rejectUnwatchedGeneratedColumns(schema);
         ChangeStreamStartPositionMapper.validate(config, supplied);
     }
 
@@ -452,26 +470,13 @@ public final class SpannerDynamicTableFactory
         }
     }
 
-    /**
-     * Refuses the coordinate columns in {@code full} mode. A retraction there must repeat the row
-     * it retracts, and an {@code UPDATE_BEFORE} or {@code DELETE} would carry the retracting
-     * change's coordinates instead of those of the row it withdraws. {@code full} mode plans no
-     * {@code ChangelogNormalize} unless {@code table.exec.source.cdc-events-duplicate} is set, so
-     * there the metadata columns already serve it.
-     */
-    private static void rejectCoordinatesInFullMode(ReadableConfig config) {
-        if (config.getOptional(SpannerConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE)
-                        .orElse(null)
-                == ChangeStreamChangelogMode.FULL) {
-            throw new ValidationException(
-                    "scan.change-stream.commit-timestamp-column, sequence-column and"
-                            + " mod-number-column are valid only when"
-                            + " scan.change-stream.changelog-mode=upsert: in full mode a"
-                            + " retraction would carry the retracting change's coordinates"
-                            + " rather than those of the row it withdraws. Read the"
-                            + " commit-timestamp, sequence and mod-number metadata columns"
-                            + " instead.");
-        }
+    private static void rejectCoordinates(Context context, String incompatibleWith) {
+        rejectSupplied(
+                context.getCatalogTable().getOptions(),
+                incompatibleWith,
+                SpannerConnectorOptions.SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN,
+                SpannerConnectorOptions.SCAN_CHANGE_STREAM_SEQUENCE_COLUMN,
+                SpannerConnectorOptions.SCAN_CHANGE_STREAM_MOD_NUMBER_COLUMN);
     }
 
     /**
@@ -535,7 +540,8 @@ public final class SpannerDynamicTableFactory
         return value;
     }
 
-    private static void requireNonBlank(ReadableConfig config, ConfigOption<String> option) {
+    private static String changeStreamName(ReadableConfig config) {
+        ConfigOption<String> option = SpannerConnectorOptions.SCAN_CHANGE_STREAM_NAME;
         String value =
                 config.getOptional(option)
                         .orElseThrow(
@@ -546,6 +552,11 @@ public final class SpannerDynamicTableFactory
         if (value.isBlank()) {
             throw new ValidationException(option.key() + " must not be blank.");
         }
+        if (!value.equals(value.trim())) {
+            throw new ValidationException(
+                    option.key() + " must not have leading or trailing whitespace.");
+        }
+        return value;
     }
 
     /**
@@ -616,11 +627,17 @@ public final class SpannerDynamicTableFactory
     private static SpannerTableSchemaConverter createSchema(
             Context context, ReadableConfig config, DataType physicalType) {
         return createSchema(
-                config, (RowType) physicalType.getLogicalType(), context.getPrimaryKeyIndexes());
+                config,
+                (RowType) physicalType.getLogicalType(),
+                context.getPrimaryKeyIndexes(),
+                SpannerTableSchemaConverter.Declaration.TABLE);
     }
 
     private static SpannerTableSchemaConverter createSchema(
-            ReadableConfig config, RowType rowType, int[] primaryKeyIndexes) {
+            ReadableConfig config,
+            RowType rowType,
+            int[] primaryKeyIndexes,
+            SpannerTableSchemaConverter.Declaration declaration) {
         return SpannerTableSchemaConverter.of(
                 rowType,
                 primaryKeyIndexes,
@@ -634,6 +651,7 @@ public final class SpannerDynamicTableFactory
                 config.getOptional(SpannerConnectorOptions.PROTO_TYPE_NAMES)
                         .orElse(Collections.emptyMap()),
                 config.getOptional(SpannerConnectorOptions.ENUM_TYPE_NAMES)
-                        .orElse(Collections.emptyMap()));
+                        .orElse(Collections.emptyMap()),
+                declaration);
     }
 }

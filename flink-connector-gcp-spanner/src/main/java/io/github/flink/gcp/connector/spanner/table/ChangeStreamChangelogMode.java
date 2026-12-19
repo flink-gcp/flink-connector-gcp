@@ -18,7 +18,7 @@ package io.github.flink.gcp.connector.spanner.table;
 
 import org.apache.flink.annotation.PublicEvolving;
 
-/** The relational changelog emitted from Spanner data-change records. */
+/** How the change-stream source shapes Spanner data-change records. */
 @PublicEvolving
 public enum ChangeStreamChangelogMode {
 
@@ -26,7 +26,10 @@ public enum ChangeStreamChangelogMode {
     FULL("full"),
 
     /** Emit inserts, update-after rows, and key-only deletes. */
-    UPSERT("upsert");
+    UPSERT("upsert"),
+
+    /** Emit one insert-only Debezium-shaped envelope per modification. */
+    ENVELOPE("envelope");
 
     private final String value;
 
