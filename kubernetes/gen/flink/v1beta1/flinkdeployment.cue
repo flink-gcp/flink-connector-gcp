@@ -21,10 +21,20 @@ package v1beta1
 #FlinkDeployment: {
 	_embeddedResource
 	spec?: {
-		flinkConfiguration?: null | bool | number | string | [...] | {
-			...
-		}
-		flinkVersion?:    "v1_13" | "v1_14" | "v1_15" | "v1_16" | "v1_17" | "v1_18" | "v1_19" | "v1_20" | "v2_0" | "v2_1" | "v2_2" | "v2_3" | "v2_4"
+		flinkConfiguration?: null | bool | number | string | [...] | {...}
+		flinkVersion?: "v1_13" |
+			"v1_14" |
+			"v1_15" |
+			"v1_16" |
+			"v1_17" |
+			"v1_18" |
+			"v1_19" |
+			"v1_20" |
+			"v2_0" |
+			"v2_1" |
+			"v2_2" |
+			"v2_3" |
+			"v2_4"
 		image?:           string
 		imagePullPolicy?: string
 		ingress?: {
@@ -33,13 +43,13 @@ package v1beta1
 			labels?: [string]: string
 			template?: string
 			tls?: [...{
-				hosts?: [...string]
+				hosts?:      [...string]
 				secretName?: string
 			}]
 		}
 		job?: {
-			allowNonRestoredState?: bool
-			args?: [...string]
+			allowNonRestoredState?:  bool
+			args?:                   [...string]
 			autoscalerResetNonce?:   int
 			checkpointTriggerNonce?: int
 			entryClass?:             string
@@ -60,14 +70,14 @@ package v1beta1
 					creationTimestamp?:          string
 					deletionGracePeriodSeconds?: int
 					deletionTimestamp?:          string
-					finalizers?: [...string]
-					generateName?: string
-					generation?:   int
+					finalizers?:                 [...string]
+					generateName?:               string
+					generation?:                 int
 					labels?: [string]: string
 					managedFields?: [...{
-						apiVersion?: string
-						fieldsType?: string
-						fieldsV1?: {}
+						apiVersion?:  string
+						fieldsType?:  string
+						fieldsV1?:    {}
 						manager?:     string
 						operation?:   string
 						subresource?: string
@@ -96,12 +106,12 @@ package v1beta1
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchFields?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 								}
 								weight?: int
@@ -110,12 +120,12 @@ package v1beta1
 								matchExpressions?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 								matchFields?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 							}]
 						}
@@ -126,21 +136,21 @@ package v1beta1
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
-									matchLabelKeys?: [...string]
+									matchLabelKeys?:    [...string]
 									mismatchLabelKeys?: [...string]
 									namespaceSelector?: {
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
-									namespaces?: [...string]
+									namespaces?:  [...string]
 									topologyKey?: string
 								}
 								weight?: int
@@ -150,21 +160,21 @@ package v1beta1
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								matchLabelKeys?: [...string]
+								matchLabelKeys?:    [...string]
 								mismatchLabelKeys?: [...string]
 								namespaceSelector?: {
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								namespaces?: [...string]
+								namespaces?:  [...string]
 								topologyKey?: string
 							}]
 						}
@@ -175,21 +185,21 @@ package v1beta1
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
-									matchLabelKeys?: [...string]
+									matchLabelKeys?:    [...string]
 									mismatchLabelKeys?: [...string]
 									namespaceSelector?: {
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
-									namespaces?: [...string]
+									namespaces?:  [...string]
 									topologyKey?: string
 								}
 								weight?: int
@@ -199,28 +209,28 @@ package v1beta1
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								matchLabelKeys?: [...string]
+								matchLabelKeys?:    [...string]
 								mismatchLabelKeys?: [...string]
 								namespaceSelector?: {
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								namespaces?: [...string]
+								namespaces?:  [...string]
 								topologyKey?: string
 							}]
 						}
 					}
 					automountServiceAccountToken?: bool
 					containers?: [...{
-						args?: [...string]
+						args?:    [...string]
 						command?: [...string]
 						env?: [...{
 							name?:  string
@@ -243,8 +253,8 @@ package v1beta1
 								}
 								resourceFieldRef?: {
 									containerName?: string
-									divisor?: matchN(>=1, [int, string]) & (int | string)
-									resource?: string
+									divisor?:       matchN(>=1, [int, string]) & (int | string)
+									resource?:      string
 								}
 								secretKeyRef?: {
 									key?:      string
@@ -275,8 +285,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -293,8 +303,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -318,8 +328,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -353,8 +363,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -376,7 +386,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartPolicy?: string
@@ -384,7 +394,7 @@ package v1beta1
 							action?: string
 							exitCodes?: {
 								operator?: string
-								values?: [...int]
+								values?:   [...int]
 							}
 						}]
 						securityContext?: {
@@ -394,7 +404,7 @@ package v1beta1
 								type?:             string
 							}
 							capabilities?: {
-								add?: [...string]
+								add?:  [...string]
 								drop?: [...string]
 							}
 							privileged?:             bool
@@ -433,8 +443,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -478,7 +488,7 @@ package v1beta1
 					dnsPolicy?:          string
 					enableServiceLinks?: bool
 					ephemeralContainers?: [...{
-						args?: [...string]
+						args?:    [...string]
 						command?: [...string]
 						env?: [...{
 							name?:  string
@@ -501,8 +511,8 @@ package v1beta1
 								}
 								resourceFieldRef?: {
 									containerName?: string
-									divisor?: matchN(>=1, [int, string]) & (int | string)
-									resource?: string
+									divisor?:       matchN(>=1, [int, string]) & (int | string)
+									resource?:      string
 								}
 								secretKeyRef?: {
 									key?:      string
@@ -533,8 +543,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -551,8 +561,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -576,8 +586,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -611,8 +621,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -634,7 +644,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartPolicy?: string
@@ -642,7 +652,7 @@ package v1beta1
 							action?: string
 							exitCodes?: {
 								operator?: string
-								values?: [...int]
+								values?:   [...int]
 							}
 						}]
 						securityContext?: {
@@ -652,7 +662,7 @@ package v1beta1
 								type?:             string
 							}
 							capabilities?: {
-								add?: [...string]
+								add?:  [...string]
 								drop?: [...string]
 							}
 							privileged?:             bool
@@ -691,8 +701,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -728,7 +738,7 @@ package v1beta1
 					}]
 					hostAliases?: [...{
 						hostnames?: [...string]
-						ip?: string
+						ip?:        string
 					}]
 					hostIPC?:          bool
 					hostNetwork?:      bool
@@ -736,11 +746,9 @@ package v1beta1
 					hostUsers?:        bool
 					hostname?:         string
 					hostnameOverride?: string
-					imagePullSecrets?: [...{
-						name?: string
-					}]
+					imagePullSecrets?: [...{name?: string}]
 					initContainers?: [...{
-						args?: [...string]
+						args?:    [...string]
 						command?: [...string]
 						env?: [...{
 							name?:  string
@@ -763,8 +771,8 @@ package v1beta1
 								}
 								resourceFieldRef?: {
 									containerName?: string
-									divisor?: matchN(>=1, [int, string]) & (int | string)
-									resource?: string
+									divisor?:       matchN(>=1, [int, string]) & (int | string)
+									resource?:      string
 								}
 								secretKeyRef?: {
 									key?:      string
@@ -795,8 +803,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -813,8 +821,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -838,8 +846,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -873,8 +881,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -896,7 +904,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartPolicy?: string
@@ -904,7 +912,7 @@ package v1beta1
 							action?: string
 							exitCodes?: {
 								operator?: string
-								values?: [...int]
+								values?:   [...int]
 							}
 						}]
 						securityContext?: {
@@ -914,7 +922,7 @@ package v1beta1
 								type?:             string
 							}
 							capabilities?: {
-								add?: [...string]
+								add?:  [...string]
 								drop?: [...string]
 							}
 							privileged?:             bool
@@ -953,8 +961,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -990,13 +998,11 @@ package v1beta1
 					nodeName?: string
 					nodeSelector?: [string]: string
 					os?: name?:              string
-					overhead?: [string]: matchN(>=1, [int, string]) & (int | string)
+					overhead?: [string]:     matchN(>=1, [int, string]) & (int | string)
 					preemptionPolicy?:  string
 					priority?:          int
 					priorityClassName?: string
-					readinessGates?: [...{
-						conditionType?: string
-					}]
+					readinessGates?:    [...{conditionType?: string}]
 					resourceClaims?: [...{
 						name?:                      string
 						resourceClaimName?:         string
@@ -1007,15 +1013,13 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					restartPolicy?:    string
 					runtimeClassName?: string
 					schedulerName?:    string
-					schedulingGates?: [...{
-						name?: string
-					}]
+					schedulingGates?:  [...{name?: string}]
 					schedulingGroup?: podGroupName?: string
 					securityContext?: {
 						appArmorProfile?: {
@@ -1038,7 +1042,7 @@ package v1beta1
 							localhostProfile?: string
 							type?:             string
 						}
-						supplementalGroups?: [...int]
+						supplementalGroups?:       [...int]
 						supplementalGroupsPolicy?: string
 						sysctls?: [...{
 							name?:  string
@@ -1069,11 +1073,11 @@ package v1beta1
 							matchExpressions?: [...{
 								key?:      string
 								operator?: string
-								values?: [...string]
+								values?:   [...string]
 							}]
 							matchLabels?: [string]: string
 						}
-						matchLabelKeys?: [...string]
+						matchLabelKeys?:     [...string]
 						maxSkew?:            int
 						minDomains?:         int
 						nodeAffinityPolicy?: string
@@ -1102,7 +1106,7 @@ package v1beta1
 							shareName?:  string
 						}
 						cephfs?: {
-							monitors?: [...string]
+							monitors?:   [...string]
 							path?:       string
 							readOnly?:   bool
 							secretFile?: string
@@ -1143,13 +1147,13 @@ package v1beta1
 								path?: string
 								resourceFieldRef?: {
 									containerName?: string
-									divisor?: matchN(>=1, [int, string]) & (int | string)
-									resource?: string
+									divisor?:       matchN(>=1, [int, string]) & (int | string)
+									resource?:      string
 								}
 							}]
 						}
 						emptyDir?: {
-							medium?: string
+							medium?:    string
 							sizeLimit?: matchN(>=1, [int, string]) & (int | string)
 						}
 						ephemeral?: volumeClaimTemplate?: {
@@ -1158,14 +1162,14 @@ package v1beta1
 								creationTimestamp?:          string
 								deletionGracePeriodSeconds?: int
 								deletionTimestamp?:          string
-								finalizers?: [...string]
-								generateName?: string
-								generation?:   int
+								finalizers?:                 [...string]
+								generateName?:               string
+								generation?:                 int
 								labels?: [string]: string
 								managedFields?: [...{
-									apiVersion?: string
-									fieldsType?: string
-									fieldsV1?: {}
+									apiVersion?:  string
+									fieldsType?:  string
+									fieldsV1?:    {}
 									manager?:     string
 									operation?:   string
 									subresource?: string
@@ -1199,14 +1203,14 @@ package v1beta1
 									namespace?: string
 								}
 								resources?: {
-									limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+									limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 									requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 								}
 								selector?: {
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
@@ -1217,11 +1221,11 @@ package v1beta1
 							}
 						}
 						fc?: {
-							fsType?:   string
-							lun?:      int
-							readOnly?: bool
+							fsType?:     string
+							lun?:        int
+							readOnly?:   bool
 							targetWWNs?: [...string]
-							wwids?: [...string]
+							wwids?:      [...string]
 						}
 						flexVolume?: {
 							driver?: string
@@ -1266,8 +1270,8 @@ package v1beta1
 							iqn?:               string
 							iscsiInterface?:    string
 							lun?:               int
-							portals?: [...string]
-							readOnly?: bool
+							portals?:           [...string]
+							readOnly?:          bool
 							secretRef?: name?: string
 							targetPortal?: string
 						}
@@ -1298,7 +1302,7 @@ package v1beta1
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
@@ -1325,8 +1329,8 @@ package v1beta1
 									path?: string
 									resourceFieldRef?: {
 										containerName?: string
-										divisor?: matchN(>=1, [int, string]) & (int | string)
-										resource?: string
+										divisor?:       matchN(>=1, [int, string]) & (int | string)
+										resource?:      string
 									}
 								}]
 								podCertificate?: {
@@ -1363,9 +1367,9 @@ package v1beta1
 							volume?:   string
 						}
 						rbd?: {
-							fsType?:  string
-							image?:   string
-							keyring?: string
+							fsType?:   string
+							image?:    string
+							keyring?:  string
 							monitors?: [...string]
 							pool?:     string
 							readOnly?: bool
@@ -1456,7 +1460,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartCount?: int
@@ -1479,9 +1483,9 @@ package v1beta1
 						}
 						stopSignal?: string
 						user?: linux?: {
-							gid?: int
+							gid?:                int
 							supplementalGroups?: [...int]
-							uid?: int
+							uid?:                int
 						}
 						volumeMounts?: [...{
 							mountPath?:         string
@@ -1527,7 +1531,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartCount?: int
@@ -1550,9 +1554,9 @@ package v1beta1
 						}
 						stopSignal?: string
 						user?: linux?: {
-							gid?: int
+							gid?:                int
 							supplementalGroups?: [...int]
-							uid?: int
+							uid?:                int
 						}
 						volumeMounts?: [...{
 							mountPath?:         string
@@ -1570,10 +1574,8 @@ package v1beta1
 						}]
 						resourceClaimName?: string
 					}
-					hostIP?: string
-					hostIPs?: [...{
-						ip?: string
-					}]
+					hostIP?:  string
+					hostIPs?: [...{ip?: string}]
 					initContainerStatuses?: [...{
 						allocatedResources?: [string]: matchN(>=1, [int, string]) & (int | string)
 						allocatedResourcesStatus?: [...{
@@ -1610,7 +1612,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartCount?: int
@@ -1633,9 +1635,9 @@ package v1beta1
 						}
 						stopSignal?: string
 						user?: linux?: {
-							gid?: int
+							gid?:                int
 							supplementalGroups?: [...int]
-							uid?: int
+							uid?:                int
 						}
 						volumeMounts?: [...{
 							mountPath?:         string
@@ -1647,7 +1649,7 @@ package v1beta1
 					}]
 					message?: string
 					nodeAllocatableResourceClaimStatuses?: [...{
-						containers?: [...string]
+						containers?:        [...string]
 						resourceClaimName?: string
 						resources?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}]
@@ -1655,12 +1657,10 @@ package v1beta1
 					observedGeneration?: int
 					phase?:              string
 					podIP?:              string
-					podIPs?: [...{
-						ip?: string
-					}]
-					qosClass?: string
-					reason?:   string
-					resize?:   string
+					podIPs?:             [...{ip?: string}]
+					qosClass?:           string
+					reason?:             string
+					resize?:             string
 					resourceClaimStatuses?: [...{
 						name?:              string
 						resourceClaimName?: string
@@ -1670,7 +1670,7 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					startTime?: string
@@ -1687,7 +1687,7 @@ package v1beta1
 					name?:    string
 					request?: string
 				}]
-				limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+				limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 				requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 			}
 		}
@@ -1701,14 +1701,14 @@ package v1beta1
 				creationTimestamp?:          string
 				deletionGracePeriodSeconds?: int
 				deletionTimestamp?:          string
-				finalizers?: [...string]
-				generateName?: string
-				generation?:   int
+				finalizers?:                 [...string]
+				generateName?:               string
+				generation?:                 int
 				labels?: [string]: string
 				managedFields?: [...{
-					apiVersion?: string
-					fieldsType?: string
-					fieldsV1?: {}
+					apiVersion?:  string
+					fieldsType?:  string
+					fieldsV1?:    {}
 					manager?:     string
 					operation?:   string
 					subresource?: string
@@ -1737,12 +1737,12 @@ package v1beta1
 								matchExpressions?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 								matchFields?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 							}
 							weight?: int
@@ -1751,12 +1751,12 @@ package v1beta1
 							matchExpressions?: [...{
 								key?:      string
 								operator?: string
-								values?: [...string]
+								values?:   [...string]
 							}]
 							matchFields?: [...{
 								key?:      string
 								operator?: string
-								values?: [...string]
+								values?:   [...string]
 							}]
 						}]
 					}
@@ -1767,21 +1767,21 @@ package v1beta1
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								matchLabelKeys?: [...string]
+								matchLabelKeys?:    [...string]
 								mismatchLabelKeys?: [...string]
 								namespaceSelector?: {
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								namespaces?: [...string]
+								namespaces?:  [...string]
 								topologyKey?: string
 							}
 							weight?: int
@@ -1791,21 +1791,21 @@ package v1beta1
 								matchExpressions?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 								matchLabels?: [string]: string
 							}
-							matchLabelKeys?: [...string]
+							matchLabelKeys?:    [...string]
 							mismatchLabelKeys?: [...string]
 							namespaceSelector?: {
 								matchExpressions?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 								matchLabels?: [string]: string
 							}
-							namespaces?: [...string]
+							namespaces?:  [...string]
 							topologyKey?: string
 						}]
 					}
@@ -1816,21 +1816,21 @@ package v1beta1
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								matchLabelKeys?: [...string]
+								matchLabelKeys?:    [...string]
 								mismatchLabelKeys?: [...string]
 								namespaceSelector?: {
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								namespaces?: [...string]
+								namespaces?:  [...string]
 								topologyKey?: string
 							}
 							weight?: int
@@ -1840,28 +1840,28 @@ package v1beta1
 								matchExpressions?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 								matchLabels?: [string]: string
 							}
-							matchLabelKeys?: [...string]
+							matchLabelKeys?:    [...string]
 							mismatchLabelKeys?: [...string]
 							namespaceSelector?: {
 								matchExpressions?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 								matchLabels?: [string]: string
 							}
-							namespaces?: [...string]
+							namespaces?:  [...string]
 							topologyKey?: string
 						}]
 					}
 				}
 				automountServiceAccountToken?: bool
 				containers?: [...{
-					args?: [...string]
+					args?:    [...string]
 					command?: [...string]
 					env?: [...{
 						name?:  string
@@ -1884,8 +1884,8 @@ package v1beta1
 							}
 							resourceFieldRef?: {
 								containerName?: string
-								divisor?: matchN(>=1, [int, string]) & (int | string)
-								resource?: string
+								divisor?:       matchN(>=1, [int, string]) & (int | string)
+								resource?:      string
 							}
 							secretKeyRef?: {
 								key?:      string
@@ -1916,8 +1916,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							sleep?: seconds?: int
@@ -1934,8 +1934,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							sleep?: seconds?: int
@@ -1959,8 +1959,8 @@ package v1beta1
 								name?:  string
 								value?: string
 							}]
-							path?: string
-							port?: matchN(>=1, [int, string]) & (int | string)
+							path?:   string
+							port?:   matchN(>=1, [int, string]) & (int | string)
 							scheme?: string
 						}
 						initialDelaySeconds?: int
@@ -1994,8 +1994,8 @@ package v1beta1
 								name?:  string
 								value?: string
 							}]
-							path?: string
-							port?: matchN(>=1, [int, string]) & (int | string)
+							path?:   string
+							port?:   matchN(>=1, [int, string]) & (int | string)
 							scheme?: string
 						}
 						initialDelaySeconds?: int
@@ -2017,7 +2017,7 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					restartPolicy?: string
@@ -2025,7 +2025,7 @@ package v1beta1
 						action?: string
 						exitCodes?: {
 							operator?: string
-							values?: [...int]
+							values?:   [...int]
 						}
 					}]
 					securityContext?: {
@@ -2035,7 +2035,7 @@ package v1beta1
 							type?:             string
 						}
 						capabilities?: {
-							add?: [...string]
+							add?:  [...string]
 							drop?: [...string]
 						}
 						privileged?:             bool
@@ -2074,8 +2074,8 @@ package v1beta1
 								name?:  string
 								value?: string
 							}]
-							path?: string
-							port?: matchN(>=1, [int, string]) & (int | string)
+							path?:   string
+							port?:   matchN(>=1, [int, string]) & (int | string)
 							scheme?: string
 						}
 						initialDelaySeconds?: int
@@ -2119,7 +2119,7 @@ package v1beta1
 				dnsPolicy?:          string
 				enableServiceLinks?: bool
 				ephemeralContainers?: [...{
-					args?: [...string]
+					args?:    [...string]
 					command?: [...string]
 					env?: [...{
 						name?:  string
@@ -2142,8 +2142,8 @@ package v1beta1
 							}
 							resourceFieldRef?: {
 								containerName?: string
-								divisor?: matchN(>=1, [int, string]) & (int | string)
-								resource?: string
+								divisor?:       matchN(>=1, [int, string]) & (int | string)
+								resource?:      string
 							}
 							secretKeyRef?: {
 								key?:      string
@@ -2174,8 +2174,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							sleep?: seconds?: int
@@ -2192,8 +2192,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							sleep?: seconds?: int
@@ -2217,8 +2217,8 @@ package v1beta1
 								name?:  string
 								value?: string
 							}]
-							path?: string
-							port?: matchN(>=1, [int, string]) & (int | string)
+							path?:   string
+							port?:   matchN(>=1, [int, string]) & (int | string)
 							scheme?: string
 						}
 						initialDelaySeconds?: int
@@ -2252,8 +2252,8 @@ package v1beta1
 								name?:  string
 								value?: string
 							}]
-							path?: string
-							port?: matchN(>=1, [int, string]) & (int | string)
+							path?:   string
+							port?:   matchN(>=1, [int, string]) & (int | string)
 							scheme?: string
 						}
 						initialDelaySeconds?: int
@@ -2275,7 +2275,7 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					restartPolicy?: string
@@ -2283,7 +2283,7 @@ package v1beta1
 						action?: string
 						exitCodes?: {
 							operator?: string
-							values?: [...int]
+							values?:   [...int]
 						}
 					}]
 					securityContext?: {
@@ -2293,7 +2293,7 @@ package v1beta1
 							type?:             string
 						}
 						capabilities?: {
-							add?: [...string]
+							add?:  [...string]
 							drop?: [...string]
 						}
 						privileged?:             bool
@@ -2332,8 +2332,8 @@ package v1beta1
 								name?:  string
 								value?: string
 							}]
-							path?: string
-							port?: matchN(>=1, [int, string]) & (int | string)
+							path?:   string
+							port?:   matchN(>=1, [int, string]) & (int | string)
 							scheme?: string
 						}
 						initialDelaySeconds?: int
@@ -2369,7 +2369,7 @@ package v1beta1
 				}]
 				hostAliases?: [...{
 					hostnames?: [...string]
-					ip?: string
+					ip?:        string
 				}]
 				hostIPC?:          bool
 				hostNetwork?:      bool
@@ -2377,11 +2377,9 @@ package v1beta1
 				hostUsers?:        bool
 				hostname?:         string
 				hostnameOverride?: string
-				imagePullSecrets?: [...{
-					name?: string
-				}]
+				imagePullSecrets?: [...{name?: string}]
 				initContainers?: [...{
-					args?: [...string]
+					args?:    [...string]
 					command?: [...string]
 					env?: [...{
 						name?:  string
@@ -2404,8 +2402,8 @@ package v1beta1
 							}
 							resourceFieldRef?: {
 								containerName?: string
-								divisor?: matchN(>=1, [int, string]) & (int | string)
-								resource?: string
+								divisor?:       matchN(>=1, [int, string]) & (int | string)
+								resource?:      string
 							}
 							secretKeyRef?: {
 								key?:      string
@@ -2436,8 +2434,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							sleep?: seconds?: int
@@ -2454,8 +2452,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							sleep?: seconds?: int
@@ -2479,8 +2477,8 @@ package v1beta1
 								name?:  string
 								value?: string
 							}]
-							path?: string
-							port?: matchN(>=1, [int, string]) & (int | string)
+							path?:   string
+							port?:   matchN(>=1, [int, string]) & (int | string)
 							scheme?: string
 						}
 						initialDelaySeconds?: int
@@ -2514,8 +2512,8 @@ package v1beta1
 								name?:  string
 								value?: string
 							}]
-							path?: string
-							port?: matchN(>=1, [int, string]) & (int | string)
+							path?:   string
+							port?:   matchN(>=1, [int, string]) & (int | string)
 							scheme?: string
 						}
 						initialDelaySeconds?: int
@@ -2537,7 +2535,7 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					restartPolicy?: string
@@ -2545,7 +2543,7 @@ package v1beta1
 						action?: string
 						exitCodes?: {
 							operator?: string
-							values?: [...int]
+							values?:   [...int]
 						}
 					}]
 					securityContext?: {
@@ -2555,7 +2553,7 @@ package v1beta1
 							type?:             string
 						}
 						capabilities?: {
-							add?: [...string]
+							add?:  [...string]
 							drop?: [...string]
 						}
 						privileged?:             bool
@@ -2594,8 +2592,8 @@ package v1beta1
 								name?:  string
 								value?: string
 							}]
-							path?: string
-							port?: matchN(>=1, [int, string]) & (int | string)
+							path?:   string
+							port?:   matchN(>=1, [int, string]) & (int | string)
 							scheme?: string
 						}
 						initialDelaySeconds?: int
@@ -2631,13 +2629,11 @@ package v1beta1
 				nodeName?: string
 				nodeSelector?: [string]: string
 				os?: name?:              string
-				overhead?: [string]: matchN(>=1, [int, string]) & (int | string)
+				overhead?: [string]:     matchN(>=1, [int, string]) & (int | string)
 				preemptionPolicy?:  string
 				priority?:          int
 				priorityClassName?: string
-				readinessGates?: [...{
-					conditionType?: string
-				}]
+				readinessGates?:    [...{conditionType?: string}]
 				resourceClaims?: [...{
 					name?:                      string
 					resourceClaimName?:         string
@@ -2648,15 +2644,13 @@ package v1beta1
 						name?:    string
 						request?: string
 					}]
-					limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+					limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 					requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 				}
 				restartPolicy?:    string
 				runtimeClassName?: string
 				schedulerName?:    string
-				schedulingGates?: [...{
-					name?: string
-				}]
+				schedulingGates?:  [...{name?: string}]
 				schedulingGroup?: podGroupName?: string
 				securityContext?: {
 					appArmorProfile?: {
@@ -2679,7 +2673,7 @@ package v1beta1
 						localhostProfile?: string
 						type?:             string
 					}
-					supplementalGroups?: [...int]
+					supplementalGroups?:       [...int]
 					supplementalGroupsPolicy?: string
 					sysctls?: [...{
 						name?:  string
@@ -2710,11 +2704,11 @@ package v1beta1
 						matchExpressions?: [...{
 							key?:      string
 							operator?: string
-							values?: [...string]
+							values?:   [...string]
 						}]
 						matchLabels?: [string]: string
 					}
-					matchLabelKeys?: [...string]
+					matchLabelKeys?:     [...string]
 					maxSkew?:            int
 					minDomains?:         int
 					nodeAffinityPolicy?: string
@@ -2743,7 +2737,7 @@ package v1beta1
 						shareName?:  string
 					}
 					cephfs?: {
-						monitors?: [...string]
+						monitors?:   [...string]
 						path?:       string
 						readOnly?:   bool
 						secretFile?: string
@@ -2784,13 +2778,13 @@ package v1beta1
 							path?: string
 							resourceFieldRef?: {
 								containerName?: string
-								divisor?: matchN(>=1, [int, string]) & (int | string)
-								resource?: string
+								divisor?:       matchN(>=1, [int, string]) & (int | string)
+								resource?:      string
 							}
 						}]
 					}
 					emptyDir?: {
-						medium?: string
+						medium?:    string
 						sizeLimit?: matchN(>=1, [int, string]) & (int | string)
 					}
 					ephemeral?: volumeClaimTemplate?: {
@@ -2799,14 +2793,14 @@ package v1beta1
 							creationTimestamp?:          string
 							deletionGracePeriodSeconds?: int
 							deletionTimestamp?:          string
-							finalizers?: [...string]
-							generateName?: string
-							generation?:   int
+							finalizers?:                 [...string]
+							generateName?:               string
+							generation?:                 int
 							labels?: [string]: string
 							managedFields?: [...{
-								apiVersion?: string
-								fieldsType?: string
-								fieldsV1?: {}
+								apiVersion?:  string
+								fieldsType?:  string
+								fieldsV1?:    {}
 								manager?:     string
 								operation?:   string
 								subresource?: string
@@ -2840,14 +2834,14 @@ package v1beta1
 								namespace?: string
 							}
 							resources?: {
-								limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+								limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 								requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 							}
 							selector?: {
 								matchExpressions?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 								matchLabels?: [string]: string
 							}
@@ -2858,11 +2852,11 @@ package v1beta1
 						}
 					}
 					fc?: {
-						fsType?:   string
-						lun?:      int
-						readOnly?: bool
+						fsType?:     string
+						lun?:        int
+						readOnly?:   bool
 						targetWWNs?: [...string]
-						wwids?: [...string]
+						wwids?:      [...string]
 					}
 					flexVolume?: {
 						driver?: string
@@ -2907,8 +2901,8 @@ package v1beta1
 						iqn?:               string
 						iscsiInterface?:    string
 						lun?:               int
-						portals?: [...string]
-						readOnly?: bool
+						portals?:           [...string]
+						readOnly?:          bool
 						secretRef?: name?: string
 						targetPortal?: string
 					}
@@ -2939,7 +2933,7 @@ package v1beta1
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
@@ -2966,8 +2960,8 @@ package v1beta1
 								path?: string
 								resourceFieldRef?: {
 									containerName?: string
-									divisor?: matchN(>=1, [int, string]) & (int | string)
-									resource?: string
+									divisor?:       matchN(>=1, [int, string]) & (int | string)
+									resource?:      string
 								}
 							}]
 							podCertificate?: {
@@ -3004,9 +2998,9 @@ package v1beta1
 						volume?:   string
 					}
 					rbd?: {
-						fsType?:  string
-						image?:   string
-						keyring?: string
+						fsType?:   string
+						image?:    string
+						keyring?:  string
 						monitors?: [...string]
 						pool?:     string
 						readOnly?: bool
@@ -3097,7 +3091,7 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					restartCount?: int
@@ -3120,9 +3114,9 @@ package v1beta1
 					}
 					stopSignal?: string
 					user?: linux?: {
-						gid?: int
+						gid?:                int
 						supplementalGroups?: [...int]
-						uid?: int
+						uid?:                int
 					}
 					volumeMounts?: [...{
 						mountPath?:         string
@@ -3168,7 +3162,7 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					restartCount?: int
@@ -3191,9 +3185,9 @@ package v1beta1
 					}
 					stopSignal?: string
 					user?: linux?: {
-						gid?: int
+						gid?:                int
 						supplementalGroups?: [...int]
-						uid?: int
+						uid?:                int
 					}
 					volumeMounts?: [...{
 						mountPath?:         string
@@ -3211,10 +3205,8 @@ package v1beta1
 					}]
 					resourceClaimName?: string
 				}
-				hostIP?: string
-				hostIPs?: [...{
-					ip?: string
-				}]
+				hostIP?:  string
+				hostIPs?: [...{ip?: string}]
 				initContainerStatuses?: [...{
 					allocatedResources?: [string]: matchN(>=1, [int, string]) & (int | string)
 					allocatedResourcesStatus?: [...{
@@ -3251,7 +3243,7 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					restartCount?: int
@@ -3274,9 +3266,9 @@ package v1beta1
 					}
 					stopSignal?: string
 					user?: linux?: {
-						gid?: int
+						gid?:                int
 						supplementalGroups?: [...int]
-						uid?: int
+						uid?:                int
 					}
 					volumeMounts?: [...{
 						mountPath?:         string
@@ -3288,7 +3280,7 @@ package v1beta1
 				}]
 				message?: string
 				nodeAllocatableResourceClaimStatuses?: [...{
-					containers?: [...string]
+					containers?:        [...string]
 					resourceClaimName?: string
 					resources?: [string]: matchN(>=1, [int, string]) & (int | string)
 				}]
@@ -3296,12 +3288,10 @@ package v1beta1
 				observedGeneration?: int
 				phase?:              string
 				podIP?:              string
-				podIPs?: [...{
-					ip?: string
-				}]
-				qosClass?: string
-				reason?:   string
-				resize?:   string
+				podIPs?:             [...{ip?: string}]
+				qosClass?:           string
+				reason?:             string
+				resize?:             string
 				resourceClaimStatuses?: [...{
 					name?:              string
 					resourceClaimName?: string
@@ -3311,7 +3301,7 @@ package v1beta1
 						name?:    string
 						request?: string
 					}]
-					limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+					limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 					requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 				}
 				startTime?: string
@@ -3328,14 +3318,14 @@ package v1beta1
 					creationTimestamp?:          string
 					deletionGracePeriodSeconds?: int
 					deletionTimestamp?:          string
-					finalizers?: [...string]
-					generateName?: string
-					generation?:   int
+					finalizers?:                 [...string]
+					generateName?:               string
+					generation?:                 int
 					labels?: [string]: string
 					managedFields?: [...{
-						apiVersion?: string
-						fieldsType?: string
-						fieldsV1?: {}
+						apiVersion?:  string
+						fieldsType?:  string
+						fieldsV1?:    {}
 						manager?:     string
 						operation?:   string
 						subresource?: string
@@ -3364,12 +3354,12 @@ package v1beta1
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchFields?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 								}
 								weight?: int
@@ -3378,12 +3368,12 @@ package v1beta1
 								matchExpressions?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 								matchFields?: [...{
 									key?:      string
 									operator?: string
-									values?: [...string]
+									values?:   [...string]
 								}]
 							}]
 						}
@@ -3394,21 +3384,21 @@ package v1beta1
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
-									matchLabelKeys?: [...string]
+									matchLabelKeys?:    [...string]
 									mismatchLabelKeys?: [...string]
 									namespaceSelector?: {
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
-									namespaces?: [...string]
+									namespaces?:  [...string]
 									topologyKey?: string
 								}
 								weight?: int
@@ -3418,21 +3408,21 @@ package v1beta1
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								matchLabelKeys?: [...string]
+								matchLabelKeys?:    [...string]
 								mismatchLabelKeys?: [...string]
 								namespaceSelector?: {
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								namespaces?: [...string]
+								namespaces?:  [...string]
 								topologyKey?: string
 							}]
 						}
@@ -3443,21 +3433,21 @@ package v1beta1
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
-									matchLabelKeys?: [...string]
+									matchLabelKeys?:    [...string]
 									mismatchLabelKeys?: [...string]
 									namespaceSelector?: {
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
-									namespaces?: [...string]
+									namespaces?:  [...string]
 									topologyKey?: string
 								}
 								weight?: int
@@ -3467,28 +3457,28 @@ package v1beta1
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								matchLabelKeys?: [...string]
+								matchLabelKeys?:    [...string]
 								mismatchLabelKeys?: [...string]
 								namespaceSelector?: {
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
-								namespaces?: [...string]
+								namespaces?:  [...string]
 								topologyKey?: string
 							}]
 						}
 					}
 					automountServiceAccountToken?: bool
 					containers?: [...{
-						args?: [...string]
+						args?:    [...string]
 						command?: [...string]
 						env?: [...{
 							name?:  string
@@ -3511,8 +3501,8 @@ package v1beta1
 								}
 								resourceFieldRef?: {
 									containerName?: string
-									divisor?: matchN(>=1, [int, string]) & (int | string)
-									resource?: string
+									divisor?:       matchN(>=1, [int, string]) & (int | string)
+									resource?:      string
 								}
 								secretKeyRef?: {
 									key?:      string
@@ -3543,8 +3533,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -3561,8 +3551,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -3586,8 +3576,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -3621,8 +3611,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -3644,7 +3634,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartPolicy?: string
@@ -3652,7 +3642,7 @@ package v1beta1
 							action?: string
 							exitCodes?: {
 								operator?: string
-								values?: [...int]
+								values?:   [...int]
 							}
 						}]
 						securityContext?: {
@@ -3662,7 +3652,7 @@ package v1beta1
 								type?:             string
 							}
 							capabilities?: {
-								add?: [...string]
+								add?:  [...string]
 								drop?: [...string]
 							}
 							privileged?:             bool
@@ -3701,8 +3691,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -3746,7 +3736,7 @@ package v1beta1
 					dnsPolicy?:          string
 					enableServiceLinks?: bool
 					ephemeralContainers?: [...{
-						args?: [...string]
+						args?:    [...string]
 						command?: [...string]
 						env?: [...{
 							name?:  string
@@ -3769,8 +3759,8 @@ package v1beta1
 								}
 								resourceFieldRef?: {
 									containerName?: string
-									divisor?: matchN(>=1, [int, string]) & (int | string)
-									resource?: string
+									divisor?:       matchN(>=1, [int, string]) & (int | string)
+									resource?:      string
 								}
 								secretKeyRef?: {
 									key?:      string
@@ -3801,8 +3791,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -3819,8 +3809,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -3844,8 +3834,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -3879,8 +3869,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -3902,7 +3892,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartPolicy?: string
@@ -3910,7 +3900,7 @@ package v1beta1
 							action?: string
 							exitCodes?: {
 								operator?: string
-								values?: [...int]
+								values?:   [...int]
 							}
 						}]
 						securityContext?: {
@@ -3920,7 +3910,7 @@ package v1beta1
 								type?:             string
 							}
 							capabilities?: {
-								add?: [...string]
+								add?:  [...string]
 								drop?: [...string]
 							}
 							privileged?:             bool
@@ -3959,8 +3949,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -3996,7 +3986,7 @@ package v1beta1
 					}]
 					hostAliases?: [...{
 						hostnames?: [...string]
-						ip?: string
+						ip?:        string
 					}]
 					hostIPC?:          bool
 					hostNetwork?:      bool
@@ -4004,11 +3994,9 @@ package v1beta1
 					hostUsers?:        bool
 					hostname?:         string
 					hostnameOverride?: string
-					imagePullSecrets?: [...{
-						name?: string
-					}]
+					imagePullSecrets?: [...{name?: string}]
 					initContainers?: [...{
-						args?: [...string]
+						args?:    [...string]
 						command?: [...string]
 						env?: [...{
 							name?:  string
@@ -4031,8 +4019,8 @@ package v1beta1
 								}
 								resourceFieldRef?: {
 									containerName?: string
-									divisor?: matchN(>=1, [int, string]) & (int | string)
-									resource?: string
+									divisor?:       matchN(>=1, [int, string]) & (int | string)
+									resource?:      string
 								}
 								secretKeyRef?: {
 									key?:      string
@@ -4063,8 +4051,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -4081,8 +4069,8 @@ package v1beta1
 										name?:  string
 										value?: string
 									}]
-									path?: string
-									port?: matchN(>=1, [int, string]) & (int | string)
+									path?:   string
+									port?:   matchN(>=1, [int, string]) & (int | string)
 									scheme?: string
 								}
 								sleep?: seconds?: int
@@ -4106,8 +4094,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -4141,8 +4129,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -4164,7 +4152,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartPolicy?: string
@@ -4172,7 +4160,7 @@ package v1beta1
 							action?: string
 							exitCodes?: {
 								operator?: string
-								values?: [...int]
+								values?:   [...int]
 							}
 						}]
 						securityContext?: {
@@ -4182,7 +4170,7 @@ package v1beta1
 								type?:             string
 							}
 							capabilities?: {
-								add?: [...string]
+								add?:  [...string]
 								drop?: [...string]
 							}
 							privileged?:             bool
@@ -4221,8 +4209,8 @@ package v1beta1
 									name?:  string
 									value?: string
 								}]
-								path?: string
-								port?: matchN(>=1, [int, string]) & (int | string)
+								path?:   string
+								port?:   matchN(>=1, [int, string]) & (int | string)
 								scheme?: string
 							}
 							initialDelaySeconds?: int
@@ -4258,13 +4246,11 @@ package v1beta1
 					nodeName?: string
 					nodeSelector?: [string]: string
 					os?: name?:              string
-					overhead?: [string]: matchN(>=1, [int, string]) & (int | string)
+					overhead?: [string]:     matchN(>=1, [int, string]) & (int | string)
 					preemptionPolicy?:  string
 					priority?:          int
 					priorityClassName?: string
-					readinessGates?: [...{
-						conditionType?: string
-					}]
+					readinessGates?:    [...{conditionType?: string}]
 					resourceClaims?: [...{
 						name?:                      string
 						resourceClaimName?:         string
@@ -4275,15 +4261,13 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					restartPolicy?:    string
 					runtimeClassName?: string
 					schedulerName?:    string
-					schedulingGates?: [...{
-						name?: string
-					}]
+					schedulingGates?:  [...{name?: string}]
 					schedulingGroup?: podGroupName?: string
 					securityContext?: {
 						appArmorProfile?: {
@@ -4306,7 +4290,7 @@ package v1beta1
 							localhostProfile?: string
 							type?:             string
 						}
-						supplementalGroups?: [...int]
+						supplementalGroups?:       [...int]
 						supplementalGroupsPolicy?: string
 						sysctls?: [...{
 							name?:  string
@@ -4337,11 +4321,11 @@ package v1beta1
 							matchExpressions?: [...{
 								key?:      string
 								operator?: string
-								values?: [...string]
+								values?:   [...string]
 							}]
 							matchLabels?: [string]: string
 						}
-						matchLabelKeys?: [...string]
+						matchLabelKeys?:     [...string]
 						maxSkew?:            int
 						minDomains?:         int
 						nodeAffinityPolicy?: string
@@ -4370,7 +4354,7 @@ package v1beta1
 							shareName?:  string
 						}
 						cephfs?: {
-							monitors?: [...string]
+							monitors?:   [...string]
 							path?:       string
 							readOnly?:   bool
 							secretFile?: string
@@ -4411,13 +4395,13 @@ package v1beta1
 								path?: string
 								resourceFieldRef?: {
 									containerName?: string
-									divisor?: matchN(>=1, [int, string]) & (int | string)
-									resource?: string
+									divisor?:       matchN(>=1, [int, string]) & (int | string)
+									resource?:      string
 								}
 							}]
 						}
 						emptyDir?: {
-							medium?: string
+							medium?:    string
 							sizeLimit?: matchN(>=1, [int, string]) & (int | string)
 						}
 						ephemeral?: volumeClaimTemplate?: {
@@ -4426,14 +4410,14 @@ package v1beta1
 								creationTimestamp?:          string
 								deletionGracePeriodSeconds?: int
 								deletionTimestamp?:          string
-								finalizers?: [...string]
-								generateName?: string
-								generation?:   int
+								finalizers?:                 [...string]
+								generateName?:               string
+								generation?:                 int
 								labels?: [string]: string
 								managedFields?: [...{
-									apiVersion?: string
-									fieldsType?: string
-									fieldsV1?: {}
+									apiVersion?:  string
+									fieldsType?:  string
+									fieldsV1?:    {}
 									manager?:     string
 									operation?:   string
 									subresource?: string
@@ -4467,14 +4451,14 @@ package v1beta1
 									namespace?: string
 								}
 								resources?: {
-									limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+									limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 									requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 								}
 								selector?: {
 									matchExpressions?: [...{
 										key?:      string
 										operator?: string
-										values?: [...string]
+										values?:   [...string]
 									}]
 									matchLabels?: [string]: string
 								}
@@ -4485,11 +4469,11 @@ package v1beta1
 							}
 						}
 						fc?: {
-							fsType?:   string
-							lun?:      int
-							readOnly?: bool
+							fsType?:     string
+							lun?:        int
+							readOnly?:   bool
 							targetWWNs?: [...string]
-							wwids?: [...string]
+							wwids?:      [...string]
 						}
 						flexVolume?: {
 							driver?: string
@@ -4534,8 +4518,8 @@ package v1beta1
 							iqn?:               string
 							iscsiInterface?:    string
 							lun?:               int
-							portals?: [...string]
-							readOnly?: bool
+							portals?:           [...string]
+							readOnly?:          bool
 							secretRef?: name?: string
 							targetPortal?: string
 						}
@@ -4566,7 +4550,7 @@ package v1beta1
 										matchExpressions?: [...{
 											key?:      string
 											operator?: string
-											values?: [...string]
+											values?:   [...string]
 										}]
 										matchLabels?: [string]: string
 									}
@@ -4593,8 +4577,8 @@ package v1beta1
 									path?: string
 									resourceFieldRef?: {
 										containerName?: string
-										divisor?: matchN(>=1, [int, string]) & (int | string)
-										resource?: string
+										divisor?:       matchN(>=1, [int, string]) & (int | string)
+										resource?:      string
 									}
 								}]
 								podCertificate?: {
@@ -4631,9 +4615,9 @@ package v1beta1
 							volume?:   string
 						}
 						rbd?: {
-							fsType?:  string
-							image?:   string
-							keyring?: string
+							fsType?:   string
+							image?:    string
+							keyring?:  string
 							monitors?: [...string]
 							pool?:     string
 							readOnly?: bool
@@ -4724,7 +4708,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartCount?: int
@@ -4747,9 +4731,9 @@ package v1beta1
 						}
 						stopSignal?: string
 						user?: linux?: {
-							gid?: int
+							gid?:                int
 							supplementalGroups?: [...int]
-							uid?: int
+							uid?:                int
 						}
 						volumeMounts?: [...{
 							mountPath?:         string
@@ -4795,7 +4779,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartCount?: int
@@ -4818,9 +4802,9 @@ package v1beta1
 						}
 						stopSignal?: string
 						user?: linux?: {
-							gid?: int
+							gid?:                int
 							supplementalGroups?: [...int]
-							uid?: int
+							uid?:                int
 						}
 						volumeMounts?: [...{
 							mountPath?:         string
@@ -4838,10 +4822,8 @@ package v1beta1
 						}]
 						resourceClaimName?: string
 					}
-					hostIP?: string
-					hostIPs?: [...{
-						ip?: string
-					}]
+					hostIP?:  string
+					hostIPs?: [...{ip?: string}]
 					initContainerStatuses?: [...{
 						allocatedResources?: [string]: matchN(>=1, [int, string]) & (int | string)
 						allocatedResourcesStatus?: [...{
@@ -4878,7 +4860,7 @@ package v1beta1
 								name?:    string
 								request?: string
 							}]
-							limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+							limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 							requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 						}
 						restartCount?: int
@@ -4901,9 +4883,9 @@ package v1beta1
 						}
 						stopSignal?: string
 						user?: linux?: {
-							gid?: int
+							gid?:                int
 							supplementalGroups?: [...int]
-							uid?: int
+							uid?:                int
 						}
 						volumeMounts?: [...{
 							mountPath?:         string
@@ -4915,7 +4897,7 @@ package v1beta1
 					}]
 					message?: string
 					nodeAllocatableResourceClaimStatuses?: [...{
-						containers?: [...string]
+						containers?:        [...string]
 						resourceClaimName?: string
 						resources?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}]
@@ -4923,12 +4905,10 @@ package v1beta1
 					observedGeneration?: int
 					phase?:              string
 					podIP?:              string
-					podIPs?: [...{
-						ip?: string
-					}]
-					qosClass?: string
-					reason?:   string
-					resize?:   string
+					podIPs?:             [...{ip?: string}]
+					qosClass?:           string
+					reason?:             string
+					resize?:             string
 					resourceClaimStatuses?: [...{
 						name?:              string
 						resourceClaimName?: string
@@ -4938,7 +4918,7 @@ package v1beta1
 							name?:    string
 							request?: string
 						}]
-						limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+						limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 						requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 					}
 					startTime?: string
@@ -4955,7 +4935,7 @@ package v1beta1
 					name?:    string
 					request?: string
 				}]
-				limits?: [string]: matchN(>=1, [int, string]) & (int | string)
+				limits?: [string]:   matchN(>=1, [int, string]) & (int | string)
 				requests?: [string]: matchN(>=1, [int, string]) & (int | string)
 			}
 		}
@@ -5009,12 +4989,31 @@ package v1beta1
 				triggerTimestamp?: int
 				triggerType?:      "MANUAL" | "PERIODIC" | "UNKNOWN" | "UPGRADE"
 			}
-			startTime?:            string
-			state?:                "CANCELED" | "CANCELLING" | "CREATED" | "FAILED" | "FAILING" | "FINISHED" | "INITIALIZING" | "RECONCILING" | "RESTARTING" | "RUNNING" | "SUSPENDED"
+			startTime?: string
+			state?: "CANCELED" |
+				"CANCELLING" |
+				"CREATED" |
+				"FAILED" |
+				"FAILING" |
+				"FINISHED" |
+				"INITIALIZING" |
+				"RECONCILING" |
+				"RESTARTING" |
+				"RUNNING" |
+				"SUSPENDED"
 			updateTime?:           string
 			upgradeSavepointPath?: string
 		}
-		lifecycleState?:     "CREATED" | "DELETED" | "DELETING" | "DEPLOYED" | "FAILED" | "ROLLED_BACK" | "ROLLING_BACK" | "STABLE" | "SUSPENDED" | "UPGRADING"
+		lifecycleState?: "CREATED" |
+			"DELETED" |
+			"DELETING" |
+			"DEPLOYED" |
+			"FAILED" |
+			"ROLLED_BACK" |
+			"ROLLING_BACK" |
+			"STABLE" |
+			"SUSPENDED" |
+			"UPGRADING"
 		observedGeneration?: int
 		reconciliationStatus?: {
 			lastReconciledSpec?:      string
@@ -5031,9 +5030,7 @@ package v1beta1
 	_embeddedResource: {
 		apiVersion!: string
 		kind!:       string
-		metadata?: {
-			...
-		}
+		metadata?:   {...}
 	}
 	apiVersion: "flink.apache.org/v1beta1"
 	kind:       "FlinkDeployment"

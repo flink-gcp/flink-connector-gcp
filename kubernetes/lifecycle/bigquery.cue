@@ -38,9 +38,14 @@ if scenario == "bigquery-recovery" {
 		(runPolicy & {
 			run: {id: runID, expiresAt: expires, namespace: "tier3-bigquery", image: applicationImage}
 			delivery: resources: app: (bigquery.#Application & {
-				run: {id: runID, image: applicationImage, phase: trialPhase
-					mode:    bigqueryMode, destinations: bigqueryDestinations, parallelism: renderedParallelism
-					records: bigqueryRecords
+				run: {
+					id:           runID
+					image:        applicationImage
+					phase:        trialPhase
+					mode:         bigqueryMode
+					destinations: bigqueryDestinations
+					parallelism:  renderedParallelism
+					records:      bigqueryRecords
 					if bigqueryUploader {fileLoads: backgroundStagingUploadEnabled: true}
 				}
 			}).resource & {

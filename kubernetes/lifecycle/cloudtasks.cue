@@ -33,9 +33,13 @@ if scenario == "cloudtasks-recovery" {
 		(runPolicy & {
 			run: {id: runID, expiresAt: expires, namespace: "tier3-cloudtasks", image: applicationImage}
 			delivery: resources: app: (cloudtasks.#Application & {
-				run: {id: runID, image: applicationImage, phase: trialPhase
-					records:     cloudtasksRecords, recordsPerSecond: cloudtasksRecordsPerSecond
-					parallelism: renderedParallelism
+				run: {
+					id:               runID
+					image:            applicationImage
+					phase:            trialPhase
+					records:          cloudtasksRecords
+					recordsPerSecond: cloudtasksRecordsPerSecond
+					parallelism:      renderedParallelism
 				}
 			}).resource & {
 				metadata: annotations: "flink-gcp.io/approval": nonce

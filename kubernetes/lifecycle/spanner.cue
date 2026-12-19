@@ -35,8 +35,12 @@ if scenario == "spanner-recovery" {
 		(runPolicy & {
 			run: {id: runID, expiresAt: expires, namespace: "tier3-spanner", image: applicationImage}
 			delivery: resources: app: (spanner.#Application & {
-				run: {id: runID, image: applicationImage, phase: trialPhase
-					records:           spannerRecords, recordsPerSecond: spannerRecordsPerSecond
+				run: {
+					id:                runID
+					image:             applicationImage
+					phase:             trialPhase
+					records:           spannerRecords
+					recordsPerSecond:  spannerRecordsPerSecond
 					changeStreamEnd:   spannerChangeStreamEnd
 					seedRowsPerSecond: spannerSeedRowsPerSecond
 					parallelism:       renderedParallelism

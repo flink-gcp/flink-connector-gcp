@@ -68,7 +68,7 @@ import flink "github.com/flink-gcp/flink-connector-gcp/kubernetes/pkg/flink"
 				name: "flink-main-container"
 				resources: {
 					requests: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
-					limits: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
+					limits:   {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
 				}
 			}]
 		}

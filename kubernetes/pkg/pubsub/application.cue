@@ -35,7 +35,7 @@ import flink "github.com/flink-gcp/flink-connector-gcp/kubernetes/pkg/flink"
 	let storage = "gs://flink-gcp-tier3-pubsub/runs/\(run.id)"
 	let containerResources = {
 		requests: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
-		limits: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
+		limits:   {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
 	}
 	resource: flink.#Application & {
 		metadata: {name: run.id, namespace: "tier3-pubsub"}

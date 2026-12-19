@@ -22,7 +22,7 @@ package v1beta1
 	_embeddedResource
 	spec?: {
 		backoffLimit?: int
-		checkpoint?: {}
+		checkpoint?:   {}
 		jobReference?: {
 			kind?: "FlinkDeployment" | "FlinkSessionJob"
 			name?: string
@@ -47,9 +47,7 @@ package v1beta1
 	_embeddedResource: {
 		apiVersion!: string
 		kind!:       string
-		metadata?: {
-			...
-		}
+		metadata?:   {...}
 	}
 	apiVersion: "flink.apache.org/v1beta1"
 	kind:       "FlinkStateSnapshot"

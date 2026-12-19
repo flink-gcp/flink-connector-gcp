@@ -37,13 +37,15 @@ if scenario == "pubsub-recovery" {
 			run: {id: runID, expiresAt: expires, namespace: "tier3-pubsub", image: applicationImage}
 			delivery: resources: app: (pubsub.#Application & {
 				run: {
-					id:                   runID, image: applicationImage, recordsPerSubscription: pubsubRecords
-					restoreDeduplication: pubsubRestoreDeduplication
-					recordDelayMillis:    pubsubRecordDelayMillis
+					id:                     runID
+					image:                  applicationImage
+					recordsPerSubscription: pubsubRecords
+					restoreDeduplication:   pubsubRestoreDeduplication
+					recordDelayMillis:      pubsubRecordDelayMillis
 					// The recovery manifest is the savepoint upgrade, from which the exercise patches
 					// the sequence's rescales (ADR-0204).
 					parallelism: renderedParallelism
-					phase: [if recovery {"upgrade"}, "initial"][0]
+					phase:       [if recovery {"upgrade"}, "initial"][0]
 				}
 			}).resource & {
 				metadata: annotations: "flink-gcp.io/approval": nonce
@@ -88,13 +90,13 @@ if scenario == "pubsub-recovery" {
 				seccompProfile: type: "RuntimeDefault"
 			}
 			containers: [{
-				name:  "probe"
-				image: images.lifecycleTools
+				name:    "probe"
+				image:   images.lifecycleTools
 				command: ["python3", "-I", "-c", pubsubProbeSource]
-				args: [pubsubProbe]
+				args:    [pubsubProbe]
 				resources: {
 					requests: {cpu: "1", memory: "2Gi", "ephemeral-storage": "128Mi"}
-					limits: {cpu: "1", memory: "2Gi", "ephemeral-storage": "128Mi"}
+					limits:   {cpu: "1", memory: "2Gi", "ephemeral-storage": "128Mi"}
 				}
 				securityContext: {
 					allowPrivilegeEscalation: false

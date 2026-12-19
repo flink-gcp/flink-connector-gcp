@@ -40,7 +40,7 @@ import (
 	let storage = "gs://flink-gcp-tier3-cloudtasks/runs/\(run.id)"
 	let containerResources = {
 		requests: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
-		limits: {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
+		limits:   {cpu: "1", memory: "2Gi", "ephemeral-storage": "1Gi"}
 	}
 
 	resource: flink.#Application & {

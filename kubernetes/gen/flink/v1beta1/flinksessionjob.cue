@@ -21,13 +21,11 @@ package v1beta1
 #FlinkSessionJob: {
 	_embeddedResource
 	spec?: {
-		deploymentName?: string
-		flinkConfiguration?: null | bool | number | string | [...] | {
-			...
-		}
+		deploymentName?:     string
+		flinkConfiguration?: null | bool | number | string | [...] | {...}
 		job?: {
-			allowNonRestoredState?: bool
-			args?: [...string]
+			allowNonRestoredState?:  bool
+			args?:                   [...string]
 			autoscalerResetNonce?:   int
 			checkpointTriggerNonce?: int
 			entryClass?:             string
@@ -80,12 +78,31 @@ package v1beta1
 				triggerTimestamp?: int
 				triggerType?:      "MANUAL" | "PERIODIC" | "UNKNOWN" | "UPGRADE"
 			}
-			startTime?:            string
-			state?:                "CANCELED" | "CANCELLING" | "CREATED" | "FAILED" | "FAILING" | "FINISHED" | "INITIALIZING" | "RECONCILING" | "RESTARTING" | "RUNNING" | "SUSPENDED"
+			startTime?: string
+			state?: "CANCELED" |
+				"CANCELLING" |
+				"CREATED" |
+				"FAILED" |
+				"FAILING" |
+				"FINISHED" |
+				"INITIALIZING" |
+				"RECONCILING" |
+				"RESTARTING" |
+				"RUNNING" |
+				"SUSPENDED"
 			updateTime?:           string
 			upgradeSavepointPath?: string
 		}
-		lifecycleState?:     "CREATED" | "DELETED" | "DELETING" | "DEPLOYED" | "FAILED" | "ROLLED_BACK" | "ROLLING_BACK" | "STABLE" | "SUSPENDED" | "UPGRADING"
+		lifecycleState?: "CREATED" |
+			"DELETED" |
+			"DELETING" |
+			"DEPLOYED" |
+			"FAILED" |
+			"ROLLED_BACK" |
+			"ROLLING_BACK" |
+			"STABLE" |
+			"SUSPENDED" |
+			"UPGRADING"
 		observedGeneration?: int
 		reconciliationStatus?: {
 			lastReconciledSpec?:      string
@@ -98,9 +115,7 @@ package v1beta1
 	_embeddedResource: {
 		apiVersion!: string
 		kind!:       string
-		metadata?: {
-			...
-		}
+		metadata?:   {...}
 	}
 	apiVersion: "flink.apache.org/v1beta1"
 	kind:       "FlinkSessionJob"

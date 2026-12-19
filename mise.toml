@@ -8,7 +8,7 @@ go = "1.26"
 # Runs Tier-3 validation and CRD generation. Exact output is compared in CI, so
 # pin the generator/formatter version; review kubernetes/cue.mod/module.cue's
 # language floor when upgrading it.
-cue = "0.17.1"
+cue = "0.18.1"
 # Verified against the standing Tier-3 GKE 1.35 cluster. Recheck client/server
 # version compatibility after REGULAR-channel upgrades.
 kubectl = "1.35.7"
