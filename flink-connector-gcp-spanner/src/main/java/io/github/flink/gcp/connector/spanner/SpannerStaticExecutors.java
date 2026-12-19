@@ -33,17 +33,21 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
- * Stops the executor grpc-gcp keeps in a static field from keeping a finished job's class loader
- * reachable, by letting its threads exit once idle (docs/adr/0210, #2296).
+ * Governs the two executors that the Spanner client library stack keeps in static fields and that
+ * were found keeping a finished job's class loader reachable, so that their idle threads exit
+ * (docs/adr/0210, #2296). Only grpc-gcp's {@code GcpManagedChannel.SHARED_BACKGROUND_SERVICE} needs
+ * adjusting at present. The Spanner client's session-maintenance executor has let its idle thread
+ * exit by itself since google-cloud-spanner 6.130.0 (google-cloud-java#15148): {@code
+ * SpannerStaticExecutorsTest} checks the settings the client library builds it with, and {@code
+ * SpannerStaticExecutorsITCase} that closing a client takes its task out of the queue. If a client
+ * release changes either, its adjustment belongs here again (#2518).
  *
- * <p>grpc-gcp's {@code GcpManagedChannel.SHARED_BACKGROUND_SERVICE} is created once per class
- * loader, and its core threads never time out. Once a client has used it, its threads outlive every
- * client, and each thread keeps the class loader that loaded the client library reachable, through
- * the executor's thread factory on its stack and through the protection domains it recorded when it
- * started. A job that ships the connector in its job jar therefore left its class loader behind on
- * every TaskManager and JobManager it ran on (google-cloud-java#15147). The Spanner client's
- * session-maintenance executor is left as the client library builds it, because since
- * google-cloud-spanner 6.130.0 its idle thread exits by itself (google-cloud-java#15148).
+ * <p>grpc-gcp's executor is created once per class loader, and its core threads never time out.
+ * Once a client has used it, its threads outlive every client, and each thread keeps the class
+ * loader that loaded the client library reachable, through the executor's thread factory on its
+ * stack and through the protection domains it recorded when it started. A job that ships the
+ * connector in its job jar therefore left its class loader behind on every TaskManager and
+ * JobManager where it opened a client (google-cloud-java#15147).
  *
  * <p>The executor is not shut down here, because a client opened later in the same class loader,
  * after a failover for example, schedules on the same executor. It is instead allowed to let its
@@ -99,8 +103,9 @@ final class SpannerStaticExecutors {
     }
 
     /**
-     * Allows the executor's threads to time out once idle. Called for every client the connector
-     * opens, before it opens: cheap, idempotent, and it never throws.
+     * Allows the idle threads of grpc-gcp's executor, the only one that needs it at present, to
+     * time out. Called for every client the connector opens, before it opens: cheap, idempotent,
+     * and it never throws.
      */
     static void allowIdleThreadsToTimeOut() {
         ScheduledThreadPoolExecutor executor = Resolved.EXECUTOR;
