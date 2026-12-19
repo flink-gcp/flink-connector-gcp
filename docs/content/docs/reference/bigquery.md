@@ -219,6 +219,14 @@ where the daily job and destination-table limits that shape `minCheckpointInterv
 | `schemaReconcileInitialBackoff` | 500 ms | First backoff after losing an etag race while reconciling a table's schema |
 | `schemaReconcileMaxBackoff` | 10 s | Cap of that backoff, before jitter |
 | `schemaReconcileMaxAttempts` | 10 | Attempt cap of the schema reconcile |
+| `stagingRetryInitialDelay` | 1 s | First delay of the Cloud Storage client's retries of the calls that upload a staged file. `0` removes every delay, since each later one grows from it. See [Staging retries]({{< relref "docs/connectors/datastream/bigquery" >}}#staging-retries) |
+| `stagingRetryDelayMultiplier` | 2.0 | Factor those delays grow by; at least 1.0 |
+| `stagingRetryMaxDelay` | 32 s | Cap of those delays; at least `stagingRetryInitialDelay` |
+| `stagingRetryMaxAttempts` | 6 | Attempts at one upload call, the first included; 1 turns retries off |
+| `stagingRetryTotalTimeout` | 50 s | Wall-clock budget for retrying one upload call, checked between its attempts. `0` sets no time limit |
+| `stagingDeleteInitialBackoff` | 1 s | First backoff before the committer sends again the deletions of staged files that failed transiently. See [Staging retries]({{< relref "docs/connectors/datastream/bigquery" >}}#staging-retries) |
+| `stagingDeleteMaxBackoff` | 32 s | Cap of that backoff, which doubles; at least `stagingDeleteInitialBackoff` |
+| `stagingDeleteMaxAttempts` | 6 | Attempts at deleting one delete batch of up to 100 files, the first included; 1 turns the deletion retries off |
 | `perDestinationMetrics` | `false` | Register `recordsSend`/`sendErrors` counters per destination table. Off by default because Flink cannot unregister a metric — see [Metrics]({{< relref "docs/connectors/datastream/bigquery" >}}#metrics) |
 
 ## `TableCreateOptions`

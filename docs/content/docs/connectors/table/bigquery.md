@@ -1185,6 +1185,14 @@ default, and required by the write method rather than by the connector — and l
 | `sink.file-loads.schema-reconcile.initial-backoff` | Duration | `schemaReconcileInitialBackoff(...)` |
 | `sink.file-loads.schema-reconcile.max-backoff` | Duration | `schemaReconcileMaxBackoff(...)` |
 | `sink.file-loads.schema-reconcile.max-attempts` | Integer | `schemaReconcileMaxAttempts(...)` |
+| `sink.file-loads.staging-retry.initial-delay` | Duration | `stagingRetryInitialDelay(...)`, the first delay of the Cloud Storage client's retries of staging uploads |
+| `sink.file-loads.staging-retry.delay-multiplier` | Double | `stagingRetryDelayMultiplier(...)` |
+| `sink.file-loads.staging-retry.max-delay` | Duration | `stagingRetryMaxDelay(...)` |
+| `sink.file-loads.staging-retry.max-attempts` | Integer | `stagingRetryMaxAttempts(...)` |
+| `sink.file-loads.staging-retry.total-timeout` | Duration | `stagingRetryTotalTimeout(...)` |
+| `sink.file-loads.staging-delete.initial-backoff` | Duration | `stagingDeleteInitialBackoff(...)`, the first backoff before the committer retries a transiently failed deletion of staged files |
+| `sink.file-loads.staging-delete.max-backoff` | Duration | `stagingDeleteMaxBackoff(...)` |
+| `sink.file-loads.staging-delete.max-attempts` | Integer | `stagingDeleteMaxAttempts(...)` |
 | `sink.file-loads.metrics.per-destination` | Boolean | `perDestinationMetrics(...)` |
 
 A Table API sink has one fixed destination, so it exposes neither the DataStream API's

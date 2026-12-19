@@ -27,6 +27,7 @@ import com.google.cloud.bigquery.storage.v1.TableSchema;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.Empty;
+import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.bigquery.BigQueryMetricNames;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySink;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkBuilder;
@@ -66,6 +67,7 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.channels.WritableByteChannel;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -282,6 +284,8 @@ class FileLoadsCommitterTest {
                 FileLoadsOptions.builder()
                         .stagingPath("gs://bucket/prefix")
                         .backgroundStagingDeleteEnabled(true)
+                        .stagingDeleteInitialBackoff(Duration.ofSeconds(2))
+                        .stagingDeleteMaxAttempts(4)
                         .build();
         BlockingDeleteStorage storage = new BlockingDeleteStorage();
         TestSinkCommitterMetricGroup metrics = TestSinkCommitterMetricGroup.create();
@@ -316,6 +320,9 @@ class FileLoadsCommitterTest {
         assertThat(storage.deleted)
                 .containsExactlyInAnyOrder(
                         "gs://bucket/prefix/a.avro", "gs://bucket/prefix/b.avro");
+        // The deletion retries on the schedule the stagingDelete* options describe.
+        assertThat(storage.retries.maxAttempts()).isEqualTo(4);
+        assertThat(storage.retries.backoffMs(1)).isBetween(1500L, 2500L);
         assertThat(metrics.counterValue(BigQueryMetricNames.STAGING_FILES_DELETED)).isEqualTo(2);
         assertThat(metrics.<Long>gaugeValue(BigQueryMetricNames.PENDING_STAGING_FILE_DELETIONS))
                 .isZero();
@@ -523,6 +530,7 @@ class FileLoadsCommitterTest {
         private final List<String> deleted = new CopyOnWriteArrayList<>();
         private final Set<String> threads = ConcurrentHashMap.newKeySet();
         private volatile Integer closedWithDeleted;
+        private volatile RetrySchedule retries;
 
         @Override
         public WritableByteChannel createObject(String gcsUri, int chunkBytes) {
@@ -530,8 +538,9 @@ class FileLoadsCommitterTest {
         }
 
         @Override
-        public DeletionResult deleteObjects(List<String> gcsUris) {
+        public DeletionResult deleteObjects(List<String> gcsUris, RetrySchedule retries) {
             threads.add(Thread.currentThread().getName());
+            this.retries = retries;
             try {
                 if (!release.await(10, TimeUnit.SECONDS)) {
                     return new DeletionResult(0, 0, gcsUris.size(), null);

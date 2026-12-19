@@ -20,6 +20,7 @@ import org.apache.flink.api.connector.sink2.SinkWriter;
 
 import com.google.protobuf.Timestamp;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySink;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkConfig;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
@@ -247,7 +248,7 @@ final class FileLoadsWriterStagingUploadProbe {
             long cpu = threads.getCurrentThreadCpuTime() - cpuStart;
             sampler.stop();
             writer.close();
-            storage.deleteObjects(staged);
+            storage.deleteObjects(staged, options.toStagingDeleteSchedule());
             storage.close();
             sampler.wallNanos = wall;
             sampler.cpuNanos = cpu;
@@ -497,7 +498,7 @@ final class FileLoadsWriterStagingUploadProbe {
         }
 
         @Override
-        public DeletionResult deleteObjects(List<String> gcsUris) {
+        public DeletionResult deleteObjects(List<String> gcsUris, RetrySchedule retries) {
             return DeletionResult.allDeleted(gcsUris.size());
         }
 

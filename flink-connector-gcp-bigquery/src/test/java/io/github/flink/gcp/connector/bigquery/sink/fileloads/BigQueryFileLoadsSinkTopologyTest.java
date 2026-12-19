@@ -25,6 +25,8 @@ import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.graph.StreamGraph;
 import org.apache.flink.streaming.runtime.partitioner.GlobalPartitioner;
 
+import com.google.api.gax.retrying.RetrySettings;
+import com.google.cloud.ServiceOptions;
 import com.google.cloud.bigquery.storage.v1.TableFieldSchema;
 import com.google.cloud.bigquery.storage.v1.TableSchema;
 import com.google.protobuf.ByteString;
@@ -98,6 +100,58 @@ class BigQueryFileLoadsSinkTopologyTest {
                 .hasToString("storage.us-central1.rep.googleapis.com:443");
         assertThat(sink.getConfig().getRestEndpoint())
                 .hasToString("bigquery.us-central1.rep.googleapis.com:443");
+    }
+
+    /**
+     * The staging retry settings reach the staging client, and the settings the options leave alone
+     * keep the library's values.
+     */
+    @Test
+    void theSinkPassesItsStagingRetrySettingsToGcsStaging() {
+        BigQueryFileLoadsSink<String> sink =
+                (BigQueryFileLoadsSink<String>)
+                        BigQuerySink.<String>builder()
+                                .writeMethod(WriteMethod.FILE_LOADS)
+                                .table(TableDestination.of("p", "d", "t"))
+                                .serializer(new TestSerializer())
+                                .fileLoadsOptions(
+                                        FileLoadsOptions.builder()
+                                                .stagingPath("gs://bucket")
+                                                .stagingRetryInitialDelay(Duration.ofMillis(200))
+                                                .stagingRetryDelayMultiplier(3.0)
+                                                .stagingRetryMaxDelay(Duration.ofSeconds(4))
+                                                .stagingRetryMaxAttempts(9)
+                                                .stagingRetryTotalTimeout(Duration.ofMinutes(3))
+                                                .build())
+                                .build();
+
+        RetrySettings settings = ((GcsStagingStorage) sink.stagingStorage()).getRetrySettings();
+        RetrySettings library = ServiceOptions.getDefaultRetrySettings();
+        assertThat(settings).isNotNull();
+        assertThat(settings.getInitialRetryDelayDuration()).isEqualTo(Duration.ofMillis(200));
+        assertThat(settings.getRetryDelayMultiplier()).isEqualTo(3.0);
+        assertThat(settings.getMaxRetryDelayDuration()).isEqualTo(Duration.ofSeconds(4));
+        assertThat(settings.getMaxAttempts()).isEqualTo(9);
+        assertThat(settings.getTotalTimeoutDuration()).isEqualTo(Duration.ofMinutes(3));
+        assertThat(settings.getInitialRpcTimeoutDuration())
+                .isEqualTo(library.getInitialRpcTimeoutDuration());
+        assertThat(settings.getMaxRpcTimeoutDuration())
+                .isEqualTo(library.getMaxRpcTimeoutDuration());
+
+        // With nothing set, the client is given the library's own settings.
+        BigQueryFileLoadsSink<String> defaults =
+                (BigQueryFileLoadsSink<String>)
+                        BigQuerySink.<String>builder()
+                                .writeMethod(WriteMethod.FILE_LOADS)
+                                .table(TableDestination.of("p", "d", "t"))
+                                .serializer(new TestSerializer())
+                                .fileLoadsOptions(
+                                        FileLoadsOptions.builder()
+                                                .stagingPath("gs://bucket")
+                                                .build())
+                                .build();
+        assertThat(((GcsStagingStorage) defaults.stagingStorage()).getRetrySettings())
+                .isEqualTo(library);
     }
 
     /** A trivial serializable test serializer. */

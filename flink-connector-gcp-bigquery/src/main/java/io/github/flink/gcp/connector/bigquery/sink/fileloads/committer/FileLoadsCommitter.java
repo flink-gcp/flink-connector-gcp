@@ -159,6 +159,7 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
         this.stagedFileDeleter =
                 new StagedFileDeleter(
                         storage,
+                        options.toStagingDeleteSchedule(),
                         options.getMaxConcurrentStagingDeleteBatches(),
                         options.isBackgroundStagingDeleteEnabled(),
                         metrics);

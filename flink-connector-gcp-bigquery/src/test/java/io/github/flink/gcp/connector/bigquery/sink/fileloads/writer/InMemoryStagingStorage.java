@@ -18,6 +18,8 @@ package io.github.flink.gcp.connector.bigquery.sink.fileloads.writer;
 
 import org.apache.flink.util.ExceptionUtils;
 
+import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.channels.Channels;
@@ -78,7 +80,7 @@ public final class InMemoryStagingStorage implements StagingStorage {
 
     /** Guarded like the object map: the committer's deleter calls it from several threads. */
     @Override
-    public DeletionResult deleteObjects(List<String> gcsUris) {
+    public DeletionResult deleteObjects(List<String> gcsUris, RetrySchedule retries) {
         int removed = 0;
         synchronized (objects) {
             for (String gcsUri : gcsUris) {

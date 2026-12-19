@@ -27,6 +27,7 @@ import com.google.protobuf.Descriptors;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.Message;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
+import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySink;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkConfig;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
@@ -2065,7 +2066,7 @@ class FileLoadsWriterTest {
         }
 
         @Override
-        public DeletionResult deleteObjects(List<String> gcsUris) {
+        public DeletionResult deleteObjects(List<String> gcsUris, RetrySchedule retries) {
             return DeletionResult.allDeleted(gcsUris.size());
         }
 
@@ -2103,7 +2104,7 @@ class FileLoadsWriterTest {
         }
 
         @Override
-        public DeletionResult deleteObjects(List<String> gcsUris) {
+        public DeletionResult deleteObjects(List<String> gcsUris, RetrySchedule retries) {
             return DeletionResult.allDeleted(gcsUris.size());
         }
 

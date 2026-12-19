@@ -29,8 +29,10 @@ limitations under the License.
   revised by [#2178] (2026-11-18, ADR-0206); retry ids uncapped by [#2181] (2026-11-19);
   temporary-table names derived from staged files by [#2289] (2026-11-23); load-job byte budget
   configurable by [#2429] (2026-12-10); staged-file deletion concurrent and optionally in the
-  background by [#2442] (2026-12-11); reservation sizing measured by [#2439] (2026-12-11)
-- Issues: [#14], [#69], [#72], [#198], [#337], [#380], [#284], [#491], [#598], [#646], [#1128], [#1129], [#1164], [#1671], [#2021], [#2178], [#2181], [#2289], [#2429], [#2439], [#2442]
+  background by [#2442] (2026-12-11); reservation sizing measured by [#2439] (2026-12-11);
+  staged-file deletion retried on the committer's own budget, and the staging client's retry
+  settings configurable, by [#2543] and [#2544] (2026-12-19)
+- Issues: [#14], [#69], [#72], [#198], [#337], [#380], [#284], [#491], [#598], [#646], [#1128], [#1129], [#1164], [#1671], [#2021], [#2178], [#2181], [#2289], [#2429], [#2439], [#2442], [#2543], [#2544]
 - Modules: bigquery (`sink.fileloads`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § File loads
 
@@ -658,6 +660,80 @@ size to budget for the connector to encode.
 capacity, with only its baseline slots held for it, not as a way to commit faster than an
 uncontended shared pool.
 
+## Revision: a transiently failed deletion is retried on the committer's own budget (2026-12-19)
+
+The deletion the previous revision describes sent each staged file's deletion once.
+google-cloud-storage 2.81.0 does not retry the requests inside a JSON batch on a transient
+failure, and it treats a deletion without a generation as not idempotent, so it does not retry the
+per-object deletion a staging endpoint uses either; it resends a deletion only after refreshing its
+credentials.
+A gated streaming run on 2026-12-17 failed on one file whose batch result was a
+`server(s) are not responding` error ([#2543]); the file was counted in `stagingFilesNotDeleted`
+and left to the lifecycle rule, as designed, but the run's check that the staging prefix is empty
+failed.
+
+`GcsStagingStorage.deleteObjects` now sends again the files whose deletion failed with an error
+the client would retry on an idempotent call, and every file left without an answer by a batch
+request that failed as a whole, while it was sent or read, with such an error or with one that is
+not a `StorageException` at all, such as a multipart body cut short.
+The decision is the client's own: the idempotent handler of
+`StorageRetryStrategy.getDefaultStorageRetryStrategy()`, the strategy the staging client is built
+with, which also covers a reset TLS connection and an unknown host that the exception's
+`isRetryable()` flag does not.
+An attempt is one pass over the files of a delete batch, up to 100, that are still failing: one
+batch request, or with a staging endpoint one request per file.
+The passes follow a `RetrySchedule` (ADR-0039) that `FileLoadsOptions.toStagingDeleteSchedule()`
+maps from three new knobs, `stagingDeleteInitialBackoff`, `stagingDeleteMaxBackoff` and
+`stagingDeleteMaxAttempts` ([#2544]), with defaults of 1 s, 32 s and 6.
+The committer's `StagedFileDeleter` hands that schedule to every
+`StagingStorage.deleteObjects(List, RetrySchedule)` call rather than the storage holding it,
+because `RetrySchedule` is not serializable and the storage crosses the job graph.
+Making `RetrySchedule` serializable instead would change `flink-connector-gcp-base` for this one
+caller, and the deleter already owns how a commit's files are batched and how their outcome is
+counted, so it owns their retry budget too.
+With the defaults, a batch whose files keep failing waits about 31 s in all, on average, plus the
+time its requests take.
+Repeating a deletion is safe because a staged file is uploaded once under a `doesNotExist`
+precondition ([#2542]) and never rewritten; a repeat that finds it gone counts it as not found.
+This is not the nested budget the #2542 change declined for uploads: there the client already
+retries, here it does not.
+
+The deletion budget is the committer's own, apart from the Cloud Storage client's retry settings,
+because the two failures cost different things.
+An upload that outlasts its retries fails the task, while a deletion that outlasts its retries
+leaves its file to the lifecycle rule, and a synchronous deletion holds the commit back while it
+retries.
+One set of knobs for both would make riding out a longer upload outage also lengthen every
+commit's wait on a failing deletion.
+It is bounded by attempts, with no time limit, as the `schemaReconcile*` budget is.
+The knobs are named after what they pace, as `schemaReconcile*` and `loadJobPoll*` are, rather
+than a bare `recovery*`, which on `FileLoadsOptions` would not say what it recovers; ADR-0137's
+inventory records them.
+
+The client's own retry settings became five `FileLoadsOptions` knobs as well,
+`stagingRetryInitialDelay`, `stagingRetryDelayMultiplier`, `stagingRetryMaxDelay`,
+`stagingRetryMaxAttempts` and `stagingRetryTotalTimeout` ([#2544]), with the library's defaults
+pinned, as the Storage Write API paths expose five for their client.
+They govern the upload calls the client retries itself.
+The budget among them is named after gax's `RetrySettings.totalTimeout`, which it sets, as
+Pub/Sub's `retryTotalTimeout` is, rather than after the Storage Write paths' `maxRetryDuration`,
+which is a different vendor knob (ADR-0137's vendor-word rule).
+
+Four alternatives were declined.
+Making the gated IT accept leftovers the sink itself counted would test the contract, deleted or
+counted, but a sink whose every deletion fails would pass it.
+Deleting under a generation precondition, which the client does retry on the per-object path,
+needs each file's generation in the committable and still leaves the batch path unretried.
+Driving the deletion retries with the client's own `RetrySettings` through gax's
+`ExponentialRetryAlgorithm`, this change's first form, kept one set of knobs but broke two rules
+without recording why: its full jitter is not ADR-0039's single ratio, and a connector-owned loop
+was governed by knobs named for the SDK (ADR-0028).
+Its time budget per delete batch could also be spent by a slow endpoint's first pass, 100 requests
+at 0.5 s each taking the default 50 s, before any retry.
+Extending `RetrySchedule` with a multiplier, a time budget and zero delays, so that it could express
+the client's five settings, would change `flink-connector-gcp-base` for one consumer, which
+ADR-0039 leaves until a consumer justifies it, and would still couple the two budgets.
+
 ## Design references
 
 Moved here from the module README's provenance section ([#1096]), because the designs credited
@@ -704,3 +780,6 @@ are the ones this record's decisions rest on:
 [#2439]: https://github.com/flink-gcp/flink-connector-gcp/issues/2439
 [#2441]: https://github.com/flink-gcp/flink-connector-gcp/issues/2441
 [#2442]: https://github.com/flink-gcp/flink-connector-gcp/issues/2442
+[#2542]: https://github.com/flink-gcp/flink-connector-gcp/issues/2542
+[#2543]: https://github.com/flink-gcp/flink-connector-gcp/issues/2543
+[#2544]: https://github.com/flink-gcp/flink-connector-gcp/issues/2544

@@ -18,11 +18,14 @@ package io.github.flink.gcp.connector.bigquery.sink.fileloads.writer;
 
 import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.google.cloud.storage.StorageOptions;
+import io.github.flink.gcp.connector.base.retry.RetrySchedule;
+import io.github.flink.gcp.connector.testutils.LogCapture;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.Arrays;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -35,7 +38,7 @@ class GcsStagingStorageCredentialsTest {
     @Test
     void configuredCredentialsAreLoadedWhenTheFirstStagingObjectOpens() {
         String missingPath = tempDir.resolve("missing-gcs-staging-secret.json").toString();
-        GcsStagingStorage storage = new GcsStagingStorage(missingPath, null);
+        GcsStagingStorage storage = new GcsStagingStorage(missingPath, null, null);
 
         assertThatThrownBy(() -> storage.createObject("gs://bucket/object", 4 * 1024 * 1024))
                 .isInstanceOf(java.io.IOException.class)
@@ -44,11 +47,35 @@ class GcsStagingStorageCredentialsTest {
                 .hasMessageNotContaining(missingPath);
     }
 
+    /**
+     * A client that cannot be built fails every object of the call once, with one warning, and
+     * nothing is retried or thrown.
+     */
+    @Test
+    void aClientThatCannotBeBuiltFailsTheDeletionsWithoutRetrying() {
+        String missingPath = tempDir.resolve("missing-gcs-staging-secret.json").toString();
+        GcsStagingStorage storage = new GcsStagingStorage(missingPath, null, null);
+
+        StagingStorage.DeletionResult result;
+        try (LogCapture warnings = LogCapture.of(GcsStagingStorage.class)) {
+            result =
+                    storage.deleteObjects(
+                            Arrays.asList("gs://bucket/a", "gs://bucket/b"),
+                            new RetrySchedule(1, 1, 6, 0));
+
+            assertThat(warnings.getMessages())
+                    .containsExactly("Could not open the client to delete 2 staging objects");
+        }
+        assertThat(result.getDeleted()).isZero();
+        assertThat(result.getNotFound()).isZero();
+        assertThat(result.getFailed()).isEqualTo(2);
+    }
+
     @Test
     void productionOptionsCarryTheConfiguredCredentials() throws Exception {
         StorageOptions options =
                 GcsStagingStorage.productionOptions(
-                        ServiceAccountKeyFiles.create(tempDir).toString(), null);
+                        ServiceAccountKeyFiles.create(tempDir).toString(), null, null);
 
         assertThat(options.getCredentials())
                 .isInstanceOf(ServiceAccountCredentials.class)

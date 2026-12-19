@@ -237,6 +237,7 @@ class LoadJobOrchestratorJobProjectTest {
                             options,
                             StagedFileDeleter.serial(
                                     new InMemoryStagingStorage(),
+                                    options.toStagingDeleteSchedule(),
                                     FileLoadsCommitterMetrics.unregistered(new SimpleCounter())),
                             FLINK_JOB_ID,
                             null,

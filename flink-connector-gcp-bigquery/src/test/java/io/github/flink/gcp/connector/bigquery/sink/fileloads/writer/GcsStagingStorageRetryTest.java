@@ -16,10 +16,13 @@
 
 package io.github.flink.gcp.connector.bigquery.sink.fileloads.writer;
 
+import org.apache.flink.util.InstantiationUtil;
+
 import com.google.api.client.http.LowLevelHttpResponse;
 import com.google.api.client.testing.http.MockHttpTransport;
 import com.google.api.client.testing.http.MockLowLevelHttpRequest;
 import com.google.api.client.testing.http.MockLowLevelHttpResponse;
+import com.google.api.gax.retrying.RetrySettings;
 import com.google.cloud.NoCredentials;
 import com.google.cloud.ServiceOptions;
 import com.google.cloud.http.HttpTransportOptions;
@@ -66,6 +69,33 @@ class GcsStagingStorageRetryTest {
     private static final String QUERY = "PUT " + SESSION + " bytes */*";
 
     private static final int CHUNK_BYTES = 256 * 1024;
+
+    /** Settings unlike the library's in each of the five values the options carry. */
+    private static final RetrySettings CONFIGURED =
+            ServiceOptions.getDefaultRetrySettings().toBuilder()
+                    .setInitialRetryDelayDuration(Duration.ofMillis(200))
+                    .setRetryDelayMultiplier(3.0)
+                    .setMaxRetryDelayDuration(Duration.ofSeconds(4))
+                    .setMaxAttempts(9)
+                    .setTotalTimeoutDuration(Duration.ofMinutes(3))
+                    .build();
+
+    /**
+     * The configured settings reach the client the instance builds, after crossing the job graph,
+     * with neither a key file nor an endpoint, where the library's default client would otherwise
+     * be taken.
+     */
+    @Test
+    void theConfiguredSettingsReachTheClientTheInstanceBuilds() throws Exception {
+        assertThat(GcsStagingStorage.productionOptions(null, null, CONFIGURED).getRetrySettings())
+                .isEqualTo(CONFIGURED);
+
+        GcsStagingStorage staging =
+                InstantiationUtil.clone(new GcsStagingStorage(null, null, CONFIGURED));
+
+        assertThat(staging.getRetrySettings()).isEqualTo(CONFIGURED);
+        assertThat(staging.storage().getOptions().getRetrySettings()).isEqualTo(CONFIGURED);
+    }
 
     @Test
     void aTransientFailureOpeningTheUploadIsRetried() throws Exception {
