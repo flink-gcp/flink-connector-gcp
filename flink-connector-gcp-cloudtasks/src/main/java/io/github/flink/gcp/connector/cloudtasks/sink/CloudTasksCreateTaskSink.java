@@ -32,10 +32,12 @@ import io.github.flink.gcp.connector.base.lineage.internal.LineageIdentifiers;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageMetadata;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.cloudtasks.CloudTasksClientMetrics;
+import io.github.flink.gcp.connector.cloudtasks.CloudTasksTracing;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.CloudTasksWriter;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.DefaultTaskCreatorFactory;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.TaskCreator;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.TaskCreatorFactory;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -139,6 +141,11 @@ public class CloudTasksCreateTaskSink<T> implements CrossVersionSink<T>, Lineage
         config.getFailedTaskHandler().open(DefaultFailureHandlerContext.of(context));
         TaskCreator creator = null;
         try {
+            // Resolved first: a supplier that fails or returns a no-op instance fails the writer
+            // before it registers anything or opens a client. Inside the guard, so the opened
+            // failure handler is still released.
+            OpenTelemetry openTelemetry =
+                    CloudTasksTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
             // Registered as the writer opens, before any reporter reads its group; the creator
             // owns them once it exists and closes them after its client. They hold no resource,
             // so a failed creation leaves nothing of theirs to release.
@@ -146,7 +153,7 @@ public class CloudTasksCreateTaskSink<T> implements CrossVersionSink<T>, Lineage
                     config.isExportClientMetricsToFlink()
                             ? CloudTasksClientMetrics.register(context.metricGroup())
                             : null;
-            creator = factory.create(clientMetrics);
+            creator = factory.create(clientMetrics, openTelemetry);
             return createWriter(creator, context.getMailboxExecutor(), context.metricGroup());
         } catch (Throwable e) {
             // Nothing downstream will ever release these: no writer exists to do it, and the

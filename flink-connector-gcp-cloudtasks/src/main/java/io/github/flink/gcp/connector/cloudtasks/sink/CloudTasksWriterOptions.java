@@ -44,12 +44,13 @@ import java.util.Objects;
  * not a rate knob either: it sizes how much of the in-flight cap the transport can actually carry
  * concurrently.
  *
- * <p>Retries are the sink's own because the generated client does not retry {@code CreateTask}: its
- * retryable-code set is empty and its total timeout is 20 seconds, while the read-only methods do
- * retry (verified in {@code CloudTasksStubSettings}; the dated verification record is ADR-0048).
- * {@code NOT_FOUND} has a budget of its own because a queue idle for 30 days takes a few minutes to
- * re-activate and returns {@code NOT_FOUND} meanwhile, while a mistyped queue name must not burn
- * the full retry budget on every record before the job fails.
+ * <p>Retries are the sink's own because the generated client's settings name no status to retry
+ * {@code CreateTask} on: its retryable-code set is empty and its total timeout is 20 seconds, while
+ * {@code GetQueue}, {@code GetTask} and {@code ListTasks} do retry (verified in {@code
+ * CloudTasksStubSettings}; the dated verification record is ADR-0048). {@code NOT_FOUND} has a
+ * budget of its own because a queue idle for 30 days takes a few minutes to re-activate and returns
+ * {@code NOT_FOUND} meanwhile, while a mistyped queue name must not burn the full retry budget on
+ * every record before the job fails.
  *
  * <p>Instances are immutable and serializable.
  */

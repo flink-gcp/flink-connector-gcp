@@ -30,7 +30,9 @@ import com.google.api.gax.grpc.InstantiatingGrpcChannelProvider;
 import com.google.api.gax.rpc.ApiCallContext;
 import com.google.api.gax.rpc.TransportChannelProvider;
 import com.google.api.gax.rpc.UnaryCallable;
+import com.google.api.gax.tracing.CompositeTracerFactory;
 import com.google.api.gax.tracing.OpenTelemetryMetricsFactory;
+import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.google.cloud.tasks.v2.CloudTasksSettings;
 import com.google.cloud.tasks.v2.CreateTaskRequest;
@@ -53,19 +55,31 @@ import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.DoubleHistogram;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -184,7 +198,8 @@ class DefaultTaskCreatorFactoryTest {
                     new DefaultTaskCreatorFactory(
                             keyFile.toString(), ClientEndpoint.service(ENDPOINT), pool);
             try (var creator =
-                    (DefaultTaskCreatorFactory.CloudTasksClientAdapter) factory.create(null)) {
+                    (DefaultTaskCreatorFactory.CloudTasksClientAdapter)
+                            factory.create(null, null)) {
                 CloudTasksSettings settings = creator.client().getSettings();
                 assertThat(settings.getEndpoint())
                         .as("the creator's endpoint with channel pool %s", pool)
@@ -192,7 +207,7 @@ class DefaultTaskCreatorFactoryTest {
                 assertThat(settings.getCredentialsProvider().getCredentials())
                         .isInstanceOf(ServiceAccountCredentials.class);
             }
-            try (var readback = factory.openRetentionClient()) {
+            try (var readback = factory.openRetentionClient(null)) {
                 var settings = readback.client().getSettings();
                 assertThat(settings.getEndpoint()).isEqualTo(ENDPOINT.getTarget());
                 assertThat(settings.getCredentialsProvider().getCredentials())
@@ -217,7 +232,7 @@ class DefaultTaskCreatorFactoryTest {
                     TaskCreator creator =
                             new DefaultTaskCreatorFactory(
                                             keyFile.toString(), loopback(server), pool)
-                                    .create(null)) {
+                                    .create(null, null)) {
                 ApiFuture<Task> call =
                         creator.createTask(
                                 CreateTaskRequest.newBuilder()
@@ -247,14 +262,15 @@ class DefaultTaskCreatorFactoryTest {
                 new DefaultTaskCreatorFactory(null, endpoint, null) {
                     @Override
                     GrpcEventLoops.LeasedClient<com.google.cloud.tasks.v2beta3.CloudTasksClient>
-                            openRetentionClient() {
+                            openRetentionClient(@Nullable OpenTelemetry openTelemetry) {
                         throw io.grpc.Status.UNAVAILABLE
                                 .withDescription("private vendor payload")
                                 .asRuntimeException();
                     }
                 };
 
-        assertThatThrownBy(() -> factory.readQueueRetention("projects/p/locations/l/queues/q"))
+        assertThatThrownBy(
+                        () -> factory.readQueueRetention("projects/p/locations/l/queues/q", null))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("status=UNAVAILABLE, endpoint=cloudtasks.example.com:443;")
                 .hasMessageNotContaining("private")
@@ -268,7 +284,7 @@ class DefaultTaskCreatorFactoryTest {
         try (FirstByteServer server = new FirstByteServer();
                 var client =
                         new DefaultTaskCreatorFactory(keyFile.toString(), loopback(server), null)
-                                .openRetentionClient()) {
+                                .openRetentionClient(null)) {
             ApiFuture<com.google.cloud.tasks.v2beta3.Queue> call =
                     client.client()
                             .getQueueCallable()
@@ -286,8 +302,8 @@ class DefaultTaskCreatorFactoryTest {
 
     /**
      * The readback at a configured endpoint passes the emulator precondition and opens its client
-     * through {@link DefaultTaskCreatorFactory#openRetentionClient()}, which the two tests above
-     * dial. The opener stops the call there, so nothing is dialled.
+     * through {@link DefaultTaskCreatorFactory#openRetentionClient(OpenTelemetry)}, which the two
+     * tests above dial. The opener stops the call there, so nothing is dialled.
      */
     @Test
     void theReadbackAtAConfiguredEndpointOpensTheFactorysOwnClient() {
@@ -297,12 +313,14 @@ class DefaultTaskCreatorFactoryTest {
 
                     @Override
                     GrpcEventLoops.LeasedClient<com.google.cloud.tasks.v2beta3.CloudTasksClient>
-                            openRetentionClient() throws IOException {
+                            openRetentionClient(@Nullable OpenTelemetry openTelemetry)
+                                    throws IOException {
                         throw new IOException("opened the factory's readback client");
                     }
                 };
 
-        assertThatThrownBy(() -> factory.readQueueRetention("projects/p/locations/l/queues/q"))
+        assertThatThrownBy(
+                        () -> factory.readQueueRetention("projects/p/locations/l/queues/q", null))
                 .isInstanceOf(IOException.class)
                 .hasMessage("opened the factory's readback client");
     }
@@ -313,22 +331,154 @@ class DefaultTaskCreatorFactoryTest {
     }
 
     @Test
-    void theProductionArmInstallsGaxsOpenTelemetryMetricsFactoryForClientMetrics()
-            throws Exception {
+    void theProductionArmInstallsGaxsFactoriesForClientMetricsAndTracing() throws Exception {
         // Through create() on the arm no emulator job reaches; the ITCase covers the emulator arm.
-        // The channels connect lazily, so nothing here talks to the service.
+        // The channels connect lazily, so nothing here talks to the service. A factory's class
+        // does not show that it records anything: the tracing tests below show that.
         Path keyFile = ServiceAccountKeyFiles.create(tempDir);
         DefaultTaskCreatorFactory factory =
                 new DefaultTaskCreatorFactory(
                         keyFile.toString(), ClientEndpoint.serviceDefault(), null);
-
-        try (var exporting =
+        try (OpenTelemetrySdk sdk = tracingSdk(InMemorySpanExporter.create());
+                var metricsOnly =
                         (DefaultTaskCreatorFactory.CloudTasksClientAdapter)
-                                factory.create(ClientMetrics.create("rpc.method"));
+                                factory.create(ClientMetrics.create("rpc.method"), null);
+                var tracingOnly =
+                        (DefaultTaskCreatorFactory.CloudTasksClientAdapter)
+                                factory.create(null, sdk);
+                var both =
+                        (DefaultTaskCreatorFactory.CloudTasksClientAdapter)
+                                factory.create(ClientMetrics.create("rpc.method"), sdk);
                 var silent =
-                        (DefaultTaskCreatorFactory.CloudTasksClientAdapter) factory.create(null)) {
-            assertThat(tracerFactory(exporting)).isInstanceOf(OpenTelemetryMetricsFactory.class);
-            assertThat(tracerFactory(silent)).isNotInstanceOf(OpenTelemetryMetricsFactory.class);
+                        (DefaultTaskCreatorFactory.CloudTasksClientAdapter)
+                                factory.create(null, null)) {
+            assertThat(tracerFactory(metricsOnly)).isInstanceOf(OpenTelemetryMetricsFactory.class);
+            assertThat(tracerFactory(tracingOnly)).isInstanceOf(OpenTelemetryTracingFactory.class);
+            assertThat(tracerFactory(both)).isInstanceOf(CompositeTracerFactory.class);
+            assertThat(tracerFactory(silent))
+                    .isNotInstanceOfAny(
+                            OpenTelemetryMetricsFactory.class,
+                            OpenTelemetryTracingFactory.class,
+                            CompositeTracerFactory.class);
+        }
+    }
+
+    /**
+     * The production creator records a span for {@code CreateTask} into the instance it is given.
+     * The loopback server stops the call at its first byte and the test cancels it, which ends the
+     * client's spans; a factory that fell back to gax's no-op tracer would record none.
+     */
+    @Test
+    void theProductionCreatorRecordsItsCreateTaskSpan() throws Exception {
+        Path keyFile = ServiceAccountKeyFiles.create(tempDir);
+        InMemorySpanExporter exporter = InMemorySpanExporter.create();
+        try (OpenTelemetrySdk sdk = tracingSdk(exporter);
+                FirstByteServer server = new FirstByteServer();
+                TaskCreator creator =
+                        new DefaultTaskCreatorFactory(keyFile.toString(), loopback(server), null)
+                                .create(null, sdk)) {
+            ApiFuture<Task> call =
+                    creator.createTask(
+                            CreateTaskRequest.newBuilder()
+                                    .setParent("projects/p/locations/l/queues/q")
+                                    .build());
+            try {
+                server.firstByte(call);
+            } finally {
+                call.cancel(true);
+            }
+            assertThat(awaitMethodSpans(exporter, "google.cloud.tasks.v2.CloudTasks/CreateTask"))
+                    .as("CreateTask spans among %s", exporter.getFinishedSpanItems())
+                    .isNotEmpty();
+        }
+    }
+
+    /** As above, for the v2beta3 client the retention readback opens. */
+    @Test
+    void theRetentionReadbackRecordsItsGetQueueSpan() throws Exception {
+        Path keyFile = ServiceAccountKeyFiles.create(tempDir);
+        InMemorySpanExporter exporter = InMemorySpanExporter.create();
+        try (OpenTelemetrySdk sdk = tracingSdk(exporter);
+                FirstByteServer server = new FirstByteServer();
+                var client =
+                        new DefaultTaskCreatorFactory(keyFile.toString(), loopback(server), null)
+                                .openRetentionClient(sdk)) {
+            ApiFuture<com.google.cloud.tasks.v2beta3.Queue> call =
+                    client.client()
+                            .getQueueCallable()
+                            .futureCall(
+                                    com.google.cloud.tasks.v2beta3.GetQueueRequest.newBuilder()
+                                            .setName("projects/p/locations/l/queues/q")
+                                            .build());
+            try {
+                server.firstByte(call);
+            } finally {
+                call.cancel(true);
+            }
+            assertThat(awaitMethodSpans(exporter, "google.cloud.tasks.v2beta3.CloudTasks/GetQueue"))
+                    .as("GetQueue spans among %s", exporter.getFinishedSpanItems())
+                    .isNotEmpty();
+        }
+    }
+
+    /**
+     * The readback opens its client with the instance the committer resolved; the loopback test
+     * above opens the client directly, so only this one holds the hand-over.
+     */
+    @Test
+    void theReadbackOpensItsClientWithTheInstanceItIsGiven() throws Exception {
+        List<OpenTelemetry> opened = new ArrayList<>();
+        DefaultTaskCreatorFactory factory =
+                new DefaultTaskCreatorFactory(null, ClientEndpoint.service(ENDPOINT), null) {
+                    private static final long serialVersionUID = 1L;
+
+                    @Override
+                    GrpcEventLoops.LeasedClient<com.google.cloud.tasks.v2beta3.CloudTasksClient>
+                            openRetentionClient(@Nullable OpenTelemetry openTelemetry)
+                                    throws IOException {
+                        opened.add(openTelemetry);
+                        throw new IOException("stopped before the client opened");
+                    }
+                };
+
+        try (OpenTelemetrySdk sdk = tracingSdk(InMemorySpanExporter.create())) {
+            assertThatThrownBy(
+                            () ->
+                                    factory.readQueueRetention(
+                                            "projects/p/locations/l/queues/q", sdk))
+                    .hasMessage("stopped before the client opened");
+            assertThat(opened).containsExactly(sdk);
+        }
+    }
+
+    private static OpenTelemetrySdk tracingSdk(InMemorySpanExporter exporter) {
+        return OpenTelemetrySdk.builder()
+                .setTracerProvider(
+                        SdkTracerProvider.builder()
+                                .addSpanProcessor(SimpleSpanProcessor.create(exporter))
+                                .build())
+                .build();
+    }
+
+    /** Waits for the finished spans whose {@code rpc.method} is the given method. */
+    private static List<SpanData> awaitMethodSpans(InMemorySpanExporter exporter, String method)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (true) {
+            List<SpanData> spans =
+                    exporter.getFinishedSpanItems().stream()
+                            .filter(
+                                    span ->
+                                            method.equals(
+                                                    span.getAttributes()
+                                                            .get(
+                                                                    AttributeKey.stringKey(
+                                                                            "rpc.method"))))
+                            .collect(Collectors.toList());
+            if (!spans.isEmpty() || System.nanoTime() >= deadline) {
+                return spans;
+            }
+            Thread.sleep(50);
         }
     }
 
@@ -351,7 +501,7 @@ class DefaultTaskCreatorFactoryTest {
                 EventLoopObserver.LoopStarts starts = loopStartsFromNow();
                 TaskCreator creator =
                         new DefaultTaskCreatorFactory(keyFile.toString(), endpoint, pool)
-                                .create(null);
+                                .create(null, null);
                 try {
                     assertThat(GrpcEventLoops.isRunning())
                             .as("the creator holds an event-loop lease")
@@ -389,7 +539,7 @@ class DefaultTaskCreatorFactoryTest {
             EventLoopObserver.LoopStarts starts = loopStartsFromNow();
             try (var client =
                     new DefaultTaskCreatorFactory(keyFile.toString(), endpoint, null)
-                            .openRetentionClient()) {
+                            .openRetentionClient(null)) {
                 assertBuildsChannelsOnTheGroup(
                         provider(client.client().getSettings().getTransportChannelProvider()),
                         starts);
@@ -477,7 +627,7 @@ class DefaultTaskCreatorFactoryTest {
                                         ClientEndpoint.emulator(
                                                 EmulatorEndpoint.parse(target, "emulatorEndpoint")),
                                         null)
-                                .create(null);
+                                .create(null, null);
                 try {
                     DefaultTaskCreatorFactory.CloudTasksClientAdapter adapter =
                             (DefaultTaskCreatorFactory.CloudTasksClientAdapter) creator;
@@ -607,7 +757,8 @@ class DefaultTaskCreatorFactoryTest {
                         ClientEndpoint.emulator(
                                 EmulatorEndpoint.parse("localhost:8123", "emulatorEndpoint")),
                         null);
-        assertThatThrownBy(() -> factory.readQueueRetention("projects/p/locations/l/queues/q"))
+        assertThatThrownBy(
+                        () -> factory.readQueueRetention("projects/p/locations/l/queues/q", null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("unavailable for an emulator endpoint");
     }

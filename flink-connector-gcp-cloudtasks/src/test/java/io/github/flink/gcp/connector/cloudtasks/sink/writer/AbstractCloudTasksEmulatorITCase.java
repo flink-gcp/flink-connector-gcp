@@ -140,7 +140,7 @@ abstract class AbstractCloudTasksEmulatorITCase {
                                         EmulatorEndpoint.parse(
                                                 emulatorEndpoint(), "emulatorEndpoint")),
                                 null)
-                        .create(null),
+                        .create(null, null),
                 new FakeMailboxExecutor(),
                 TestSinkWriterMetricGroup.create());
     }

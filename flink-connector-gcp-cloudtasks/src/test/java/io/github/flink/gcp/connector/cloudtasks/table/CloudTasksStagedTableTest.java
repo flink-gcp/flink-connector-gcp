@@ -85,6 +85,7 @@ class CloudTasksStagedTableTest {
                 null,
                 "127.0.0.1:1",
                 null,
+                false,
                 3);
     }
 

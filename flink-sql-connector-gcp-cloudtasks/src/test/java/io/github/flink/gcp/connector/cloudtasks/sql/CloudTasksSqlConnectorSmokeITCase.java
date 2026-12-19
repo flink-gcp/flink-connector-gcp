@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.cloudtasks.sql;
 
+import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.TableEnvironment;
 
@@ -26,6 +27,9 @@ import com.google.cloud.tasks.v2.Queue;
 import com.google.cloud.tasks.v2.QueueName;
 import com.google.cloud.tasks.v2.RateLimits;
 import com.google.cloud.tasks.v2.Task;
+import io.github.flink.gcp.connector.cloudtasks.sink.CloudTasksSink;
+import io.github.flink.gcp.connector.cloudtasks.sink.QueueDestination;
+import io.github.flink.gcp.connector.cloudtasks.sink.serializer.CloudTasksSerializationSchema;
 import io.github.flink.gcp.connector.testutils.cloudtasks.CloudTasksEmulatorContainers;
 import io.github.flink.gcp.connector.testutils.cloudtasks.CloudTasksTestClients;
 import io.github.flink.gcp.connector.testutils.sql.AbstractSqlConnectorSmokeITCase;
@@ -45,6 +49,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Runs a SQL insert through the shaded classes against the Cloud Tasks emulator.
@@ -154,6 +159,64 @@ class CloudTasksSqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase 
                 .containsEntry("Content-Type", "application/x-www-form-urlencoded");
         assertThat(task.getHttpRequest().getBody().toByteArray())
                 .containsExactly(expected.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * The jar relocates the OpenTelemetry API, so nothing outside it can supply the instance the
+     * client would record into, and the option is refused when the job is planned rather than
+     * accepted and left producing nothing. Only this jar can show it: the check reads the relocated
+     * class name, which the connector module's own tests never see.
+     */
+    @Test
+    void openTelemetryTracingIsRefusedWhenTheJobIsPlanned() {
+        TableEnvironment tEnv = TableEnvironment.create(EnvironmentSettings.inBatchMode());
+        tEnv.executeSql(
+                "CREATE TABLE traced (payload STRING) WITH (\n"
+                        + "  'connector' = 'cloud-tasks',\n"
+                        + "  'project' = '"
+                        + PROJECT
+                        + "',\n"
+                        + "  'location' = '"
+                        + LOCATION
+                        + "',\n"
+                        + "  'queue' = '"
+                        + QUEUE
+                        + "',\n"
+                        + "  'format' = 'form-urlencoded',\n"
+                        + "  'http.url' = 'https://example.invalid/tasks',\n"
+                        + "  'emulator-endpoint' = '"
+                        + emulatorEndpoint()
+                        + "',\n"
+                        + "  'opentelemetry-tracing.enabled' = 'true'\n"
+                        + ")");
+
+        assertThatThrownBy(() -> tEnv.executeSql("INSERT INTO traced VALUES ('a')"))
+                .hasStackTraceContaining(
+                        "Option 'opentelemetry-tracing.enabled' = 'true' cannot be used with the"
+                                + " flink-sql-connector-gcp-cloudtasks jar.");
+    }
+
+    /**
+     * A DataStream job built against this jar meets the same refusal from the builder. The
+     * connector's own packages are not relocated, so the builder is reachable here without naming
+     * an OpenTelemetry type.
+     */
+    @Test
+    void openTelemetryTracingIsRefusedByTheBuilder() {
+        assertThatThrownBy(
+                        () ->
+                                CloudTasksSink.<String>builder()
+                                        .queue(QueueDestination.of(PROJECT, LOCATION, QUEUE))
+                                        .serializer(
+                                                CloudTasksSerializationSchema.httpTarget(
+                                                                "https://example.invalid/tasks")
+                                                        .withBody(new SimpleStringSchema()))
+                                        .enableOpenTelemetryTracing()
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(
+                        "enableOpenTelemetryTracing(...) cannot be used with the"
+                                + " flink-sql-connector-gcp-cloudtasks jar.");
     }
 
     private static String emulatorEndpoint() {

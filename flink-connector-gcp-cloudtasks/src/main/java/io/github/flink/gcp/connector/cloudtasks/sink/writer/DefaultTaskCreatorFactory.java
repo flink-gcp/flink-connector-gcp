@@ -24,8 +24,12 @@ import com.google.api.gax.core.CredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.grpc.ChannelPoolSettings;
 import com.google.api.gax.grpc.GrpcCallContext;
+import com.google.api.gax.rpc.StubSettings;
 import com.google.api.gax.rpc.UnaryCallable;
+import com.google.api.gax.tracing.ApiTracerFactory;
+import com.google.api.gax.tracing.CompositeTracerFactory;
 import com.google.api.gax.tracing.OpenTelemetryMetricsFactory;
+import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import com.google.cloud.tasks.v2.CloudTasksClient;
 import com.google.cloud.tasks.v2.CloudTasksSettings;
 import com.google.cloud.tasks.v2.CreateTaskRequest;
@@ -38,10 +42,12 @@ import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.grpc.CallOptions;
 import io.grpc.Deadline;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
 import java.io.IOException;
+import java.util.List;
 
 /**
  * Creates a {@link TaskCreator} backed by a {@code google-cloud-tasks} {@link CloudTasksClient},
@@ -49,26 +55,32 @@ import java.io.IOException;
  * service-account credentials, at the default endpoint or a configured one (ADR-0213), or to an
  * emulator over a plaintext channel with no credentials.
  *
- * <p>The client's own retry configuration is left alone: it retries {@code CreateTask} on nothing
- * at all, which is the reason the writer owns retrying (see {@code CloudTasksWriterOptions}).
- * Transport sizing is one of the two gax settings this factory does touch: a configured {@code
- * channelPoolSize} replaces the production transport provider with one carrying that many channels,
- * because the default single channel delivers far less concurrency than the writer's in-flight cap
- * (ADR-0134). The emulator arm keeps its single caller-owned channel (ADR-0081), so the constructor
- * rejects a pool beside an emulator endpoint — the sink builder and the table factory already
- * refuse the combination, and this keeps the impossible state unrepresentable here too.
+ * <p>The client's own retry configuration is left alone: it names no status to retry {@code
+ * CreateTask} on, which is the reason the writer owns retrying (see {@code
+ * CloudTasksWriterOptions}). Transport sizing is one of the two gax settings this factory does
+ * touch: a configured {@code channelPoolSize} replaces the production transport provider with one
+ * carrying that many channels, because the default single channel delivers far less concurrency
+ * than the writer's in-flight cap (ADR-0134). The emulator arm keeps its single caller-owned
+ * channel (ADR-0081), so the constructor rejects a pool beside an emulator endpoint — the sink
+ * builder and the table factory already refuse the combination, and this keeps the impossible state
+ * unrepresentable here too.
  *
- * <p>The other is the tracer factory, set only when the caller passes client metrics: gax's {@code
- * OpenTelemetryMetricsFactory} over their {@code OpenTelemetry}, on the emulator arm as on the
- * production one, since gax records each call whatever the endpoint. The Cloud Tasks client has no
- * metrics of its own, so this is the only source of its RPC timings. {@code setTracerFactory} is
- * {@code @BetaApi} in the pinned gax, and gax creates the factory's histogram only when the client
- * declares its library metadata, which {@code google-cloud-tasks} 2.99.0 does; reread both on a BOM
- * bump (ADR-0186).
+ * <p>The other is the tracer factory, set only when the caller passes client metrics, an
+ * OpenTelemetry instance to record spans into, or both, on the emulator arm as on the production
+ * one, since gax records each call whatever the endpoint. Client metrics take gax's {@code
+ * OpenTelemetryMetricsFactory} over their own {@code OpenTelemetry} (ADR-0186); the Cloud Tasks
+ * client has no metrics of its own, so this is the only source of its RPC timings. Spans take gax's
+ * {@code OpenTelemetryTracingFactory} over the caller's instance, and both together a {@code
+ * CompositeTracerFactory} of the two (ADR-0220). {@code setTracerFactory} is {@code @BetaApi} and
+ * the {@code ApiTracerFactory} it takes {@code @InternalApi} in the pinned gax, and both factories
+ * record nothing unless the client declares its library metadata, which {@code google-cloud-tasks}
+ * 2.105.0 does on its v2 and v2beta3 stubs; reread all three on a BOM bump.
  *
  * <p>Checkpointed creation also uses this factory for a production-only v2beta3 queue-retention
- * readback with the same credential selection and endpoint. That client surface is beta in the
- * pinned SDK; retain its published retention semantics when updating the dependency (ADR-0158).
+ * readback with the same credential selection and endpoint, recording its spans into the
+ * committer's OpenTelemetry instance when tracing is on but into no client metrics. That client
+ * surface is beta in the pinned SDK; retain its published retention semantics when updating the
+ * dependency (ADR-0158).
  *
  * <p>A configured endpoint is set on each client's settings, not on its transport provider: a
  * provider without an endpoint of its own, the resized one included, takes the settings' endpoint
@@ -134,7 +146,9 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
     }
 
     @Override
-    public TaskCreator create(@Nullable ClientMetrics clientMetrics) throws IOException {
+    public TaskCreator create(
+            @Nullable ClientMetrics clientMetrics, @Nullable OpenTelemetry openTelemetry)
+            throws IOException {
         GrpcEventLoops.LeasedClient<CloudTasksClient> client = null;
         try {
             if (!endpoint.isEmulator()) {
@@ -143,7 +157,7 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
                                 CloudTasksCredentials.load(serviceAccountKeyFile),
                                 endpoint.getServiceEndpoint(),
                                 channelPoolSize);
-                applyClientMetrics(settings, clientMetrics);
+                applyTracerFactory(settings.getStubSettingsBuilder(), clientMetrics, openTelemetry);
                 client =
                         GrpcEventLoops.open(
                                 lease -> CloudTasksClient.create(lease.applyTo(settings).build()));
@@ -158,7 +172,10 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
                                                     .setTransportChannelProvider(channel)
                                                     .setCredentialsProvider(
                                                             NoCredentialsProvider.create());
-                                    applyClientMetrics(settings, clientMetrics);
+                                    applyTracerFactory(
+                                            settings.getStubSettingsBuilder(),
+                                            clientMetrics,
+                                            openTelemetry);
                                     return CloudTasksClient.create(settings.build());
                                 });
             }
@@ -209,34 +226,70 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
     }
 
     /**
-     * Makes the client record into the given client metrics, through gax's public OpenTelemetry
-     * metrics factory; nothing is changed when they are {@code null}. Separate so that a test can
-     * see the factory reach the settings on the production arm, which no emulator job exercises.
+     * Makes a client record into the given client metrics, the given OpenTelemetry instance, or
+     * both, through gax's public OpenTelemetry factories; nothing is changed when both are {@code
+     * null}. Separate so that a test can see the factory reach the settings on the production arm
+     * and on the retention readback, which no emulator job exercises.
      *
-     * @param settings the settings to apply it to
+     * @param stubSettings the client's stub settings to apply it to
      * @param clientMetrics the client metrics to record into, or {@code null}
+     * @param openTelemetry the instance to record spans into, or {@code null}
      */
-    static void applyClientMetrics(
-            CloudTasksSettings.Builder settings, @Nullable ClientMetrics clientMetrics) {
-        if (clientMetrics != null) {
-            settings.getStubSettingsBuilder()
-                    .setTracerFactory(
-                            new OpenTelemetryMetricsFactory(clientMetrics.openTelemetry()));
+    static void applyTracerFactory(
+            StubSettings.Builder<?, ?> stubSettings,
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry) {
+        ApiTracerFactory factory = tracerFactory(clientMetrics, openTelemetry);
+        if (factory != null) {
+            stubSettings.setTracerFactory(factory);
         }
+    }
+
+    /**
+     * The tracer factory for the given client metrics and OpenTelemetry instance.
+     *
+     * <p>With both, the tracing factory comes first. gax's composite tracer reports a completed
+     * call to its tracers in reverse order and does not catch a tracer that throws there, so the
+     * metrics tracer records the call before the tracing tracer ends its operation span. The
+     * attempt span ends earlier, as the attempt completes.
+     *
+     * @param clientMetrics the client metrics to record into, or {@code null}
+     * @param openTelemetry the instance to record spans into, or {@code null}
+     * @return the factory, or {@code null} when both are {@code null}
+     */
+    @Nullable
+    static ApiTracerFactory tracerFactory(
+            @Nullable ClientMetrics clientMetrics, @Nullable OpenTelemetry openTelemetry) {
+        ApiTracerFactory metrics =
+                clientMetrics == null
+                        ? null
+                        : new OpenTelemetryMetricsFactory(clientMetrics.openTelemetry());
+        ApiTracerFactory tracing =
+                openTelemetry == null ? null : new OpenTelemetryTracingFactory(openTelemetry);
+        if (metrics == null) {
+            return tracing;
+        }
+        if (tracing == null) {
+            return metrics;
+        }
+        return new CompositeTracerFactory(List.of(tracing, metrics));
     }
 
     /**
      * Reads queue retention using v2beta3 and the creation client's credentials and endpoint.
      *
      * @param queuePath the pre-provisioned queue
+     * @param openTelemetry the instance the readback's client records its spans into, or {@code
+     *     null} to record none
      * @return its published retention, using the one-hour default for an absent field
      * @throws IOException if queue readback fails
      */
-    public java.time.Duration readQueueRetention(String queuePath) throws IOException {
+    public java.time.Duration readQueueRetention(
+            String queuePath, @Nullable OpenTelemetry openTelemetry) throws IOException {
         Preconditions.checkState(
                 !endpoint.isEmulator(),
                 "Queue retention readback is unavailable for an emulator endpoint.");
-        try (var client = openRetentionClient()) {
+        try (var client = openRetentionClient(openTelemetry)) {
             return queueRetention(client.client().getQueue(queuePath));
         } catch (RuntimeException e) {
             throw retentionReadFailure(e, endpoint);
@@ -248,15 +301,20 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
      * endpoint, on the event-loop group. Separate so that a test can open the readback's own client
      * and dial it.
      *
+     * @param openTelemetry the instance the client records its spans into, or {@code null} to
+     *     record none
      * @return the client and its lease
      * @throws IOException if the configured key file cannot be read or the client cannot be created
      */
     GrpcEventLoops.LeasedClient<com.google.cloud.tasks.v2beta3.CloudTasksClient>
-            openRetentionClient() throws IOException {
-        return openRetentionClient(
+            openRetentionClient(@Nullable OpenTelemetry openTelemetry) throws IOException {
+        var settings =
                 retentionSettings(
                         CloudTasksCredentials.load(serviceAccountKeyFile),
-                        endpoint.getServiceEndpoint()));
+                        endpoint.getServiceEndpoint());
+        // No client metrics: ADR-0186 exports only the creation client's CreateTask series.
+        applyTracerFactory(settings.getStubSettingsBuilder(), null, openTelemetry);
+        return openRetentionClientWith(settings);
     }
 
     /**
@@ -268,7 +326,8 @@ public class DefaultTaskCreatorFactory implements TaskCreatorFactory {
      * @throws IOException if the client cannot be created
      */
     static GrpcEventLoops.LeasedClient<com.google.cloud.tasks.v2beta3.CloudTasksClient>
-            openRetentionClient(com.google.cloud.tasks.v2beta3.CloudTasksSettings.Builder settings)
+            openRetentionClientWith(
+                    com.google.cloud.tasks.v2beta3.CloudTasksSettings.Builder settings)
                     throws IOException {
         return GrpcEventLoops.open(
                 lease ->
