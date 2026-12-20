@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * Converts one Spanner data-change record into an atomic batch of Flink changelog rows.
@@ -67,6 +68,18 @@ import java.util.UUID;
  * asymmetry follows from what each case means — a stream may legitimately watch more than this
  * table declares, but a column the DDL promises and the record does not carry has no value to
  * produce, and inventing SQL {@code NULL} for it would be a lie about the row.
+ *
+ * <p>The {@code debezium} mode differs only where Spanner sends part of a row. As in Debezium, an
+ * image holds the key and the values the record sends, which is why its non-key fields are always
+ * nullable. Spanner leaves values out in two places, as measured in {@code docs/adr/0221}. An
+ * update under {@code OLD_AND_NEW_VALUES} or {@code NEW_VALUES} lists only the key and the changed
+ * columns in its column types and sends a new value for each of them, plus an old value under
+ * {@code OLD_AND_NEW_VALUES}; only a declared column such an update does not list reads as null. A
+ * capture type without old values sends no before values, so its before image holds the key only.
+ * Every other record lists every watched column and sends every value its capture type includes, so
+ * an absent declared column or value is refused as in the other modes, which keeps a misspelled or
+ * unwatched column from reading as null forever; the declared key columns must always be present,
+ * and every column the record lists keeps its type check.
  *
  * <p><b>A failure names the record and carries no cause.</b> {@code failure(...)} reports table,
  * commit timestamp, transaction id, record sequence and mod index — enough to find the record in
@@ -84,6 +97,8 @@ import java.util.UUID;
 @Internal
 final class DataChangeRecordToRowDataConverter implements Serializable {
     private static final long serialVersionUID = 1L;
+    private static final Predicate<String> EVERY_COLUMN = column -> true;
+    private static final Predicate<String> KEY_COLUMNS_ONLY = column -> false;
 
     private final SpannerTableSchemaConverter schema;
     private final SpannerTableName table;
@@ -143,10 +158,9 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
                     require(
                             capture == ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
                             "full changelog mode requires NEW_ROW_AND_OLD_VALUES value capture");
-            case ENVELOPE ->
-                    require(
-                            capture == ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
-                            "Debezium envelopes require NEW_ROW_AND_OLD_VALUES value capture");
+            case DEBEZIUM -> {
+                // Every capture type fills the images with what it sends (docs/adr/0221).
+            }
             case UPSERT ->
                     require(
                             capture == ValueCaptureType.NEW_ROW
@@ -166,6 +180,15 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
         }
         for (SpannerTableSchemaConverter.Column expected : schema.getColumns()) {
             DataChangeRecord.ColumnType actual = byName.get(expected.getName());
+            if (actual == null && layout instanceof DebeziumEnvelopeLayout) {
+                // Only a partial update may leave a declared column unlisted; every other record
+                // lists every watched column, so there an absent one is still refused.
+                require(
+                        !primaryKeyFields[expected.getIndex()],
+                        "the record omits a declared primary-key column");
+                require(afterMayBePartial(record), "the record omits a declared table column");
+                continue;
+            }
             require(actual != null, "the record omits a declared table column");
             validateType(actual.getTypeDescriptorJson(), expected.getSpannerType());
         }
@@ -173,7 +196,7 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
                 switch (layout.mode()) {
                     case FULL -> false;
                     case UPSERT -> true;
-                    case ENVELOPE -> schema.hasPrimaryKey();
+                    case DEBEZIUM -> schema.hasPrimaryKey();
                 };
         if (verifyKey) {
             Set<String> actualKey = new HashSet<>();
@@ -238,16 +261,33 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
                                 "new_values");
         RowData before =
                 switch (layout.mode()) {
-                    case UPSERT -> type == ModType.DELETE ? row(keys, null, false) : null;
-                    case FULL, ENVELOPE ->
+                    case UPSERT ->
+                            type == ModType.DELETE ? row(keys, null, KEY_COLUMNS_ONLY) : null;
+                    case FULL ->
                             type == ModType.INSERT
                                     ? null
-                                    : row(keys, beforeValues(mod, newValues), true);
+                                    : row(keys, beforeValues(mod, newValues), EVERY_COLUMN);
+                    case DEBEZIUM ->
+                            type == ModType.INSERT
+                                    ? null
+                                    : row(
+                                            keys,
+                                            debeziumBeforeValues(record, mod, newValues),
+                                            beforeRequired(record));
                 };
-        RowData after = newValues == null ? null : row(keys, newValues, true);
+        RowData after =
+                newValues == null
+                        ? null
+                        : row(
+                                keys,
+                                newValues,
+                                layout instanceof DebeziumEnvelopeLayout
+                                                && afterMayBePartial(record)
+                                        ? listedColumns(record)
+                                        : EVERY_COLUMN);
 
         switch (layout.mode()) {
-            case ENVELOPE ->
+            case DEBEZIUM ->
                     rows.add(
                             new ConvertedRow(
                                     ((DebeziumEnvelopeLayout) layout)
@@ -287,6 +327,59 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
         return before;
     }
 
+    /**
+     * Whether the after image may lack declared values: an update under {@code OLD_AND_NEW_VALUES}
+     * or {@code NEW_VALUES}, which lists only the key and the changed columns.
+     */
+    private static boolean afterMayBePartial(DataChangeRecord record) {
+        ValueCaptureType capture = record.getValueCaptureType();
+        return record.getModType() == ModType.UPDATE
+                && (capture == ValueCaptureType.OLD_AND_NEW_VALUES
+                        || capture == ValueCaptureType.NEW_VALUES);
+    }
+
+    /**
+     * Whether the before image may lack declared values: a partial update, or any record under a
+     * capture type without old values.
+     */
+    private static boolean beforeMayBePartial(DataChangeRecord record) {
+        ValueCaptureType capture = record.getValueCaptureType();
+        return afterMayBePartial(record)
+                || capture == ValueCaptureType.NEW_ROW
+                || capture == ValueCaptureType.NEW_VALUES;
+    }
+
+    /** Which columns must have a value in the before image of a debezium envelope. */
+    private static Predicate<String> beforeRequired(DataChangeRecord record) {
+        if (!beforeMayBePartial(record)) {
+            return EVERY_COLUMN;
+        }
+        // A partial OLD_AND_NEW_VALUES update sends an old value for every column it lists.
+        return record.getValueCaptureType() == ValueCaptureType.OLD_AND_NEW_VALUES
+                ? listedColumns(record)
+                : KEY_COLUMNS_ONLY;
+    }
+
+    /** The columns a record lists; a partial record must send a value for each of them. */
+    private static Predicate<String> listedColumns(DataChangeRecord record) {
+        Set<String> listed = new HashSet<>();
+        for (DataChangeRecord.ColumnType column : record.getColumnTypes()) {
+            listed.add(column.getName());
+        }
+        return listed::contains;
+    }
+
+    private static JsonObject debeziumBeforeValues(
+            DataChangeRecord record, Mod mod, @Nullable JsonObject newValues) {
+        if (record.getValueCaptureType() == ValueCaptureType.NEW_ROW_AND_OLD_VALUES) {
+            // The complete new row is available, so the before image of an update is complete.
+            return beforeValues(mod, newValues);
+        }
+        // As Debezium does: the old values the record sends, keys only when it sends none.
+        String old = mod.getOldValuesJson().orElse(null);
+        return old == null ? new JsonObject() : object(old, "old_values");
+    }
+
     /** One staged changelog row and the position of the mod that produced it. */
     static final class ConvertedRow {
         private final RowData row;
@@ -306,7 +399,8 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
         }
     }
 
-    private RowData row(JsonObject keys, @Nullable JsonObject values, boolean requireComplete) {
+    /** Builds a row in which every key column and every {@code required} column has a value. */
+    private RowData row(JsonObject keys, @Nullable JsonObject values, Predicate<String> required) {
         Struct.Builder builder = Struct.newBuilder();
         for (SpannerTableSchemaConverter.Column column : schema.getColumns()) {
             JsonElement encoded = keys.get(column.getName());
@@ -315,7 +409,7 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
                 encoded = values.get(column.getName());
             }
             if (encoded == null) {
-                require(!key && !requireComplete, "a required row value is absent");
+                require(!key && !required.test(column.getName()), "a required row value is absent");
                 encoded = com.google.gson.JsonNull.INSTANCE;
             }
             builder.set(column.getName()).to(value(encoded, column.getSpannerType()));

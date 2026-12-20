@@ -233,14 +233,14 @@ public final class SpannerConnectorOptions {
 
     /**
      * Full includes UPDATE_BEFORE rows, upsert emits inserts, update-after rows and key-only
-     * deletes, and envelope emits one Debezium-shaped insert per mod.
+     * deletes, and debezium emits one Debezium envelope per mod as an insert.
      */
     public static final ConfigOption<ChangeStreamChangelogMode> SCAN_CHANGE_STREAM_CHANGELOG_MODE =
             ConfigOptions.key("scan.change-stream.changelog-mode")
                     .enumType(ChangeStreamChangelogMode.class)
                     .noDefaultValue()
                     .withDescription(
-                            "Full includes UPDATE_BEFORE rows, upsert emits inserts, update-after rows and key-only deletes, and envelope emits one Debezium-shaped insert per mod.");
+                            "Full includes UPDATE_BEFORE rows, upsert emits inserts, update-after rows and key-only deletes, and debezium emits one Debezium envelope per mod as an insert.");
 
     /**
      * The physical TIMESTAMP_LTZ(9) column the change-stream source fills with the record's commit

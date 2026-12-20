@@ -121,7 +121,7 @@ public final class SpannerTableSchemaConverter implements Serializable {
     /** How the caller declared the watched fields and their key. */
     public enum Declaration {
         TABLE,
-        ENVELOPE,
+        KEY_COPIES,
         DATA_STREAM
     }
 
@@ -310,7 +310,7 @@ public final class SpannerTableSchemaConverter implements Serializable {
                         switch (declaration) {
                             case TABLE ->
                                     "The declared PRIMARY KEY contains an invalid physical column index.";
-                            case ENVELOPE ->
+                            case KEY_COPIES ->
                                     "The key_<column> copies must name distinct image fields.";
                             case DATA_STREAM -> "primaryKey(...) must name distinct image fields.";
                         });
@@ -329,7 +329,7 @@ public final class SpannerTableSchemaConverter implements Serializable {
                 String field =
                         switch (declaration) {
                             case TABLE -> "PRIMARY KEY column '" + name + "'";
-                            case ENVELOPE -> "Envelope key copy 'key_" + name + "'";
+                            case KEY_COPIES -> "Debezium key copy 'key_" + name + "'";
                             case DATA_STREAM -> "primaryKey(...) field '" + name + "'";
                         };
                 throw new ValidationException(

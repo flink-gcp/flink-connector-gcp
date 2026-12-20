@@ -28,6 +28,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DebeziumEnvelopeFunctionTest {
@@ -112,6 +113,40 @@ class DebeziumEnvelopeFunctionTest {
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining(method + "(...) names unknown image fields [after.name]")
                 .hasMessageContaining("without the 'before.' or 'after.' prefix");
+    }
+
+    @Test
+    void makesEveryImageFieldOutsideThePrimaryKeyNullable() {
+        RowType declared =
+                (RowType)
+                        DataTypes.ROW(
+                                        DataTypes.FIELD("id", DataTypes.BIGINT().notNull()),
+                                        DataTypes.FIELD("name", DataTypes.STRING().notNull()),
+                                        DataTypes.FIELD("city", DataTypes.STRING()))
+                                .notNull()
+                                .getLogicalType();
+        var adapter =
+                DebeziumEnvelopeFunction.builder()
+                        .database(DATABASE)
+                        .changeStreamName("changes")
+                        .table("people")
+                        .imageType(declared)
+                        .primaryKey("id")
+                        .build();
+        RowType expected =
+                (RowType)
+                        DataTypes.ROW(
+                                        DataTypes.FIELD("id", DataTypes.BIGINT().notNull()),
+                                        DataTypes.FIELD("name", DataTypes.STRING()),
+                                        DataTypes.FIELD("city", DataTypes.STRING()))
+                                .getLogicalType();
+        RowType value = adapter.getValueType();
+        assertThat(value.getTypeAt(value.getFieldIndex("before"))).isEqualTo(expected);
+        assertThat(value.getTypeAt(value.getFieldIndex("after"))).isEqualTo(expected);
+        assertThat(adapter.getKeyType())
+                .isEqualTo(
+                        DataTypes.ROW(DataTypes.FIELD("id", DataTypes.BIGINT().notNull()))
+                                .getLogicalType());
     }
 
     @Test

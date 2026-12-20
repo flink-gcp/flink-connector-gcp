@@ -115,6 +115,53 @@ class SpannerDebeziumFormatTest {
     }
 
     @Test
+    void jsonDecodesPartialImagesWithNullForTheValuesARecordDidNotSend() throws Exception {
+        DataType image =
+                DataTypes.ROW(
+                        DataTypes.FIELD("id", DataTypes.BIGINT()),
+                        DataTypes.FIELD("name", DataTypes.STRING()),
+                        DataTypes.FIELD("changed_at", DataTypes.TIMESTAMP_LTZ(9)));
+        var table = adapter((RowType) image.getLogicalType());
+        var values = SpannerDebeziumKafka.json(table.getValueType());
+        values.open(null);
+        var reader =
+                new DebeziumJsonFormatFactory()
+                        .createDecodingFormat(null, new Configuration())
+                        .createRuntimeDecoder(ScanRuntimeProviderContext.INSTANCE, image);
+        reader.open(null);
+        // As measured on Spanner, a NEW_VALUES update lists only the key and the changed column.
+        DataChangeRecord update =
+                change(ModType.UPDATE).toBuilder()
+                        .valueCaptureType(ValueCaptureType.NEW_VALUES)
+                        .columnTypes(change(ModType.UPDATE).getColumnTypes().subList(0, 2))
+                        .mods(List.of(new Mod("{\"id\":\"7\"}", "{\"name\":\"Grace\"}", "{}")))
+                        .build();
+        DataChangeRecord delete =
+                change(ModType.DELETE).toBuilder()
+                        .valueCaptureType(ValueCaptureType.NEW_ROW)
+                        .mods(List.of(new Mod("{\"id\":\"7\"}", null, "{}")))
+                        .build();
+        List<RowData> rows = new ArrayList<>();
+        for (DataChangeRecord change : List.of(update, delete)) {
+            List<RowData> envelopes = new ArrayList<>();
+            table.flatMap(change, new ListCollector<>(envelopes));
+            for (RowData envelope : envelopes) {
+                reader.deserialize(values.serialize(envelope), new ListCollector<>(rows));
+            }
+        }
+        assertThat(rows)
+                .extracting(RowData::getRowKind)
+                .containsExactly(RowKind.UPDATE_BEFORE, RowKind.UPDATE_AFTER, RowKind.DELETE);
+        for (RowData row : rows) {
+            assertThat(row.getLong(0)).isEqualTo(7L);
+            assertThat(row.isNullAt(2)).isTrue();
+        }
+        assertThat(rows.get(0).isNullAt(1)).isTrue();
+        assertThat(rows.get(1).getString(1).toString()).isEqualTo("Grace");
+        assertThat(rows.get(2).isNullAt(1)).isTrue();
+    }
+
+    @Test
     void registryFramedAvroPreservesImagesKeysAndSourceCoordinates() throws Exception {
         RowType image =
                 (RowType)

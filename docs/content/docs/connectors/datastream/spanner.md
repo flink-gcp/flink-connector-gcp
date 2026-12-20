@@ -327,8 +327,15 @@ Heartbeats and child-partitions records do not call the user deserializer.
 Use `SpannerChangeStreamDeserializationSchema.identity()` to read raw records once.
 Attach a `DebeziumEnvelopeFunction` from `source.changestream.debezium` to each branch of that stream.
 Each adapter matches one native table name under the configured dialect and skips other tables.
-For a matching record, the function requires `NEW_ROW_AND_OLD_VALUES`, the same set of key fields as `primaryKey(...)`, and every column in `imageType` with a compatible type.
+For a matching record, the function requires the same set of key fields as `primaryKey(...)` and a compatible type for every `imageType` column the record lists.
+Every record except an update under `OLD_AND_NEW_VALUES` or `NEW_VALUES` must also list every `imageType` column, so a misspelled field fails inserts and deletes.
+The values it requires are those the capture type includes: a new value for each listed column of an insert or update, an old value for each listed column of an update under `OLD_AND_NEW_VALUES`, and an old value for each listed column of a delete under `OLD_AND_NEW_VALUES` or `NEW_ROW_AND_OLD_VALUES`.
+Under `NEW_ROW_AND_OLD_VALUES` an update's `before` is its old values laid over the complete new row, so it needs no old value for a column the update did not change.
 A violation fails the task. Restoring from the last checkpoint replays the same record.
+The function accepts every value capture type, and the images hold the key and the values the record sends, so what an update or a delete carries depends on the capture type that record carries.
+[Images by capture type]({{< relref "docs/connectors/table/spanner" >}}#images-by-capture-type) gives the shape for each, including the partial `after` that an upsert consumer turns into NULL columns and the key-only `before` that cannot retract an aggregation.
+It also says what happens when `ALTER CHANGE STREAM` changes the capture type while the job runs: processing continues under the new type, so stop the job first for a change that a consumer does not accept.
+A null image field outside the key can mean that the record did not send the value, so the function makes every `imageType` field outside `primaryKey(...)` nullable; the key fields keep their declared nullability.
 
 The example uses one GoogleSQL stream watching both `orders` and `items`.
 Supply the source's database and stream name to both functions so the values identify their origin.

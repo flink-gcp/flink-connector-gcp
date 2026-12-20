@@ -150,7 +150,7 @@ public final class DebeziumEnvelopeLayout implements ChangeStreamRowLayout {
 
     @Override
     public ChangeStreamChangelogMode mode() {
-        return ChangeStreamChangelogMode.ENVELOPE;
+        return ChangeStreamChangelogMode.DEBEZIUM;
     }
 
     private void cacheIdentifiers() {
@@ -181,7 +181,7 @@ public final class DebeziumEnvelopeLayout implements ChangeStreamRowLayout {
 
     private static ValidationException invalid(String detail) {
         return new ValidationException(
-                "scan.change-stream.changelog-mode=envelope: " + detail + ".");
+                "scan.change-stream.changelog-mode=debezium: " + detail + ".");
     }
 
     /** The fixed DataStream value layout, with all source fields and no duplicated keys. */

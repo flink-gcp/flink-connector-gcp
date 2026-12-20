@@ -702,8 +702,8 @@ public class DocumentationSqlPlanTest {
                         snippet("flink/SpannerTableReference.sql", "overview"),
                         snippet("flink/SpannerTableReference.sql", "lookup-equality")),
                 scenario(
-                        "Spanner change stream envelopes to Kafka",
-                        snippet("flink/SpannerTableReference.sql", "change-stream-envelope")),
+                        "Spanner change stream Debezium envelopes to Kafka",
+                        snippet("flink/SpannerTableReference.sql", "change-stream-debezium")),
                 scenario(
                         "Spanner table reference ADD JAR",
                         command(
