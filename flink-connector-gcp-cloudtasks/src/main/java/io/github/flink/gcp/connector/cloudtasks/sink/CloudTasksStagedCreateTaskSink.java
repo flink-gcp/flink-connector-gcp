@@ -40,11 +40,13 @@ import io.github.flink.gcp.connector.base.lineage.internal.LineageIdentifiers;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageMetadata;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.cloudtasks.CloudTasksClientMetrics;
+import io.github.flink.gcp.connector.cloudtasks.CloudTasksTracing;
 import io.github.flink.gcp.connector.cloudtasks.sink.committer.CloudTasksStagedCommitter;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.CloudTasksStagedWriter;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.DefaultTaskCreatorFactory;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.TaskCreator;
 import io.github.flink.gcp.connector.cloudtasks.sink.writer.TimeSource;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -174,9 +176,15 @@ public class CloudTasksStagedCreateTaskSink<T>
                 ((FixedDestinationResolver) config.getDestinationResolver())
                         .getDestination()
                         .toQueuePath();
+        // Resolved before either client opens: the retention readback records into it too, and a
+        // supplier that fails or returns a no-op instance fails the committer before any call.
+        // Nothing is held yet, so nothing needs releasing. The staging writer opens no client and
+        // never resolves it.
+        OpenTelemetry openTelemetry =
+                CloudTasksTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
         DefaultTaskCreatorFactory factory = taskCreatorFactory();
         if (options.isVerifyQueueRetention() && !config.getEndpoint().isEmulator()) {
-            verifyQueueRetention(factory, queue);
+            verifyQueueRetention(factory, queue, openTelemetry);
         }
         // Registered as the committer opens, before any reporter reads its group; the creator
         // owns them once it exists and closes them after its client. They hold no resource, so a
@@ -185,7 +193,7 @@ public class CloudTasksStagedCreateTaskSink<T>
                 config.isExportClientMetricsToFlink()
                         ? CloudTasksClientMetrics.register(context.metricGroup())
                         : null;
-        TaskCreator creator = createTaskCreator(factory, clientMetrics);
+        TaskCreator creator = createTaskCreator(factory, clientMetrics, openTelemetry);
         try {
             return new CloudTasksStagedCommitter(
                     queue,
@@ -214,13 +222,17 @@ public class CloudTasksStagedCreateTaskSink<T>
      *
      * @param factory the factory {@link #taskCreatorFactory()} built
      * @param clientMetrics the client metrics the creator's client records into, or {@code null}
+     * @param openTelemetry the instance the creator's client records its spans into, or {@code
+     *     null}
      * @return the creator, which owns the client metrics
      * @throws IOException if the client cannot be created
      */
     protected TaskCreator createTaskCreator(
-            DefaultTaskCreatorFactory factory, @Nullable ClientMetrics clientMetrics)
+            DefaultTaskCreatorFactory factory,
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry)
             throws IOException {
-        return factory.create(clientMetrics);
+        return factory.create(clientMetrics, openTelemetry);
     }
 
     /** Supplies the wall clock used at each send authorization. */
@@ -228,10 +240,20 @@ public class CloudTasksStagedCreateTaskSink<T>
         return TimeSource.SYSTEM;
     }
 
-    /** Reads the fixed queue's retention before creating any task. */
-    protected void verifyQueueRetention(DefaultTaskCreatorFactory factory, String queue)
+    /**
+     * Reads the fixed queue's retention before creating any task.
+     *
+     * @param factory the factory {@link #taskCreatorFactory()} built
+     * @param queue the fixed queue's path
+     * @param openTelemetry the instance the readback's client records its spans into, or {@code
+     *     null}
+     * @throws IOException if the readback fails or the retention is shorter than the name retention
+     */
+    protected void verifyQueueRetention(
+            DefaultTaskCreatorFactory factory, String queue, @Nullable OpenTelemetry openTelemetry)
             throws IOException {
-        if (factory.readQueueRetention(queue).compareTo(options.getNameRetention()) < 0) {
+        if (factory.readQueueRetention(queue, openTelemetry).compareTo(options.getNameRetention())
+                < 0) {
             throw new IOException(
                     "Cloud Tasks queue tombstoneTtl is shorter than nameRetention; configure the pre-provisioned queue or lower nameRetention. The connector never changes queue policy.");
         }

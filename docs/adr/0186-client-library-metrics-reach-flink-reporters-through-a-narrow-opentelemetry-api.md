@@ -24,6 +24,7 @@ limitations under the License.
 - Updated: 2026-10-28 (an enumerator's client metrics belong to its metric group, not its source object; [ADR-0188], [#1908])
 - Updated: 2026-11-11 (google-cloud-bigtable 2.88.0 decides the session path from the session diversion alone, [#2134])
 - Updated: 2026-12-10 (google-cloud-bigtable 2.90.0 records the session path into the user recorder, and google-cloud-spanner 6.129.0 gives each client its own exporter, [#2428])
+- Updated: 2026-12-19 (Cloud Tasks shares the tracer-factory seam with gax's tracing factory, [ADR-0220])
 - Issues: [#713], [#1902], [#1903], [#1908], [#712], [#715], [#714], [#1815]
 - Modules: base, bigtable, cloudtasks, spanner, `scripts/`, root POM
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md` and
@@ -239,8 +240,10 @@ quantity rather than the issue's `requests` (owner, 2026-10-27). Every component
 Tasks client registers them when it opens: the at-least-once writer, and the committer under
 `EXACTLY_ONCE`, which owns the client in that mode. The task creator owns the `ClientMetrics` and
 closes them after its client. The v2beta3 queue-retention readback, one `GetQueue` per committer
-start, is not instrumented. There is no Cloud Monitoring exporter to switch, so only the first
-option exists.
+start, exports no client metrics. There is no Cloud Monitoring exporter to switch, so only the first
+option exists. When the sink's OpenTelemetry tracing is on as well, the tracer factory is a
+composite of this one and gax's tracing factory; with tracing on, the readback is traced whether or
+not client metrics are ([ADR-0220], 2026-12-19).
 
 - **What gax records, and when.** In gax 2.87.0, `OpenTelemetryMetricsFactory` creates
   `gcp.client.request.duration` (a double histogram in `s`) only when the client's stub settings
@@ -249,7 +252,9 @@ option exists.
   `com.google.cloud:google-cloud-tasks`. The tracer records once per call, on success, failure and
   cancellation, with `rpc.method` set to the gRPC full method name
   (`google.cloud.tasks.v2.CloudTasks/CreateTask`) and the response status beside it. The client's
-  `CreateTask` retry codes are empty, so a call is one attempt. `setTracerFactory` is `@BetaApi`.
+  `CreateTask` retry codes are empty, though gax can still retry an attempt itself (read in gax
+  2.93.0, 2026-12-19); the tracer records the call once either way. `setTracerFactory` is
+  `@BetaApi`.
 - **The emulator test is the tripwire.** The library-metadata condition and the annotation are
   re-read on a `libraries-bom` bump that moves gax or `google-cloud-tasks`, and
   `CloudTasksClientMetricsITCase` fails if the series stop moving: with the factory's installation
@@ -409,3 +414,4 @@ changed a fact this ADR recorded. Both were read from source, not measured.
 [ADR-0139]: 0139-an-option-description-never-restates-a-default.md
 [ADR-0188]: 0188-enumerator-metrics-register-once-per-enumerator-metric-group.md
 [ADR-0208]: 0208-grpc-channels-run-on-a-connector-owned-event-loop-group.md
+[ADR-0220]: 0220-cloud-tasks-tracing-composes-gaxs-tracing-factory-with-the-metrics-factory.md

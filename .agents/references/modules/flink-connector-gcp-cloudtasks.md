@@ -103,7 +103,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   Keep Flink 2.x graph/listener tests in `src/test/java-flink2`; direct inspection and
   serialization tests also run on 1.20.
 
-## Failure policy and metrics (`docs/adr/0049`, `docs/adr/0186`)
+## Failure policy, metrics and tracing (`docs/adr/0049`, `docs/adr/0186`, `docs/adr/0220`)
 
 - **In the default eager mode, exactly three failures are routed**: serializer rejection, extractor throw, creation
   rejected `INVALID_ARGUMENT`. An extractor's missing key is per-stream and fatal; a serializer
@@ -119,14 +119,27 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   on).
 - Client RPC metrics (`docs/adr/0186`): `CloudTasksClientMetrics` is the adapter and a
   `[[subgroups]]` source, so a new leaf owes a templated docs row. The client has no metrics of
-  its own; `DefaultTaskCreatorFactory.applyClientMetrics` sets gax's public
-  `OpenTelemetryMetricsFactory` as its tracer factory, on both arms. Every component that owns a
+  its own; `DefaultTaskCreatorFactory.applyTracerFactory` sets gax's public
+  `OpenTelemetryMetricsFactory` as its tracer factory, on both arms (composed with tracing per
+  `docs/adr/0220`). Every component that owns a
   creation client registers `rpcMethod.CreateTask` when it opens (the eager writer, the staged
   committer) and passes the `ClientMetrics` to `TaskCreatorFactory.create`, whose creator closes
   them after its client. A new RPC on that client needs its method registered too, or it is
   dropped with one `WARN`. On a BOM bump re-read two facts: `setTracerFactory` is `@BetaApi`, and
   gax records nothing unless the stub settings declare library metadata
   (`CloudTasksClientMetricsITCase` fails if they stop).
+- Client OpenTelemetry tracing (`docs/adr/0220`, on ADR-0214's supplier and checks): the tracer
+  factory follows two switches through `DefaultTaskCreatorFactory.tracerFactory` — metrics alone
+  keep `OpenTelemetryMetricsFactory`, tracing alone gets `OpenTelemetryTracingFactory`, both a
+  `CompositeTracerFactory` with the tracing factory first (gax's composite completes its tracers in
+  reverse order and catches nothing). The writer resolves the supplier inside its failure-handler
+  guard; the `EXACTLY_ONCE` committer resolves it before the retention readback, which records into
+  the same instance but exports no client metrics; the staged writer never resolves it. The
+  instance is an argument, never a field of the serializable factory. On a BOM bump re-read that
+  `ApiTracerFactory` is still `@InternalApi` and `setTracerFactory` `@BetaApi`, that both stubs
+  declare library metadata (the factory is otherwise inert) and the composite's
+  dispatch order; `CloudTasksTracingITCase` and the loopback span tests in
+  `DefaultTaskCreatorFactoryTest` fail if spans stop.
 
 ## Table sink (`docs/adr/0107`; shared rules `docs/adr/0139`)
 

@@ -31,6 +31,7 @@ import org.apache.flink.table.factories.SerializationFormatFactory;
 
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.cloudtasks.CloudTasksTracing;
 import io.github.flink.gcp.connector.cloudtasks.sink.QueueDestination;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.AppEngineTargetSpec;
 import io.github.flink.gcp.connector.cloudtasks.table.sink.CloudTasksDynamicSink;
@@ -101,6 +102,7 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
                         CloudTasksConnectorOptions.ENDPOINT,
                         CloudTasksConnectorOptions.EMULATOR_ENDPOINT,
                         CloudTasksConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK,
+                        CloudTasksConnectorOptions.OPENTELEMETRY_TRACING_ENABLED,
                         CloudTasksConnectorOptions.SINK_IN_FLIGHT_MAX_TASKS,
                         CloudTasksConnectorOptions.SINK_CHANNEL_POOL_SIZE,
                         CloudTasksConnectorOptions.SINK_RECOVERY_INITIAL_BACKOFF,
@@ -136,6 +138,7 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
         validateTargetFamily(context, targetType);
         // After the checks that refuse an option outright; see validateEndpoints.
         validateEndpoints(config);
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         TargetSpec target =
                 targetType == CloudTasksTargetType.HTTP
                         ? HttpTargetSpec.from(config, contentType)
@@ -160,7 +163,27 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
                 config.getOptional(CloudTasksConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 config.getOptional(CloudTasksConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK)
                         .orElse(null),
+                openTelemetryTracing,
                 config.getOptional(FactoryUtil.SINK_PARALLELISM).orElse(null));
+    }
+
+    /**
+     * Reads whether the client library's OpenTelemetry tracing is on, refusing it in the SQL
+     * connector jar, where nothing outside the jar can supply the instance the client would record
+     * into (ADR-0214). The builder refuses it too, but under its method's name, and only at
+     * plan-to-runtime translation.
+     */
+    private static boolean openTelemetryTracing(ReadableConfig config) {
+        boolean enabled =
+                config.getOptional(CloudTasksConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
+                        .orElse(false);
+        String refusal =
+                CloudTasksTracing.TRACING.optionRefusal(
+                        enabled, CloudTasksConnectorOptions.OPENTELEMETRY_TRACING_ENABLED);
+        if (refusal != null) {
+            throw new ValidationException(refusal);
+        }
+        return enabled;
     }
 
     private static boolean hasNotNullAddressMetadata(

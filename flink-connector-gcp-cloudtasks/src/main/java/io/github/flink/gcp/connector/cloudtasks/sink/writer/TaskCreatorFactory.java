@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.cloudtasks.sink.writer;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -29,7 +30,7 @@ import java.io.Serializable;
  * Creates the writer's {@link TaskCreator}.
  *
  * <p>Serializable because the factory is shipped in the job graph; implementations must create all
- * client state at {@link #create(ClientMetrics)} time, not at construction time.
+ * client state at {@link #create(ClientMetrics, OpenTelemetry)} time, not at construction time.
  */
 @Internal
 public interface TaskCreatorFactory extends Serializable {
@@ -40,8 +41,11 @@ public interface TaskCreatorFactory extends Serializable {
      * @param clientMetrics the client metrics the creator's client records into, or {@code null} to
      *     export nothing to Flink. A creator that is returned owns them and closes them after its
      *     client; they hold no resource, so a failed creation leaves nothing of theirs to release.
+     * @param openTelemetry the instance the creator's client records its spans into, or {@code
+     *     null} to record none. The caller resolved it and keeps it; the creator never closes it.
      * @return the creator
      * @throws IOException if the client cannot be created
      */
-    TaskCreator create(@Nullable ClientMetrics clientMetrics) throws IOException;
+    TaskCreator create(@Nullable ClientMetrics clientMetrics, @Nullable OpenTelemetry openTelemetry)
+            throws IOException;
 }

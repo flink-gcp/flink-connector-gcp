@@ -106,8 +106,8 @@ Further design decisions of the same cluster:
 - **Retries stay in the client, so this module has no `RetrySchedule` and no retry knobs.**
   `MutateRows` ships a non-empty retryable-code set and retries per entry
   (`DEADLINE_EXCEEDED`, `UNAVAILABLE`, 10 ms doubling to 1 min, 10 min total). The exact
-  opposite of Cloud Tasks, whose generated client retries `CreateTask` on nothing; the
-  difference is in the clients, so neither is a precedent for the other.
+  opposite of Cloud Tasks, whose generated client's retry settings name no status for
+  `CreateTask`; the difference is in the clients, so neither is a precedent for the other.
 - **One fixed table per sink, and no auto-creation by default.** A batcher is bound to one
   table, so per-record destinations would mean a batcher pool, a share of the in-flight budget
   each and an eviction policy — deferred until there is demand ([#232] records the deferral).
