@@ -522,6 +522,9 @@ public class DocumentationSqlPlanTest {
                         "Bigtable table reference map families",
                         snippet("flink/BigtableTableReference.sql", "map-families")),
                 scenario(
+                        "Bigtable table reference materialized view",
+                        snippet("flink/BigtableTableReference.sql", "materialized-view")),
+                scenario(
                         "Bigtable table reference aggregate map family",
                         snippet("flink/BigtableTableReference.sql", "aggregate-map-family")),
                 scenario(

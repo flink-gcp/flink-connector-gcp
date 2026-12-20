@@ -36,7 +36,6 @@ public final class DefaultRowKeySamplerFactory implements RowKeySamplerFactory {
 
     private static final long serialVersionUID = 1L;
 
-    @Nullable private final String authorizedViewId;
     @Nullable private final String appProfileId;
     private final ClientEndpoint endpoint;
 
@@ -45,21 +44,15 @@ public final class DefaultRowKeySamplerFactory implements RowKeySamplerFactory {
      *
      * @param appProfileId the application profile to route through, or {@code null} for the
      *     instance's default
-     * @param authorizedViewId the authorized view to sample through, or {@code null} to sample the
-     *     table itself
      * @param endpoint the Data API endpoint
      */
-    public DefaultRowKeySamplerFactory(
-            @Nullable String appProfileId,
-            @Nullable String authorizedViewId,
-            ClientEndpoint endpoint) {
-        this.authorizedViewId = authorizedViewId;
+    public DefaultRowKeySamplerFactory(@Nullable String appProfileId, ClientEndpoint endpoint) {
         this.appProfileId = appProfileId;
         this.endpoint = endpoint;
     }
 
     @Override
     public RowKeySampler create() {
-        return new DataClientRowKeySampler(appProfileId, authorizedViewId, endpoint);
+        return new DataClientRowKeySampler(appProfileId, endpoint);
     }
 }

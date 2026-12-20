@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.bigtable.table;
 
+import org.apache.flink.api.common.time.Deadline;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.Schema;
@@ -28,16 +29,24 @@ import org.apache.flink.util.CloseableIterator;
 import org.apache.flink.util.CollectionUtil;
 import org.apache.flink.util.ExceptionUtils;
 
+import com.google.api.gax.rpc.ApiException;
+import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableRealGcpITCase;
+import io.github.flink.gcp.connector.bigtable.BigtableAdminProtos;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.source.readrows.enumerator.DataClientRowKeySampler;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -72,6 +81,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Tag("gated")
 @EnabledIfEnvironmentVariable(named = "BIGTABLE_IT_PROJECT", matches = ".+")
 class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
+
+    private static final Logger LOG =
+            LoggerFactory.getLogger(BigtableTableSourceRealGcpITCase.class);
 
     private static final String APP_PROFILE = "flink-table-source-it";
     private static final String CHANGE_STREAM_APP_PROFILE = "flink-table-change-stream-it";
@@ -166,8 +178,7 @@ class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
                         () ->
                                 ProfileEndpointChecks.checkServed(
                                         "The Bigtable FULL lookup cache",
-                                        table,
-                                        null,
+                                        BigtableReadTarget.table(table, null),
                                         "lookup-data-boost",
                                         ClientEndpoint.service(
                                                 ServiceEndpoint.parse(
@@ -574,5 +585,308 @@ class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
                 + end.toEpochMilli()
                 + "'\n"
                 + ")";
+    }
+
+    // ------------------------------------------------------------------------
+    //  Continuous materialized views (#1998, ADR-0223)
+    // ------------------------------------------------------------------------
+
+    /** How long a new view may take to show its source rows: its first population included. */
+    private static final Duration VIEW_POPULATION = Duration.ofMinutes(6);
+
+    private static final String VIEW_FAMILY = "data";
+
+    /**
+     * Creates a source table with rows {@code a#1}, {@code a#2} and {@code b#1}, each holding an
+     * amount, a label and a millisecond time as UTF-8 text in family {@code data}.
+     */
+    private static TableDestination viewSource(String tableId) {
+        TableDestination table =
+                createTable(tableId, Map.of(VIEW_FAMILY, BigtableAdminProtos.rawFamily()));
+        String[][] rows = {
+            {"a#1", "5", "x", "1000"}, {"a#2", "7", "w", "3000"}, {"b#1", "2", "null", "2000"}
+        };
+        for (String[] row : rows) {
+            mutateRow(
+                    table,
+                    ByteString.copyFromUtf8(row[0]),
+                    mutation ->
+                            mutation.setCell(VIEW_FAMILY, "amount", row[1])
+                                    .setCell(VIEW_FAMILY, "label", row[2])
+                                    .setCell(VIEW_FAMILY, "at", row[3]));
+        }
+        return table;
+    }
+
+    /**
+     * Reads a view until it holds the expected number of rows, logging every refusal on the way:
+     * what a read of a view still in its first population answers is one of the things measured.
+     */
+    private static List<com.google.cloud.bigtable.data.v2.models.Row> awaitView(
+            String viewId, int rows) throws Exception {
+        long start = System.nanoTime();
+        Deadline deadline = Deadline.fromNow(VIEW_POPULATION);
+        String last = null;
+        while (true) {
+            String outcome;
+            try {
+                List<com.google.cloud.bigtable.data.v2.models.Row> read =
+                        readMaterializedView(viewId);
+                if (read.size() == rows) {
+                    LOG.info(
+                            "Materialized view {} held {} rows after {}",
+                            viewId,
+                            rows,
+                            Duration.ofNanos(System.nanoTime() - start));
+                    return read;
+                }
+                outcome = read.size() + " rows";
+            } catch (ApiException e) {
+                outcome = e.getStatusCode().getCode() + ": " + e.getMessage();
+            }
+            if (!outcome.equals(last)) {
+                LOG.info(
+                        "Materialized view {} after {}: {}",
+                        viewId,
+                        Duration.ofNanos(System.nanoTime() - start),
+                        outcome);
+                last = outcome;
+            }
+            assertThat(deadline.hasTimeLeft())
+                    .as("view %s still answered %s after %s", viewId, outcome, VIEW_POPULATION)
+                    .isTrue();
+            Thread.sleep(2000);
+        }
+    }
+
+    private static void logCells(
+            String viewId, List<com.google.cloud.bigtable.data.v2.models.Row> rows) {
+        for (com.google.cloud.bigtable.data.v2.models.Row row : rows) {
+            for (RowCell cell : row.getCells()) {
+                LOG.info(
+                        "Materialized view {} row {} cell {}:{} @{} = {}",
+                        viewId,
+                        hex(row.getKey()),
+                        cell.getFamily(),
+                        cell.getQualifier().toStringUtf8(),
+                        cell.getTimestamp(),
+                        hex(cell.getValue()));
+            }
+        }
+    }
+
+    private static byte[] longBytes(long value) {
+        return ByteBuffer.allocate(Long.BYTES).putLong(value).array();
+    }
+
+    private static String hex(ByteString bytes) {
+        StringBuilder out = new StringBuilder();
+        for (byte b : bytes.toByteArray()) {
+            out.append(String.format("%02x", b));
+        }
+        return out.toString();
+    }
+
+    private static ByteString cell(
+            com.google.cloud.bigtable.data.v2.models.Row row, String qualifier) {
+        List<RowCell> cells = row.getCells("default", qualifier);
+        assertThat(cells).as("cells of default:%s", qualifier).hasSize(1);
+        return cells.get(0).getValue();
+    }
+
+    private static String viewDdl(String flinkTable, String columns, String viewId) {
+        return "CREATE TABLE "
+                + flinkTable
+                + " (\n  "
+                + columns
+                + ",\n  PRIMARY KEY (rowkey) NOT ENFORCED\n) WITH (\n"
+                + "  'connector' = 'bigtable',\n"
+                + "  'project' = '"
+                + PROJECT
+                + "',\n  'instance' = '"
+                + tableDestination("unused").getInstance()
+                + "',\n  'materialized-view-id' = '"
+                + viewId
+                + "'\n)";
+    }
+
+    @Test
+    void readsAMaterializedViewKeyedByItsKeyColumn() throws Exception {
+        viewSource("mv-totals-source");
+        createMaterializedView(
+                "mv-totals",
+                "SELECT SPLIT(_key, b'#')[SAFE_OFFSET(0)] AS _key,"
+                        + " COUNT(*) AS n,"
+                        + " SUM(CAST(CAST(data['amount'] AS STRING) AS INT64)) AS total,"
+                        + " AVG(CAST(CAST(data['amount'] AS STRING) AS INT64)) AS mean,"
+                        + " MAX(CAST(data['label'] AS STRING)) AS label,"
+                        + " MAX(TIMESTAMP_MILLIS(CAST(CAST(data['at'] AS STRING) AS INT64)))"
+                        + " AS last_at,"
+                        + " MIN(CAST(data['label'] AS STRING) = 'null') AS flag"
+                        + " FROM `mv-totals-source` GROUP BY _key");
+        List<com.google.cloud.bigtable.data.v2.models.Row> raw = awaitView("mv-totals", 2);
+        logCells("mv-totals", raw);
+
+        // The encodings Google documents for a view's cells, measured on the wire.
+        com.google.cloud.bigtable.data.v2.models.Row a = raw.get(0);
+        assertThat(a.getKey().toStringUtf8()).isEqualTo("a");
+        assertThat(cell(a, "n").toByteArray()).isEqualTo(longBytes(2));
+        assertThat(cell(a, "total").toByteArray()).isEqualTo(longBytes(12));
+        assertThat(cell(a, "mean").toByteArray())
+                .isEqualTo(longBytes(Double.doubleToLongBits(6.0)));
+        assertThat(cell(a, "label").toStringUtf8()).isEqualTo("x");
+        assertThat(cell(a, "last_at").toByteArray()).isEqualTo(longBytes(3_000_000L));
+        assertThat(cell(raw.get(1), "flag").toByteArray()).isEqualTo(new byte[] {1});
+        assertThat(a.getCells()).allSatisfy(c -> assertThat(c.getTimestamp()).isZero());
+
+        TableEnvironment tEnv = tableEnvironment();
+        tEnv.executeSql(
+                viewDdl(
+                        "totals",
+                        "rowkey STRING,\n  `default` ROW<n BIGINT, total BIGINT, mean DOUBLE,"
+                                + " label STRING, last_at BIGINT, flag BOOLEAN>",
+                        "mv-totals"));
+        // The label 'null' is a value of the view, not a SQL NULL.
+        assertThat(
+                        collect(
+                                tEnv,
+                                "SELECT rowkey, t.`default`.n, t.`default`.total,"
+                                        + " t.`default`.mean, t.`default`.label,"
+                                        + " t.`default`.last_at, t.`default`.flag FROM totals AS t"))
+                .containsExactlyInAnyOrder(
+                        Row.of("a", 2L, 12L, 6.0, "x", 3_000_000L, false),
+                        Row.of("b", 1L, 2L, 2.0, "null", 2_000_000L, true));
+
+        // Every row of a view carries a marker cell, empty in both qualifier and value, which a
+        // map over the view's family leaves out.
+        assertThat(raw)
+                .allSatisfy(
+                        row ->
+                                assertThat(row.getCells("default", ByteString.EMPTY))
+                                        .singleElement()
+                                        .satisfies(c -> assertThat(c.getValue()).isEmpty()));
+        tEnv.executeSql(
+                viewDdl(
+                        "totals_map",
+                        "rowkey STRING,\n  `default` MAP<STRING, BYTES>",
+                        "mv-totals"));
+        List<Row> mapRows = collect(tEnv, "SELECT rowkey, t.`default` FROM totals_map AS t");
+        assertThat(mapRows).hasSize(2);
+        for (Row row : mapRows) {
+            @SuppressWarnings("unchecked")
+            Map<String, byte[]> family = (Map<String, byte[]>) row.getField(1);
+            assertThat(family)
+                    .as("row %s", row.getField(0))
+                    .containsOnlyKeys("n", "total", "mean", "label", "last_at", "flag");
+        }
+
+        for (String cache : List.of("NONE", "FULL")) {
+            TableEnvironment lookups = tableEnvironment();
+            lookups.executeSql(
+                    "CREATE TEMPORARY VIEW facts AS SELECT k, PROCTIME() AS t"
+                            + " FROM (VALUES ('a'), ('b'), ('c')) AS v(k)");
+            String ddl =
+                    viewDdl("totals", "rowkey STRING,\n  `default` ROW<total BIGINT>", "mv-totals");
+            lookups.executeSql(
+                    ddl.substring(0, ddl.length() - 2)
+                            + ",\n  'lookup.cache' = '"
+                            + cache
+                            + "'"
+                            + (cache.equals("FULL")
+                                    ? ",\n  'lookup.full-cache.periodic-reload.interval' = '1h'"
+                                    : "")
+                            + "\n)");
+            assertThat(
+                            collect(
+                                    lookups,
+                                    "SELECT f.k, b.`default`.total FROM facts AS f"
+                                            + " JOIN totals FOR SYSTEM_TIME AS OF f.t AS b"
+                                            + " ON f.k = b.rowkey"))
+                    .as("lookup cache %s", cache)
+                    .containsExactlyInAnyOrder(Row.of("a", 12L), Row.of("b", 2L));
+        }
+
+        DataClientRowKeySampler sampler =
+                new DataClientRowKeySampler(null, ClientEndpoint.serviceDefault());
+        try {
+            sampler.useCredentials(null);
+            LOG.info(
+                    "SampleRowKeys of mv-totals answered {}",
+                    sampler.sample(
+                            BigtableReadTarget.materializedView(
+                                    PROJECT,
+                                    tableDestination("unused").getInstance(),
+                                    "mv-totals")));
+        } finally {
+            sampler.close();
+        }
+    }
+
+    @Test
+    void readsAMaterializedViewKeyedByItsOrderByColumnsAsRawBytes() throws Exception {
+        viewSource("mv-index-source");
+        createMaterializedView(
+                "mv-index",
+                "SELECT CAST(data['label'] AS STRING) AS label, _key AS original_key,"
+                        + " CAST(CAST(data['amount'] AS STRING) AS INT64) AS amount"
+                        + " FROM `mv-index-source` ORDER BY label, original_key");
+        List<com.google.cloud.bigtable.data.v2.models.Row> raw = awaitView("mv-index", 3);
+        logCells("mv-index", raw);
+
+        TableEnvironment tEnv = tableEnvironment();
+        tEnv.executeSql(
+                viewDdl("idx", "rowkey BYTES,\n  `default` ROW<amount BIGINT>", "mv-index"));
+        // The structured key reads as the raw bytes the service stores, each beside its own row's
+        // amount.
+        List<List<Object>> expected = new ArrayList<>();
+        for (com.google.cloud.bigtable.data.v2.models.Row row : raw) {
+            expected.add(
+                    List.of(
+                            row.getKey(),
+                            ByteBuffer.wrap(cell(row, "amount").toByteArray()).getLong()));
+        }
+        assertThat(expected).extracting(pair -> pair.get(1)).containsExactlyInAnyOrder(5L, 7L, 2L);
+        assertThat(collect(tEnv, "SELECT rowkey, t.`default`.amount FROM idx AS t"))
+                .extracting(
+                        row ->
+                                List.<Object>of(
+                                        ByteString.copyFrom((byte[]) row.getField(0)),
+                                        row.getField(1)))
+                .containsExactlyInAnyOrderElementsOf(expected);
+
+        // A source family the query selects whole keeps its own name, with the source's bytes and
+        // cell timestamp 0, so a table declares it as a family of its own.
+        createMaterializedView(
+                "mv-index-family",
+                "SELECT CAST(data['label'] AS STRING) AS label, _key AS original_key, data"
+                        + " FROM `mv-index-source` ORDER BY label, original_key");
+        List<com.google.cloud.bigtable.data.v2.models.Row> family = awaitView("mv-index-family", 3);
+        logCells("mv-index-family", family);
+        assertThat(family)
+                .allSatisfy(
+                        row ->
+                                assertThat(row.getCells(VIEW_FAMILY))
+                                        .extracting(RowCell::getQualifier)
+                                        .containsExactly(
+                                                ByteString.copyFromUtf8("amount"),
+                                                ByteString.copyFromUtf8("at"),
+                                                ByteString.copyFromUtf8("label")))
+                .allSatisfy(
+                        row ->
+                                assertThat(row.getCells(VIEW_FAMILY))
+                                        .allSatisfy(c -> assertThat(c.getTimestamp()).isZero()));
+        tEnv.executeSql(
+                viewDdl(
+                        "idx_family",
+                        "rowkey BYTES,\n  `data` ROW<amount STRING, label STRING, `at` STRING>",
+                        "mv-index-family"));
+        assertThat(
+                        collect(
+                                tEnv,
+                                "SELECT t.`data`.amount, t.`data`.label, t.`data`.`at` FROM idx_family AS t"))
+                .containsExactlyInAnyOrder(
+                        Row.of("5", "x", "1000"),
+                        Row.of("7", "w", "3000"),
+                        Row.of("2", "null", "2000"));
     }
 }

@@ -21,8 +21,8 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.readrows.enumerator.RowKeySamplerFactory;
 import io.github.flink.gcp.connector.bigtable.source.readrows.reader.RowStreamOpener;
 import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableRowDeserializationSchema;
@@ -57,8 +57,7 @@ public final class BigtableSourceConfig<T> implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
-    private final TableDestination table;
-    @Nullable private final String authorizedViewId;
+    private final BigtableReadTarget target;
     private final BigtableRowDeserializationSchema<T> deserializer;
     private final List<ByteStringRange> ranges;
     @Nullable private final Filters.Filter filter;
@@ -71,8 +70,7 @@ public final class BigtableSourceConfig<T> implements Serializable {
     private final boolean exportClientMetricsToFlink;
 
     BigtableSourceConfig(
-            TableDestination table,
-            @Nullable String authorizedViewId,
+            BigtableReadTarget target,
             BigtableRowDeserializationSchema<T> deserializer,
             List<ByteStringRange> ranges,
             @Nullable Filters.Filter filter,
@@ -83,14 +81,13 @@ public final class BigtableSourceConfig<T> implements Serializable {
             int maxRowsPerFetch,
             long maxBytesPerFetch,
             boolean exportClientMetricsToFlink) {
-        this.table = Preconditions.checkNotNull(table, "table must not be null");
-        this.authorizedViewId = authorizedViewId;
+        this.target = Preconditions.checkNotNull(target, "target must not be null");
         this.deserializer =
                 Preconditions.checkNotNull(deserializer, "deserializer must not be null");
         Preconditions.checkNotNull(ranges, "ranges must not be null");
         Preconditions.checkArgument(
                 !ranges.isEmpty(),
-                "ranges must not be empty; a scan with no configured range covers the whole table"
+                "ranges must not be empty; a scan with no configured range covers the whole target"
                         + " and is represented by one unbounded range");
         this.ranges = Collections.unmodifiableList(RowRanges.copyAll(ranges));
         this.filter = filter;
@@ -108,18 +105,12 @@ public final class BigtableSourceConfig<T> implements Serializable {
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
     }
 
-    /** Returns the table being read. */
-    public TableDestination getTable() {
-        return table;
-    }
-
     /**
-     * Returns the authorized view of {@link #getTable()} every read addresses, or {@code null} when
-     * the table itself is read.
+     * Returns what every read addresses: the table, the table through one of its authorized views,
+     * or a materialized view.
      */
-    @Nullable
-    public String getAuthorizedViewId() {
-        return authorizedViewId;
+    public BigtableReadTarget getTarget() {
+        return target;
     }
 
     /** Returns the deserializer turning rows into records. */

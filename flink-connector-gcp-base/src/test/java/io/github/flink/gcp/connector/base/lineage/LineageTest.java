@@ -63,6 +63,19 @@ class LineageTest {
     }
 
     @Test
+    void aBigtableMaterializedViewIsItsOwnDatasetInTheInstance() {
+        ResourceIdentifier view = LineageIdentifiers.bigtableMaterializedView("p", "i", "V");
+
+        assertThat(view.kind()).isEqualTo("bigtable-materialized-view");
+        assertThat(view.namespace())
+                .isEqualTo(LineageIdentifiers.bigtableTable("p", "i", "T", null).namespace());
+        assertThat(view.name()).isEqualTo("materializedViews/V");
+        assertThat(view.identity())
+                .isEqualTo(Map.of("project", "p", "instance", "i", "materializedView", "V"));
+        assertThat(view).isNotEqualTo(LineageIdentifiers.bigtableTable("p", "i", "V", null));
+    }
+
+    @Test
     void namesEachKindWithoutDiscoveringResources() {
         List<ResourceIdentifier> resources =
                 List.of(

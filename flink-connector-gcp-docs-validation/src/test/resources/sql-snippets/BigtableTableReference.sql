@@ -110,6 +110,26 @@ SELECT rowkey, CAST(profile[CAST('name' AS BYTES)] AS STRING) AS name
 FROM profiles_as_maps;
 -- end::map-families[]
 
+-- tag::materialized-view[]
+CREATE TABLE order_totals (
+  customer_id STRING,
+  `default` ROW<order_count BIGINT, total BIGINT, mean DOUBLE, last_order_at BIGINT>,
+  PRIMARY KEY (customer_id) NOT ENFORCED
+) WITH (
+  'connector' = 'bigtable',
+  'project' = 'my-project',
+  'instance' = 'my-instance',
+  'materialized-view-id' = 'order-totals'
+);
+
+-- last_order_at holds the view's TIMESTAMP as microseconds since the epoch.
+SELECT
+  customer_id,
+  t.`default`.total,
+  TO_TIMESTAMP_LTZ(t.`default`.last_order_at / 1000, 3) AS last_order_at
+FROM order_totals AS t;
+-- end::materialized-view[]
+
 -- tag::aggregate-map-family[]
 CREATE TABLE page_activity (
   rowkey STRING,

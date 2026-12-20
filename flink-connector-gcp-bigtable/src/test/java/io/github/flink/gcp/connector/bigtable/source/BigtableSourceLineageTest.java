@@ -27,6 +27,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.source.StartPosition;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.ChangeStreamPartitionSplit;
 import io.github.flink.gcp.connector.bigtable.source.changestream.enumerator.ChangeStreamCoordinatorClient;
@@ -95,7 +96,12 @@ class BigtableSourceLineageTest {
                 .isInstanceOf(AssertionError.class);
         assertThatThrownBy(() -> new FakeCoordinatorFactory().create())
                 .isInstanceOf(AssertionError.class);
-        assertThatThrownBy(() -> access.open(TestSources.TABLE, null, null))
+        assertThatThrownBy(
+                        () ->
+                                access.open(
+                                        BigtableReadTarget.table(TestSources.TABLE, null),
+                                        null,
+                                        null))
                 .isInstanceOf(AssertionError.class);
         assertThatThrownBy(() -> access.open(TestSources.TABLE, null, null, null))
                 .isInstanceOf(AssertionError.class);
@@ -134,7 +140,7 @@ class BigtableSourceLineageTest {
 
         @Override
         public RowStream open(
-                TableDestination table, ByteStringRange range, Filters.Filter filter) {
+                BigtableReadTarget target, ByteStringRange range, Filters.Filter filter) {
             failAccess();
             return null;
         }

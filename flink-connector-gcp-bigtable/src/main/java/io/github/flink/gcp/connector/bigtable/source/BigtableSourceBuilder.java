@@ -30,6 +30,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -68,6 +69,7 @@ public class BigtableSourceBuilder<T> {
 
     private @Nullable TableDestination table;
     private @Nullable String authorizedViewId;
+    private @Nullable BigtableReadTarget materializedView;
     private @Nullable BigtableRowDeserializationSchema<T> deserializer;
     private final List<ByteStringRange> ranges = new ArrayList<>();
     private @Nullable Filters.Filter filter;
@@ -87,7 +89,8 @@ public class BigtableSourceBuilder<T> {
     BigtableSourceBuilder() {}
 
     /**
-     * Sets the table to read. Required.
+     * Sets the table to read. Required, unless {@link #materializedView(String, String, String)} is
+     * set instead.
      *
      * @param table the table
      * @return this builder
@@ -111,7 +114,7 @@ public class BigtableSourceBuilder<T> {
      * family the view excludes is refused with {@code PERMISSION_DENIED}.
      *
      * <p>The view belongs to the table set by {@link #table(TableDestination)}, which stays
-     * required.
+     * required. It cannot be combined with {@link #materializedView(String, String, String)}.
      *
      * @param authorizedViewId the authorized view id, a bare id rather than a resource path
      * @return this builder
@@ -120,6 +123,42 @@ public class BigtableSourceBuilder<T> {
      */
     public BigtableSourceBuilder<T> authorizedViewId(String authorizedViewId) {
         this.authorizedViewId = BigtableTargets.checkAuthorizedViewId(authorizedViewId);
+        return this;
+    }
+
+    /**
+     * Reads a continuous materialized view instead of a table. Either this or {@link
+     * #table(TableDestination)} is required, never both.
+     *
+     * <p>A materialized view belongs to its instance rather than to a table, and Bigtable maintains
+     * it from the query that defines it. It is read like a table: the enumerator samples its row
+     * keys and plans splits from them, and each split's {@code ReadRows} reads a range of it. The
+     * credentials therefore need {@code bigtable.materializedViews.sampleRowKeys} and {@code
+     * bigtable.materializedViews.readRows} on the view.
+     *
+     * <p>The rows are the view's physical layout, which the deserializer decodes: the row key the
+     * query's {@code _key} column holds, or otherwise a structured row key the source returns as
+     * the raw bytes; one column family named {@code default}, whose qualifiers are the query's
+     * column aliases, beside any source family the query selects whole, which keeps its own name
+     * and its cells' bytes; and cell values in the view's encoding, such as an {@code INT64} as
+     * eight big-endian bytes and a {@code TIMESTAMP} as eight big-endian bytes of microseconds
+     * since the epoch. Each row also carries one {@code default} cell whose qualifier and value are
+     * both empty, a marker Bigtable writes beside the columns, which a deserializer that iterates
+     * the cells sees. A view Bigtable is still populating for the first time refuses the read with
+     * {@code FAILED_PRECONDITION}, and a view is updated after its source table, so a scan reads
+     * what the view held when each range was read, not a snapshot of the source.
+     *
+     * @param project the Google Cloud project id
+     * @param instance the Bigtable instance id
+     * @param materializedViewId the materialized view id
+     * @return this builder
+     * @throws IllegalArgumentException if a component is null or blank, has leading or trailing
+     *     whitespace, contains {@code '/'}, or is exactly {@code .} or {@code ..}
+     */
+    public BigtableSourceBuilder<T> materializedView(
+            String project, String instance, String materializedViewId) {
+        this.materializedView =
+                BigtableReadTarget.materializedView(project, instance, materializedViewId);
         return this;
     }
 
@@ -427,12 +466,30 @@ public class BigtableSourceBuilder<T> {
      * Builds the source.
      *
      * @return the source
-     * @throws IllegalStateException if a required option was not set
+     * @throws IllegalStateException if a required option was not set, or if a materialized view was
+     *     set beside a table or an authorized view
      * @throws IllegalArgumentException if a configured range is empty, or if the filter is larger
      *     than the service accepts
      */
     public Source<T, RowRangeSplit, BigtableScanEnumeratorState> build() {
-        Preconditions.checkState(table != null, "A table is required: set table(...).");
+        Preconditions.checkState(
+                table == null || materializedView == null,
+                "table(...) cannot be combined with materializedView(...): a materialized view"
+                        + " belongs to its instance, not to a table. Remove one of the two"
+                        + " settings.");
+        Preconditions.checkState(
+                materializedView == null || authorizedViewId == null,
+                "authorizedViewId(...) cannot be combined with materializedView(...): an"
+                        + " authorized view is a view of a table, and a materialized view is read"
+                        + " directly.");
+        Preconditions.checkState(
+                table != null || materializedView != null,
+                "A table is required: set table(...), or materializedView(...) to read a"
+                        + " materialized view.");
+        BigtableReadTarget target =
+                materializedView != null
+                        ? materializedView
+                        : BigtableReadTarget.table(table, authorizedViewId);
         Preconditions.checkState(
                 deserializer != null, "A deserializer is required: set deserializer(...).");
         Preconditions.checkState(
@@ -441,11 +498,10 @@ public class BigtableSourceBuilder<T> {
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
         ClientEndpoint dataEndpoint = BigtableEndpoints.dataOnly(endpoint, emulatorEndpoint);
-        checkFilterFits();
+        checkFilterFits(target);
         return new BigtableScanSource<>(
                 new BigtableSourceConfig<>(
-                        table,
-                        authorizedViewId,
+                        target,
                         deserializer,
                         rangesToRead(),
                         filter,
@@ -453,13 +509,11 @@ public class BigtableSourceBuilder<T> {
                         serviceAccountKeyFile,
                         samplerFactory != null
                                 ? samplerFactory
-                                : new DefaultRowKeySamplerFactory(
-                                        appProfileId, authorizedViewId, dataEndpoint),
+                                : new DefaultRowKeySamplerFactory(appProfileId, dataEndpoint),
                         opener != null
                                 ? opener
                                 : new DataClientRowStreamOpener(
                                         appProfileId,
-                                        authorizedViewId,
                                         dataEndpoint,
                                         exportClientMetricsToCloudMonitoring),
                         maxRowsPerFetch,
@@ -495,10 +549,10 @@ public class BigtableSourceBuilder<T> {
      * this is the only way to reach it through public API. A filter too large for the service is
      * otherwise discovered by a TaskManager, once per subtask, as a restart loop.
      */
-    private void checkFilterFits() {
+    private void checkFilterFits(BigtableReadTarget target) {
         if (filter == null) {
             return;
         }
-        Query.create(BigtableTargets.of(table, authorizedViewId)).filter(filter);
+        Query.create(target.toTargetId()).filter(filter);
     }
 }

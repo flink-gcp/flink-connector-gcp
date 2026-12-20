@@ -133,7 +133,10 @@ class ProfileEndpointChecksTest {
         NoCredentialsProvider credentials = NoCredentialsProvider.create();
         BigtableDataSettings settings =
                 ProfileEndpointChecks.probeSettings(
-                                TableDestination.of("p", "i", "t"), "boost", REGIONAL, credentials)
+                                BigtableReadTarget.table(TableDestination.of("p", "i", "t"), null),
+                                "boost",
+                                REGIONAL,
+                                credentials)
                         .build();
 
         assertThat(settings.getAppProfileId()).isEqualTo("boost");
@@ -203,8 +206,7 @@ class ProfileEndpointChecksTest {
         // A job at the default endpoint or without a profile reads no key file for the check.
         ProfileEndpointChecks.checkServed(
                 "The Bigtable lookup",
-                TableDestination.of("p", "i", "t"),
-                null,
+                BigtableReadTarget.table(TableDestination.of("p", "i", "t"), null),
                 "boost",
                 ClientEndpoint.serviceDefault(),
                 () -> {
@@ -212,8 +214,7 @@ class ProfileEndpointChecksTest {
                 });
         ProfileEndpointChecks.checkServed(
                 "The Bigtable lookup",
-                TableDestination.of("p", "i", "t"),
-                null,
+                BigtableReadTarget.table(TableDestination.of("p", "i", "t"), null),
                 null,
                 REGIONAL,
                 () -> {

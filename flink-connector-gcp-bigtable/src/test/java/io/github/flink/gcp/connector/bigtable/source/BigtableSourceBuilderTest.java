@@ -18,14 +18,17 @@ package io.github.flink.gcp.connector.bigtable.source;
 
 import org.apache.flink.api.connector.source.Boundedness;
 import org.apache.flink.api.connector.source.Source;
+import org.apache.flink.streaming.api.lineage.LineageDataset;
 import org.apache.flink.util.InstantiationUtil;
 
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.BoundType;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.source.readrows.BigtableScanSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -65,6 +68,61 @@ class BigtableSourceBuilderTest {
         assertThatThrownBy(() -> BigtableSource.<String>builder().table(TestSources.TABLE).build())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("A deserializer is required");
+    }
+
+    @Test
+    void readsAMaterializedViewInsteadOfATable() {
+        BigtableScanSource<String> source =
+                (BigtableScanSource<String>)
+                        BigtableSource.<String>builder()
+                                .materializedView("p", "i", "totals")
+                                .deserializer(new TestSources.RowKeyDeserializer())
+                                .emulatorEndpoint("localhost:1")
+                                .build();
+
+        assertThat(source.getConfig().getTarget())
+                .isEqualTo(BigtableReadTarget.materializedView("p", "i", "totals"));
+        assertThat(source.getConfig().getTarget().getTable()).isNull();
+        // Its own dataset in the instance's namespace, not one of a table.
+        LineageDataset dataset = source.getLineageVertex().datasets().get(0);
+        assertThat(dataset.namespace()).isEqualTo("bigtable://p/i");
+        assertThat(dataset.name()).isEqualTo("materializedViews/totals");
+    }
+
+    @Test
+    void refusesAMaterializedViewBesideATableOrAnAuthorizedViewInEitherOrder() {
+        assertThatThrownBy(
+                        () ->
+                                TestSources.source(
+                                        builder -> builder.materializedView("p", "i", "totals")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("table(...) cannot be combined with materializedView(...)");
+        assertThatThrownBy(
+                        () ->
+                                BigtableSource.<String>builder()
+                                        .materializedView("p", "i", "totals")
+                                        .table(TestSources.TABLE)
+                                        .deserializer(new TestSources.RowKeyDeserializer())
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("table(...) cannot be combined with materializedView(...)");
+        assertThatThrownBy(
+                        () ->
+                                BigtableSource.<String>builder()
+                                        .authorizedViewId("v")
+                                        .materializedView("p", "i", "totals")
+                                        .deserializer(new TestSources.RowKeyDeserializer())
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "authorizedViewId(...) cannot be combined with materializedView(...)");
+    }
+
+    @Test
+    void refusesAMaterializedViewIdThatIsNotAPathComponent() {
+        assertThatThrownBy(() -> BigtableSource.<String>builder().materializedView("p", "i", "a/b"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("materializedViewId must not contain '/': 'a/b'");
     }
 
     @Test
@@ -206,8 +264,8 @@ class BigtableSourceBuilderTest {
         BigtableSourceConfig<String> config =
                 TestSources.config(builder -> builder.authorizedViewId("orders-view"));
 
-        assertThat(config.getAuthorizedViewId()).isEqualTo("orders-view");
-        assertThat(TestSources.config().getAuthorizedViewId()).isNull();
+        assertThat(config.getTarget().getAuthorizedViewId()).isEqualTo("orders-view");
+        assertThat(TestSources.config().getTarget().getAuthorizedViewId()).isNull();
     }
 
     @Test
@@ -386,6 +444,7 @@ class BigtableSourceBuilderTest {
     void readsAnyTableItIsPointedAt() {
         TableDestination other = TableDestination.of("other-p", "other-i", "events");
 
-        assertThat(TestSources.config(builder -> builder.table(other)).getTable()).isEqualTo(other);
+        assertThat(TestSources.config(builder -> builder.table(other)).getTarget().getTable())
+                .isEqualTo(other);
     }
 }

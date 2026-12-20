@@ -25,6 +25,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
@@ -102,8 +103,7 @@ class BigtableLookupClientMetricsTest {
         // No range to read, so opening builds the client and starts no read.
         BigtableFullCacheInputFormat format =
                 new BigtableFullCacheInputFormat(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         SCHEMA,
                         null,
                         "null",
@@ -135,8 +135,7 @@ class BigtableLookupClientMetricsTest {
         String endpoint = "bigtable.us-central1.rep.googleapis.com";
         BigtableDataClientRowLookup lookup =
                 new BigtableDataClientRowLookup(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         FILTER,
                         Collections.singletonList(ByteStringRange.unbounded()),
                         null,
@@ -147,8 +146,7 @@ class BigtableLookupClientMetricsTest {
                         false);
         BigtableFullCacheInputFormat fullCache =
                 new BigtableFullCacheInputFormat(
-                        TABLE,
-                        null,
+                        BigtableReadTarget.table(TABLE, null),
                         SCHEMA,
                         null,
                         "null",
@@ -171,8 +169,7 @@ class BigtableLookupClientMetricsTest {
     private static BigtableDataClientRowLookup lookup(
             @Nullable String endpoint, boolean exportToFlink, boolean exportToCloudMonitoring) {
         return new BigtableDataClientRowLookup(
-                TABLE,
-                null,
+                BigtableReadTarget.table(TABLE, null),
                 FILTER,
                 Collections.singletonList(ByteStringRange.unbounded()),
                 null,
@@ -185,8 +182,7 @@ class BigtableLookupClientMetricsTest {
 
     private static BigtableFullCacheInputFormat fullCache(boolean exportToCloudMonitoring) {
         return new BigtableFullCacheInputFormat(
-                TABLE,
-                null,
+                BigtableReadTarget.table(TABLE, null),
                 SCHEMA,
                 null,
                 "null",

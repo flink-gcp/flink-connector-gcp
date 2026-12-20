@@ -22,7 +22,7 @@ import com.google.api.gax.core.CredentialsProvider;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 
 import javax.annotation.Nullable;
 
@@ -43,7 +43,7 @@ import java.io.Serializable;
  * #useCredentials(CredentialsProvider)}.
  *
  * <p>The range and the filter are arguments rather than fields because a reader opens a different
- * range for every split it is handed and for every reopen after a wake-up, while the table and the
+ * range for every split it is handed and for every reopen after a wake-up, while the target and the
  * filter stay the same for the job's life. Passing both keeps the query the connector asks for
  * visible at the call site.
  */
@@ -53,13 +53,14 @@ public interface RowStreamOpener extends Serializable, AutoCloseable {
     /**
      * Opens a read over one range.
      *
-     * @param table the table to read
+     * @param target the table, authorized view or materialized view to read
      * @param range the row-key range to read, which the caller guarantees is not empty
      * @param filter the server-side filter to apply, or {@code null} for none
      * @return the open stream
      * @throws IOException if the call cannot be started
      */
-    RowStream open(TableDestination table, ByteStringRange range, @Nullable Filters.Filter filter)
+    RowStream open(
+            BigtableReadTarget target, ByteStringRange range, @Nullable Filters.Filter filter)
             throws IOException;
 
     /**

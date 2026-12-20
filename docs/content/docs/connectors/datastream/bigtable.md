@@ -214,13 +214,14 @@ A non-empty `BIGTABLE_EMULATOR_HOST` is refused beside a configured endpoint as 
 
 ## Lineage
 
-The scan and Change Streams sources report their configured Bigtable table through Flink's `LineageVertexProvider`.
+The scan and Change Streams sources report their configured Bigtable table, or the materialized view a scan reads, through Flink's `LineageVertexProvider`.
 The MutateRows, Conditional and ReadModifyWrite sinks report the table held by their effective fixed destination resolver.
 A dynamic resolver produces an empty dataset list and is never evaluated for lineage; the last destination setter still decides which resolver the sink uses.
 
 The dataset namespace is `bigtable://{project}/{instance}` and its name is `{table}`, following this project's naming convention.
 Its `gcp` physical-resource facet contains kind `bigtable-table` and the configured project, instance and table.
 A scan or a fixed-destination sink that goes through an [authorized view](#authorized-views) keeps that dataset, because it reads and writes the table's cells, and adds the view to the facet's identity as `authorizedView`.
+A scan of a [materialized view](#materialized-views) reports the view as its own dataset, because its cells are its query's output rather than a table's: the namespace is the same, the name is `materializedViews/{view}`, and the facet carries kind `bigtable-materialized-view` and the project, instance and `materializedView`.
 App profiles, column families, row ranges, filters and projections do not create additional datasets.
 Change Streams reports the data table, with no external metadata table, and retains its actual boundedness: an end timestamp makes the source bounded.
 Conditional predicate outcomes and RPC results do not affect the configured identity.
@@ -273,6 +274,30 @@ Three features read or change the table itself, so they cannot go through a view
 A `NOT_FOUND` through a view fails the job with a message naming the view, because the status does not say whether the table, the view or a column family is missing.
 The emulator does not model authorized views (see [Where the emulator differs from the service](#where-the-emulator-differs-from-the-service)).
 [ADR-0217]({{< param BookRepo >}}/blob/main/docs/adr/0217-bigtable-reads-and-writes-address-an-authorized-view-configured-beside-the-table.md) records why the view is a setting beside the table rather than part of `TableDestination`.
+
+## Materialized views
+
+A **continuous materialized view** is defined by a GoogleSQL query over one table of its instance, and Bigtable keeps its rows up to date as that table changes.
+`materializedView(project, instance, id)` on `BigtableSource.builder()` reads a view instead of a table: the enumerator's `SampleRowKeys` and each split's `ReadRows` address the view, and the id is a bare view id.
+A view belongs to its instance rather than to a table, so it replaces `table(...)`, and neither `table(...)` nor `authorizedViewId(...)` can be set beside it.
+`roles/bigtable.reader` granted on the view is enough for the data requests; the client-metrics export note under [Authorized views](#authorized-views) applies here too.
+A view is read-only and Change Streams cannot name one, so the sinks and `BigtableChangeStreamSource` have no such setter.
+
+The deserializer receives the rows as the view stores them, which its query decides.
+Google documents the value encodings, and the rest was measured on 2026-12-19:
+
+- **Row key**: the bytes of the query's `_key` column, a `BYTES` value the query builds; without one, a structured key that Bigtable composes from the grouping or ordering columns, which the source returns as stored, because `ReadRows` ignores a row key schema.
+  Google recommends a `_key` for a view read with `ReadRows`.
+- **Cells**: one family, `default`, with each column's alias as the qualifier and cell timestamp 0.
+  A whole source family selected into the view keeps its own family name and the source cells' bytes.
+- **Values**: `INT64` as eight big-endian bytes, `FLOAT64` as the eight big-endian bytes of its IEEE 754 form, `BOOL` as one byte `00` or `01`, `STRING` as UTF-8, `BYTES` as stored, and `TIMESTAMP` as eight big-endian bytes of microseconds since the epoch.
+- **Row marker**: every row also carries one `default` cell whose qualifier and value are both empty, beside its columns.
+  A deserializer that iterates the cells sees it; no column's alias can be empty, so it is never a column's value.
+
+A view is updated after its source table, so a scan reads what the view held when each range was read, not a snapshot of the source.
+Google documents that a view still in its initial population refuses reads with `FAILED_PRECONDITION`, which fails the job; in the measurement the create operation completed only after the population, and the view could be read as soon as it did.
+The emulator does not model materialized views (see [Where the emulator differs from the service](#where-the-emulator-differs-from-the-service)).
+[ADR-0223]({{< param BookRepo >}}/blob/main/docs/adr/0223-bigtable-sources-read-a-continuous-materialized-view-in-place-of-a-table.md) records why a view replaces the table rather than sitting beside it, and what the Table API reads from one.
 
 ## Source
 
@@ -1968,6 +1993,11 @@ gated suite.
 The emulator does not model authorized views at all.
 Measured 2026-12-12 against `google-cloud-cli:594.0.1-emulators`, `CreateAuthorizedView` and `GetAuthorizedView` answered `UNIMPLEMENTED`, and every view-scoped data request tried (read, point read, sample, mutate) answered `NOT_FOUND: table "" not found`, because the emulator reads only a request's table name; `BigtableEmulatorReadDeviationITCase` pins the first answer and a read through a view.
 The connector's view targets are proven against a recording gRPC service on the emulator-endpoint path instead, and the service's answers by `BigtableAuthorizedViewRealGcpITCase`, which runs as a principal granted only the view ([Authorized views](#authorized-views)).
+
+The emulator does not model materialized views either.
+Measured 2026-12-19 against `google-cloud-cli:594.0.1-emulators`, `CreateMaterializedView` and `ListMaterializedViews` ended the emulator process with a nil-pointer panic, leaving the client waiting, and a read or sample naming a view answered `NOT_FOUND: table "" not found`.
+A fix is proposed upstream as [googleapis/google-cloud-go#21202](https://github.com/googleapis/google-cloud-go/pull/21202) ([#2551]({{< param BookRepo >}}/issues/2551)).
+The connector's view targets are proven against the recording gRPC service, and the reads by `BigtableTableSourceRealGcpITCase`, which creates views in its own instance ([Materialized views](#materialized-views)).
 
 ## Scope
 

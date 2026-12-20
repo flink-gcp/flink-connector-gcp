@@ -29,6 +29,7 @@ import com.google.bigtable.admin.v2.ColumnFamily;
 import com.google.bigtable.admin.v2.CreateAppProfileRequest;
 import com.google.bigtable.admin.v2.CreateAuthorizedViewRequest;
 import com.google.bigtable.admin.v2.CreateInstanceRequest;
+import com.google.bigtable.admin.v2.CreateMaterializedViewRequest;
 import com.google.bigtable.admin.v2.CreateTableRequest;
 import com.google.bigtable.admin.v2.GetTableRequest;
 import com.google.bigtable.admin.v2.Instance;
@@ -37,6 +38,7 @@ import com.google.bigtable.admin.v2.ListClustersResponse;
 import com.google.bigtable.admin.v2.ListInstancesResponse;
 import com.google.bigtable.admin.v2.ListTablesRequest;
 import com.google.bigtable.admin.v2.LocationName;
+import com.google.bigtable.admin.v2.MaterializedView;
 import com.google.bigtable.admin.v2.ProjectName;
 import com.google.bigtable.admin.v2.StorageType;
 import com.google.bigtable.admin.v2.Table;
@@ -47,6 +49,7 @@ import com.google.cloud.bigtable.admin.v2.BigtableTableAdminClientV2;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import com.google.cloud.bigtable.data.v2.models.KeyOffset;
+import com.google.cloud.bigtable.data.v2.models.MaterializedViewId;
 import com.google.cloud.bigtable.data.v2.models.Mutation;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
@@ -568,6 +571,32 @@ public abstract class AbstractBigtableRealGcpITCase {
                                         AuthorizedView.newBuilder().setSubsetView(subset))
                                 .build())
                 .get();
+    }
+
+    /**
+     * Creates a continuous materialized view in the ephemeral instance from a GoogleSQL query and
+     * waits for the creation, not for the view's first population: reads can still be refused while
+     * Bigtable populates it.
+     *
+     * @param viewId the view id
+     * @param query the query that defines the view
+     */
+    protected static void createMaterializedView(String viewId, String query) throws Exception {
+        instanceAdmin
+                .createMaterializedViewAsync(
+                        CreateMaterializedViewRequest.newBuilder()
+                                .setParent(InstanceName.of(PROJECT, instanceId).toString())
+                                .setMaterializedViewId(viewId)
+                                .setMaterializedView(MaterializedView.newBuilder().setQuery(query))
+                                .build())
+                .get();
+    }
+
+    /** Reads every row of a materialized view in the ephemeral instance, every version included. */
+    protected static List<Row> readMaterializedView(String viewId) {
+        List<Row> rows = new ArrayList<>();
+        dataClient.readRows(Query.create(MaterializedViewId.of(viewId))).forEach(rows::add);
+        return rows;
     }
 
     /**

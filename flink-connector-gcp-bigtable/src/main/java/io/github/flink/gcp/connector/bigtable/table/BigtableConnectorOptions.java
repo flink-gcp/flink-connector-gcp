@@ -126,7 +126,8 @@ public final class BigtableConnectorOptions {
 
     /**
      * The table, as a bare table id. One table per SQL table: per-record routing has no SQL surface
-     * and stays on the DataStream API.
+     * and stays on the DataStream API. Required, except that a table read from a materialized view
+     * sets 'materialized-view-id' instead.
      */
     public static final ConfigOption<String> TABLE =
             ConfigOptions.key("table")
@@ -135,7 +136,32 @@ public final class BigtableConnectorOptions {
                     .withDescription(
                             "The table, as a bare table id. One table per SQL table: per-record"
                                     + " routing has no SQL surface and stays on the DataStream"
-                                    + " API.");
+                                    + " API. Required, except that a table read from a"
+                                    + " materialized view sets 'materialized-view-id' instead.");
+
+    /**
+     * A continuous materialized view of the instance to read instead of 'table', as a bare view id.
+     * Every scan and lookup then addresses the view, so its data requests need permissions on the
+     * view alone. A view is read-only and is read as its cells are stored: the columns may be only
+     * BOOLEAN, BIGINT, DOUBLE, character strings and binary strings, and an empty cell or one
+     * holding 'null-string-literal' is a value, not a SQL NULL. Not valid with 'table', with
+     * 'authorized-view-id', with 'scan.mode' = 'change-stream', or for a table that is written to.
+     */
+    public static final ConfigOption<String> MATERIALIZED_VIEW_ID =
+            ConfigOptions.key("materialized-view-id")
+                    .stringType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "A continuous materialized view of the instance to read instead of"
+                                    + " 'table', as a bare view id. Every scan and lookup then"
+                                    + " addresses the view, so its data requests need permissions"
+                                    + " on the view alone. A view is read-only and is read as its"
+                                    + " cells are stored: the columns may be only BOOLEAN, BIGINT,"
+                                    + " DOUBLE, character strings and binary strings, and an empty"
+                                    + " cell or one holding 'null-string-literal' is a value, not a"
+                                    + " SQL NULL. Not valid with 'table', with"
+                                    + " 'authorized-view-id', with 'scan.mode' = 'change-stream',"
+                                    + " or for a table that is written to.");
 
     /**
      * An authorized view of 'table' to read and write through, as a bare view id. Every scan,

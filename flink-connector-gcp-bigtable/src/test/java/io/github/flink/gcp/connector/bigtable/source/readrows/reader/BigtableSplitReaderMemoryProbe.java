@@ -24,7 +24,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.RowAdapter.RowBuilder;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.source.BigtableSourceBuilder;
 import io.github.flink.gcp.connector.bigtable.source.TestSources;
 import io.github.flink.gcp.connector.bigtable.source.readrows.RowRangeSplit;
@@ -47,8 +47,7 @@ final class BigtableSplitReaderMemoryProbe {
     public static void main(String[] args) throws Exception {
         BigtableSplitReader reader =
                 new BigtableSplitReader(
-                        TestSources.TABLE,
-                        null,
+                        BigtableReadTarget.table(TestSources.TABLE, null),
                         new GeneratingOpener(),
                         null,
                         BigtableSourceBuilder.DEFAULT_MAX_ROWS_PER_FETCH,
@@ -111,7 +110,7 @@ final class BigtableSplitReaderMemoryProbe {
 
         @Override
         public RowStream open(
-                TableDestination table, ByteStringRange range, @Nullable Filters.Filter filter) {
+                BigtableReadTarget target, ByteStringRange range, @Nullable Filters.Filter filter) {
             return new RowStream() {
                 private int position;
 

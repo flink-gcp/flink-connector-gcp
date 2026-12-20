@@ -33,6 +33,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -121,6 +122,106 @@ class RowToRowDataConverterTest {
     private static final byte[] DECIMAL_TOO_WIDE = {
         0, 0, 0, 2, 0x49, (byte) 0x96, 0x02, (byte) 0xd2
     };
+
+    @Test
+    void withoutANullLiteralACellIsAlwaysItsValue() {
+        BigtableTableSchema schema =
+                BigtableTableSchema.of(
+                        (RowType)
+                                DataTypes.ROW(
+                                                DataTypes.FIELD("rowkey", DataTypes.BYTES()),
+                                                DataTypes.FIELD(
+                                                        "default",
+                                                        DataTypes.ROW(
+                                                                DataTypes.FIELD(
+                                                                        "s", DataTypes.STRING()),
+                                                                DataTypes.FIELD(
+                                                                        "b", DataTypes.BYTES()),
+                                                                DataTypes.FIELD(
+                                                                        "absent",
+                                                                        DataTypes.BIGINT()))),
+                                                DataTypes.FIELD(
+                                                        "m",
+                                                        DataTypes.MAP(
+                                                                DataTypes.STRING(),
+                                                                DataTypes.BYTES())))
+                                        .getLogicalType());
+        Row row =
+                row(
+                        "k",
+                        cell("default", "b", 0, new byte[0]),
+                        cell("default", "s", 0, NULL_LITERAL.getBytes(StandardCharsets.UTF_8)),
+                        cell("m", "x", 0, new byte[0]));
+
+        GenericRowData plain =
+                new RowToRowDataConverter(schema, null, null, TrailingBytes.IGNORE).convert(row);
+        RowData cells = plain.getRow(1, 3);
+        assertThat(cells.getString(0)).isEqualTo(StringData.fromString(NULL_LITERAL));
+        assertThat(cells.getBinary(1)).isEmpty();
+        assertThat(cells.isNullAt(2)).isTrue();
+        assertThat(plain.getMap(2).valueArray().getBinary(0)).isEmpty();
+
+        GenericRowData convention =
+                new RowToRowDataConverter(schema, null, NULL_LITERAL, TrailingBytes.IGNORE)
+                        .convert(row);
+        RowData conventionCells = convention.getRow(1, 3);
+        assertThat(conventionCells.isNullAt(0)).isTrue();
+        assertThat(conventionCells.isNullAt(1)).isTrue();
+        assertThat(conventionCells.isNullAt(2)).isTrue();
+        assertThat(convention.getMap(2).valueArray().isNullAt(0)).isTrue();
+    }
+
+    @Test
+    void aMaterializedViewsRowMarkerIsNotAnEntry() {
+        BigtableTableSchema schema =
+                BigtableTableSchema.of(
+                        (RowType)
+                                DataTypes.ROW(
+                                                DataTypes.FIELD("rowkey", DataTypes.BYTES()),
+                                                DataTypes.FIELD(
+                                                        "default",
+                                                        DataTypes.MAP(
+                                                                DataTypes.STRING(),
+                                                                DataTypes.BIGINT())),
+                                                DataTypes.FIELD(
+                                                        "data",
+                                                        DataTypes.MAP(
+                                                                DataTypes.STRING(),
+                                                                DataTypes.BYTES())))
+                                        .getLogicalType());
+        // As measured on a view: the marker sorts first in its family, ahead of the columns.
+        Row row =
+                row(
+                        "k",
+                        cell("data", "", 0, "x".getBytes(StandardCharsets.UTF_8)),
+                        cell("default", "", 0, new byte[0]),
+                        cell("default", "n", 0, LONG_7));
+        // An empty qualifier holding a value is not the marker, so it is read, never dropped.
+        Row valued = row("k", cell("default", "", 1, LONG_7), cell("default", "n", 0, LONG_7));
+
+        GenericRowData view =
+                new RowToRowDataConverter(schema, null, null, TrailingBytes.IGNORE).convert(row);
+        assertThat(view.getMap(1).size()).isEqualTo(1);
+        assertThat(view.getMap(1).keyArray().getString(0)).isEqualTo(StringData.fromString("n"));
+        assertThat(view.getMap(1).valueArray().getLong(0)).isEqualTo(7L);
+        // Only the view's own family holds a marker: another family's empty qualifier is a cell.
+        assertThat(view.getMap(2).size()).isEqualTo(1);
+        assertThat(view.getMap(2).keyArray().getString(0)).isEqualTo(StringData.fromString(""));
+        GenericRowData valuedView =
+                new RowToRowDataConverter(schema, null, null, TrailingBytes.IGNORE).convert(valued);
+        assertThat(valuedView.getMap(1).size()).isEqualTo(2);
+        assertThat(valuedView.getMap(1).keyArray().getString(0))
+                .isEqualTo(StringData.fromString(""));
+        assertThat(valuedView.getMap(1).valueArray().getLong(0)).isEqualTo(7L);
+
+        // On a table, an empty qualifier is data.
+        GenericRowData table =
+                new RowToRowDataConverter(schema, null, NULL_LITERAL, TrailingBytes.IGNORE)
+                        .convert(row);
+        assertThat(table.getMap(1).size()).isEqualTo(2);
+        assertThat(table.getMap(1).keyArray().getString(0)).isEqualTo(StringData.fromString(""));
+        assertThat(table.getMap(1).valueArray().isNullAt(0)).isTrue();
+    }
 
     private static RowCell cell(String family, String qualifier, long timestamp, byte[] value) {
         return RowCell.create(

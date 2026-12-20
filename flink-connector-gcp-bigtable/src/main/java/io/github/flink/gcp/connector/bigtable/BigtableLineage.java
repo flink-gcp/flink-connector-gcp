@@ -37,15 +37,18 @@ public final class BigtableLineage {
     private BigtableLineage() {}
 
     /**
-     * Reports the configured table, and the authorized view it is read through if any, with the
-     * source's actual boundedness.
+     * Reports what the source reads, with its actual boundedness: the configured table and the
+     * authorized view it is read through if any, or the materialized view.
      */
     public static SourceLineageVertex source(
-            TableDestination table,
-            @Nullable String authorizedViewId,
-            Boundedness boundedness,
-            LineageMetadata lineage) {
-        ResourceIdentifier resource = resource(table, authorizedViewId);
+            BigtableReadTarget target, Boundedness boundedness, LineageMetadata lineage) {
+        ResourceIdentifier resource =
+                target.isMaterializedView()
+                        ? LineageIdentifiers.bigtableMaterializedView(
+                                target.getProject(),
+                                target.getInstance(),
+                                target.getMaterializedViewId())
+                        : resource(target.getTable(), target.getAuthorizedViewId());
         return lineage.source(boundedness, resource.namespace(), List.of(resource));
     }
 

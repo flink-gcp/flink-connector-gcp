@@ -120,7 +120,12 @@ public final class LazyBigtableDataClient implements Serializable {
 
     /** Returns the client, building it on first use. */
     public BigtableDataClient get(TableDestination table) throws IOException {
-        return get(table, BigtableClients::openData);
+        return get(BigtableReadTarget.table(table, null));
+    }
+
+    /** Returns the client for a read target's instance, building it on first use. */
+    public BigtableDataClient get(BigtableReadTarget target) throws IOException {
+        return get(target, BigtableClients::openData);
     }
 
     /**
@@ -131,6 +136,11 @@ public final class LazyBigtableDataClient implements Serializable {
      */
     @VisibleForTesting
     BigtableDataClient get(TableDestination table, DataClientCreator creator) throws IOException {
+        return get(BigtableReadTarget.table(table, null), creator);
+    }
+
+    private BigtableDataClient get(BigtableReadTarget target, DataClientCreator creator)
+            throws IOException {
         GrpcEventLoops.LeasedClient<BigtableDataClient> existing = client;
         if (existing != null) {
             return existing.client();
@@ -141,12 +151,12 @@ public final class LazyBigtableDataClient implements Serializable {
                         "The Bigtable "
                                 + owner
                                 + " for "
-                                + table
+                                + target
                                 + " was closed before it was"
                                 + " used.");
             }
             if (client == null) {
-                client = creator.create(settingsBuilder(table));
+                client = creator.create(settingsBuilder(target));
             }
             return client.client();
         }
@@ -162,12 +172,21 @@ public final class LazyBigtableDataClient implements Serializable {
      */
     @VisibleForTesting
     public BigtableDataSettings settings(TableDestination table) throws IOException {
-        return settingsBuilder(table).build();
+        return settings(BigtableReadTarget.table(table, null));
     }
 
-    private BigtableDataSettings.Builder settingsBuilder(TableDestination table) {
+    /**
+     * Builds the client settings for a read target, under the same test-only contract as {@link
+     * #settings(TableDestination)}.
+     */
+    @VisibleForTesting
+    public BigtableDataSettings settings(BigtableReadTarget target) throws IOException {
+        return settingsBuilder(target).build();
+    }
+
+    private BigtableDataSettings.Builder settingsBuilder(BigtableReadTarget target) {
         BigtableDataSettings.Builder settings =
-                BigtableDataClients.settings(table, appProfileId, endpoint, credentials);
+                BigtableDataClients.settings(target, appProfileId, endpoint, credentials);
         BigtableDataClients.applyClientMetrics(
                 settings, clientMetrics, exportClientMetricsToCloudMonitoring);
         return settings;

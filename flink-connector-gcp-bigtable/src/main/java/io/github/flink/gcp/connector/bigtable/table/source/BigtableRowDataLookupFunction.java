@@ -25,7 +25,7 @@ import org.apache.flink.table.functions.LookupFunction;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
-import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
 
@@ -46,11 +46,10 @@ public final class BigtableRowDataLookupFunction extends LookupFunction {
     private final int maxRetries;
 
     BigtableRowDataLookupFunction(
-            TableDestination destination,
-            @Nullable String authorizedViewId,
+            BigtableReadTarget target,
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
-            String nullStringLiteral,
+            @Nullable String nullStringLiteral,
             TrailingBytes trailingBytes,
             Filters.Filter filter,
             List<ByteStringRange> ranges,
@@ -63,8 +62,7 @@ public final class BigtableRowDataLookupFunction extends LookupFunction {
             int maxRetries) {
         this.lookup =
                 new BigtableRowDataLookup(
-                        destination,
-                        authorizedViewId,
+                        target,
                         schema,
                         projectedFields,
                         nullStringLiteral,
@@ -84,7 +82,7 @@ public final class BigtableRowDataLookupFunction extends LookupFunction {
     BigtableRowDataLookupFunction(
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
-            String nullStringLiteral,
+            @Nullable String nullStringLiteral,
             TrailingBytes trailingBytes,
             int maxRetries,
             BigtableRowLookup lookup) {

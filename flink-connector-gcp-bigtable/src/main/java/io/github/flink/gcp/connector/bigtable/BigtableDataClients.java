@@ -99,6 +99,49 @@ public final class BigtableDataClients {
             ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride) {
         Preconditions.checkNotNull(destination, "destination must not be null");
+        return settings(
+                destination.getProject(),
+                destination.getInstance(),
+                appProfileId,
+                endpoint,
+                credentialsOverride);
+    }
+
+    /**
+     * Builds the settings for a client that reads a target's instance; the table, authorized view
+     * or materialized view itself is named per call, not in the settings.
+     *
+     * @param target what the client reads
+     * @param appProfileId the application profile to route through, or {@code null} for the
+     *     instance's default
+     * @param endpoint the Data API endpoint
+     * @param credentialsOverride the runtime-loaded service-account provider, or {@code null} to
+     *     preserve application-default credentials
+     * @return the settings builder, for the caller to tune and build
+     * @throws IllegalArgumentException if both an emulator endpoint and credentials are given
+     * @throws IllegalStateException if {@code BIGTABLE_EMULATOR_HOST} is set to a non-empty value
+     *     and the endpoint is not an emulator
+     */
+    public static BigtableDataSettings.Builder settings(
+            BigtableReadTarget target,
+            @Nullable String appProfileId,
+            ClientEndpoint endpoint,
+            @Nullable CredentialsProvider credentialsOverride) {
+        Preconditions.checkNotNull(target, "target must not be null");
+        return settings(
+                target.getProject(),
+                target.getInstance(),
+                appProfileId,
+                endpoint,
+                credentialsOverride);
+    }
+
+    private static BigtableDataSettings.Builder settings(
+            String project,
+            String instance,
+            @Nullable String appProfileId,
+            ClientEndpoint endpoint,
+            @Nullable CredentialsProvider credentialsOverride) {
         Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         EmulatorHostVariableChecks.checkUnsetFor(endpoint);
         EmulatorEndpoint emulator = endpoint.getEmulatorEndpoint();
@@ -113,7 +156,7 @@ public final class BigtableDataClients {
             // library's switch to the mTLS host, and the provider keeps its defaults and the lease.
             settings.stubSettings().setEndpoint(service.getTarget());
         }
-        settings.setProjectId(destination.getProject()).setInstanceId(destination.getInstance());
+        settings.setProjectId(project).setInstanceId(instance);
         if (credentialsOverride != null) {
             Preconditions.checkArgument(
                     emulator == null,
@@ -140,7 +183,9 @@ public final class BigtableDataClients {
     public static final boolean DEFAULT_EXPORT_CLIENT_METRICS_TO_CLOUD_MONITORING = true;
 
     /**
-     * Applies the two client-metrics choices to settings built by {@link #settings}.
+     * Applies the two client-metrics choices to settings built by {@link
+     * #settings(TableDestination, String, ClientEndpoint, CredentialsProvider)} or its read-target
+     * overload.
      *
      * <p>On the classic stub path they are independent in the client (2.85.0, {@code
      * BigtableClientContext}). The built-in Cloud Monitoring exporter is created when internal

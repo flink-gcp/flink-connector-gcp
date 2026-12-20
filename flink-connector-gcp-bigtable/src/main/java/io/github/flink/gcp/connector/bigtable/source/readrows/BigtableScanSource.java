@@ -103,8 +103,7 @@ public final class BigtableScanSource<T>
 
     @Override
     public SourceLineageVertex getLineageVertex() {
-        return BigtableLineage.source(
-                config.getTable(), config.getAuthorizedViewId(), getBoundedness(), lineage);
+        return BigtableLineage.source(config.getTarget(), getBoundedness(), lineage);
     }
 
     /** Returns the configuration, for the source's own tests. */
@@ -138,8 +137,7 @@ public final class BigtableScanSource<T>
         Supplier<SplitReader<Row, RowRangeSplit>> splitReaderSupplier =
                 () ->
                         new BigtableSplitReader(
-                                config.getTable(),
-                                config.getAuthorizedViewId(),
+                                config.getTarget(),
                                 opener,
                                 config.getFilter(),
                                 config.getMaxRowsPerFetch(),

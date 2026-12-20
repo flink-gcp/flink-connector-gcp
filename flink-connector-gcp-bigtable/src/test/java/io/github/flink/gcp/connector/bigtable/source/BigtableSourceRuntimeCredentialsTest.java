@@ -25,6 +25,7 @@ import com.google.cloud.bigtable.data.v2.models.ChangeStreamRecord;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.source.StartPosition;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamEnumeratorState;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
@@ -255,7 +256,7 @@ class BigtableSourceRuntimeCredentialsTest {
 
         @Override
         public RowStream open(
-                TableDestination table, ByteStringRange range, @Nullable Filters.Filter filter) {
+                BigtableReadTarget target, ByteStringRange range, @Nullable Filters.Filter filter) {
             throw new UnsupportedOperationException("This opener records credentials only.");
         }
 
@@ -296,7 +297,7 @@ class BigtableSourceRuntimeCredentialsTest {
         @Nullable private CredentialsProvider credentials;
 
         @Override
-        public List<RowKeySample> sample(TableDestination table) {
+        public List<RowKeySample> sample(BigtableReadTarget target) {
             throw new UnsupportedOperationException("This sampler records credentials only.");
         }
 

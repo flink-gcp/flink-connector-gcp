@@ -42,6 +42,7 @@ import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableDeliveryGuarantee;
@@ -118,17 +119,18 @@ public class BigtableDynamicTableFactory
 
     @Override
     public Set<ConfigOption<?>> requiredOptions() {
+        // 'table' is required too, unless a source reads 'materialized-view-id' instead; the
+        // factory checks the pair itself (requireTable, checkReadTarget).
         return new HashSet<>(
-                Arrays.asList(
-                        BigtableConnectorOptions.PROJECT,
-                        BigtableConnectorOptions.INSTANCE,
-                        BigtableConnectorOptions.TABLE));
+                Arrays.asList(BigtableConnectorOptions.PROJECT, BigtableConnectorOptions.INSTANCE));
     }
 
     @Override
     public Set<ConfigOption<?>> optionalOptions() {
         return new HashSet<>(
                 Arrays.asList(
+                        BigtableConnectorOptions.TABLE,
+                        BigtableConnectorOptions.MATERIALIZED_VIEW_ID,
                         BigtableConnectorOptions.AUTHORIZED_VIEW_ID,
                         BigtableConnectorOptions.ENDPOINT,
                         BigtableConnectorOptions.ADMIN_ENDPOINT,
@@ -228,6 +230,8 @@ public class BigtableDynamicTableFactory
         checkNotAChangeStreamTable(config.get(BigtableConnectorOptions.SCAN_MODE));
         helper.validate();
 
+        checkNotWrittenToAMaterializedView(config);
+        requireTable(config);
         validateCredentialsMode(config);
         checkSinkHasNoChangeStreamOptions(context);
         WriteMode writeMode = config.get(BigtableConnectorOptions.SINK_WRITE_MODE);
@@ -737,6 +741,7 @@ public class BigtableDynamicTableFactory
         return Arrays.asList(
                 // A change stream reads the table: neither of its requests can name a view.
                 BigtableConnectorOptions.AUTHORIZED_VIEW_ID,
+                BigtableConnectorOptions.MATERIALIZED_VIEW_ID,
                 BigtableConnectorOptions.EMULATOR_ENDPOINT,
                 BigtableConnectorOptions.NULL_STRING_LITERAL,
                 BigtableConnectorOptions.SCAN_ROW_KEY_ENCODING,
@@ -799,12 +804,16 @@ public class BigtableDynamicTableFactory
                 scanMode == ScanMode.CHANGE_STREAM,
                 "a Change Streams source, which checks its application profile and reads the"
                         + " stream's retention through the Admin API");
+        String materializedViewId = checkReadTarget(config);
         if (scanMode == ScanMode.CHANGE_STREAM) {
             return createChangeStreamSource(context, config, physicalDataType, decodingFormat);
         }
         BigtableTableSchema schema =
                 BigtableTableSchema.of((RowType) physicalDataType.getLogicalType());
         checkPrimaryKeyIsTheRowKey(context, schema);
+        if (materializedViewId != null) {
+            MaterializedViewSchemaChecks.validate(schema);
+        }
         // checkSinkHasSomewhereToWrite is deliberately not applied: a row-key-only table is a
         // legitimate thing to read, served by a keys-only filter chain.
         RowKeyEncoding rowKeyEncoding = config.get(BigtableConnectorOptions.SCAN_ROW_KEY_ENCODING);
@@ -833,17 +842,24 @@ public class BigtableDynamicTableFactory
                         .map(value -> RowRangeParser.parse(rowKeyEncoding, value))
                         .orElse(Collections.emptyList());
 
+        String project = config.get(BigtableConnectorOptions.PROJECT);
+        String instance = config.get(BigtableConnectorOptions.INSTANCE);
+        BigtableReadTarget target =
+                materializedViewId == null
+                        ? BigtableReadTarget.table(
+                                TableDestination.of(
+                                        project,
+                                        instance,
+                                        config.get(BigtableConnectorOptions.TABLE)),
+                                authorizedViewId(config))
+                        : BigtableReadTarget.materializedView(
+                                project, instance, materializedViewId);
         return BigtableDynamicSource.builder()
                 .lineageTableName(context.getObjectIdentifier().asSummaryString())
                 .schema(schema)
-                .destination(
-                        TableDestination.of(
-                                config.get(BigtableConnectorOptions.PROJECT),
-                                config.get(BigtableConnectorOptions.INSTANCE),
-                                config.get(BigtableConnectorOptions.TABLE)))
+                .target(target)
                 .nullStringLiteral(config.get(BigtableConnectorOptions.NULL_STRING_LITERAL))
                 .trailingBytes(config.get(BigtableConnectorOptions.DECODE_TRAILING_BYTES))
-                .authorizedViewId(authorizedViewId(config))
                 .appProfileId(
                         optionalNonBlank(config, BigtableConnectorOptions.SCAN_APP_PROFILE_ID))
                 .maxRowsPerFetch(
@@ -875,6 +891,72 @@ public class BigtableDynamicTableFactory
                 .lookupOptions(BigtableLookupConfig.from(config))
                 .producedDataType(physicalDataType)
                 .build();
+    }
+
+    /**
+     * Requires 'table' where a table is the only thing the statement can address: a sink, a Change
+     * Streams source, and a bounded source that names no materialized view. Flink's own wording,
+     * since 'table' was a required option before a source could read a materialized view instead.
+     */
+    private static void requireTable(ReadableConfig config) {
+        if (!config.getOptional(BigtableConnectorOptions.TABLE).isPresent()) {
+            throw new ValidationException(
+                    "One or more required options are missing.\n\nMissing required options are:"
+                            + "\n\n"
+                            + BigtableConnectorOptions.TABLE.key());
+        }
+    }
+
+    /**
+     * Refuses a materialized view on a table that is written to: a view is maintained by Bigtable
+     * from its defining query, and the data API accepts no write to one.
+     */
+    private static void checkNotWrittenToAMaterializedView(ReadableConfig config) {
+        if (config.getOptional(BigtableConnectorOptions.MATERIALIZED_VIEW_ID).isPresent()) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' cannot be used on a table that is written to: a"
+                                    + " materialized view is read-only. Write to its source table"
+                                    + " through '%s'.",
+                            BigtableConnectorOptions.MATERIALIZED_VIEW_ID.key(),
+                            BigtableConnectorOptions.TABLE.key()));
+        }
+    }
+
+    /**
+     * Returns the materialized view a source reads, checked as the resource-path component it
+     * becomes, or {@code null} when the source reads 'table'. A view belongs to its instance, not
+     * to a table, so it replaces 'table' rather than sitting beside it as 'authorized-view-id'
+     * does.
+     */
+    @Nullable
+    private static String checkReadTarget(ReadableConfig config) {
+        String materializedView = BigtableConnectorOptions.MATERIALIZED_VIEW_ID.key();
+        if (!config.getOptional(BigtableConnectorOptions.MATERIALIZED_VIEW_ID).isPresent()) {
+            requireTable(config);
+            return null;
+        }
+        if (config.getOptional(BigtableConnectorOptions.TABLE).isPresent()) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' cannot be used with '%s': a materialized view belongs to"
+                                    + " its instance and is read instead of a table. Remove one of"
+                                    + " the two options. A catalog table names its table already,"
+                                    + " so a materialized view is read through a table declared"
+                                    + " with CREATE TABLE.",
+                            materializedView, BigtableConnectorOptions.TABLE.key()));
+        }
+        if (config.getOptional(BigtableConnectorOptions.AUTHORIZED_VIEW_ID).isPresent()) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' cannot be used with '%s': an authorized view is a view"
+                                    + " of a table, and a materialized view is read directly.",
+                            materializedView, BigtableConnectorOptions.AUTHORIZED_VIEW_ID.key()));
+        }
+        return OptionSetters.convert(
+                materializedView,
+                config.get(BigtableConnectorOptions.MATERIALIZED_VIEW_ID),
+                BigtableReadTarget::checkMaterializedViewId);
     }
 
     /**

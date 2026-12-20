@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.bigtable.table.source;
 
+import org.apache.flink.api.common.functions.util.ListCollector;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.core.io.GenericInputSplit;
 import org.apache.flink.metrics.groups.UnregisteredMetricsGroup;
@@ -33,6 +34,8 @@ import org.apache.flink.table.connector.source.lookup.FullCachingLookupProvider;
 import org.apache.flink.table.connector.source.lookup.LookupFunctionProvider;
 import org.apache.flink.table.connector.source.lookup.PartialCachingAsyncLookupProvider;
 import org.apache.flink.table.connector.source.lookup.PartialCachingLookupProvider;
+import org.apache.flink.table.data.RowData;
+import org.apache.flink.table.data.StringData;
 import org.apache.flink.table.expressions.CallExpression;
 import org.apache.flink.table.expressions.FieldReferenceExpression;
 import org.apache.flink.table.expressions.NestedFieldReferenceExpression;
@@ -50,9 +53,12 @@ import com.google.bigtable.v2.ReadRowsRequest;
 import com.google.bigtable.v2.RowFilter;
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
+import com.google.cloud.bigtable.data.v2.models.Row;
+import com.google.cloud.bigtable.data.v2.models.RowCell;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.RecordingBigtableService;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
@@ -68,6 +74,7 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -103,7 +110,7 @@ class BigtableDynamicSourceTest {
     private static BigtableDynamicSource.Builder minimal() {
         return BigtableDynamicSource.builder()
                 .schema(SCHEMA)
-                .destination(TableDestination.of("p", "i", "t"))
+                .target(BigtableReadTarget.table(TABLE, null))
                 .nullStringLiteral("null")
                 .trailingBytes(TrailingBytes.IGNORE)
                 // The provider builds the source's real clients, which would demand
@@ -720,7 +727,8 @@ class BigtableDynamicSourceTest {
         BigtableSourceConfig<?> scan = configOf(chosen.build());
         assertThat(scan.isExportClientMetricsToFlink()).isTrue();
         ClientMetricsSettings.assertExportsNothing(
-                ((DataClientRowStreamOpener) scan.getOpener()).settings(TABLE));
+                ((DataClientRowStreamOpener) scan.getOpener())
+                        .settings(BigtableReadTarget.table(TABLE, null)));
 
         LookupFunction sync =
                 ((LookupFunctionProvider) lookupProvider(chosen.build(), 0)).createLookupFunction();
@@ -835,7 +843,9 @@ class BigtableDynamicSourceTest {
     void everyLookupPathReadsThroughTheConfiguredAuthorizedView() throws Exception {
         try (RecordingBigtableService service = new RecordingBigtableService()) {
             BigtableDynamicSource.Builder viewed =
-                    minimal().emulatorEndpoint(service.endpointText()).authorizedViewId("v");
+                    minimal()
+                            .emulatorEndpoint(service.endpointText())
+                            .target(BigtableReadTarget.table(TABLE, "v"));
 
             BigtableDataClientRowLookup sync =
                     pointLookupOf(
@@ -902,6 +912,166 @@ class BigtableDynamicSourceTest {
     }
 
     @Test
+    void everyPathReadsTheConfiguredMaterializedView() throws Exception {
+        try (RecordingBigtableService service = new RecordingBigtableService()) {
+            BigtableDynamicSource.Builder viewed = materializedView(service.endpointText());
+
+            assertThat(configOf(viewed.build()).getTarget())
+                    .isEqualTo(BigtableReadTarget.materializedView("p", "i", "mv"));
+            assertThat(viewed.build().copy()).isEqualTo(viewed.build());
+            // Only the target differs, so the comparison has to read it.
+            assertThat(viewed.build())
+                    .isNotEqualTo(minimal().emulatorEndpoint(service.endpointText()).build())
+                    .isNotEqualTo(
+                            materializedView(service.endpointText())
+                                    .target(BigtableReadTarget.materializedView("p", "i", "other"))
+                                    .build());
+
+            BigtableDataClientRowLookup sync =
+                    pointLookupOf(
+                            ((BigtableRowDataLookupFunction)
+                                            ((LookupFunctionProvider)
+                                                            lookupProvider(viewed.build(), 0))
+                                                    .createLookupFunction())
+                                    .support());
+            sync.open(new UnregisteredMetricsGroup());
+            try {
+                sync.read(ByteString.copyFromUtf8("k"));
+            } finally {
+                sync.close();
+            }
+            BigtableFullCacheInputFormat full =
+                    (BigtableFullCacheInputFormat)
+                            ((InputFormatProvider)
+                                            ((FullCachingLookupProvider)
+                                                            lookupProvider(
+                                                                    viewed.lookupOptions(
+                                                                                    lookupOptions(
+                                                                                            "lookup.cache",
+                                                                                            "full",
+                                                                                            "lookup.full-cache.periodic-reload.interval",
+                                                                                            "1 min"))
+                                                                            .build(),
+                                                                    0))
+                                                    .getScanRuntimeProvider())
+                                    .createInputFormat();
+            full.open(new GenericInputSplit(0, 1));
+            try {
+                full.reachedEnd();
+            } finally {
+                full.close();
+            }
+
+            assertThat(service.requests(ReadRowsRequest.class))
+                    .hasSize(2)
+                    .allSatisfy(
+                            request ->
+                                    assertThat(
+                                                    List.of(
+                                                            request.getTableName(),
+                                                            request.getMaterializedViewName()))
+                                            .isEqualTo(
+                                                    List.of(
+                                                            "",
+                                                            "projects/p/instances/i/materializedViews/mv")));
+        }
+    }
+
+    @Test
+    void aMaterializedViewReadsTheNullLiteralAsAValueOnEveryPath() throws Exception {
+        Row literal =
+                Row.create(
+                        ByteString.copyFromUtf8("k"),
+                        List.of(
+                                RowCell.create(
+                                        "cf1",
+                                        ByteString.copyFromUtf8("a"),
+                                        0,
+                                        List.of(),
+                                        ByteString.copyFromUtf8("null"))));
+        BigtableDynamicSource view = materializedView("localhost:1").build();
+        BigtableDynamicSource table = minimal().build();
+
+        assertThat(scanned(view, literal).getRow(1, 1).getString(0))
+                .isEqualTo(StringData.fromString("null"));
+        assertThat(scanned(table, literal).getRow(1, 1).isNullAt(0)).isTrue();
+        assertThat(lookedUp(view, literal).getRow(1, 1).getString(0))
+                .isEqualTo(StringData.fromString("null"));
+        assertThat(lookedUp(table, literal).getRow(1, 1).isNullAt(0)).isTrue();
+        assertThat(
+                        asyncLookedUp(materializedView("localhost:1"), literal)
+                                .getRow(1, 1)
+                                .getString(0))
+                .isEqualTo(StringData.fromString("null"));
+        assertThat(asyncLookedUp(minimal(), literal).getRow(1, 1).isNullAt(0)).isTrue();
+        assertThat(fullLoaded(materializedView("localhost:1"), literal).getRow(1, 1).getString(0))
+                .isEqualTo(StringData.fromString("null"));
+        assertThat(fullLoaded(minimal(), literal).getRow(1, 1).isNullAt(0)).isTrue();
+    }
+
+    private static BigtableDynamicSource.Builder materializedView(String endpoint) {
+        return BigtableDynamicSource.builder()
+                .schema(SCHEMA)
+                .target(BigtableReadTarget.materializedView("p", "i", "mv"))
+                .nullStringLiteral("null")
+                .trailingBytes(TrailingBytes.IGNORE)
+                .emulatorEndpoint(endpoint)
+                .lookupOptions(BigtableLookupConfig.from(new Configuration()))
+                .producedDataType(PHYSICAL);
+    }
+
+    private static RowData scanned(BigtableDynamicSource source, Row row) throws Exception {
+        List<RowData> out = new ArrayList<>();
+        ((BigtableSourceConfig<RowData>) configOf(source))
+                .getDeserializer()
+                .deserialize(row, new ListCollector<>(out));
+        return out.get(0);
+    }
+
+    private static RowData asyncLookedUp(BigtableDynamicSource.Builder source, Row row) {
+        return ((BigtableRowDataAsyncLookupFunction)
+                        ((AsyncLookupFunctionProvider)
+                                        lookupProvider(
+                                                source.lookupOptions(
+                                                                lookupOptions(
+                                                                        "lookup.async", "true"))
+                                                        .build(),
+                                                0))
+                                .createAsyncLookupFunction())
+                .support()
+                .convert(row)
+                .iterator()
+                .next();
+    }
+
+    private static RowData fullLoaded(BigtableDynamicSource.Builder source, Row row) {
+        return ((BigtableFullCacheInputFormat)
+                        ((InputFormatProvider)
+                                        ((FullCachingLookupProvider)
+                                                        lookupProvider(
+                                                                source.lookupOptions(
+                                                                                lookupOptions(
+                                                                                        "lookup.cache",
+                                                                                        "full",
+                                                                                        "lookup.full-cache.periodic-reload.interval",
+                                                                                        "1 min"))
+                                                                        .build(),
+                                                                0))
+                                                .getScanRuntimeProvider())
+                                .createInputFormat())
+                .convert(row);
+    }
+
+    private static RowData lookedUp(BigtableDynamicSource source, Row row) {
+        return ((BigtableRowDataLookupFunction)
+                        ((LookupFunctionProvider) lookupProvider(source, 0)).createLookupFunction())
+                .support()
+                .convert(row)
+                .iterator()
+                .next();
+    }
+
+    @Test
     void copiesAndComparesBothClientMetricsChoices() {
         BigtableDynamicSource chosen =
                 minimal()
@@ -926,7 +1096,8 @@ class BigtableDynamicSourceTest {
         assertThat(configOf(unset).isExportClientMetricsToFlink())
                 .isEqualTo(BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_FLINK);
         ClientMetricsSettings.assertAsShipped(
-                ((DataClientRowStreamOpener) configOf(unset).getOpener()).settings(TABLE));
+                ((DataClientRowStreamOpener) configOf(unset).getOpener())
+                        .settings(BigtableReadTarget.table(TABLE, null)));
         ClientMetricsSettings.assertAsShipped(
                 pointLookupOf(
                                 ((BigtableRowDataLookupFunction)

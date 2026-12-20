@@ -153,14 +153,15 @@ class AuthorizedViewWireTest {
             RowKeySampler sampler = config.getSamplerFactory().create();
             try {
                 sampler.useCredentials(null);
-                sampler.sample(TABLE);
+                sampler.sample(config.getTarget());
             } finally {
                 sampler.close();
             }
             RowStreamOpener opener = config.getOpener();
             try {
                 opener.useCredentials(null);
-                RowStream stream = opener.open(TABLE, ByteStringRange.unbounded(), null);
+                RowStream stream =
+                        opener.open(config.getTarget(), ByteStringRange.unbounded(), null);
                 try {
                     assertThat(stream.next()).isNull();
                 } finally {
@@ -183,10 +184,9 @@ class AuthorizedViewWireTest {
     private static List<String> sampled(@Nullable String view) throws Exception {
         try (RecordingBigtableService service = new RecordingBigtableService()) {
             DataClientRowKeySampler sampler =
-                    new DataClientRowKeySampler(
-                            null, view, ClientEndpoint.emulator(service.endpoint()));
+                    new DataClientRowKeySampler(null, ClientEndpoint.emulator(service.endpoint()));
             try {
-                sampler.sample(TABLE);
+                sampler.sample(BigtableReadTarget.table(TABLE, view));
             } finally {
                 sampler.close();
             }
@@ -200,10 +200,14 @@ class AuthorizedViewWireTest {
         try (RecordingBigtableService service = new RecordingBigtableService()) {
             DataClientRowStreamOpener opener =
                     new DataClientRowStreamOpener(
-                            null, view, ClientEndpoint.emulator(service.endpoint()), false);
+                            null, ClientEndpoint.emulator(service.endpoint()), false);
             try {
                 opener.useCredentials(null);
-                RowStream stream = opener.open(TABLE, ByteStringRange.unbounded(), null);
+                RowStream stream =
+                        opener.open(
+                                BigtableReadTarget.table(TABLE, view),
+                                ByteStringRange.unbounded(),
+                                null);
                 try {
                     assertThat(stream.next()).isNull();
                 } finally {

@@ -24,6 +24,7 @@ import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.bigtable.AbstractBigtableEmulatorITCase;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.testutils.LogCapture;
 import org.junit.jupiter.api.Test;
@@ -48,8 +49,7 @@ class BigtableLookupClientMetricsITCase extends AbstractBigtableEmulatorITCase {
         MetricListener listener = new MetricListener();
         BigtableDataClientRowLookup lookup =
                 new BigtableDataClientRowLookup(
-                        table,
-                        null,
+                        BigtableReadTarget.table(table, null),
                         Filters.FILTERS.pass(),
                         Collections.singletonList(ByteStringRange.unbounded()),
                         null,

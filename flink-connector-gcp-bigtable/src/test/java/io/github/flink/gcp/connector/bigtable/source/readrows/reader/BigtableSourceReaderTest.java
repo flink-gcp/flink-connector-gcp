@@ -21,6 +21,7 @@ import org.apache.flink.connector.base.source.reader.splitreader.SplitReader;
 
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.source.TestSources;
 import io.github.flink.gcp.connector.bigtable.source.readrows.RowRangeSplit;
 import io.github.flink.gcp.connector.bigtable.source.readrows.RowRangeSplitState;
@@ -51,8 +52,7 @@ class BigtableSourceReaderTest {
         Supplier<SplitReader<Row, RowRangeSplit>> splitReaders =
                 () ->
                         new BigtableSplitReader(
-                                TestSources.TABLE,
-                                null,
+                                BigtableReadTarget.table(TestSources.TABLE, null),
                                 opener,
                                 null,
                                 10,

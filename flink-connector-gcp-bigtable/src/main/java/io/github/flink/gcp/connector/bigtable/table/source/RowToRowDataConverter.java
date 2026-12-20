@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.bigtable.table.source;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.table.data.GenericMapData;
 import org.apache.flink.table.data.GenericRowData;
+import org.apache.flink.table.types.logical.LogicalType;
 import org.apache.flink.table.types.logical.LogicalTypeRoot;
 
 import com.google.cloud.bigtable.data.v2.models.Row;
@@ -67,6 +68,12 @@ import java.util.TreeMap;
  *       holding its latest value, decoded as a {@code ROW} family's qualifier of the value type is.
  *       A family with no cell reads as a {@code null} field, never an empty map, so {@code m IS NOT
  *       NULL} means the same thing for either form (ADR-0172).
+ *   <li>A materialized view's row marker is skipped: the service writes every row of a view with
+ *       one cell of family {@code default} whose qualifier and value are empty, beside the cells of
+ *       the view's columns. A view's column is named by a SQL alias, which cannot be empty, so the
+ *       marker is never a column's value; read, it would be a {@code MAP} family's {@code ""}
+ *       entry, or a failed decode where the map's value type is fixed-width ({@code
+ *       docs/adr/0223}). A table's empty qualifier is data, so this applies only to a view.
  * </ul>
  */
 @Internal
@@ -74,7 +81,13 @@ final class RowToRowDataConverter implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
+    /** The family a materialized view writes its columns and its row marker to. */
+    private static final String MATERIALIZED_VIEW_FAMILY = "default";
+
     private final int arity;
+
+    /** Whether the rows are a materialized view's, whose row marker is skipped. */
+    private final boolean materializedView;
 
     /** The row key's output position, or -1 when the projection dropped it. */
     private final int rowKeySlot;
@@ -94,15 +107,23 @@ final class RowToRowDataConverter implements Serializable {
      * @param schema the parsed DDL model of the whole table
      * @param projectedFields for each output position, the physical column it carries; null for the
      *     identity
-     * @param nullStringLiteral the cell value that stands for a null character string
+     * @param nullStringLiteral the cell value that stands for a null character string, or {@code
+     *     null} to read the cells of a materialized view: they follow no null convention, so there
+     *     an empty cell and a cell holding the literal are values, only a qualifier with no cell
+     *     reads as {@code NULL}, and each row's marker cell is skipped
      * @param trailingBytes what a fixed-width decode does with bytes past the declared layout
      */
     RowToRowDataConverter(
             BigtableTableSchema schema,
             @Nullable int[] projectedFields,
-            String nullStringLiteral,
+            @Nullable String nullStringLiteral,
             TrailingBytes trailingBytes) {
-        byte[] nullStringBytes = nullStringLiteral.getBytes(StandardCharsets.UTF_8);
+        this.materializedView = nullStringLiteral == null;
+        @Nullable
+        byte[] nullStringBytes =
+                nullStringLiteral == null
+                        ? null
+                        : nullStringLiteral.getBytes(StandardCharsets.UTF_8);
         List<BigtableTableSchema.Family> declared = schema.getFamilies();
         this.arity = projectedFields == null ? 1 + declared.size() : projectedFields.length;
         int rowKeySlot = -1;
@@ -196,6 +217,9 @@ final class RowToRowDataConverter implements Serializable {
         // resting correctness on for two small allocations per row.
         boolean[][] taken = new boolean[familySlots.length][];
         for (RowCell cell : row.getCells()) {
+            if (materializedView && isRowMarker(cell)) {
+                continue;
+            }
             Integer s = familySlotsByName.get(cell.getFamily());
             if (s == null) {
                 continue;
@@ -254,6 +278,12 @@ final class RowToRowDataConverter implements Serializable {
         return out;
     }
 
+    private static boolean isRowMarker(RowCell cell) {
+        return cell.getQualifier().isEmpty()
+                && cell.getValue().isEmpty()
+                && MATERIALIZED_VIEW_FAMILY.equals(cell.getFamily());
+    }
+
     /** Adds one cell of a {@code MAP} family as an entry, unless a later version already has. */
     private static void putLatest(Map<Object, Object> map, FamilySlot slot, RowCell cell, Row row) {
         // A qualifier decodes as STRING or BYTES, neither of which can fail.
@@ -302,7 +332,7 @@ final class RowToRowDataConverter implements Serializable {
         private FamilySlot(
                 int outputPosition,
                 BigtableTableSchema.Family family,
-                byte[] nullStringBytes,
+                @Nullable byte[] nullStringBytes,
                 TrailingBytes trailingBytes) {
             this.outputPosition = outputPosition;
             this.name = family.getName();
@@ -312,8 +342,7 @@ final class RowToRowDataConverter implements Serializable {
                     map ? CellValueCodec.decoder(family.getMapKeyType(), trailingBytes) : null;
             this.valueDecoder =
                     map
-                            ? CellValueCodec.nullableDecoder(
-                                    family.getMapValueType(), nullStringBytes, trailingBytes)
+                            ? valueDecoder(family.getMapValueType(), nullStringBytes, trailingBytes)
                             : null;
             List<BigtableTableSchema.Qualifier> declared = family.getQualifiers();
             this.qualifiers = new ByteString[declared.size()];
@@ -321,10 +350,20 @@ final class RowToRowDataConverter implements Serializable {
             for (int i = 0; i < declared.size(); i++) {
                 BigtableTableSchema.Qualifier qualifier = declared.get(i);
                 qualifiers[i] = ByteString.copyFromUtf8(qualifier.getName());
-                decoders[i] =
-                        CellValueCodec.nullableDecoder(
-                                qualifier.getType(), nullStringBytes, trailingBytes);
+                decoders[i] = valueDecoder(qualifier.getType(), nullStringBytes, trailingBytes);
             }
+        }
+
+        /**
+         * Returns a cell's decoder: under the null convention when there is one, and otherwise the
+         * plain decoder, which reads an empty cell as an empty value or fails on a fixed-width
+         * type.
+         */
+        private static CellValueCodec.FieldDecoder valueDecoder(
+                LogicalType type, @Nullable byte[] nullStringBytes, TrailingBytes trailingBytes) {
+            return nullStringBytes == null
+                    ? CellValueCodec.decoder(type, trailingBytes)
+                    : CellValueCodec.nullableDecoder(type, nullStringBytes, trailingBytes);
         }
 
         /**

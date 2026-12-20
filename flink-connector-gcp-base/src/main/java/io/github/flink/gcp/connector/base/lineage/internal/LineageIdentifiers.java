@@ -87,6 +87,31 @@ public final class LineageIdentifiers {
     }
 
     /**
+     * Names a configured Bigtable continuous materialized view. A view belongs to its instance, not
+     * to a table, and the connector does not read the query that defines it, so the source tables
+     * it is computed from are not discovered.
+     *
+     * @param project the project id
+     * @param instance the instance id
+     * @param materializedView the materialized view id
+     * @return the identifier
+     */
+    public static ResourceIdentifier bigtableMaterializedView(
+            String project, String instance, String materializedView) {
+        return new ResourceIdentifier(
+                "bigtable-materialized-view",
+                "bigtable://" + project + "/" + instance,
+                "materializedViews/" + materializedView,
+                Map.of(
+                        "project",
+                        project,
+                        "instance",
+                        instance,
+                        "materializedView",
+                        materializedView));
+    }
+
+    /**
      * Names a Spanner table using the connector's existing identifier parser output, while
      * retaining the original configured schema and table syntax in the physical identity. A null or
      * empty parsed schema omits the schema segment in the canonical name. Pass null for an absent

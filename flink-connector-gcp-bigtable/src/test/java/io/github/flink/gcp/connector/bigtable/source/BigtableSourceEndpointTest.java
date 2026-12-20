@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.bigtable.source;
 import org.apache.flink.util.InstantiationUtil;
 
 import com.google.api.gax.core.NoCredentialsProvider;
+import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
 import io.github.flink.gcp.connector.bigtable.source.changestream.enumerator.DefaultChangeStreamCoordinatorClient;
@@ -52,13 +53,13 @@ class BigtableSourceEndpointTest {
 
         assertThat(
                         ((DataClientRowKeySampler) config.getSamplerFactory().create())
-                                .settings(TABLE)
+                                .settings(BigtableReadTarget.table(TABLE, null))
                                 .getStubSettings()
                                 .getEndpoint())
                 .isEqualTo(DATA_TARGET);
         assertThat(
                         ((DataClientRowStreamOpener) config.getOpener())
-                                .settings(TABLE)
+                                .settings(BigtableReadTarget.table(TABLE, null))
                                 .getStubSettings()
                                 .getEndpoint())
                 .isEqualTo(DATA_TARGET);

@@ -24,7 +24,6 @@ import io.github.flink.gcp.connector.base.source.EnumeratorCounters;
 import io.github.flink.gcp.connector.base.source.EnumeratorMetrics;
 import io.github.flink.gcp.connector.base.source.PullAssignmentSplitEnumerator;
 import io.github.flink.gcp.connector.bigtable.BigtableMetricNames;
-import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.source.BigtableSourceConfig;
 import io.github.flink.gcp.connector.bigtable.source.readrows.BigtableScanEnumeratorState;
@@ -109,7 +108,7 @@ public class BigtableScanSplitEnumerator
     }
 
     private static String describeTarget(BigtableSourceConfig<?> config) {
-        return BigtableTargets.describe(config.getTable(), config.getAuthorizedViewId());
+        return config.getTarget().toString();
     }
 
     @Override
@@ -142,7 +141,7 @@ public class BigtableScanSplitEnumerator
         // transient codes under a total timeout of its own, so a failure that reaches the
         // enumerator is a permission, quota or configuration problem — and a fallback would turn
         // it into a job that reads the whole table on one subtask for reasons nothing reports.
-        return sampler.sample(config.getTable());
+        return sampler.sample(config.getTarget());
     }
 
     @Override
