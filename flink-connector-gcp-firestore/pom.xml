@@ -130,8 +130,23 @@ limitations under the License.
             <groupId>com.google.protobuf</groupId>
             <artifactId>protobuf-java</artifactId>
         </dependency>
+        <dependency>
+            <!-- OpenTelemetry on the public OpenTelemetrySupplier and the instance the Datastore
+                 clients' gax tracing factory records into (ADR-0214, ADR-0224). Version managed by
+                 the root opentelemetry-bom import; the clients bring it already. -->
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-api</artifactId>
+        </dependency>
 
         <!-- Test dependencies -->
+        <dependency>
+            <!-- An OpenTelemetry SDK with an in-memory span exporter, so the tracing tests read the
+                 spans the Datastore client records. Test scope, so it adds nothing to the SQL
+                 jar. Version managed by the root opentelemetry-bom import. -->
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk-testing</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <!-- Shared test utilities (#27). -->
             <groupId>io.github.flink-gcp</groupId>

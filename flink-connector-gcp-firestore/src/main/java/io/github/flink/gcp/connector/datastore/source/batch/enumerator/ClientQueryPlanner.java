@@ -48,6 +48,7 @@ import io.github.flink.gcp.connector.datastore.DatastoreClients;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSourceBuilder;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSourceConfig;
 import io.github.flink.gcp.connector.datastore.source.batch.SplittableQueries;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -118,6 +119,7 @@ public class ClientQueryPlanner implements QueryPlanner {
     private final PerCallClientRunner runner;
     private final SplitterClient splitterClient;
     @Nullable private volatile Credentials credentials;
+    @Nullable private volatile OpenTelemetry openTelemetry;
 
     /**
      * Creates the planner.
@@ -134,6 +136,11 @@ public class ClientQueryPlanner implements QueryPlanner {
     public void useCredentials(@Nullable Credentials credentials) {
         splitterClient.useCredentials(credentials);
         this.credentials = credentials;
+    }
+
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        this.openTelemetry = openTelemetry;
     }
 
     @Override
@@ -179,11 +186,14 @@ public class ClientQueryPlanner implements QueryPlanner {
         return new QueryPlan(probed.readTime, requests, null);
     }
 
-    /** The settings each plan's client is built from: the library's retry settings. */
+    /**
+     * The settings each plan's client is built from: the library's retry settings, and the tracer a
+     * full-cache load handed in, if any.
+     */
     @VisibleForTesting
     DatastoreSettings.Builder settings() {
         return DatastoreClients.settings(
-                endpoint, credentials, DatastoreClients.libraryRetrySettings());
+                endpoint, credentials, DatastoreClients.libraryRetrySettings(), openTelemetry);
     }
 
     /**

@@ -42,6 +42,7 @@ import io.github.flink.gcp.connector.datastore.source.batch.reader.QueryPageRead
 import io.github.flink.gcp.connector.datastore.table.DatastoreTableSchema;
 import io.github.flink.gcp.connector.datastore.table.TypeMismatchPolicy;
 import io.github.flink.gcp.connector.datastore.table.source.DatastoreFullCacheInputFormat.LoadSplit;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -333,6 +334,11 @@ class DatastoreFullCacheInputFormatITCase extends AbstractDatastoreEmulatorITCas
                 throw new IllegalStateException("scripted credential failure");
             }
             delegate.useCredentials(credentials);
+        }
+
+        @Override
+        public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+            delegate.useOpenTelemetry(openTelemetry);
         }
 
         @Override

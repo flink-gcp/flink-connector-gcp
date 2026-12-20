@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.datastore.source.batch.enumerator;
 
 import com.google.api.gax.core.FixedCredentialsProvider;
+import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.Timestamp;
@@ -41,6 +42,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.DatastoreClients;
 import io.github.flink.gcp.connector.datastore.source.batch.SplittableQueries;
 import io.grpc.Status;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -465,6 +467,25 @@ class ClientQueryPlannerTest {
 
             assertThat(settings.runQuerySettings().getRetrySettings())
                     .isEqualTo(DatastoreClients.libraryRetrySettings());
+        }
+    }
+
+    /**
+     * A full-cache load hands the planner an instance, and each plan's client then records into it;
+     * a planner handed none, as the enumerator's always is, traces nothing.
+     */
+    @Test
+    void eachPlansClientTracesOnlyWhenHandedAnInstance() throws Exception {
+        try (ClientQueryPlanner planner =
+                new ClientQueryPlanner(
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")))) {
+            assertThat(planner.settings().getStubSettingsBuilder().getTracerFactory())
+                    .isNotInstanceOf(OpenTelemetryTracingFactory.class);
+
+            planner.useOpenTelemetry(OpenTelemetry.noop());
+
+            assertThat(planner.settings().getStubSettingsBuilder().getTracerFactory())
+                    .isInstanceOf(OpenTelemetryTracingFactory.class);
         }
     }
 

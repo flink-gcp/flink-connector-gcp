@@ -32,11 +32,15 @@ import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.DatastoreMetricNames;
 import io.github.flink.gcp.connector.datastore.sink.serializer.DatastoreMutationSerializationSchema;
 import io.github.flink.gcp.connector.testutils.StubWriterInitContext;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -86,9 +90,10 @@ class DatastoreCommitSinkTest {
                         () ->
                                 sink.createWriter(
                                         new StubWriterInitContext(0),
-                                        () -> {
-                                            throw new IOException("no client");
-                                        }))
+                                        openTelemetry ->
+                                                () -> {
+                                                    throw new IOException("no client");
+                                                }))
                 .isInstanceOf(IOException.class)
                 .hasMessage("no client");
         assertThat(EVENTS).containsExactly("open", "close");
@@ -119,7 +124,10 @@ class DatastoreCommitSinkTest {
                                 .failedMutationHandler(recordingHandler())
                                 .build();
 
-        assertThatThrownBy(() -> sink.createWriter(new StubWriterInitContext(0), () -> null))
+        assertThatThrownBy(
+                        () ->
+                                sink.createWriter(
+                                        new StubWriterInitContext(0), openTelemetry -> () -> null))
                 .isInstanceOf(IOException.class)
                 .hasMessage("Failed to open the Datastore serialization schema.");
         assertThat(EVENTS).isEmpty();
@@ -153,6 +161,97 @@ class DatastoreCommitSinkTest {
             assertThat(vertex).isNotInstanceOf(SourceLineageVertex.class);
             assertThat(vertex.datasets()).isEmpty();
         }
+    }
+
+    @Test
+    void theWriterResolvesTheTracingSupplierOnceAndHandsTheInstanceToTheFactory() {
+        EVENTS.clear();
+        SUPPLIER_CALLS.set(0);
+        List<OpenTelemetry> handedOver = new ArrayList<>();
+        DatastoreCommitSink<String> sink =
+                (DatastoreCommitSink<String>)
+                        DatastoreSink.<String>builder()
+                                .database(DATABASE)
+                                .serializer(SERIALIZER)
+                                .failedMutationHandler(recordingHandler())
+                                .enableOpenTelemetryTracing(DatastoreCommitSinkTest::countedSdk)
+                                .build();
+
+        // The factory stops the creation once it has the instance, so no client is needed.
+        assertThatThrownBy(
+                        () ->
+                                sink.createWriter(
+                                        new StubWriterInitContext(0),
+                                        openTelemetry -> {
+                                            handedOver.add(openTelemetry);
+                                            return () -> {
+                                                throw new IOException("stop here");
+                                            };
+                                        }))
+                .hasMessage("stop here");
+        assertThat(SUPPLIER_CALLS).hasValue(1);
+        assertThat(handedOver).containsExactly(SDK);
+        assertThat(EVENTS).containsExactly("open", "close");
+    }
+
+    @Test
+    void withoutTracingTheWriterHandsNoInstance() {
+        List<OpenTelemetry> handedOver = new ArrayList<>();
+        DatastoreCommitSink<String> sink = sinkWithHandler(recordingHandler());
+
+        assertThatThrownBy(
+                        () ->
+                                sink.createWriter(
+                                        new StubWriterInitContext(0),
+                                        openTelemetry -> {
+                                            handedOver.add(openTelemetry);
+                                            return () -> {
+                                                throw new IOException("stop here");
+                                            };
+                                        }))
+                .hasMessage("stop here");
+        assertThat(handedOver).containsExactly((OpenTelemetry) null);
+    }
+
+    @Test
+    void aNoOpInstanceFailsTheWriterBeforeItsClientAndReleasesTheHandler() {
+        EVENTS.clear();
+        List<OpenTelemetry> handedOver = new ArrayList<>();
+        DatastoreCommitSink<String> sink =
+                (DatastoreCommitSink<String>)
+                        DatastoreSink.<String>builder()
+                                .database(DATABASE)
+                                .serializer(SERIALIZER)
+                                .failedMutationHandler(recordingHandler())
+                                .enableOpenTelemetryTracing(OpenTelemetry::noop)
+                                .build();
+
+        assertThatThrownBy(
+                        () ->
+                                sink.createWriter(
+                                        new StubWriterInitContext(0),
+                                        openTelemetry -> {
+                                            handedOver.add(openTelemetry);
+                                            return () -> null;
+                                        }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
+        assertThat(handedOver).isEmpty();
+        assertThat(EVENTS).containsExactly("open", "close");
+    }
+
+    /** One SDK for the whole class: the tests only compare it by identity and never export. */
+    private static final OpenTelemetry SDK =
+            OpenTelemetrySdk.builder()
+                    .setTracerProvider(SdkTracerProvider.builder().build())
+                    .build();
+
+    private static final AtomicInteger SUPPLIER_CALLS = new AtomicInteger();
+
+    /** The supplier the tracing tests take; a static method reference captures nothing. */
+    private static OpenTelemetry countedSdk() {
+        SUPPLIER_CALLS.incrementAndGet();
+        return SDK;
     }
 
     private static DatastoreCommitSink<String> sinkWithHandler(

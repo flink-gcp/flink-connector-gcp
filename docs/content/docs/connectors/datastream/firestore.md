@@ -713,6 +713,37 @@ A JobManager failover, or a JobManager that loses and regains leadership, starts
 | `splitsReturned` | counter | Splits a failed reader gave back to the enumerator |
 | `readsPlanned` | counter | Planning calls that completed: one each time an enumerator's planning call completes, none for one restored from a checkpoint that recorded the plan. A checkpoint that starts after a rise records the plan unless the job restarts first, so once such a checkpoint has completed with no restart in between, a further rise means the plan was recomputed; in a run started from a savepoint or a checkpoint that recorded the plan, any rise does. Inside a `HybridSource`, each sub-source that plans adds its own rise |
 
+### OpenTelemetry tracing in Datastore mode
+
+The Datastore client can record OpenTelemetry spans for the calls the connector makes through it.
+`enableOpenTelemetryTracing()` on `DatastoreSink.builder()` or `DatastoreSource.builder()` turns that on for that sink or source, and `'opentelemetry-tracing.enabled' = 'true'` on a [`datastore` table]({{< relref "docs/connectors/table/datastore" >}}) turns it on for every direction the table is used in.
+Left unset, the client records no spans.
+
+Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
+An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Datastore components start.
+`enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead; `OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`.
+The Pub/Sub page describes [what either choice requires]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) of the job, which is the same for every connector.
+
+Each component that opens a client on the TaskManager calls the supplier once, as it starts, and fails to start if the instance has a no-op tracer provider, which is what the global instance is when no agent is attached and nothing registered one.
+Those components are the sink's writer, the source's reader and the table's lookup function, and a `FULL` lookup cache, which calls it when the lookup opens, for the planning of every load, and once more for each load's read.
+A `FULL` cache that gets a no-op instance therefore fails the lookup as it opens, before Flink schedules a first load whose failure lookups could miss.
+The traced calls are therefore the writer's commits, the lookups that confirm a refused write and the id allocations for entities written under an allocated id; the reader's pages; each lookup; and a load's snapshot-time query and pages.
+
+Planning a source's read is not traced.
+The enumerator plans on the JobManager, where the instance the job configures for its TaskManagers need not exist, so its query parse, snapshot-time query and statistics queries record nothing, and the enumerator never calls the supplier.
+The query splitter's `__scatter__` sampling, which only the enumerator calls, is not traced either: its HTTP client has no tracing seam.
+
+The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
+The option and the builder methods are refused there when the job is planned; use the plain `flink-connector-gcp-firestore` artifact with its dependencies for tracing.
+A [Pub/Sub dead-letter queue]({{< relref "docs/connectors/datastream/pubsub" >}}#dead-lettering-to-a-pubsub-topic) set as the sink's failure handler does not follow the sink's setting; it has a switch of its own.
+
+The client has no tracing of its own, so the spans are those of gax, the library beneath it, and gax marks its tracing as not yet stable: their names and attributes may change with the library.
+For each call gax starts an operation span, of kind `INTERNAL`, and a child of kind `CLIENT` for each attempt, both carrying the `rpc.method` attribute, such as `google.datastore.v1.Datastore/Commit`, `google.datastore.v1.Datastore/RunQuery` or `google.datastore.v1.Datastore/Lookup`.
+The reader's and the lookup's clients retry a call on `UNAVAILABLE` and `DEADLINE_EXCEEDED`, so one of their calls can carry more than one attempt span.
+A retry the writer makes, a write it sends again alone to confirm a refusal, and a lookup the table function retries are calls of their own, with spans of their own, so the spans count calls, not records.
+The sampler of the instance decides which spans are recorded and exported, and gax warns that its spans can carry sensitive data, such as resource names and error messages, so review what an exporter sends before pointing it at a shared backend.
+The connector adds no spans of its own and links no retries into one trace.
+
 ## Testing
 
 Functional coverage runs against the Firestore emulator, the `gcloud emulators firestore` binary in the same `google-cloud-cli` image the Bigtable and Pub/Sub tests use, through testcontainers.

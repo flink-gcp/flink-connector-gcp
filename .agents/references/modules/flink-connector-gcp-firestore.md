@@ -358,6 +358,22 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   splitter still exchanges a locally signed assertion for an access token at the token endpoint,
   and refuses either scheme. The credential statements describe a key in the default universe
   domain; a key for another universe domain was not examined.
+- **Client OpenTelemetry tracing (`docs/adr/0224`, on ADR-0214's supplier and checks) is gax's
+  `OpenTelemetryTracingFactory`, set by `DatastoreClients.settings`** from its required
+  `OpenTelemetry` argument (`null` for none) before the transport is chosen; nothing is composed with it, since Datastore mode exports no client metrics.
+  Every TaskManager-side client owner resolves `DatastoreTracing.TRACING` once as it starts and
+  passes the instance down, never in a serialized field: the writer inside its failure-handler
+  guard (`DatastoreCommitSink.createWriter`'s factory function), the reader in `createReader`
+  (`QueryPageReader.useOpenTelemetry`), the lookup in `open`, and a `FULL` cache's input format in
+  `configure` (the planning format once as the cache opens, each load's deserialized copy for its
+  page reader), so a no-op instance fails the lookup's open before a first load could fail late
+  (#2225). Never move it into `planLoad`/`openReader`.
+  The enumerator never resolves it and never calls `QueryPlanner.useOpenTelemetry`
+  (`DatastoreBatchSourcePlannerLifecycleTest` holds it with a throwing supplier); the HTTP splitter
+  has no seam. A new client-opening path takes an instance too, or records it as untraced. On a BOM
+  bump re-read that `setTracerFactory` is `@BetaApi` and that `DatastoreStubSettings` still
+  declares library metadata (the factory is otherwise inert); `DatastoreTracingITCase` fails if
+  spans stop.
 - **The sink's client makes one attempt per call** (`DatastoreClients.singleAttempt` on every
   unary method); the writer owns retries on the `recovery*` schedule. An id allocation goes
   through the generated client too and fails with the gax `ApiException`; its keys are decoded

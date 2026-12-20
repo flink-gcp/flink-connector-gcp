@@ -48,13 +48,20 @@ import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.LogicalType;
 
 import com.google.api.gax.core.NoCredentialsProvider;
+import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import com.google.datastore.v1.Key;
 import com.google.datastore.v1.LookupRequest;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSourceConfig;
 import io.github.flink.gcp.connector.datastore.table.DatastoreDynamicTableFactory;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -396,6 +403,28 @@ class DatastoreLookupSourceTest {
                 .hasMessageContaining("metadata and nested key paths are unsupported");
     }
 
+    /** A {@code FULL} cache's load is the scan's read, so it takes the table's tracing option. */
+    @Test
+    void theTracingOptionReachesAFullCachesLoad() {
+        assertThat(
+                        fullCacheLoader(
+                                        fullCacheSource(
+                                                        KEYED,
+                                                        "opentelemetry-tracing.enabled",
+                                                        "true")
+                                                .getLookupRuntimeProvider(context(new int[] {0})))
+                                .getConfig()
+                                .getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(
+                        fullCacheLoader(
+                                        fullCacheSource(KEYED)
+                                                .getLookupRuntimeProvider(context(new int[] {0})))
+                                .getConfig()
+                                .getOpenTelemetrySupplier())
+                .isNull();
+    }
+
     private static DatastoreFullCacheInputFormat fullCacheLoader(
             LookupTableSource.LookupRuntimeProvider provider) {
         assertThat(provider).isInstanceOf(FullCachingLookupProvider.class);
@@ -667,6 +696,77 @@ class DatastoreLookupSourceTest {
         assertThat(source(KEYED, hourly).hashCode()).isNotEqualTo(source(KEYED, daily).hashCode());
     }
 
+    /**
+     * The table option makes each lookup function resolve the TaskManager's global instance when it
+     * opens; none is registered in this JVM, so the lookup refuses the no-op instance before it
+     * takes a lease on the event-loop group, rather than opening a client that would record
+     * nothing. Without the option it resolves nothing.
+     */
+    @Test
+    void theTracingOptionMakesTheLookupResolveTheGlobalInstanceAndRefuseANoOpOne()
+            throws Exception {
+        GlobalOpenTelemetry.resetForTest();
+        try {
+            for (String async : new String[] {"false", "true"}) {
+                DatastoreKindEntityLookup traced =
+                        entityLookup(
+                                source(
+                                                KEYED,
+                                                "emulator-endpoint",
+                                                "localhost:1",
+                                                "lookup.async",
+                                                async,
+                                                "opentelemetry-tracing.enabled",
+                                                "true")
+                                        .getLookupRuntimeProvider(context(new int[] {0})));
+                assertThat(GrpcEventLoops.isRunning()).as("a lease before the test").isFalse();
+                assertThatThrownBy(traced::open)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("no-op tracer provider");
+                assertThat(GrpcEventLoops.isRunning())
+                        .as("the refused lookup took no lease")
+                        .isFalse();
+            }
+        } finally {
+            // The global supplier's get() fixed the global to the no-op instance; a later test in
+            // this fork may need to set one.
+            GlobalOpenTelemetry.resetForTest();
+        }
+
+        DatastoreKindEntityLookup untraced =
+                entityLookup(
+                        source(KEYED, "emulator-endpoint", "localhost:1")
+                                .getLookupRuntimeProvider(context(new int[] {0})));
+        assertThat(untraced.settings().getStubSettingsBuilder().getTracerFactory())
+                .isNotInstanceOf(OpenTelemetryTracingFactory.class);
+    }
+
+    @Test
+    void aLookupTracesItsClientWithTheInstanceItsSupplierReturns() throws Exception {
+        DatastoreKindEntityLookup lookup =
+                new DatastoreKindEntityLookup(
+                        DatabaseDestination.of("p"),
+                        new String[0],
+                        null,
+                        "localhost:1",
+                        null,
+                        DatastoreLookupSourceTest::sdk);
+
+        assertThat(lookup.settings().getStubSettingsBuilder().getTracerFactory())
+                .isInstanceOf(OpenTelemetryTracingFactory.class);
+    }
+
+    /** An SDK the lookup's settings take; never exports, so it is never closed. */
+    private static final OpenTelemetry SDK =
+            OpenTelemetrySdk.builder()
+                    .setTracerProvider(SdkTracerProvider.builder().build())
+                    .build();
+
+    /** The supplier the tracing test takes; a static method reference captures nothing. */
+    private static OpenTelemetry sdk() {
+        return SDK;
+    }
+
     @Test
     void theMaskQuotesEachPropertyAndNamesOnlyTheKeyWhenThereIsNone() {
         assertThat(
@@ -680,7 +780,7 @@ class DatastoreLookupSourceTest {
     void aMalformedEmulatorEndpointIsRefusedUnderItsKeyWhenTheClientIsBuilt() {
         DatastoreKindEntityLookup lookup =
                 new DatastoreKindEntityLookup(
-                        DatabaseDestination.of("p"), new String[0], null, "no-port", null);
+                        DatabaseDestination.of("p"), new String[0], null, "no-port", null, null);
 
         assertThatThrownBy(lookup::settings).hasMessageContaining("emulator-endpoint");
     }
@@ -705,7 +805,7 @@ class DatastoreLookupSourceTest {
     void aMalformedEndpointIsRefusedUnderItsKeyWhenTheClientIsBuilt() {
         DatastoreKindEntityLookup lookup =
                 new DatastoreKindEntityLookup(
-                        DatabaseDestination.of("p"), new String[0], "host:0", null, null);
+                        DatabaseDestination.of("p"), new String[0], "host:0", null, null, null);
 
         assertThatThrownBy(lookup::settings)
                 .hasMessageStartingWith("endpoint must be host, host:port");

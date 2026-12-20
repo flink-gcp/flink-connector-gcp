@@ -43,6 +43,7 @@ import io.github.flink.gcp.connector.base.lineage.ResourceIdentifier;
 import io.github.flink.gcp.connector.base.lineage.internal.TableLineageSource;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSourceConfig;
 import io.github.flink.gcp.connector.datastore.source.batch.DatastoreBatchSource;
@@ -374,6 +375,27 @@ class DatastoreDynamicTableSourceFactoryTest {
                 .isEqualTo(expected);
         assertThat(((ClientQueryPageReader) config.getPageReader()).getEndpoint())
                 .isEqualTo(expected);
+    }
+
+    @Test
+    void theTracingOptionReachesTheScanAndIsKeptByACopy() {
+        DynamicTableSource traced =
+                FactoryMocks.createTableSource(
+                        KEYED, options("opentelemetry-tracing.enabled", "true"));
+
+        assertThat(config(runtimeSource(traced)).getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(traced.copy())
+                .isEqualTo(traced)
+                .hasSameHashCodeAs(traced)
+                .isNotEqualTo(FactoryMocks.createTableSource(KEYED, options()));
+        for (Map<String, String> off :
+                List.of(options(), options("opentelemetry-tracing.enabled", "false"))) {
+            assertThat(
+                            config(runtimeSource(FactoryMocks.createTableSource(KEYED, off)))
+                                    .getOpenTelemetrySupplier())
+                    .isNull();
+        }
     }
 
     @Test

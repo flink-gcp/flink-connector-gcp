@@ -28,6 +28,7 @@ import com.google.datastore.v1.RunQueryResponse;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.LazyDatastoreClient;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.GuardedBy;
@@ -103,6 +104,11 @@ public final class ClientQueryPageReader implements QueryPageReader {
     @Override
     public void useCredentials(@Nullable Credentials credentials) {
         client.useCredentials(credentials);
+    }
+
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        client.useOpenTelemetry(openTelemetry);
     }
 
     @Override

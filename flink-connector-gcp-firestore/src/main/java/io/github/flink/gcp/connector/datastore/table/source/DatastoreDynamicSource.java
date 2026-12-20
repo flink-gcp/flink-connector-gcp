@@ -49,6 +49,7 @@ import com.google.datastore.v1.Query;
 import com.google.protobuf.Int32Value;
 import io.github.flink.gcp.connector.base.table.FullCacheLookupKeys;
 import io.github.flink.gcp.connector.base.table.LookupKeyFilter;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSource;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSourceBuilder;
@@ -112,6 +113,7 @@ public final class DatastoreDynamicSource
     @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
+    private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
     private final DatastoreTableLineage lineage;
 
@@ -135,6 +137,8 @@ public final class DatastoreDynamicSource
      * @param endpoint the production endpoint, or {@code null} for the service's default one
      * @param emulatorEndpoint the emulator endpoint, or {@code null} for the service
      * @param serviceAccountKeyFile the key file, or {@code null} for application default ones
+     * @param openTelemetryTracing whether the scan's readers, a lookup and a {@code FULL} cache's
+     *     load trace their client calls into the TaskManager's global OpenTelemetry instance
      * @param parallelism the source parallelism, or {@code null} for the planner's
      * @param lineage the lineage to report
      */
@@ -150,6 +154,7 @@ public final class DatastoreDynamicSource
             @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
+            boolean openTelemetryTracing,
             @Nullable Integer parallelism,
             DatastoreTableLineage lineage) {
         this.schema = Preconditions.checkNotNull(schema, "schema must not be null");
@@ -163,6 +168,7 @@ public final class DatastoreDynamicSource
         this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.openTelemetryTracing = openTelemetryTracing;
         this.parallelism = parallelism;
         this.lineage = Preconditions.checkNotNull(lineage, "lineage must not be null");
         this.columns = new int[schema.getRowType().getFieldCount()];
@@ -247,6 +253,9 @@ public final class DatastoreDynamicSource
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         return builder;
     }
 
@@ -272,7 +281,8 @@ public final class DatastoreDynamicSource
                         propertiesRead(),
                         endpoint,
                         emulatorEndpoint,
-                        serviceAccountKeyFile);
+                        serviceAccountKeyFile,
+                        openTelemetryTracing ? OpenTelemetrySupplier.global() : null);
         int maxRetries = lookupConfig.getMaxRetries();
         boolean partial = lookupConfig.getCacheType() == LookupCacheType.PARTIAL;
         if (lookupConfig.isAsync()) {
@@ -421,6 +431,7 @@ public final class DatastoreDynamicSource
                         endpoint,
                         emulatorEndpoint,
                         serviceAccountKeyFile,
+                        openTelemetryTracing,
                         parallelism,
                         lineage);
         copy.columns = columns.clone();
@@ -455,6 +466,7 @@ public final class DatastoreDynamicSource
                 && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(parallelism, that.parallelism)
                 && lineage.equals(that.lineage)
                 && Arrays.equals(columns, that.columns)
@@ -477,6 +489,7 @@ public final class DatastoreDynamicSource
                 endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
+                openTelemetryTracing,
                 parallelism,
                 lineage,
                 Arrays.hashCode(columns),

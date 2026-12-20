@@ -16,6 +16,7 @@
 
 package io.github.flink.gcp.connector.datastore.sink.writer;
 
+import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import com.google.cloud.datastore.Entity;
 import com.google.cloud.datastore.IncompleteKey;
 import com.google.cloud.datastore.Key;
@@ -35,6 +36,7 @@ import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.DatastoreClients;
 import io.github.flink.gcp.connector.datastore.FakeDatastoreStub;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreMutation;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -58,6 +60,28 @@ class DatastoreServiceAdapterTest {
      * the sink uses: the sink owns its retry loop.
      */
     @Test
+    void theFactorysClientTracesOnlyWithTheWritersInstance() {
+        ClientEndpoint endpoint =
+                ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e"));
+        Duration timeout = Duration.ofSeconds(7);
+
+        assertThat(
+                        new DefaultDatastoreDatabaseAccessFactory(
+                                        DATABASE, timeout, endpoint, null, OpenTelemetry.noop())
+                                .settings()
+                                .getStubSettingsBuilder()
+                                .getTracerFactory())
+                .isInstanceOf(OpenTelemetryTracingFactory.class);
+        assertThat(
+                        new DefaultDatastoreDatabaseAccessFactory(
+                                        DATABASE, timeout, endpoint, null, null)
+                                .settings()
+                                .getStubSettingsBuilder()
+                                .getTracerFactory())
+                .isNotInstanceOf(OpenTelemetryTracingFactory.class);
+    }
+
+    @Test
     void theFactorysClientMakesOneAttemptBoundedByTheRequestTimeout() {
         Duration timeout = Duration.ofSeconds(7);
         DatastoreSettings.Builder settings =
@@ -65,6 +89,7 @@ class DatastoreServiceAdapterTest {
                                 DATABASE,
                                 timeout,
                                 ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")),
+                                null,
                                 null)
                         .settings();
 

@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.util.Preconditions;
 
 import com.google.datastore.v1.Query;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.source.batch.SplittableQueries;
 import io.github.flink.gcp.connector.datastore.source.batch.enumerator.QueryPlannerFactory;
@@ -55,6 +56,7 @@ public final class DatastoreSourceConfig<T> implements Serializable {
     @Nullable private final String serviceAccountKeyFile;
     private final QueryPlannerFactory plannerFactory;
     private final QueryPageReader pageReader;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     DatastoreSourceConfig(
             DatabaseDestination database,
@@ -67,7 +69,8 @@ public final class DatastoreSourceConfig<T> implements Serializable {
             int pageSize,
             @Nullable String serviceAccountKeyFile,
             QueryPlannerFactory plannerFactory,
-            QueryPageReader pageReader) {
+            QueryPageReader pageReader,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.database = Preconditions.checkNotNull(database, "database must not be null");
         this.deserializer =
                 Preconditions.checkNotNull(deserializer, "deserializer must not be null");
@@ -96,6 +99,7 @@ public final class DatastoreSourceConfig<T> implements Serializable {
         this.plannerFactory =
                 Preconditions.checkNotNull(plannerFactory, "plannerFactory must not be null");
         this.pageReader = Preconditions.checkNotNull(pageReader, "pageReader must not be null");
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the database being read. */
@@ -163,5 +167,15 @@ public final class DatastoreSourceConfig<T> implements Serializable {
     /** Returns the page reader the readers read through; a reader owns and closes it. */
     public QueryPageReader getPageReader() {
         return pageReader;
+    }
+
+    /**
+     * Returns the supplier of the OpenTelemetry instance the readers' client, and a full lookup
+     * cache load's planner and page reader, record their spans into, or {@code null} when tracing
+     * is off. The enumerator never calls it (ADR-0224).
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

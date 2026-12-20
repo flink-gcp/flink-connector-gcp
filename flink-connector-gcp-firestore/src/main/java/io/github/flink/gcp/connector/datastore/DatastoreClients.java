@@ -22,6 +22,7 @@ import org.apache.flink.util.Preconditions;
 import com.google.api.gax.core.FixedCredentialsProvider;
 import com.google.api.gax.core.NoCredentialsProvider;
 import com.google.api.gax.retrying.RetrySettings;
+import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import com.google.auth.Credentials;
 import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.google.cloud.ServiceOptions;
@@ -32,6 +33,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -67,6 +69,11 @@ import java.time.Duration;
  * The source's reads are idempotent at a fixed read time, so they keep the settings the library's
  * {@code Datastore} applied to every call ({@link #libraryRetrySettings()}). The table lookup keeps
  * the generated client's own settings for {@code Lookup}.
+ *
+ * <p><b>So is tracing.</b> Every caller passes the OpenTelemetry instance its component resolved on
+ * the TaskManager, or {@code null}, to {@link #settings(ClientEndpoint, Credentials, RetrySettings,
+ * OpenTelemetry)}; the source's enumerator always passes {@code null}, since it plans on the
+ * JobManager (ADR-0224).
  */
 @Internal
 public final class DatastoreClients {
@@ -81,12 +88,16 @@ public final class DatastoreClients {
      *     ADC
      * @param retrySettings the retry settings every unary call takes, or {@code null} to keep the
      *     generated client's own for each method
+     * @param openTelemetry the instance the owning component resolved on the TaskManager, which the
+     *     client records OpenTelemetry spans into through gax's tracing factory (ADR-0224), or
+     *     {@code null} to record none; required so that every caller decides
      * @return the settings builder
      */
     public static DatastoreSettings.Builder settings(
             ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride,
-            @Nullable RetrySettings retrySettings) {
+            @Nullable RetrySettings retrySettings,
+            @Nullable OpenTelemetry openTelemetry) {
         Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         Preconditions.checkArgument(
                 !endpoint.isEmulator() || credentialsOverride == null,
@@ -108,6 +119,13 @@ public final class DatastoreClients {
                         method.setRetrySettings(retrySettings);
                         return null;
                     });
+        }
+        if (openTelemetry != null) {
+            // The generated client has no tracing switch of its own, so its spans are gax's. Set on
+            // the settings, the factory serves the emulator's channel as it serves the service's,
+            // and nothing is composed with it: no other tracer factory is set on these clients.
+            settings.getStubSettingsBuilder()
+                    .setTracerFactory(new OpenTelemetryTracingFactory(openTelemetry));
         }
         return settings;
     }
@@ -135,7 +153,7 @@ public final class DatastoreClients {
      * @param database the database the client reaches, for the failure message
      * @param endpoint where the client sends its calls; the same one the settings were built for
      * @param settings the settings from {@link #settings(ClientEndpoint, Credentials,
-     *     RetrySettings)}
+     *     RetrySettings, OpenTelemetry)}
      * @return the client with its lease, which the caller owns and must close
      * @throws IOException if the client cannot be created
      * @throws IllegalArgumentException if an emulator is given with settings that carry

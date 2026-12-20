@@ -102,6 +102,24 @@ public final class DatastoreConnectorOptions {
                                     + " process.");
 
     /**
+     * Whether the Datastore client records OpenTelemetry spans for the calls the scan's readers, a
+     * lookup and the sink's writers make, into the global OpenTelemetry instance of each
+     * TaskManager, such as an OpenTelemetry Java agent's. Planning on the JobManager is not traced.
+     * Not available in the flink-sql-connector-gcp-firestore jar.
+     */
+    public static final ConfigOption<Boolean> OPENTELEMETRY_TRACING_ENABLED =
+            ConfigOptions.key("opentelemetry-tracing.enabled")
+                    .booleanType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Whether the Datastore client records OpenTelemetry spans for the calls"
+                                    + " the scan's readers, a lookup and the sink's writers make,"
+                                    + " into the global OpenTelemetry instance of each"
+                                    + " TaskManager, such as an OpenTelemetry Java agent's."
+                                    + " Planning on the JobManager is not traced. Not available"
+                                    + " in the flink-sql-connector-gcp-firestore jar.");
+
+    /**
      * Field paths of ROW values with the DOUBLE fields latitude and longitude that are Datastore
      * geographical points, for example 'location' or 'stops.position'.
      */

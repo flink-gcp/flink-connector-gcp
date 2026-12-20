@@ -240,6 +240,7 @@ class DatastoreWriterITCase extends AbstractDatastoreEmulatorITCase {
                         Duration.ofSeconds(30),
                         ClientEndpoint.emulator(
                                 EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")),
+                        null,
                         null),
                 1,
                 metrics);

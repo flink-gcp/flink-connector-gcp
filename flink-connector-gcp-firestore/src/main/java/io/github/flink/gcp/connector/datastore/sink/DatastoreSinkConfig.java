@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.sink.serializer.DatastoreMutationSerializationSchema;
 
@@ -44,6 +45,7 @@ public final class DatastoreSinkConfig<T> implements Serializable {
     private final FailureHandler<? super FailedMutation> failedMutationHandler;
     @Nullable private final String serviceAccountKeyFile;
     private final ClientEndpoint endpoint;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     /**
      * Creates the configuration. The only caller is {@link DatastoreSinkBuilder#build()}, which has
@@ -55,13 +57,15 @@ public final class DatastoreSinkConfig<T> implements Serializable {
             DatastoreWriterOptions writerOptions,
             FailureHandler<? super FailedMutation> failedMutationHandler,
             @Nullable String serviceAccountKeyFile,
-            ClientEndpoint endpoint) {
+            ClientEndpoint endpoint,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.database = database;
         this.serializer = serializer;
         this.writerOptions = writerOptions;
         this.failedMutationHandler = failedMutationHandler;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.endpoint = endpoint;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the database to write to. */
@@ -95,5 +99,14 @@ public final class DatastoreSinkConfig<T> implements Serializable {
     /** Returns where the sink's clients send their calls. */
     public ClientEndpoint getEndpoint() {
         return endpoint;
+    }
+
+    /**
+     * Returns the supplier of the OpenTelemetry instance the client records its spans into, or
+     * {@code null} when tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

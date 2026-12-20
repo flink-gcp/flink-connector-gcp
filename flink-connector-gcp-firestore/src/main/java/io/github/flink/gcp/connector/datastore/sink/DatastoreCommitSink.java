@@ -28,12 +28,15 @@ import io.github.flink.gcp.connector.base.failure.DefaultFailureHandlerContext;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.lineage.internal.Lineage;
 import io.github.flink.gcp.connector.datastore.DatastoreCredentials;
+import io.github.flink.gcp.connector.datastore.DatastoreTracing;
 import io.github.flink.gcp.connector.datastore.sink.writer.DatastoreDatabaseAccessFactory;
 import io.github.flink.gcp.connector.datastore.sink.writer.DatastoreWriter;
 import io.github.flink.gcp.connector.datastore.sink.writer.DefaultDatastoreDatabaseAccessFactory;
+import io.opentelemetry.api.OpenTelemetry;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * At-least-once sink applying one entity write per record through non-transactional commits of
@@ -73,20 +76,27 @@ public class DatastoreCommitSink<T> implements CrossVersionSink<T>, LineageVerte
                 DatastoreCredentials.load(config.getServiceAccountKeyFile());
         return createWriter(
                 context,
-                new DefaultDatastoreDatabaseAccessFactory(
-                        config.getDatabase(),
-                        config.getWriterOptions().getRequestTimeout(),
-                        config.getEndpoint(),
-                        credentials));
+                openTelemetry ->
+                        new DefaultDatastoreDatabaseAccessFactory(
+                                config.getDatabase(),
+                                config.getWriterOptions().getRequestTimeout(),
+                                config.getEndpoint(),
+                                credentials,
+                                openTelemetry));
     }
 
     /**
      * The production path, against an injectable factory, so a test can observe that a failed
      * creation releases the failure handler it had already opened. The production overload above is
      * one call, so the two cannot drift.
+     *
+     * @param factories makes the factory the writer opens its access through, from the
+     *     OpenTelemetry instance this writer resolved, or {@code null} when tracing is off
      */
     @VisibleForTesting
-    SinkWriter<T> createWriter(WriterInitContext context, DatastoreDatabaseAccessFactory factory)
+    SinkWriter<T> createWriter(
+            WriterInitContext context,
+            Function<OpenTelemetry, DatastoreDatabaseAccessFactory> factories)
             throws IOException {
         try {
             config.getSerializer().open(context.asSerializationSchemaInitializationContext());
@@ -99,11 +109,16 @@ public class DatastoreCommitSink<T> implements CrossVersionSink<T>, LineageVerte
         }
         config.getFailedMutationHandler().open(DefaultFailureHandlerContext.of(context));
         try {
+            // Resolved first: a supplier that fails or returns a no-op instance fails the writer
+            // before it opens a client. Inside the guard, so the opened failure handler is still
+            // released.
+            OpenTelemetry openTelemetry =
+                    DatastoreTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
             // The writer opens the database access last in its constructor, so a failure here
             // leaves only the handler to release.
             return new DatastoreWriter<>(
                     config,
-                    factory,
+                    factories.apply(openTelemetry),
                     context.getTaskInfo().getNumberOfParallelSubtasks(),
                     context.metricGroup());
         } catch (Throwable e) {

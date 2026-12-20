@@ -25,6 +25,7 @@ import com.google.cloud.datastore.v1.DatastoreClient;
 import com.google.cloud.datastore.v1.DatastoreSettings;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -44,8 +45,9 @@ import java.io.Serializable;
  * ({@link DatastoreClients#libraryRetrySettings()}): the source sends only queries, which are
  * idempotent at a fixed read time.
  *
- * <p>The client and the credentials are {@code transient}: the page reader holding this travels in
- * the job graph, and each runtime component pushes in the credentials it loaded.
+ * <p>The client, the credentials and the OpenTelemetry instance are {@code transient}: the page
+ * reader holding this travels in the job graph, and each runtime component pushes in the
+ * credentials it loaded and the instance it resolved. A close drops both.
  */
 @Internal
 public final class LazyDatastoreClient implements Serializable {
@@ -57,6 +59,7 @@ public final class LazyDatastoreClient implements Serializable {
 
     @Nullable private transient volatile GrpcEventLoops.LeasedClient<DatastoreClient> client;
     @Nullable private transient volatile Credentials credentials;
+    @Nullable private transient volatile OpenTelemetry openTelemetry;
     private transient volatile boolean closed;
 
     /**
@@ -104,11 +107,14 @@ public final class LazyDatastoreClient implements Serializable {
         return existing.client();
     }
 
-    /** Returns the settings the client is built from: the library's retry settings. */
+    /**
+     * Returns the settings the client is built from: the library's retry settings, and the tracer
+     * the owner handed in, if any.
+     */
     @VisibleForTesting
     DatastoreSettings.Builder settings() {
         return DatastoreClients.settings(
-                endpoint, credentials, DatastoreClients.libraryRetrySettings());
+                endpoint, credentials, DatastoreClients.libraryRetrySettings(), openTelemetry);
     }
 
     /**
@@ -125,6 +131,20 @@ public final class LazyDatastoreClient implements Serializable {
     }
 
     /**
+     * Takes the OpenTelemetry instance the owner resolved, or {@code null} to record no spans.
+     *
+     * @param openTelemetry the instance
+     * @throws IllegalStateException if the holder is already closed
+     */
+    public synchronized void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        Preconditions.checkState(
+                !closed,
+                "The Datastore %s was closed before its OpenTelemetry instance was supplied.",
+                owner);
+        this.openTelemetry = openTelemetry;
+    }
+
+    /**
      * Closes the client if one was built, within {@link GrpcEventLoops.LeasedClient}'s bounds, and
      * refuses later use.
      *
@@ -137,6 +157,7 @@ public final class LazyDatastoreClient implements Serializable {
             toClose = client;
             client = null;
             credentials = null;
+            openTelemetry = null;
         }
         if (toClose == null) {
             return;

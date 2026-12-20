@@ -87,6 +87,7 @@ class DatastoreKindEntityLookupITCase extends AbstractDatastoreEmulatorITCase {
                         new String[] {"a.b", "back`quote", "back\\slash", "long", "tags"},
                         null,
                         emulatorEndpoint(),
+                        null,
                         null);
         lookup.open();
         try {
@@ -116,7 +117,7 @@ class DatastoreKindEntityLookupITCase extends AbstractDatastoreEmulatorITCase {
         DatastoreLookupKeys keys = keys(kind);
         DatastoreKindEntityLookup lookup =
                 new DatastoreKindEntityLookup(
-                        database(), new String[0], null, emulatorEndpoint(), null);
+                        database(), new String[0], null, emulatorEndpoint(), null, null);
         lookup.open();
         try {
             LookupResponse found = lookUp(lookup, named(keys, "d"));
@@ -161,6 +162,7 @@ class DatastoreKindEntityLookupITCase extends AbstractDatastoreEmulatorITCase {
                         new String[] {"x"},
                         null,
                         emulatorEndpoint(),
+                        null,
                         null);
         lookup.open();
         try {
@@ -175,7 +177,7 @@ class DatastoreKindEntityLookupITCase extends AbstractDatastoreEmulatorITCase {
                 new DatastoreLookupKeys(database(), "tenant", kind, true);
         DatastoreKindEntityLookup elsewhere =
                 new DatastoreKindEntityLookup(
-                        database(), new String[] {"x"}, null, emulatorEndpoint(), null);
+                        database(), new String[] {"x"}, null, emulatorEndpoint(), null, null);
         elsewhere.open();
         try {
             assertThat(
@@ -209,7 +211,12 @@ class DatastoreKindEntityLookupITCase extends AbstractDatastoreEmulatorITCase {
                         GrpcEventLoops::isRunning, GrpcEventLoops::loopsStartedWhileRunning);
         DatastoreKindEntityLookup lookup =
                 new DatastoreKindEntityLookup(
-                        database(), new String[] {"x"}, null, "dns:///" + emulatorEndpoint(), null);
+                        database(),
+                        new String[] {"x"},
+                        null,
+                        "dns:///" + emulatorEndpoint(),
+                        null,
+                        null);
         lookup.open();
         try {
             assertThat(lookUp(lookup, named(keys(kind), "d")).getFoundCount()).isEqualTo(1);

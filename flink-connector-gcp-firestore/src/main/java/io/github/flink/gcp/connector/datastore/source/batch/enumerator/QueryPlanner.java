@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 
 import com.google.auth.Credentials;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSourceConfig;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -66,6 +67,22 @@ public interface QueryPlanner extends AutoCloseable {
      *     clients' application default credentials in place
      */
     void useCredentials(@Nullable Credentials credentials);
+
+    /**
+     * Receives the OpenTelemetry instance a TaskManager-side owner resolved, before the first
+     * {@link #plan(DatastoreSourceConfig, int)}; the planner's gRPC client then records spans for
+     * its calls into it. The query splitter's HTTP client has no tracing seam and records none.
+     *
+     * <p>Only a full lookup cache load calls this, on the TaskManager. The source's enumerator
+     * never does: it runs on the JobManager, where the OpenTelemetry instance the job configures
+     * for its TaskManagers need not exist (ADR-0214, ADR-0224).
+     *
+     * <p>Abstract for the reason {@link #useCredentials(Credentials)} is: an implementation that
+     * quietly skipped it would plan a load without the spans the job asked for.
+     *
+     * @param openTelemetry the instance, or {@code null} when tracing is off
+     */
+    void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry);
 
     @Override
     void close() throws IOException;

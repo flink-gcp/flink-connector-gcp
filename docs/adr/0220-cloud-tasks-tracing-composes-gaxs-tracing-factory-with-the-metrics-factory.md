@@ -18,6 +18,7 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-12-19
+- Updated: 2026-12-20 (Datastore mode composes nothing, so the composition stays here, [ADR-0224])
 - Issues: [#2454], [#2453]
 - Modules: cloudtasks (`sink`, `sink.writer`, `table`, `table.sink`), `flink-sql-connector-gcp-cloudtasks`
 - Current behavior: `docs/content/docs/connectors/datastream/cloudtasks.md` § OpenTelemetry tracing;
@@ -111,7 +112,9 @@ parented on whatever context is current when the sink makes it.
   the metrics tracer and lose the `operations` count, which [ADR-0186] documents as every completed
   call.
 - **Moving the composition into the base module now.** Datastore mode is its only other caller, and
-  that issue decides whether the helper moves, once a second caller shows what is shared.
+  that issue decides whether the helper moves, once a second caller shows what is shared. It did not
+  move: Datastore mode exports no client metrics, so its clients take the tracing factory alone and
+  compose nothing ([ADR-0224], 2026-12-20).
 - **Linking the sink's retries into one trace**, by making a span current around a record's
   attempts. The sink owns retries in two components with different lifecycles, and the spans the
   connector would add are not the client library's, which [ADR-0214] keeps out of scope.
@@ -122,3 +125,4 @@ parented on whatever context is current when the sink makes it.
 [ADR-0158]: 0158-cloud-tasks-checkpointed-creation-stages-named-tasks-and-commits-after-the-checkpoint.md
 [ADR-0186]: 0186-client-library-metrics-reach-flink-reporters-through-a-narrow-opentelemetry-api.md
 [ADR-0214]: 0214-pubsub-tracing-records-into-a-taskmanagers-opentelemetry-instance-and-refuses-the-no-op-one.md
+[ADR-0224]: 0224-datastore-mode-tracing-is-resolved-by-each-taskmanager-side-client-owner-and-leaves-jobmanager-planning-untraced.md

@@ -34,6 +34,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
+import io.github.flink.gcp.connector.datastore.DatastoreTracing;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreWriterOptions;
 import io.github.flink.gcp.connector.datastore.table.sink.DatastoreDynamicSink;
 import io.github.flink.gcp.connector.datastore.table.sink.WriterOptionsMapper;
@@ -82,6 +83,7 @@ public final class DatastoreDynamicTableFactory
                         DatastoreConnectorOptions.ENDPOINT,
                         DatastoreConnectorOptions.EMULATOR_ENDPOINT,
                         DatastoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
+                        DatastoreConnectorOptions.OPENTELEMETRY_TRACING_ENABLED,
                         DatastoreConnectorOptions.GEO_POINT_FIELD_PATHS,
                         DatastoreConnectorOptions.REFERENCE_FIELD_PATHS,
                         DatastoreConnectorOptions.TYPE_MISMATCH_POLICY,
@@ -126,6 +128,8 @@ public final class DatastoreDynamicTableFactory
         WriteMode writeMode = config.get(DatastoreConnectorOptions.SINK_WRITE_MODE);
         validateWriteMode(context, schema, writeMode);
         DatastoreWriterOptions writerOptions = WriterOptionsMapper.map(config);
+        // Before the endpoints' grammar, as every check that refuses an option outright is.
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         validateEndpoints(config);
 
         return DatastoreDynamicSink.builder()
@@ -142,6 +146,7 @@ public final class DatastoreDynamicTableFactory
                 .serviceAccountKeyFile(
                         config.getOptional(DatastoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE)
                                 .orElse(null))
+                .openTelemetryTracing(openTelemetryTracing)
                 .parallelism(config.getOptional(FactoryUtil.SINK_PARALLELISM).orElse(null))
                 .build(lineage(context, database, namespace, kind));
     }
@@ -155,6 +160,8 @@ public final class DatastoreDynamicTableFactory
         DatastoreTableSchema schema = schema(context, config);
         DatastoreScanConfig scanConfig = DatastoreScanConfig.from(config);
         DatastoreLookupConfig lookupConfig = DatastoreLookupConfig.from(config);
+        // Before the endpoints' grammar, as every check that refuses an option outright is.
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         validateEndpoints(config);
         return new DatastoreDynamicSource(
                 schema,
@@ -168,6 +175,7 @@ public final class DatastoreDynamicTableFactory
                 config.getOptional(DatastoreConnectorOptions.ENDPOINT).orElse(null),
                 config.getOptional(DatastoreConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 config.getOptional(DatastoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
+                openTelemetryTracing,
                 config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null),
                 lineage(context, database, namespace, kind));
     }
@@ -245,6 +253,25 @@ public final class DatastoreDynamicTableFactory
                         value ->
                                 EmulatorEndpoint.parse(
                                         value, DatastoreConnectorOptions.EMULATOR_ENDPOINT.key()));
+    }
+
+    /**
+     * Reads whether the client's OpenTelemetry tracing is on, refusing it in the SQL connector jar,
+     * where nothing outside the jar can supply the instance the client would record into
+     * (ADR-0214). The builders refuse it too, but under their method's name, and only at
+     * plan-to-runtime translation.
+     */
+    private static boolean openTelemetryTracing(ReadableConfig config) {
+        boolean enabled =
+                config.getOptional(DatastoreConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
+                        .orElse(false);
+        String refusal =
+                DatastoreTracing.TRACING.optionRefusal(
+                        enabled, DatastoreConnectorOptions.OPENTELEMETRY_TRACING_ENABLED);
+        if (refusal != null) {
+            throw new ValidationException(refusal);
+        }
+        return enabled;
     }
 
     /**
