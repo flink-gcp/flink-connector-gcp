@@ -1714,6 +1714,14 @@ The counters follow Beam's initial-partition, split, merge, reconciliation, hear
 Flink keeps the partition ledger in checkpoint state, so Beam's orphaned metadata-table counter has no counterpart.
 Flink's `currentEmitEventTimeLag` describes the latest emitted record rather than Beam's lifetime processing-delay distribution, and the connector does not duplicate Flink's `numRecordsIn`, `watermarkLag`, split `currentWatermark`, or `sourceIdleTime` metrics.
 
+## OpenTelemetry tracing
+
+The Bigtable connector records no OpenTelemetry spans, and none of its builders or Table options turns them on.
+The Bigtable client has no tracing switch of its own, and the gax tracing factory that the Cloud Tasks and Datastore-mode connectors set on their clients records nothing on the Bigtable data client: the client never gives the factory the context it needs to create a tracer.
+This was reported to the client library as [googleapis/google-cloud-java#15653](https://github.com/googleapis/google-cloud-java/issues/15653), and [ADR-0225]({{< param BookRepo >}}/blob/main/docs/adr/0225-the-bigtable-connector-ships-no-client-tracing-until-a-measured-route-exists-because-its-data-client-drops-the-tracing-factorys-context.md) records why the connector does not work around it in this release.
+
+Per-method operation and attempt counts and latencies are available as [client-library metrics](#client-library-metrics), which a component reports to Flink with `exportClientMetricsToFlink(true)`.
+
 ## Tuning
 
 Two pairs of knobs, doing different jobs, both on
