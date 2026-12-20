@@ -136,9 +136,9 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
         validateTransport(config);
         CloudTasksTargetType targetType = config.get(CloudTasksConnectorOptions.TARGET_TYPE);
         validateTargetFamily(context, targetType);
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         // After the checks that refuse an option outright; see validateEndpoints.
         validateEndpoints(config);
-        boolean openTelemetryTracing = openTelemetryTracing(config);
         TargetSpec target =
                 targetType == CloudTasksTargetType.HTTP
                         ? HttpTargetSpec.from(config, contentType)
@@ -258,7 +258,8 @@ public class CloudTasksDynamicTableFactory implements DynamicTableSinkFactory {
      *
      * <p>Call it after every check that refuses an option outright, never before one: a DDL told to
      * remove {@code emulator-endpoint} beside {@code service-account-key-file}, {@code endpoint} or
-     * {@code sink.channel-pool-size}, or to remove a key of the other target family, is not helped
+     * {@code sink.channel-pool-size}, to remove a key of the other target family, or to remove
+     * {@code opentelemetry-tracing.enabled} from a table the SQL connector jar plans, is not helped
      * by an answer about either value's shape. {@code HttpTargetSpec.from} and {@code
      * AppEngineTargetSpec.from} run later and refuse options too, so a DDL that trips one of those
      * and carries a malformed endpoint reads this message first.

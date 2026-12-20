@@ -269,7 +269,7 @@ limitations under the License.
         <!-- Test dependencies -->
         <dependency>
             <!-- An OpenTelemetry SDK with an in-memory span exporter, so the tracing tests read the
-                 spans the REST client records. Test scope only: nothing of the SDK is bundled.
+                 spans the REST client records. Test scope, so it adds nothing to the SQL jar.
                  Version managed by the root opentelemetry-bom import. -->
             <groupId>io.opentelemetry</groupId>
             <artifactId>opentelemetry-sdk-testing</artifactId>

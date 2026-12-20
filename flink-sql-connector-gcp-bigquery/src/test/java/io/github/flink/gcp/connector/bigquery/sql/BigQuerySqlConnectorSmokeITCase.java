@@ -20,6 +20,7 @@ import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.TableEnvironment;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.CloseableIterator;
+import org.apache.flink.util.ExceptionUtils;
 
 import com.google.cloud.bigquery.BigQuery;
 import com.google.cloud.bigquery.FieldValueList;
@@ -193,10 +194,28 @@ class BigQuerySqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
                                 "sql_tracing",
                                 Map.of("sink.opentelemetry-tracing.enabled", "true")));
 
+        String refusal =
+                "Option 'sink.opentelemetry-tracing.enabled' = 'true' cannot be used with"
+                        + " the flink-sql-connector-gcp-bigquery jar.";
         assertThatThrownBy(() -> tEnv.executeSql("INSERT INTO traced VALUES ('a')"))
-                .hasStackTraceContaining(
-                        "Option 'sink.opentelemetry-tracing.enabled' = 'true' cannot be used with"
-                                + " the flink-sql-connector-gcp-bigquery jar.");
+                .hasStackTraceContaining(refusal);
+
+        // The refusal removes an option outright, so it comes before the endpoint's grammar.
+        tEnv.executeSql(
+                "CREATE TABLE malformed (name STRING) "
+                        + withOptions(
+                                "sql_tracing",
+                                Map.of(
+                                        "emulator-endpoint",
+                                        "no-port",
+                                        "sink.opentelemetry-tracing.enabled",
+                                        "true")));
+        assertThatThrownBy(() -> tEnv.executeSql("INSERT INTO malformed VALUES ('a')"))
+                .hasStackTraceContaining(refusal)
+                .satisfies(
+                        e ->
+                                assertThat(ExceptionUtils.stringifyException(e))
+                                        .doesNotContain("emulator-endpoint must be"));
     }
 
     /** The source's option is refused the same way, when a query reading the table is planned. */
@@ -213,10 +232,30 @@ class BigQuerySqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
                                         "scan.query-opentelemetry-tracing.enabled",
                                         "true")));
 
+        String refusal =
+                "Option 'scan.query-opentelemetry-tracing.enabled' = 'true' cannot be used"
+                        + " with the flink-sql-connector-gcp-bigquery jar.";
         assertThatThrownBy(() -> tEnv.executeSql("SELECT * FROM traced"))
-                .hasStackTraceContaining(
-                        "Option 'scan.query-opentelemetry-tracing.enabled' = 'true' cannot be used"
-                                + " with the flink-sql-connector-gcp-bigquery jar.");
+                .hasStackTraceContaining(refusal);
+
+        // As for the sink, the refusal comes before the endpoint's grammar.
+        tEnv.executeSql(
+                "CREATE TABLE malformed (name STRING) "
+                        + withOptions(
+                                "sql_tracing",
+                                Map.of(
+                                        "emulator-endpoint",
+                                        "no-port",
+                                        "scan.materialize-views",
+                                        "true",
+                                        "scan.query-opentelemetry-tracing.enabled",
+                                        "true")));
+        assertThatThrownBy(() -> tEnv.executeSql("SELECT * FROM malformed"))
+                .hasStackTraceContaining(refusal)
+                .satisfies(
+                        e ->
+                                assertThat(ExceptionUtils.stringifyException(e))
+                                        .doesNotContain("emulator-endpoint must be"));
     }
 
     /**

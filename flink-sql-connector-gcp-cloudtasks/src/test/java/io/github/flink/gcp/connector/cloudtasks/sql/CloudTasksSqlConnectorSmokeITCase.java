@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.cloudtasks.sql;
 import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.TableEnvironment;
+import org.apache.flink.util.ExceptionUtils;
 
 import com.google.cloud.tasks.v2.HttpMethod;
 import com.google.cloud.tasks.v2.ListTasksRequest;
@@ -190,10 +191,36 @@ class CloudTasksSqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase 
                         + "  'opentelemetry-tracing.enabled' = 'true'\n"
                         + ")");
 
+        String refusal =
+                "Option 'opentelemetry-tracing.enabled' = 'true' cannot be used with the"
+                        + " flink-sql-connector-gcp-cloudtasks jar.";
         assertThatThrownBy(() -> tEnv.executeSql("INSERT INTO traced VALUES ('a')"))
-                .hasStackTraceContaining(
-                        "Option 'opentelemetry-tracing.enabled' = 'true' cannot be used with the"
-                                + " flink-sql-connector-gcp-cloudtasks jar.");
+                .hasStackTraceContaining(refusal);
+
+        // The refusal removes an option outright, so it comes before the endpoint's grammar.
+        tEnv.executeSql(
+                "CREATE TABLE malformed (payload STRING) WITH (\n"
+                        + "  'connector' = 'cloud-tasks',\n"
+                        + "  'project' = '"
+                        + PROJECT
+                        + "',\n"
+                        + "  'location' = '"
+                        + LOCATION
+                        + "',\n"
+                        + "  'queue' = '"
+                        + QUEUE
+                        + "',\n"
+                        + "  'format' = 'form-urlencoded',\n"
+                        + "  'http.url' = 'https://example.invalid/tasks',\n"
+                        + "  'emulator-endpoint' = 'no-port',\n"
+                        + "  'opentelemetry-tracing.enabled' = 'true'\n"
+                        + ")");
+        assertThatThrownBy(() -> tEnv.executeSql("INSERT INTO malformed VALUES ('a')"))
+                .hasStackTraceContaining(refusal)
+                .satisfies(
+                        e ->
+                                assertThat(ExceptionUtils.stringifyException(e))
+                                        .doesNotContain("emulator-endpoint must be"));
     }
 
     /**
