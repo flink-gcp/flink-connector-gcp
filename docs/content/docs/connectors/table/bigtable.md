@@ -1060,6 +1060,16 @@ Set `scan.mode = change-stream` to read the table's mutation log through the Dat
 Streams source.
 The default remains `bounded`, so existing DDL keeps its current row-scan behavior.
 
+`scan.change-stream.changelog-mode` chooses how the source interprets each mutation: `envelope`
+emits the mutation itself as an insert-only log record, and
+[`selected-cell`](#selected-cell-upserts) emits keyed upserts and deletes decoded from one cell.
+Bigtable supplies no before image of a change, so neither mode is a Debezium-shaped envelope like
+the [Spanner connector's]({{< relref "docs/connectors/table/spanner" >}}#debezium-envelopes).
+[ADR-0106]({{< param BookRepo >}}/blob/main/docs/adr/0106-the-bigtable-table-change-stream-is-an-insert-only-mutation-envelope.md)
+records why the connector does not build one, and
+[writing selected-cell changes to Kafka](#writing-selected-cell-changes-to-kafka) shows what Flink's
+own Debezium formats write from a selected-cell table.
+
 A Change Streams table is source-only: an `INSERT INTO` naming one is rejected when the statement is
 planned, rather than writing to the table as an ordinary sink and discarding the
 `scan.change-stream.*` options.
@@ -1313,6 +1323,44 @@ the two Flink bugs [described with selected-cell upserts](#selected-cell-upserts
 delete leaves `NULL`.
 The [BigQuery replica example]({{< relref "docs/examples/bigtable" >}}#replicating-a-selected-cell-into-bigquery)
 builds a BigQuery change sequence from the two columns.
+
+#### Writing selected-cell changes to Kafka
+
+A selected-cell table reaches Kafka through Flink's own Kafka connectors and formats.
+`upsert-kafka` writes each key's changes as values and tombstones for a compacted topic, and the
+`kafka` connector writes every change as a Debezium record when its value format is
+`debezium-json` or `debezium-avro-confluent`.
+The `kafka` connector with an insert-only format such as `json` cannot take updates or deletes, so
+the planner rejects that statement.
+This example writes the table from [the previous section](#a-deletes-own-commit-time) both ways:
+
+{{< sql-snippet file="flink/BigtableTableReference.sql" tag="selected-cell-kafka" >}}
+
+`upsert-kafka` needs each delete as a complete row, and a Debezium format also needs the old row of
+every update, so the planner puts a `ChangelogNormalize` operator in front of either sink on Flink
+1.20 and 2.x alike, whatever the query reads.
+That operator keeps the last row of every key in Flink state and produces both.
+The Debezium formats write an upsert of a key the operator holds no row for as a `c` record with an
+`after` image, any other upsert as a `d` record whose `before` is the held row followed by a `c`
+record with the new row, and a delete as a `d` record whose `before` is the held row.
+This is the shape Flink's formats write for any changelog, with no `u` operation and no `source`
+block, and Flink's `debezium-json` and `debezium-avro-confluent` decoders read it back as
+complete inserts and deletes.
+`upsert-kafka` writes each upsert as the key's new value and each delete as a tombstone.
+`debezium-avro-confluent` has no Avro mapping for `TIMESTAMP_LTZ` and rejects such a column, so an
+Avro topic leaves out the commit-timestamp column this example declares.
+
+The operator also decides what a change carries and whether it arrives.
+No record carries a delete's own commit time: a Debezium `d` record's `before` image has the commit
+timestamp and tie breaker of the row it deletes, and a tombstone has no value at all.
+The operator drops the delete of a key it holds no row for, either because the job has not seen the
+key change since its start position or because the job's state TTL removed the row, so a topic
+that an earlier job filled keeps that key's last value.
+On Flink 2.x without state TTL the operator also drops an upsert whose row equals the one it holds,
+which a topic that leaves out the commit-timestamp column can see when a producer reapplies a
+value; Flink 1.20 passes that upsert on, and a Debezium format writes it as a `d` and `c` pair.
+Neither topic is a full copy of the table either: the source scans no snapshot before its start
+position, so a key unchanged since then never reaches the topic.
 
 ## Options
 

@@ -821,6 +821,9 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   `MergeToCell` entries through discriminated raw-value, raw-timestamp, integer and typed-bytes
   fields.
   It never claims row-level update or delete semantics without before and full after images.
+  It emits no Debezium-shaped envelope like Spanner's (#2557): Flink's Debezium readers need a
+  before image Bigtable never supplies, so engage ADR-0106's declined alternative and its revisit
+  condition before proposing one.
   Reject a primary key, any physical schema change, an unknown future SDK entry/value subtype and
   every option owned by the bounded scan instead of widening or ignoring the contract.
   **A Change Streams table is source-only**: reject `scan.mode = change-stream` on the sink path,

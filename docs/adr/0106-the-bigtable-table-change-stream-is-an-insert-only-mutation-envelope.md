@@ -20,8 +20,8 @@ limitations under the License.
   [ADR-0194](0194-change-stream-sources-fill-physical-commit-coordinate-columns.md) (2026-10-31),
   which fills physical columns with the selected-cell mutation's commit timestamp and tie breaker
   on every row, a key-only delete included
-- Date: 2026-08-13
-- Issues: [#523](https://github.com/flink-gcp/flink-connector-gcp/issues/523), [#600](https://github.com/flink-gcp/flink-connector-gcp/issues/600), [#601](https://github.com/flink-gcp/flink-connector-gcp/issues/601), [#602](https://github.com/flink-gcp/flink-connector-gcp/issues/602), [#603](https://github.com/flink-gcp/flink-connector-gcp/issues/603)
+- Date: 2026-08-13; revised by [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557) (2026-12-20)
+- Issues: [#523](https://github.com/flink-gcp/flink-connector-gcp/issues/523), [#600](https://github.com/flink-gcp/flink-connector-gcp/issues/600), [#601](https://github.com/flink-gcp/flink-connector-gcp/issues/601), [#602](https://github.com/flink-gcp/flink-connector-gcp/issues/602), [#603](https://github.com/flink-gcp/flink-connector-gcp/issues/603), [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557)
 - Modules: bigtable (`table`, `table.source`)
 - Current behavior: [Change Streams](../content/docs/connectors/table/bigtable.md#change-streams)
 
@@ -108,12 +108,31 @@ Neither the mode nor those options reach the sink runtime at all, so without the
 The sink's schema check refuses the shapes both published modes declare, but it names column shape and never the scan mode, so it is not this rule: it gives the wrong reason for the shapes it catches and admits any DDL of one atomic column and a `ROW<...>` family.
 The scan and lookup options a sink cannot act on stay accepted, because one table legitimately scans and writes — under separate application profiles, since a Data Boost profile reads and cannot write.
 
+## Evidence
+
+- **Selected-cell changes through Flink's Kafka connectors** (2026-12-20, [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557); Flink 2.2.1 with flink-connector-kafka 5.0.0-2.2 and Flink 1.20.6 with 3.4.0-1.20, one run each).
+  With this connector's selected-cell factory and physical commit columns, the planner put `ChangelogNormalize(key=[profile_id])` in front of `upsert-kafka` and of `kafka` with `debezium-json` or `debezium-avro-confluent`, and rejected `kafka` with `json`.
+  Records came from a stand-in source declaring the same upsert changelog mode, because the emulator has no Change Streams, written through a local Kafka broker.
+  From two upserts and a delete of one key, a delete of a key never seen and an upsert of another key, the Debezium formats wrote `c`, `d`, `c`, `d`, `c` with complete images and `upsert-kafka` wrote three values and one tombstone; none wrote anything for the unseen key.
+  In `debezium-json` the delete's `d` carried the previous upsert's commit timestamp; the `debezium-avro-confluent` sink left the commit-timestamp column out, because that format rejects it.
+  Flink's Debezium decoders read the records back as complete inserts and deletes, and `debezium-avro-confluent` rejected a `TIMESTAMP_LTZ(9)` column on both versions.
+  Two upserts of one key that differ only in the commit timestamp, written to `debezium-json` without that column and without state TTL, wrote nothing for the second upsert on 2.2.1 and a `d`, `c` pair for it on 1.20.6.
+- **No Debezium connector for Bigtable** (2026-12-20, [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557)).
+  The [Debezium 3.8 connector index](https://debezium.io/documentation/reference/3.8/connectors/index.html) lists sixteen source connectors, stable and incubating; Spanner is the only Google Cloud one.
+
 ## Alternatives declined
 
 - **Emit row-level updates and deletes from arbitrary mutations.**
   The service does not provide before or full after images, so those row kinds would describe state the source never observed.
 - **Look up the row after every mutation or retain row images in source state.**
   A lookup is not ordered atomically with the Change Streams record, while retained state still needs a snapshot bootstrap and an ownership policy for records before the configured start position.
+- **Emit a Debezium-shaped row envelope like the Spanner source's ([ADR-0221](0221-spanner-change-streams-emit-one-debezium-envelope-per-mod.md)).**
+  The owner declined it on 2026-12-19 in [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557).
+  Flink's Debezium readers reject an update or delete without a before image, and the two alternatives above are why the source has none: no entry in client 2.91.0 carries the value it overwrites or deletes, and retained per-key state needs a bootstrap the source does not own.
+  Cell history cannot supply one either, because the selected-cell protocol deletes every earlier version in the mutation that writes the new one.
+  Per-key state built for this envelope would be Flink's `ChangelogNormalize` implemented again inside the source, plus a `source` block this project would invent: Debezium has no Bigtable connector whose topic layout or `source` vocabulary the envelope could match.
+  Flink's own `upsert-kafka` connector and `debezium-json` and `debezium-avro-confluent` formats already write selected-cell changes to Kafka, with the limits the [Table connector page](../content/docs/connectors/table/bigtable.md#writing-selected-cell-changes-to-kafka) describes and [Evidence](#evidence) records.
+  Revisit the decision when a concrete consumer needs complete row images and defines the bootstrap and recovery contract it expects.
 - **Treat any selected `SetCell` as an upsert.**
   A single cell version does not prove that older versions were removed, so a replay or timestamp choice could expose a different logical value to readers.
 - **Support only set and delete mutations.**

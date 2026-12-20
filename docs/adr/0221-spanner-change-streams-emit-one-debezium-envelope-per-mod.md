@@ -119,3 +119,6 @@ record. Both paths supply the same sequence number for a given mod.
 The legacy timestamp mapping in Flink 2.2.1's registry writer excludes Spanner TIMESTAMP columns.
 `SpannerDebeziumFormatTest` exercises both formats using adapter output in docs-validation,
 keeping all format, registry and Kafka dependencies outside the connector.
+The Bigtable change-stream source has no counterpart, because Bigtable supplies no before image;
+[ADR-0106](0106-the-bigtable-table-change-stream-is-an-insert-only-mutation-envelope.md) records
+why it declines one.

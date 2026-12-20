@@ -269,6 +269,43 @@ CREATE TABLE profile_changes (
 );
 -- end::selected-cell-commit-columns[]
 
+-- tag::selected-cell-kafka[]
+-- The latest value of each profile, for a compacted topic.
+CREATE TABLE profile_latest (
+  profile_id STRING NOT NULL,
+  name STRING,
+  score INT,
+  commit_ts TIMESTAMP_LTZ(9) NOT NULL,
+  tie_breaker INT NOT NULL,
+  PRIMARY KEY (profile_id) NOT ENFORCED
+) WITH (
+  'connector' = 'upsert-kafka',
+  'topic' = 'profiles-latest',
+  'properties.bootstrap.servers' = 'kafka:9092',
+  'key.format' = 'json',
+  'value.format' = 'json'
+);
+
+-- Every change, in the Debezium JSON shape that Flink's debezium-json format reads.
+CREATE TABLE profile_changelog (
+  profile_id STRING NOT NULL,
+  name STRING,
+  score INT,
+  commit_ts TIMESTAMP_LTZ(9) NOT NULL,
+  tie_breaker INT NOT NULL
+) WITH (
+  'connector' = 'kafka',
+  'topic' = 'profiles-changelog',
+  'properties.bootstrap.servers' = 'kafka:9092',
+  'key.format' = 'json',
+  'key.fields' = 'profile_id',
+  'value.format' = 'debezium-json'
+);
+
+INSERT INTO profile_latest SELECT * FROM profile_changes;
+INSERT INTO profile_changelog SELECT * FROM profile_changes;
+-- end::selected-cell-kafka[]
+
 -- tag::application-watermark[]
 commit_timestamp TIMESTAMP_LTZ(3) NOT NULL
   METADATA FROM 'commit-timestamp' VIRTUAL,

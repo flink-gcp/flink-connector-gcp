@@ -571,11 +571,12 @@ public class DocumentationSqlPlanTest {
                                 "selected-cell-upserts",
                                 "SELECT * FROM current_profiles;")),
                 scenario(
-                        "Bigtable table reference selected-cell commit columns",
+                        "Bigtable table reference selected-cell commit columns and Kafka",
                         withFollowup(
                                 "flink/BigtableTableReference.sql",
                                 "selected-cell-commit-columns",
-                                "SELECT profile_id, commit_ts, tie_breaker FROM profile_changes;")),
+                                "SELECT profile_id, commit_ts, tie_breaker FROM profile_changes;"),
+                        snippet("flink/BigtableTableReference.sql", "selected-cell-kafka")),
                 scenario(
                         "Bigtable table reference application watermark fragment",
                         fragment(
@@ -1192,6 +1193,11 @@ public class DocumentationSqlPlanTest {
             statements.add(statement.toString());
         }
         return statements;
+    }
+
+    /** The statements of one Flink SQL region, in order, split as this test splits them. */
+    static List<String> flinkRegionStatements(String file, String tag) {
+        return splitStatements(readRegion(new Snippet(file, tag)));
     }
 
     private static String readRegion(Snippet snippet) {
