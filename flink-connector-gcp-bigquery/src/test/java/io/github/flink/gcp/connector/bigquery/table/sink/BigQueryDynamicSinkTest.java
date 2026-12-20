@@ -272,6 +272,7 @@ class BigQueryDynamicSinkTest {
                 a -> a.cdcTableReconciliationPolicy(CdcTableReconciliationPolicy.RECONCILE));
         varied.put("location", a -> a.location("US"));
         varied.put("parentProject", a -> a.parentProject("billing-project"));
+        varied.put("openTelemetryTracing", a -> a.openTelemetryTracing(true));
         varied.put(
                 "schemaUpdateOptions",
                 a -> a.schemaUpdateOptions(SchemaUpdateOptions.builder().allowNewFields().build()));

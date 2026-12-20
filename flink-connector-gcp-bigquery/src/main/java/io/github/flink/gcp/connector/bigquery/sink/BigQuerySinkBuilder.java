@@ -25,6 +25,8 @@ import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.bigquery.BigQueryTracing;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.CdcOptions;
 import io.github.flink.gcp.connector.bigquery.sink.failure.BigQueryFailure;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.BigQueryFileLoadsSink;
@@ -79,6 +81,7 @@ public class BigQuerySinkBuilder<T> {
     private ServiceEndpoint restEndpoint;
     private EmulatorEndpoint emulatorEndpoint;
     private EmulatorEndpoint emulatorRestEndpoint;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
 
     BigQuerySinkBuilder() {}
 
@@ -542,6 +545,48 @@ public class BigQuerySinkBuilder<T> {
     }
 
     /**
+     * Enables the BigQuery client library's OpenTelemetry tracing of the sink's REST calls,
+     * recording into the global OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public BigQuerySinkBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables the BigQuery client library's OpenTelemetry tracing of the sink's REST calls,
+     * recording into the instance the supplier returns. Optional; when unset the client records no
+     * spans.
+     *
+     * <p>The REST calls are table creation, schema look-ups and updates, the CDC table contract,
+     * and under {@link WriteMethod#FILE_LOADS} the load, copy and query jobs, their polling, the
+     * location look-ups and the temporary tables. The conditional label update of a CDC table is
+     * sent outside the client library and is not traced, nor are the Storage Write API connections
+     * or the Cloud Storage staging of {@link WriteMethod#FILE_LOADS}.
+     *
+     * <p>The spans carry resource names, full request URLs and error messages. Each call that
+     * carries a valid span context also sends it to BigQuery in a {@code traceparent} header,
+     * whether the span is sampled or not.
+     *
+     * <p>Each Storage Write API writer, and under {@link WriteMethod#FILE_LOADS} each committer,
+     * calls the supplier once, on the TaskManager, and fails to start if the instance it returns
+     * has a no-op tracer provider. A {@link WriteMethod#FILE_LOADS} writer makes no REST call and
+     * does not call it.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public BigQuerySinkBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Refuses an endpoint configuration that would move only some of the clients the write method
      * opens (ADR-0213), and a production endpoint beside an emulator one. Runs before the config is
      * assembled, which takes each API's choice as one value.
@@ -591,6 +636,9 @@ public class BigQuerySinkBuilder<T> {
      * Builds the sink for the configured {@link WriteMethod}.
      *
      * @return the sink
+     * @throws IllegalStateException if a required setting is missing, settings conflict, or
+     *     OpenTelemetry tracing is enabled in the SQL connector jar, whose relocated OpenTelemetry
+     *     API nothing outside the jar can supply
      */
     public Sink<T> build() {
         Preconditions.checkState(serializer != null, "A serializer is required.");
@@ -676,6 +724,7 @@ public class BigQuerySinkBuilder<T> {
         // staging endpoint, belongs here at all, and before the config, which takes each API's
         // choice as one value.
         checkEndpoints();
+        BigQueryTracing.TRACING.checkAvailable(openTelemetrySupplier);
         BigQuerySinkConfig<T> config =
                 new BigQuerySinkConfig<>(
                         destinationResolver,
@@ -692,7 +741,8 @@ public class BigQuerySinkBuilder<T> {
                         parentProject,
                         serviceAccountKeyFile,
                         ClientEndpoint.of(endpoint, emulatorEndpoint),
-                        ClientEndpoint.of(restEndpoint, emulatorRestEndpoint));
+                        ClientEndpoint.of(restEndpoint, emulatorRestEndpoint),
+                        openTelemetrySupplier);
         switch (writeMethod) {
             case STORAGE_API_AT_LEAST_ONCE:
                 return new BigQueryDefaultStreamSink<>(

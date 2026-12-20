@@ -23,6 +23,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.CdcOptions;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.CdcProtoRowFields;
 import io.github.flink.gcp.connector.bigquery.sink.failure.BigQueryFailure;
@@ -68,6 +69,7 @@ public final class BigQuerySinkConfig<T> implements Serializable {
     @Nullable private final String serviceAccountKeyFile;
     private final ClientEndpoint endpoint;
     private final ClientEndpoint restEndpoint;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     BigQuerySinkConfig(
             DestinationResolver<? super T> destinationResolver,
@@ -84,7 +86,8 @@ public final class BigQuerySinkConfig<T> implements Serializable {
             @Nullable String parentProject,
             @Nullable String serviceAccountKeyFile,
             ClientEndpoint endpoint,
-            ClientEndpoint restEndpoint) {
+            ClientEndpoint restEndpoint,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.destinationResolver = destinationResolver;
         this.serializer = serializer;
         this.cdcOptions = cdcOptions;
@@ -119,6 +122,7 @@ public final class BigQuerySinkConfig<T> implements Serializable {
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.endpoint = endpoint;
         this.restEndpoint = restEndpoint;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the per-record destination resolver. */
@@ -299,5 +303,14 @@ public final class BigQuerySinkConfig<T> implements Serializable {
      */
     public ClientEndpoint getRestEndpoint() {
         return restEndpoint;
+    }
+
+    /**
+     * Returns the supplier of the instance the REST clients record their spans into, or {@code
+     * null} when OpenTelemetry tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

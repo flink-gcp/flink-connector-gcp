@@ -45,6 +45,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Runs a SQL job through the shaded classes, against the BigQuery emulator.
@@ -176,6 +177,25 @@ class BigQuerySqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
         assertThat(databases).contains(DATASET);
     }
 
+    /**
+     * The jar relocates the OpenTelemetry API, so nothing outside it can supply the instance the
+     * client would record into; the factory refuses the option when the statement is planned.
+     */
+    @Test
+    void openTelemetryTracingIsRefusedWhenTheStatementIsPlanned() {
+        TableEnvironment tEnv = TableEnvironment.create(EnvironmentSettings.inStreamingMode());
+        tEnv.executeSql(
+                "CREATE TABLE traced (name STRING) "
+                        + withOptions(
+                                "sql_tracing",
+                                Map.of("sink.opentelemetry-tracing.enabled", "true")));
+
+        assertThatThrownBy(() -> tEnv.executeSql("INSERT INTO traced VALUES ('a')"))
+                .hasStackTraceContaining(
+                        "Option 'sink.opentelemetry-tracing.enabled' = 'true' cannot be used with"
+                                + " the flink-sql-connector-gcp-bigquery jar.");
+    }
+
     private static String qualified(String table) {
         return PROJECT + "." + DATASET + "." + table;
     }
@@ -195,6 +215,11 @@ class BigQuerySqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
      * endpoints.
      */
     private static String withOptions(String table) {
+        return withOptions(table, Map.of());
+    }
+
+    /** As {@link #withOptions(String)}, with the given options after the shared ones. */
+    private static String withOptions(String table, Map<String, String> extra) {
         Map<String, String> options = new LinkedHashMap<>();
         options.put("connector", "bigquery");
         options.put("project", PROJECT);
@@ -202,6 +227,7 @@ class BigQuerySqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
         options.put("table", table);
         options.put("emulator-endpoint", BigQueryEmulatorContainers.grpcEndpoint(EMULATOR));
         options.put("emulator-rest-endpoint", BigQueryEmulatorContainers.restEndpoint(EMULATOR));
+        options.putAll(extra);
         return options.entrySet().stream()
                 .map(e -> String.format("'%s' = '%s'", e.getKey(), e.getValue()))
                 .collect(Collectors.joining(",\n  ", "WITH (\n  ", "\n)"));

@@ -24,6 +24,7 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.bigquery.BigQuery;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
+import io.github.flink.gcp.connector.bigquery.BigQueryTracing;
 import io.github.flink.gcp.connector.bigquery.sink.BigQuerySinkConfig;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.FileLoadsCommittable;
 import io.github.flink.gcp.connector.bigquery.sink.fileloads.FileLoadsOptions;
@@ -36,6 +37,7 @@ import io.github.flink.gcp.connector.bigquery.sink.fileloads.writer.StagingStora
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
 import io.github.flink.gcp.connector.bigquery.sink.tables.RetryingTableAdmin;
 import io.github.flink.gcp.connector.bigquery.sink.tables.TableAdmin;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -256,12 +258,23 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
         return testWorker;
     }
 
+    /**
+     * Builds the factory of the committer's workers, each with a client, a job runner and a table
+     * admin of its own.
+     *
+     * <p>The OpenTelemetry supplier is called here, once per committer, rather than in the factory:
+     * the executor creates workers lazily, when a commit needs one, on the committer's thread or on
+     * its own, so calling it there would run user code once per worker and leave a no-op instance
+     * unrefused until a checkpoint completes. The workers share the instance.
+     */
     @VisibleForTesting
     static DestinationCommitExecutor.WorkerFactory productionWorkerFactory(
             BigQuerySinkConfig<?> config, FileLoadsOptions options) {
+        OpenTelemetry openTelemetry =
+                BigQueryTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
         BigQueryLoadJobRunner.SharedJobs sharedJobs = new BigQueryLoadJobRunner.SharedJobs();
         return () -> {
-            BigQuery client = jobClient(config);
+            BigQuery client = jobClient(config, openTelemetry);
             LoadJobRunner runner =
                     new BigQueryLoadJobRunner(
                             client,
@@ -288,9 +301,14 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
      * every commit whose committables record no project runs its jobs, as before the option
      * existed. Either way it goes to the sink's configured REST endpoint, if there is one; the
      * builder refuses an emulator endpoint for this write method.
+     *
+     * @param config the sink configuration
+     * @param openTelemetry the instance the client records its spans into, or {@code null} for no
+     *     tracing
      */
     @VisibleForTesting
-    static BigQuery jobClient(BigQuerySinkConfig<?> config) throws IOException {
+    static BigQuery jobClient(BigQuerySinkConfig<?> config, @Nullable OpenTelemetry openTelemetry)
+            throws IOException {
         Preconditions.checkState(
                 !config.getRestEndpoint().isEmulator(),
                 "FILE_LOADS has no emulator endpoint; the builder refuses one.");
@@ -299,7 +317,8 @@ public final class FileLoadsCommitter implements Committer<FileLoadsCommittable>
             return BigQueryTableAdmin.productionOptions(
                             config.getServiceAccountKeyFile(),
                             config.getRestEndpoint().getServiceEndpoint(),
-                            parentProject)
+                            parentProject,
+                            openTelemetry)
                     .getService();
         } catch (IllegalArgumentException failure) {
             if (parentProject != null) {
