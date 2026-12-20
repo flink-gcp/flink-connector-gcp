@@ -24,7 +24,9 @@ import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
+import io.github.flink.gcp.connector.datastore.DatastoreTracing;
 import io.github.flink.gcp.connector.datastore.sink.serializer.DatastoreMutationSerializationSchema;
 
 import javax.annotation.Nullable;
@@ -47,6 +49,7 @@ public class DatastoreSinkBuilder<T> {
     @Nullable private String serviceAccountKeyFile;
     @Nullable private ServiceEndpoint endpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
 
     DatastoreSinkBuilder() {}
 
@@ -167,11 +170,48 @@ public class DatastoreSinkBuilder<T> {
     }
 
     /**
+     * Enables OpenTelemetry tracing of the Datastore client's calls, recording into the global
+     * OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public DatastoreSinkBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the Datastore client's calls, recording into the instance
+     * the supplier returns. Optional; when unset the client records no spans.
+     *
+     * <p>The client records spans for each call the writer makes: a commit, a lookup that confirms
+     * a refused write, and an id allocation for an entity written under an allocated id. A call the
+     * writer retries is recorded again as a new call.
+     *
+     * <p>Each writer calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider. A Pub/Sub dead-letter queue set as the
+     * {@link #failedMutationHandler(FailureHandler)} does not follow this setting; it has a switch
+     * of its own.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public DatastoreSinkBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Builds the sink.
      *
      * @return the sink
-     * @throws IllegalStateException if a required option is missing, or {@code emulatorEndpoint} is
-     *     set beside {@code serviceAccountKeyFile} or {@code endpoint}
+     * @throws IllegalStateException if a required option is missing, {@code emulatorEndpoint} is
+     *     set beside {@code serviceAccountKeyFile} or {@code endpoint}, or OpenTelemetry tracing is
+     *     enabled in the SQL connector jar, whose relocated OpenTelemetry API nothing outside the
+     *     jar can supply
      */
     public Sink<T> build() {
         Preconditions.checkState(
@@ -188,6 +228,7 @@ public class DatastoreSinkBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        DatastoreTracing.TRACING.checkAvailable(openTelemetrySupplier);
         return new DatastoreCommitSink<>(
                 new DatastoreSinkConfig<>(
                         database,
@@ -195,6 +236,7 @@ public class DatastoreSinkBuilder<T> {
                         writerOptions,
                         failedMutationHandler,
                         serviceAccountKeyFile,
-                        ClientEndpoint.of(endpoint, emulatorEndpoint)));
+                        ClientEndpoint.of(endpoint, emulatorEndpoint),
+                        openTelemetrySupplier));
     }
 }

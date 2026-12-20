@@ -22,8 +22,10 @@ import org.apache.flink.util.InstantiationUtil;
 import com.google.cloud.datastore.Key;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.sink.serializer.DatastoreMutationSerializationSchema;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,6 +52,44 @@ class DatastoreSinkBuilderTest {
                 .isEqualTo(FailureHandler.failJob().toString());
         assertThat(config.getServiceAccountKeyFile()).isNull();
         assertThat(config.getEndpoint().getEmulatorEndpoint()).isNull();
+        assertThat(config.getOpenTelemetrySupplier()).isNull();
+    }
+
+    @Test
+    void carriesTheTracingSupplierThroughJobSubmission() throws Exception {
+        // The no-argument form's supplier is the global one's enum constant, so it is the same
+        // object after the round trip.
+        Sink<String> global =
+                DatastoreSink.<String>builder()
+                        .database(DATABASE)
+                        .serializer(SERIALIZER)
+                        .enableOpenTelemetryTracing()
+                        .build();
+        Sink<String> custom =
+                DatastoreSink.<String>builder()
+                        .database(DATABASE)
+                        .serializer(SERIALIZER)
+                        .enableOpenTelemetryTracing(OpenTelemetry::noop)
+                        .build();
+
+        assertThat(
+                        ((DatastoreCommitSink<String>) InstantiationUtil.clone(global))
+                                .getConfig()
+                                .getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(
+                        ((DatastoreCommitSink<String>) InstantiationUtil.clone(custom))
+                                .getConfig()
+                                .getOpenTelemetrySupplier()
+                                .get())
+                .isSameAs(OpenTelemetry.noop());
+    }
+
+    @Test
+    void rejectsANullOpenTelemetrySupplier() {
+        assertThatThrownBy(() -> DatastoreSink.<String>builder().enableOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("openTelemetrySupplier must not be null");
     }
 
     @Test

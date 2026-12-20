@@ -30,11 +30,14 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.DatastoreClients;
 import io.github.flink.gcp.connector.datastore.DatastoreCredentials;
+import io.github.flink.gcp.connector.datastore.DatastoreTracing;
 import io.github.flink.gcp.connector.datastore.PropertyPaths;
 import io.github.flink.gcp.connector.datastore.table.DatastoreConnectorOptions;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -63,6 +66,7 @@ final class DatastoreKindEntityLookup implements DatastoreEntityLookup {
     @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
     @Nullable private transient GrpcEventLoops.LeasedClient<DatastoreClient> client;
     @Nullable private transient volatile PropertyMask mask;
 
@@ -75,18 +79,22 @@ final class DatastoreKindEntityLookup implements DatastoreEntityLookup {
      * @param endpoint the production endpoint, or {@code null} for the service's default one
      * @param emulatorEndpoint the emulator endpoint, or {@code null} for the service
      * @param serviceAccountKeyFile the key file, or {@code null} for application default ones
+     * @param openTelemetrySupplier supplies the instance the client records its spans into, or
+     *     {@code null} when tracing is off
      */
     DatastoreKindEntityLookup(
             DatabaseDestination database,
             String[] properties,
             @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
-            @Nullable String serviceAccountKeyFile) {
+            @Nullable String serviceAccountKeyFile,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.database = database;
         this.paths = maskPaths(properties);
         this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the property mask's paths. */
@@ -105,22 +113,32 @@ final class DatastoreKindEntityLookup implements DatastoreEntityLookup {
     @Override
     public void open() throws Exception {
         ClientEndpoint clientEndpoint = clientEndpoint();
-        client = DatastoreClients.open(database, clientEndpoint, settings(clientEndpoint));
+        // Resolved once per lookup function, on the TaskManager, before the client opens: a
+        // supplier that fails or returns a no-op instance fails the function with nothing held.
+        OpenTelemetry openTelemetry = DatastoreTracing.TRACING.resolve(openTelemetrySupplier);
+        client =
+                DatastoreClients.open(
+                        database, clientEndpoint, settings(clientEndpoint, openTelemetry));
     }
 
-    /** Builds the settings the one client is opened on; tests inspect them without a client. */
+    /**
+     * Builds the settings the one client is opened on, resolving the supplier as {@link #open()}
+     * does; tests inspect them without a client.
+     */
     @VisibleForTesting
     DatastoreSettings.Builder settings() throws Exception {
-        return settings(clientEndpoint());
+        return settings(clientEndpoint(), DatastoreTracing.TRACING.resolve(openTelemetrySupplier));
     }
 
-    private DatastoreSettings.Builder settings(ClientEndpoint clientEndpoint) throws Exception {
+    private DatastoreSettings.Builder settings(
+            ClientEndpoint clientEndpoint, @Nullable OpenTelemetry openTelemetry) throws Exception {
         return DatastoreClients.settings(
                 clientEndpoint,
                 clientEndpoint.isEmulator()
                         ? null
                         : DatastoreCredentials.load(serviceAccountKeyFile),
-                null);
+                null,
+                openTelemetry);
     }
 
     /**

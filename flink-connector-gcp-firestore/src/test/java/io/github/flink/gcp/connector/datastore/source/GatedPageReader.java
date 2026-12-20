@@ -25,6 +25,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.source.batch.reader.ClientQueryPageReader;
 import io.github.flink.gcp.connector.datastore.source.batch.reader.QueryPageReader;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -123,6 +124,11 @@ final class GatedPageReader implements QueryPageReader {
     @Override
     public void useCredentials(@Nullable Credentials credentials) {
         delegate.useCredentials(credentials);
+    }
+
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        delegate.useOpenTelemetry(openTelemetry);
     }
 
     @Override

@@ -26,12 +26,14 @@ import com.google.datastore.v1.QueryResultBatch;
 import com.google.datastore.v1.RunQueryRequest;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * A page reader over a scripted kind, answering name-ordered pages as the service would: from the
@@ -63,6 +65,9 @@ final class ScriptedQueryPageReader implements QueryPageReader {
     private boolean withoutTimes;
     @Nullable private QueryResultBatch fixedAnswer;
     private int closeCalls;
+
+    /** Null after deserialization, like {@code pages}; created on first use. */
+    @Nullable private transient List<Optional<OpenTelemetry>> openTelemetries;
 
     ScriptedQueryPageReader(List<String> names) {
         this.names = new ArrayList<>(names);
@@ -231,6 +236,19 @@ final class ScriptedQueryPageReader implements QueryPageReader {
 
     @Override
     public void useCredentials(@Nullable Credentials credentials) {}
+
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        if (openTelemetries == null) {
+            openTelemetries = new ArrayList<>();
+        }
+        openTelemetries.add(Optional.ofNullable(openTelemetry));
+    }
+
+    /** Every instance an owner handed this reader, an empty one for none. */
+    List<Optional<OpenTelemetry>> openTelemetries() {
+        return openTelemetries == null ? new ArrayList<>() : new ArrayList<>(openTelemetries);
+    }
 
     @Override
     public void close() {

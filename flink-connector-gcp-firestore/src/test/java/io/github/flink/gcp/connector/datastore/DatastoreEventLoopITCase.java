@@ -114,6 +114,7 @@ class DatastoreEventLoopITCase {
                                 DATABASE,
                                 Duration.ofSeconds(30),
                                 ClientEndpoint.emulator(endpoint(prefix)),
+                                null,
                                 null)
                         .create();
         try {

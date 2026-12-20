@@ -16,8 +16,10 @@
 
 package io.github.flink.gcp.connector.datastore;
 
+import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -41,6 +43,29 @@ class LazyDatastoreClientTest {
 
         assertThat(client.settings().build().runQuerySettings().getRetrySettings())
                 .isEqualTo(DatastoreClients.libraryRetrySettings());
+    }
+
+    @Test
+    void tracesItsClientWithTheInstanceItWasHandedAndForgetsItOnClose() throws IOException {
+        LazyDatastoreClient client =
+                new LazyDatastoreClient(
+                        "test",
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")));
+        assertThat(client.settings().getStubSettingsBuilder().getTracerFactory())
+                .isNotInstanceOf(OpenTelemetryTracingFactory.class);
+
+        client.useOpenTelemetry(OpenTelemetry.noop());
+        assertThat(client.settings().getStubSettingsBuilder().getTracerFactory())
+                .isInstanceOf(OpenTelemetryTracingFactory.class);
+
+        client.close();
+        assertThat(client.settings().getStubSettingsBuilder().getTracerFactory())
+                .isNotInstanceOf(OpenTelemetryTracingFactory.class);
+        assertThatThrownBy(() -> client.useOpenTelemetry(OpenTelemetry.noop()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "The Datastore test was closed before its OpenTelemetry instance was"
+                                + " supplied.");
     }
 
     @Test

@@ -25,7 +25,9 @@ import com.google.datastore.v1.Query;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
+import io.github.flink.gcp.connector.datastore.DatastoreTracing;
 import io.github.flink.gcp.connector.datastore.source.batch.DatastoreBatchEnumeratorState;
 import io.github.flink.gcp.connector.datastore.source.batch.DatastoreBatchSource;
 import io.github.flink.gcp.connector.datastore.source.batch.QuerySplit;
@@ -76,6 +78,7 @@ public class DatastoreSourceBuilder<T> {
     private @Nullable EmulatorEndpoint emulatorEndpoint;
     private @Nullable QueryPlannerFactory plannerFactory;
     private @Nullable QueryPageReader pageReader;
+    private @Nullable OpenTelemetrySupplier openTelemetrySupplier;
 
     DatastoreSourceBuilder() {}
 
@@ -344,6 +347,39 @@ public class DatastoreSourceBuilder<T> {
         return this;
     }
 
+    /**
+     * Enables OpenTelemetry tracing of the readers' Datastore client calls, recording into the
+     * global OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public DatastoreSourceBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the readers' Datastore client calls, recording into the
+     * instance the supplier returns. Optional; when unset the client records no spans.
+     *
+     * <p>The client records spans for each page a reader fetches. Planning is not traced: the
+     * enumerator plans on the JobManager, where the instance the job configures for its
+     * TaskManagers need not exist, and the query splitter's HTTP client has no tracing seam.
+     *
+     * <p>Each reader calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider. The enumerator never calls it.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public DatastoreSourceBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
     /** Replaces the factory the source mints the enumerator's planner from. For tests. */
     @VisibleForTesting
     DatastoreSourceBuilder<T> plannerFactory(QueryPlannerFactory plannerFactory) {
@@ -364,8 +400,9 @@ public class DatastoreSourceBuilder<T> {
      * @return the source
      * @throws IllegalStateException if a required option is missing, not exactly one of {@code
      *     kind}, {@code query} and {@code gqlQuery} is set, a split count is set for a query that
-     *     cannot be split, or {@code emulatorEndpoint} is set beside {@code serviceAccountKeyFile}
-     *     or {@code endpoint}
+     *     cannot be split, {@code emulatorEndpoint} is set beside {@code serviceAccountKeyFile} or
+     *     {@code endpoint}, or OpenTelemetry tracing is enabled in the SQL connector jar, whose
+     *     relocated OpenTelemetry API nothing outside the jar can supply
      */
     public Source<T, QuerySplit, DatastoreBatchEnumeratorState> build() {
         Preconditions.checkState(
@@ -395,6 +432,7 @@ public class DatastoreSourceBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        DatastoreTracing.TRACING.checkAvailable(openTelemetrySupplier);
         ClientEndpoint clientEndpoint = ClientEndpoint.of(endpoint, emulatorEndpoint);
         return new DatastoreBatchSource<>(
                 new DatastoreSourceConfig<>(
@@ -410,8 +448,7 @@ public class DatastoreSourceBuilder<T> {
                         plannerFactory != null
                                 ? plannerFactory
                                 : new DefaultQueryPlannerFactory(clientEndpoint),
-                        pageReader != null
-                                ? pageReader
-                                : new ClientQueryPageReader(clientEndpoint)));
+                        pageReader != null ? pageReader : new ClientQueryPageReader(clientEndpoint),
+                        openTelemetrySupplier));
     }
 }

@@ -24,6 +24,7 @@ import com.google.cloud.datastore.v1.DatastoreSettings;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.DatastoreClients;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -38,6 +39,7 @@ public final class DefaultDatastoreDatabaseAccessFactory implements DatastoreDat
     private final Duration requestTimeout;
     private final ClientEndpoint endpoint;
     @Nullable private final Credentials credentials;
+    @Nullable private final OpenTelemetry openTelemetry;
 
     /**
      * Creates the factory.
@@ -46,16 +48,20 @@ public final class DefaultDatastoreDatabaseAccessFactory implements DatastoreDat
      * @param requestTimeout the bound on each call: a commit, a lookup or an id allocation
      * @param endpoint where the clients send their calls
      * @param credentials credentials loaded from a configured key file, or {@code null} for ADC
+     * @param openTelemetry the instance the writer resolved, which the client records its spans
+     *     into, or {@code null} when tracing is off
      */
     public DefaultDatastoreDatabaseAccessFactory(
             DatabaseDestination database,
             Duration requestTimeout,
             ClientEndpoint endpoint,
-            @Nullable Credentials credentials) {
+            @Nullable Credentials credentials,
+            @Nullable OpenTelemetry openTelemetry) {
         this.database = database;
         this.requestTimeout = requestTimeout;
         this.endpoint = endpoint;
         this.credentials = credentials;
+        this.openTelemetry = openTelemetry;
     }
 
     @Override
@@ -64,10 +70,16 @@ public final class DefaultDatastoreDatabaseAccessFactory implements DatastoreDat
                 database, DatastoreClients.open(database, endpoint, settings()));
     }
 
-    /** The client's settings: one attempt per call, bounded by the request timeout. */
+    /**
+     * The client's settings: one attempt per call, bounded by the request timeout, and the writer's
+     * tracer, if any.
+     */
     @VisibleForTesting
     DatastoreSettings.Builder settings() {
         return DatastoreClients.settings(
-                endpoint, credentials, DatastoreClients.singleAttempt(requestTimeout));
+                endpoint,
+                credentials,
+                DatastoreClients.singleAttempt(requestTimeout),
+                openTelemetry);
     }
 }

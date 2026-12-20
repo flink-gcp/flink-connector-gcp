@@ -37,6 +37,7 @@ import io.github.flink.gcp.connector.base.lineage.internal.TableLineageSink;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.DatabaseDestination;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreCommitSink;
 import io.github.flink.gcp.connector.datastore.sink.DatastoreSinkConfig;
@@ -338,6 +339,24 @@ class DatastoreDynamicTableFactoryTest {
         assertThat(keyed.copy())
                 .isEqualTo(keyed)
                 .isNotEqualTo(FactoryMocks.createTableSink(KEYED, options()));
+    }
+
+    @Test
+    void theTracingOptionReachesTheRuntimeSinkAndIsKeptByACopy() {
+        Map<String, String> traced = options("opentelemetry-tracing.enabled", "true");
+        DynamicTableSink sink = FactoryMocks.createTableSink(KEYED, traced);
+
+        assertThat(config(KEYED, traced).getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(sink.copy())
+                .isEqualTo(sink)
+                .hasSameHashCodeAs(sink)
+                .isNotEqualTo(FactoryMocks.createTableSink(KEYED, options()));
+        assertThat(config(KEYED, options()).getOpenTelemetrySupplier()).isNull();
+        assertThat(
+                        config(KEYED, options("opentelemetry-tracing.enabled", "false"))
+                                .getOpenTelemetrySupplier())
+                .isNull();
     }
 
     @Test

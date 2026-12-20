@@ -17,12 +17,15 @@
 package io.github.flink.gcp.connector.datastore.source;
 
 import org.apache.flink.api.connector.source.Boundedness;
+import org.apache.flink.util.InstantiationUtil;
 
 import com.google.datastore.v1.Query;
 import com.google.protobuf.Int32Value;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.datastore.source.batch.SplittableQueries;
 import io.github.flink.gcp.connector.datastore.source.batch.enumerator.DefaultQueryPlannerFactory;
 import io.github.flink.gcp.connector.datastore.source.batch.reader.ClientQueryPageReader;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -280,5 +283,35 @@ class DatastoreSourceBuilderTest {
         assertThatThrownBy(() -> DatastoreSource.builder().endpoint("http://h"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageStartingWith("endpoint must not be an http:// endpoint");
+    }
+
+    @Test
+    void carriesTheTracingSupplierThroughJobSubmissionAndRejectsANullOne() throws Exception {
+        assertThat(TestSources.kindConfig(builder -> builder).getOpenTelemetrySupplier()).isNull();
+        // The no-argument form's supplier is the global one's enum constant, so it is the same
+        // object after the round trip.
+        assertThat(
+                        InstantiationUtil.clone(
+                                        TestSources.source(
+                                                builder ->
+                                                        builder.kind("Task")
+                                                                .enableOpenTelemetryTracing()))
+                                .getConfig()
+                                .getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(
+                        InstantiationUtil.clone(
+                                        TestSources.source(
+                                                builder ->
+                                                        builder.kind("Task")
+                                                                .enableOpenTelemetryTracing(
+                                                                        OpenTelemetry::noop)))
+                                .getConfig()
+                                .getOpenTelemetrySupplier()
+                                .get())
+                .isSameAs(OpenTelemetry.noop());
+        assertThatThrownBy(() -> DatastoreSource.builder().enableOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("openTelemetrySupplier must not be null");
     }
 }

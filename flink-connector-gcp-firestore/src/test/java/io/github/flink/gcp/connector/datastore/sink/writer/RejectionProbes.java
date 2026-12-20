@@ -44,7 +44,11 @@ final class RejectionProbes {
     static DatastoreDatabaseAccess open(DatabaseDestination database, EmulatorEndpoint emulator)
             throws Exception {
         return new DefaultDatastoreDatabaseAccessFactory(
-                        database, Duration.ofSeconds(30), ClientEndpoint.emulator(emulator), null)
+                        database,
+                        Duration.ofSeconds(30),
+                        ClientEndpoint.emulator(emulator),
+                        null,
+                        null)
                 .create();
     }
 
@@ -59,7 +63,7 @@ final class RejectionProbes {
      */
     static DefaultDatastoreDatabaseAccessFactory service(DatabaseDestination database) {
         return new DefaultDatastoreDatabaseAccessFactory(
-                database, Duration.ofSeconds(60), ClientEndpoint.serviceDefault(), null);
+                database, Duration.ofSeconds(60), ClientEndpoint.serviceDefault(), null, null);
     }
 
     /**

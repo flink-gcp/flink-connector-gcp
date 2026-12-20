@@ -37,6 +37,7 @@ import io.github.flink.gcp.connector.base.lineage.internal.Lineage;
 import io.github.flink.gcp.connector.base.source.ReaderInitializationContext;
 import io.github.flink.gcp.connector.datastore.DatastoreCredentials;
 import io.github.flink.gcp.connector.datastore.DatastoreLineage;
+import io.github.flink.gcp.connector.datastore.DatastoreTracing;
 import io.github.flink.gcp.connector.datastore.source.DatastoreSourceConfig;
 import io.github.flink.gcp.connector.datastore.source.batch.enumerator.DatastoreBatchSplitEnumerator;
 import io.github.flink.gcp.connector.datastore.source.batch.enumerator.QueryPlanner;
@@ -113,6 +114,10 @@ public final class DatastoreBatchSource<T>
     public SourceReader<T, QuerySplit> createReader(SourceReaderContext context) throws Exception {
         QueryPageReader pageReader = config.getPageReader();
         pageReader.useCredentials(credentials());
+        // Resolved before anything opens: a supplier that fails or returns a no-op instance fails
+        // the reader with nothing to release. The enumerator never resolves it (ADR-0224).
+        pageReader.useOpenTelemetry(
+                DatastoreTracing.TRACING.resolve(config.getOpenTelemetrySupplier()));
         DatastoreEntityDeserializationSchema<T> deserializer = config.getDeserializer();
         deserializer.open(new ReaderInitializationContext(context));
 

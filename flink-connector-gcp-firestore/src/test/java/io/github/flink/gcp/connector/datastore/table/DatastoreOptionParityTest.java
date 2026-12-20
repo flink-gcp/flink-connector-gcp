@@ -76,7 +76,8 @@ class DatastoreOptionParityTest {
                         "failedMutationHandler",
                         "serviceAccountKeyFile",
                         "endpoint",
-                        "emulatorEndpoint");
+                        "emulatorEndpoint",
+                        "enableOpenTelemetryTracing");
 
         // database is assembled from project and database, serializer from the physical schema,
         // kind, namespace, sink.unindexed-columns, sink.write-mode and the two markers,
@@ -94,7 +95,8 @@ class DatastoreOptionParityTest {
                         "sink.write-mode",
                         "service-account-key-file",
                         "endpoint",
-                        "emulator-endpoint");
+                        "emulator-endpoint",
+                        "opentelemetry-tracing.enabled");
     }
 
     @Test
@@ -108,6 +110,7 @@ class DatastoreOptionParityTest {
                         "endpoint",
                         "emulator-endpoint",
                         "service-account-key-file",
+                        "opentelemetry-tracing.enabled",
                         "geo-point-field-paths",
                         "reference-field-paths",
                         "type-mismatch-policy",
@@ -151,16 +154,19 @@ class DatastoreOptionParityTest {
                         "pageSize",
                         "serviceAccountKeyFile",
                         "endpoint",
-                        "emulatorEndpoint");
+                        "emulatorEndpoint",
+                        "enableOpenTelemetryTracing");
 
         // database is assembled from project and database, deserializer from the physical schema,
         // the metadata and type-mismatch-policy, kind and namespace map one option each. A query
         // or GQL query has no option: the table is the whole kind, and query is set only with the
         // equalities scan.filter-push-down.enabled lets the planner push. The other five map one
         // option each: the three scan.* options below, service-account-key-file and
-        // emulator-endpoint.
+        // emulator-endpoint. enableOpenTelemetryTracing maps opentelemetry-tracing.enabled, which
+        // also reaches the lookup.
         assertThat(declaredKeys())
                 .contains(
+                        "opentelemetry-tracing.enabled",
                         "kind",
                         "namespace",
                         "type-mismatch-policy",
