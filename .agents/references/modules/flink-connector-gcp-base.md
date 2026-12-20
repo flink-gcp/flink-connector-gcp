@@ -121,8 +121,9 @@ record — context, evidence, declined alternatives — is the named ADR under `
   `OpenTelemetrySupplier` and checks it through one `ClientTracing`, configured once in the
   connector (`PubSubTracing.TRACING`): `checkAvailable(supplier)` in each builder's `build()`,
   `optionRefusal(enabled, option)` in the table factory, which raises the message as a
-  `ValidationException`, and `resolve` where the supplier is called. Do not copy the checks into a
-  module. `ClientTracing` names no table-layer type: the builders load it on a DataStream classpath
+  `ValidationException` ahead of the factory's endpoint parse (it refuses an option outright; see
+  `base.retry` and `base.rpc` below), and `resolve` where the supplier is called. Do not copy the
+  checks into a module. `ClientTracing` names no table-layer type: the builders load it on a DataStream classpath
   without `flink-table-common`, where such a type fails the class (`ClientTracingClassLoadingTest`). Name the builder methods
   `enableOpenTelemetryTracing` (ADR-0137), which the builder refusal names, and declare
   `opentelemetry-api` in the connector, because base's copy is optional. A method family whose

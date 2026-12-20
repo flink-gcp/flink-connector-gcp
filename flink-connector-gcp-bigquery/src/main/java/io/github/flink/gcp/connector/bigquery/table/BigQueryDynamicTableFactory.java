@@ -277,6 +277,9 @@ public class BigQueryDynamicTableFactory
         // points hears that before anything about its endpoints.
         checkEndpointsAreExclusive(config);
         checkSinkEndpointsAreComplete(config, writeMethod);
+        boolean openTelemetryTracing =
+                openTelemetryTracing(
+                        config, BigQueryConnectorOptions.SINK_OPENTELEMETRY_TRACING_ENABLED);
         // After the checks that refuse an option outright, and after the one that reports a
         // required option missing; see validateEndpoints.
         validateEndpoints(config);
@@ -334,10 +337,7 @@ public class BigQueryDynamicTableFactory
                 .parentProject(
                         config.getOptional(BigQueryConnectorOptions.SINK_PARENT_PROJECT)
                                 .orElse(null))
-                .openTelemetryTracing(
-                        openTelemetryTracing(
-                                config,
-                                BigQueryConnectorOptions.SINK_OPENTELEMETRY_TRACING_ENABLED))
+                .openTelemetryTracing(openTelemetryTracing)
                 .schemaUpdateOptions(schemaUpdateOptions)
                 .defaultStreamOptions(DefaultStreamOptionsMapper.map(config))
                 .bufferedStreamOptions(bufferedStreamOptions)
@@ -472,6 +472,9 @@ public class BigQueryDynamicTableFactory
         boolean runsQuery = query.isPresent() || materializeViews;
         checkEndpointsAreExclusive(config);
         checkSourceEndpointsAreComplete(config, runsQuery);
+        boolean queryOpenTelemetryTracing =
+                openTelemetryTracing(
+                        config, BigQueryConnectorOptions.SCAN_QUERY_OPENTELEMETRY_TRACING_ENABLED);
         // After the checks that refuse an option outright, and after the ones that report a
         // required option missing; see validateEndpoints.
         validateEndpoints(config);
@@ -498,10 +501,7 @@ public class BigQueryDynamicTableFactory
                 .reuseQueryResultWithin(
                         config.getOptional(BigQueryConnectorOptions.SCAN_REUSE_QUERY_RESULT_WITHIN)
                                 .orElse(null))
-                .queryOpenTelemetryTracing(
-                        openTelemetryTracing(
-                                config,
-                                BigQueryConnectorOptions.SCAN_QUERY_OPENTELEMETRY_TRACING_ENABLED))
+                .queryOpenTelemetryTracing(queryOpenTelemetryTracing)
                 .rowRestriction(
                         config.getOptional(BigQueryConnectorOptions.SCAN_ROW_RESTRICTION)
                                 .orElse(null))
@@ -638,11 +638,13 @@ public class BigQueryDynamicTableFactory
      * accepted and still unused.
      *
      * <p>Call it after every check that refuses an option outright, never before one: {@code
-     * checkEmulatorEndpointsAreSupported} refuses both keys under {@code file-loads} and {@code
-     * checkCredentials} refuses them beside {@code service-account-key-file}, and a DDL told to
-     * remove an option is not helped by an answer about that option's shape. {@code
-     * TableCreateOptionsMapper} runs later and refuses options too, so a DDL that trips it and
-     * carries a malformed endpoint reads this message first.
+     * checkEmulatorEndpointsAreSupported} refuses both keys under {@code file-loads}, {@code
+     * checkCredentials} refuses them beside {@code service-account-key-file} and the SQL connector
+     * jar refuses {@code sink.opentelemetry-tracing.enabled} and {@code
+     * scan.query-opentelemetry-tracing.enabled}; a DDL told to remove an option is not helped by an
+     * answer about an endpoint's shape. {@code TableCreateOptionsMapper} runs later and refuses
+     * options too, so a DDL that trips it and carries a malformed endpoint reads this message
+     * first.
      *
      * <p>It also follows {@code destination(...)} and {@code parentProject(...)}, which report a
      * required option missing. On the other four connectors those options are declared in {@code
