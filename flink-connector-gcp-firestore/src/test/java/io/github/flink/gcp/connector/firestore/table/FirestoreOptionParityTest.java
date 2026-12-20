@@ -89,7 +89,8 @@ class FirestoreOptionParityTest {
                         "preconditionFailurePolicy",
                         "serviceAccountKeyFile",
                         "endpoint",
-                        "emulatorEndpoint");
+                        "emulatorEndpoint",
+                        "enableOpenTelemetryTracing");
 
         // database is assembled from project and database, serializer from the physical schema,
         // the markers and sink.write-mode, writerOptions from the options above. The failure
@@ -105,7 +106,8 @@ class FirestoreOptionParityTest {
                         "sink.write-mode",
                         "service-account-key-file",
                         "endpoint",
-                        "emulator-endpoint");
+                        "emulator-endpoint",
+                        "opentelemetry-tracing.enabled");
     }
 
     @Test
@@ -118,6 +120,7 @@ class FirestoreOptionParityTest {
                         "endpoint",
                         "emulator-endpoint",
                         "service-account-key-file",
+                        "opentelemetry-tracing.enabled",
                         "geo-point-field-paths",
                         "reference-field-paths",
                         "sink.write-mode",
@@ -166,12 +169,14 @@ class FirestoreOptionParityTest {
                         "pageSize",
                         "serviceAccountKeyFile",
                         "endpoint",
-                        "emulatorEndpoint");
+                        "emulatorEndpoint",
+                        "enableOpenTelemetryTracing");
 
         // database is assembled from project and database, deserializer from the physical schema,
         // the markers and type-mismatch-policy, collectionGroup and query from collection and
         // scan.collection-group, select from the planner's projection; the other three map one
-        // option each.
+        // option each. enableOpenTelemetryTracing maps opentelemetry-tracing.enabled, which also
+        // reaches the lookup.
         assertThat(declaredKeys())
                 .contains(
                         "collection",
@@ -179,7 +184,8 @@ class FirestoreOptionParityTest {
                         "scan.collection-group",
                         "scan.partition.max-partitions",
                         "scan.read-time",
-                        "scan.max-rows-per-fetch");
+                        "scan.max-rows-per-fetch",
+                        "opentelemetry-tracing.enabled");
     }
 
     private static Set<String> declaredKeys() {

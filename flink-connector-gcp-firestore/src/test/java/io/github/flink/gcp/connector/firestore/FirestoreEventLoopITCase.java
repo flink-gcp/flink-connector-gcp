@@ -124,6 +124,7 @@ class FirestoreEventLoopITCase {
                                 TestSources.DATABASE,
                                 FirestoreWriterOptions.builder().build(),
                                 ClientEndpoint.emulator(endpoint()),
+                                null,
                                 null)
                         .create(TestRetryPolicies.singleAttempt());
         try {
@@ -250,6 +251,7 @@ class FirestoreEventLoopITCase {
                                 TestSources.DATABASE,
                                 ClientEndpoint.serviceDefault(),
                                 GoogleCredentials.create(new AccessToken("t", null)),
+                                null,
                                 null),
                         name ->
                                 name.equals(FirestoreClients.EMULATOR_HOST_VARIABLE)

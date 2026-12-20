@@ -26,6 +26,7 @@ import com.google.api.gax.retrying.RetrySettings;
 import com.google.api.gax.rpc.TransportChannelProvider;
 import com.google.auth.Credentials;
 import com.google.cloud.firestore.Firestore;
+import com.google.cloud.firestore.FirestoreOpenTelemetryOptions;
 import com.google.cloud.firestore.FirestoreOptions;
 import com.google.cloud.firestore.v1.FirestoreSettings;
 import com.google.cloud.grpc.GrpcTransportOptions;
@@ -35,6 +36,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorChannels;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -55,10 +57,10 @@ import java.util.function.UnaryOperator;
  * is {@code final}, and the client builds its channels from the provider it is given. {@link
  * #open(DatabaseDestination, ClientEndpoint, FirestoreOptions.Builder)} therefore builds the
  * options once, takes the provider they carry, which carries the library's tracing configurator
- * only when a tracer provider is installed, puts it on the group and builds them again. The
- * transport's executor factory is wrapped, so that a client whose creation fails gives back the
- * executor the library's {@code GrpcFirestoreRpc} took before it failed, which that constructor
- * keeps (google-cloud-firestore 3.53.0, #2343).
+ * only when the settings' OpenTelemetry instance has a tracer provider other than the no-op one,
+ * puts it on the group and builds them again. The transport's executor factory is wrapped, so that
+ * a client whose creation fails gives back the executor the library's {@code GrpcFirestoreRpc} took
+ * before it failed, which that constructor keeps (google-cloud-firestore 3.53.0, #2343).
  *
  * <p><b>A configured production endpoint</b> ({@code endpoint(...)}, or the Table API's {@code
  * endpoint}, ADR-0213) is set on that provider, not through {@code setHost}: the library's {@code
@@ -96,19 +98,27 @@ public final class FirestoreClients {
      * Assembles client settings with an optional runtime-loaded credential override, for {@link
      * #open(DatabaseDestination, ClientEndpoint, FirestoreOptions.Builder)}.
      *
+     * <p>The settings always carry an OpenTelemetry instance, the no-op one when tracing is off
+     * (ADR-0227). The client library traces by default, and given none it reads the global instance
+     * each time the settings are built, which registers the no-op instance as the global when
+     * nothing else has, so that a later registration in the same class loader fails.
+     *
      * @param database the database the client will reach
      * @param endpoint where the client sends its calls; the service's default endpoint dials the
      *     emulator {@value #EMULATOR_HOST_VARIABLE} names, if it names one
      * @param credentialsOverride credentials loaded by the runtime component, or {@code null} for
      *     ADC
      * @param retrySettings the transport's retry settings, or {@code null} for the library's
+     * @param openTelemetry the instance the client records its spans into, resolved by the
+     *     component that owns the client, or {@code null} when tracing is off
      * @return the settings, not yet built
      */
     public static FirestoreOptions.Builder settings(
             DatabaseDestination database,
             ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride,
-            @Nullable RetrySettings retrySettings) {
+            @Nullable RetrySettings retrySettings,
+            @Nullable OpenTelemetry openTelemetry) {
         Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         Preconditions.checkArgument(
                 !endpoint.isEmulator() || credentialsOverride == null,
@@ -116,7 +126,14 @@ public final class FirestoreClients {
         FirestoreOptions.Builder settings =
                 FirestoreOptions.newBuilder()
                         .setProjectId(database.getProject())
-                        .setDatabaseId(database.getDatabaseId());
+                        .setDatabaseId(database.getDatabaseId())
+                        .setOpenTelemetryOptions(
+                                FirestoreOpenTelemetryOptions.newBuilder()
+                                        .setOpenTelemetry(
+                                                openTelemetry != null
+                                                        ? openTelemetry
+                                                        : OpenTelemetry.noop())
+                                        .build());
         if (credentialsOverride != null) {
             settings.setCredentials(credentialsOverride);
         }
@@ -128,8 +145,8 @@ public final class FirestoreClients {
 
     /**
      * Opens a client from settings assembled by {@link #settings(DatabaseDestination,
-     * ClientEndpoint, Credentials, RetrySettings)}, under a lease of the connector's gRPC
-     * event-loop group.
+     * ClientEndpoint, Credentials, RetrySettings, OpenTelemetry)}, under a lease of the connector's
+     * gRPC event-loop group.
      *
      * @param database the database to reach, for the failure message
      * @param endpoint the endpoint the settings were assembled for

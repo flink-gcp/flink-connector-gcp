@@ -53,6 +53,7 @@ final class RejectionProbes {
                         database,
                         FirestoreWriterOptions.builder().retryMaxAttempts(1).build(),
                         ClientEndpoint.of(null, emulatorEndpoint),
+                        null,
                         null)
                 .create(
                         new BulkWriterRetryPolicy(

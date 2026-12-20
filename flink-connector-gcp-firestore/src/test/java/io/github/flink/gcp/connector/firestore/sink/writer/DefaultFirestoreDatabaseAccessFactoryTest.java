@@ -24,6 +24,9 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.sink.FirestoreWriterOptions;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -233,6 +236,32 @@ class DefaultFirestoreDatabaseAccessFactoryTest {
                 .hasMessageContaining("treats as unset");
     }
 
+    /** The writer's instance reaches the client's settings; without one they carry the no-op. */
+    @Test
+    void theClientRecordsIntoTheWritersInstanceOrNone() {
+        OpenTelemetry sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build();
+        DefaultFirestoreDatabaseAccessFactory traced =
+                new DefaultFirestoreDatabaseAccessFactory(
+                        DatabaseDestination.of("p"),
+                        FirestoreWriterOptions.builder().build(),
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")),
+                        null,
+                        sdk);
+
+        assertThat(traced.clientSettings().build().getOpenTelemetryOptions().getOpenTelemetry())
+                .isSameAs(sdk);
+        assertThat(
+                        factory(FirestoreWriterOptions.builder().build())
+                                .clientSettings()
+                                .build()
+                                .getOpenTelemetryOptions()
+                                .getOpenTelemetry())
+                .isSameAs(OpenTelemetry.noop());
+    }
+
     private static DefaultFirestoreDatabaseAccessFactory factory(FirestoreWriterOptions options) {
         // Settings only: nothing here opens a client, and the emulator endpoint keeps the
         // settings off application-default credentials (ADR-0064).
@@ -240,6 +269,7 @@ class DefaultFirestoreDatabaseAccessFactoryTest {
                 DatabaseDestination.of("p"),
                 options,
                 ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")),
+                null,
                 null);
     }
 }

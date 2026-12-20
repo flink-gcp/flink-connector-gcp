@@ -21,8 +21,8 @@ record — context, evidence, declined alternatives — is the named ADR under `
 - **The bar for a test in this module is narrow**: only behaviour a consumer *cannot* reach
   (`AwaitsTest`, `LogCaptureTest`). Anything covered incidentally by a consumer's ITs stays
   uncovered here.
-- `OptionDescriptionAssertions` owns ADR-0139's twelve recorded default-restatement phrases for
-  all five connector tests (#1073).
+- `OptionDescriptionAssertions` owns ADR-0139's recorded default-restatement phrases for every
+  connector's option tests (#1073; `unset or false` from #2456).
   The callers keep option discovery, `HtmlFormatter`, non-vacuity and their documentation-home
   message; the shared utility takes the formatted string, so this module gains no unannotated
   Flink import.

@@ -33,6 +33,7 @@ import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.FirestoreClients;
 import io.github.flink.gcp.connector.firestore.sink.FirestoreWriterOptions;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -70,6 +71,7 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
     private final FirestoreWriterOptions writerOptions;
     private final ClientEndpoint endpoint;
     @Nullable private final Credentials credentials;
+    @Nullable private final OpenTelemetry openTelemetry;
 
     /**
      * Creates the factory.
@@ -78,16 +80,20 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
      * @param writerOptions the writer options the {@code BulkWriter}s are configured from
      * @param endpoint where the clients send their calls
      * @param credentials credentials loaded from a configured key file, or {@code null} for ADC
+     * @param openTelemetry the instance the writer resolved, which the client records its spans
+     *     into, or {@code null} when tracing is off
      */
     public DefaultFirestoreDatabaseAccessFactory(
             DatabaseDestination database,
             FirestoreWriterOptions writerOptions,
             ClientEndpoint endpoint,
-            @Nullable Credentials credentials) {
+            @Nullable Credentials credentials,
+            @Nullable OpenTelemetry openTelemetry) {
         this.database = database;
         this.writerOptions = writerOptions;
         this.endpoint = endpoint;
         this.credentials = credentials;
+        this.openTelemetry = openTelemetry;
     }
 
     @Override
@@ -139,11 +145,14 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
         return options.build();
     }
 
-    /** The client's settings: the database, endpoint and credentials, and any retry overrides. */
+    /**
+     * The client's settings: the database, endpoint and credentials, any retry overrides, and the
+     * writer's OpenTelemetry instance, if any.
+     */
     @VisibleForTesting
     FirestoreOptions.Builder clientSettings() {
         return FirestoreClients.settings(
-                database, endpoint, credentials, retrySettings(writerOptions));
+                database, endpoint, credentials, retrySettings(writerOptions), openTelemetry);
     }
 
     /**

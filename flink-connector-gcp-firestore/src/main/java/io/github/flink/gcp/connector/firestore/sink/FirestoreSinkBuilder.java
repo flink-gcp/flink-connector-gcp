@@ -24,7 +24,9 @@ import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
+import io.github.flink.gcp.connector.firestore.FirestoreTracing;
 import io.github.flink.gcp.connector.firestore.sink.serializer.FirestoreWriteSerializationSchema;
 import io.github.flink.gcp.connector.firestore.sink.writer.DefaultFirestoreDatabaseAccessFactory;
 
@@ -50,6 +52,7 @@ public class FirestoreSinkBuilder<T> {
     @Nullable private String serviceAccountKeyFile;
     @Nullable private ServiceEndpoint endpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
 
     FirestoreSinkBuilder() {}
 
@@ -188,11 +191,47 @@ public class FirestoreSinkBuilder<T> {
     }
 
     /**
+     * Enables OpenTelemetry tracing of the Firestore client's calls, recording into the global
+     * OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public FirestoreSinkBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the Firestore client's calls, recording into the instance
+     * the supplier returns. Optional; when unset the client records no spans, and the connector
+     * hands it the no-op instance rather than letting it read the global one.
+     *
+     * <p>Each writer calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider. It fails before calling the supplier if
+     * {@code FIRESTORE_ENABLE_TRACING} is set to {@code false} or {@code off} in that process's
+     * environment, which turns the client library's tracing off whatever instance it is given. A
+     * Pub/Sub dead-letter queue set as the {@link #failedWriteHandler(FailureHandler)} does not
+     * follow this setting; it has a switch of its own.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public FirestoreSinkBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Builds the sink.
      *
      * @return the sink
-     * @throws IllegalStateException if a required option is missing, or {@code emulatorEndpoint} is
-     *     set beside {@code serviceAccountKeyFile} or {@code endpoint}
+     * @throws IllegalStateException if a required option is missing, {@code emulatorEndpoint} is
+     *     set beside {@code serviceAccountKeyFile} or {@code endpoint}, or OpenTelemetry tracing is
+     *     enabled in the SQL connector jar, whose relocated OpenTelemetry API nothing outside the
+     *     jar can supply
      * @throws IllegalArgumentException if a writer options' {@code retry*} maximum is shorter than
      *     its initial value, set or the library's, or the overrides add up to gax's default retry
      *     settings, which the client library would treat as unset
@@ -214,6 +253,7 @@ public class FirestoreSinkBuilder<T> {
                         + " the two settings.");
         // Refuses retry overrides the client library would drop, before the job is submitted.
         DefaultFirestoreDatabaseAccessFactory.retrySettings(writerOptions);
+        FirestoreTracing.checkAvailable(openTelemetrySupplier);
         return new FirestoreBulkWriterSink<>(
                 new FirestoreSinkConfig<>(
                         database,
@@ -222,6 +262,7 @@ public class FirestoreSinkBuilder<T> {
                         failedWriteHandler,
                         preconditionFailurePolicy,
                         serviceAccountKeyFile,
-                        ClientEndpoint.of(endpoint, emulatorEndpoint)));
+                        ClientEndpoint.of(endpoint, emulatorEndpoint),
+                        openTelemetrySupplier));
     }
 }

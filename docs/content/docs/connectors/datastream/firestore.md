@@ -439,6 +439,52 @@ There is no `batchesSent`: the library batches internally and exposes no hook fo
 There are no per-destination counters, because the sink writes any number of collections and that cardinality is the serializer's to choose.
 `currentSendTime` is unset, as on the sibling sinks, because a request's latency covers unrelated writes.
 
+## OpenTelemetry tracing
+
+The Firestore client can record OpenTelemetry spans for the calls the connector makes through it.
+`enableOpenTelemetryTracing()` on `FirestoreSink.builder()` or `FirestoreSource.builder()` turns that on for that sink or source, and `'opentelemetry-tracing.enabled' = 'true'` on a [`firestore` table]({{< relref "docs/connectors/table/firestore" >}}) turns it on for every direction the table is used in.
+Left unset, the client records no spans.
+
+The client library itself traces by default: given no instance, it reads the global OpenTelemetry instance each time a client's settings are built.
+The connector does not let it.
+Reading the global instance when nothing has registered one registers the no-op instance in its place, and a later registration in the same class loader then throws.
+Which component opens a client first on a TaskManager is not fixed, so a Firestore client could decide whether another operator's code, or a library it calls, can register an SDK at all.
+The connector therefore hands every client it opens the no-op instance unless tracing is enabled, and with tracing off the client neither reads the global instance nor records spans of its own into it, even when an OpenTelemetry Java agent is attached.
+An agent's own instrumentation of gRPC channels is outside this setting, and the connector does not govern it.
+
+### Where the instance comes from in Native mode
+
+Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
+An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Firestore components start.
+`enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead; `OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`.
+The Pub/Sub page describes [what either choice requires]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) of the job, which is the same for every connector.
+
+Each component that opens a client on the TaskManager calls the supplier once, as it starts, and fails to start if the instance has a no-op tracer provider, which is what the global instance is when no agent is attached and nothing registered one.
+Those components are the sink's writer, the source's reader and the table's lookup function, and a `FULL` lookup cache, which calls it when the lookup opens, for the planning of every load, and once more for each load's read.
+A `FULL` cache that gets a no-op instance therefore fails the lookup as it opens, before Flink schedules a first load whose failure lookups could miss.
+The traced calls are the writer's batches, the reader's pages, each lookup, and a load's snapshot-time query, the query that probes it, and its pages.
+
+Each of those components also fails to start, before it calls the supplier, if `FIRESTORE_ENABLE_TRACING` is set to `false` or `off`, in any case, in its process's environment.
+The client library reads that variable and then records no spans into any instance, so the job would run without the spans it asked for.
+With tracing off the variable changes nothing, since the client is given the no-op instance either way.
+
+Planning a source's read is not traced.
+The enumerator plans on the JobManager, where the instance the job configures for its TaskManagers need not exist, so its client is given the no-op instance whether or not tracing is enabled, and the enumerator never calls the supplier.
+
+The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
+The option and the builder methods are refused there when the job is planned; use the plain `flink-connector-gcp-firestore` artifact with its dependencies for tracing.
+A [Pub/Sub dead-letter queue]({{< relref "docs/connectors/datastream/pubsub" >}}#dead-lettering-to-a-pubsub-topic) set as the sink's failure handler does not follow the sink's setting; it has a switch of its own.
+
+### The spans the client records
+
+The spans are the client library's, and their names and attributes may change with it.
+For each library method a component calls, the library records a span named after it, such as `BulkWriter.Commit` for a writer's batch, `Query.Get` for a page or a planning query, and `DocumentReference.Get` for a lookup.
+Against the service, the library's gRPC instrumentation also records a span of kind `CLIENT` for each RPC, named after the RPC, such as `google.firestore.v1.Firestore/BatchGetDocuments`.
+An emulator client sends its calls over a channel the connector opens, which carries no such instrumentation, so against an emulator only the method spans are recorded.
+A write the writer sends again goes out in a later batch, which has a span of its own, though two writes sent again can share one, and a lookup the table function retries is a call of its own; the spans count batches and calls, not records.
+The sampler of the instance decides which spans are recorded and exported, and the spans carry resource names and the client's settings, such as its host, so review what an exporter sends before pointing it at a shared backend.
+The connector adds no spans of its own.
+
 ## Datastore mode
 
 A database in Datastore mode answers the Datastore API (`datastore.v1`) rather than the Firestore one, and refuses Firestore API writes.

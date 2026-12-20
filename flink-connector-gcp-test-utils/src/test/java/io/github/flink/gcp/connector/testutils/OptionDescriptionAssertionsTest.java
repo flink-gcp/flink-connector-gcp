@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 /**
  * Holds the rejection path that no clean connector option description can exercise.
  *
- * <p>The five consumers prove that their current descriptions pass and that they call the shared
+ * <p>The connector guards prove that their current descriptions pass and that they call the shared
  * assertion. These fixtures prove that each recorded phrase can still make the shared assertion
  * fail.
  */
@@ -49,7 +49,8 @@ class OptionDescriptionAssertionsTest {
                     fixture("unset keeps", "Unset keeps the test value."),
                     fixture("unset leaves", "Unset leaves the test value unchanged."),
                     fixture("is the default", "The test value is the default."),
-                    fixture("and the default", "The test value and the default are identical."));
+                    fixture("and the default", "The test value and the default are identical."),
+                    fixture("unset or false", "Unset or false, the test feature is off."));
 
     @Test
     void directFixturesMatchTheSharedPhraseInventory() {

@@ -62,7 +62,7 @@ class FirestoreEmulatorRoutingITCase {
                         named,
                         ClientEndpoint.emulator(endpoint),
                         FirestoreClients.settings(
-                                named, ClientEndpoint.emulator(endpoint), null, null))) {
+                                named, ClientEndpoint.emulator(endpoint), null, null, null))) {
             client.client().document(path).set(Map.of("n", 1L)).get(30, TimeUnit.SECONDS);
         }
 

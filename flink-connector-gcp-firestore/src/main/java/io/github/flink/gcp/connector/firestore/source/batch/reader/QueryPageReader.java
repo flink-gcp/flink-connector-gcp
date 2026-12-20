@@ -24,6 +24,7 @@ import com.google.cloud.firestore.DocumentSnapshot;
 import com.google.cloud.firestore.Query;
 import com.google.firestore.v1.RunQueryRequest;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -75,6 +76,19 @@ public interface QueryPageReader extends Serializable, AutoCloseable {
      *     client's application default credentials in place
      */
     void useCredentials(@Nullable Credentials credentials);
+
+    /**
+     * Receives the OpenTelemetry instance the owning component resolved on the TaskManager, before
+     * the first {@link #query(DatabaseDestination, RunQueryRequest)}; the client then records spans
+     * for its calls into it (ADR-0227).
+     *
+     * <p>Abstract for the reason {@link #useCredentials(Credentials)} is: an implementation that
+     * quietly skipped it would read without the spans the job asked for, and nothing would report
+     * it.
+     *
+     * @param openTelemetry the instance, or {@code null} when tracing is off
+     */
+    void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry);
 
     @Override
     void close() throws IOException;

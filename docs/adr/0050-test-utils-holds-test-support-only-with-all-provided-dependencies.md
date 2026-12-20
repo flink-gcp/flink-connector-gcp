@@ -34,8 +34,8 @@ limitations under the License.
   exercise, and `provided` is non-transitive, so depending on this module adds no new resolution
   path to any artifact — which is what keeps the SQL uber-jars' shade-scope mediation
   undisturbed (ADR-0015's test-scope demotion trap).
-- **The option-description assertion shares only the contract the five consumers agree on.**
-  `OptionDescriptionAssertions` owns ADR-0139's twelve recorded phrases and their history, which
+- **The option-description assertion shares only the contract its consumers agree on.**
+  `OptionDescriptionAssertions` owns ADR-0139's recorded phrases and their history, which
   removes sixty identical phrase assertions and prevents the five lists from drifting.
   Its callers still own reflection, `HtmlFormatter`, non-vacuity and the module-specific
   documentation home because their option-discovery rules and messages differ.

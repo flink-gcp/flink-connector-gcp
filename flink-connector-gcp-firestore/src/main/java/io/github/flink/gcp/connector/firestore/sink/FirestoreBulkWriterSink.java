@@ -28,12 +28,15 @@ import io.github.flink.gcp.connector.base.failure.DefaultFailureHandlerContext;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.lineage.internal.Lineage;
 import io.github.flink.gcp.connector.firestore.FirestoreCredentials;
+import io.github.flink.gcp.connector.firestore.FirestoreTracing;
 import io.github.flink.gcp.connector.firestore.sink.writer.DefaultFirestoreDatabaseAccessFactory;
 import io.github.flink.gcp.connector.firestore.sink.writer.FirestoreDatabaseAccessFactory;
 import io.github.flink.gcp.connector.firestore.sink.writer.FirestoreWriter;
+import io.opentelemetry.api.OpenTelemetry;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * At-least-once sink applying one document write per record through the {@code BulkWriter} of
@@ -73,20 +76,27 @@ public class FirestoreBulkWriterSink<T> implements CrossVersionSink<T>, LineageV
                 FirestoreCredentials.load(config.getServiceAccountKeyFile());
         return createWriter(
                 context,
-                new DefaultFirestoreDatabaseAccessFactory(
-                        config.getDatabase(),
-                        config.getWriterOptions(),
-                        config.getEndpoint(),
-                        credentials));
+                openTelemetry ->
+                        new DefaultFirestoreDatabaseAccessFactory(
+                                config.getDatabase(),
+                                config.getWriterOptions(),
+                                config.getEndpoint(),
+                                credentials,
+                                openTelemetry));
     }
 
     /**
      * The production path, against an injectable factory, so a test can observe that a failed
      * creation releases the failure handler it had already opened. The production overload above is
      * one call, so the two cannot drift.
+     *
+     * @param factories makes the factory the writer opens its access through, from the
+     *     OpenTelemetry instance this writer resolved, or {@code null} when tracing is off
      */
     @VisibleForTesting
-    SinkWriter<T> createWriter(WriterInitContext context, FirestoreDatabaseAccessFactory factory)
+    SinkWriter<T> createWriter(
+            WriterInitContext context,
+            Function<OpenTelemetry, FirestoreDatabaseAccessFactory> factories)
             throws IOException {
         try {
             config.getSerializer().open(context.asSerializationSchemaInitializationContext());
@@ -99,10 +109,18 @@ public class FirestoreBulkWriterSink<T> implements CrossVersionSink<T>, LineageV
         }
         config.getFailedWriteHandler().open(DefaultFailureHandlerContext.of(context));
         try {
+            // Resolved first: a supplier that fails or returns a no-op instance fails the writer
+            // before it opens a client. Inside the guard, so the opened failure handler is still
+            // released.
+            OpenTelemetry openTelemetry =
+                    FirestoreTracing.resolve(config.getOpenTelemetrySupplier());
             // The writer opens the database access last in its constructor, so a failure here
             // leaves only the handler to release.
             return new FirestoreWriter<>(
-                    config, factory, context.getMailboxExecutor(), context.metricGroup());
+                    config,
+                    factories.apply(openTelemetry),
+                    context.getMailboxExecutor(),
+                    context.metricGroup());
         } catch (Throwable e) {
             // Nothing downstream will ever close the handler: no writer exists to do it, and the
             // failure handler's contract promises a close on the failure path too. Throwable, not

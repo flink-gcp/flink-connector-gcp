@@ -18,6 +18,9 @@ package io.github.flink.gcp.connector.firestore;
 
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -64,5 +67,33 @@ class LazyFirestoreClientTest {
 
         assertThatThrownBy(() -> holder.get(DatabaseDestination.of("p")))
                 .isInstanceOf(IOException.class);
+    }
+
+    @Test
+    void tracesItsClientWithTheInstanceItWasHandedAndForgetsItOnClose() throws IOException {
+        DatabaseDestination database = DatabaseDestination.of("p");
+        OpenTelemetry sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build();
+        LazyFirestoreClient client =
+                new LazyFirestoreClient(
+                        "test",
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")));
+        assertThat(client.settings(database).build().getOpenTelemetryOptions().getOpenTelemetry())
+                .isSameAs(OpenTelemetry.noop());
+
+        client.useOpenTelemetry(sdk);
+        assertThat(client.settings(database).build().getOpenTelemetryOptions().getOpenTelemetry())
+                .isSameAs(sdk);
+
+        client.close();
+        assertThat(client.settings(database).build().getOpenTelemetryOptions().getOpenTelemetry())
+                .isSameAs(OpenTelemetry.noop());
+        assertThatThrownBy(() -> client.useOpenTelemetry(sdk))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "The Firestore test was closed before its OpenTelemetry instance was"
+                                + " supplied.");
     }
 }

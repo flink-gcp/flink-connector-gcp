@@ -40,7 +40,7 @@ public final class NoCredentialsOptionsProbe {
         try {
             FirestoreClients.serviceOptions(
                     FirestoreClients.settings(
-                            database, ClientEndpoint.serviceDefault(), null, null),
+                            database, ClientEndpoint.serviceDefault(), null, null, null),
                     null,
                     lease);
         } catch (RuntimeException e) {

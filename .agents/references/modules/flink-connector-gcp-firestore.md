@@ -98,14 +98,28 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   follows `FIRESTORE_EMULATOR_HOST` as the library would, with a warning, and with one the variable
   is ignored, with a warning. **Native clients run on the event-loop group** (`docs/adr/0208`,
   #2330, #2343): for the service, `FirestoreClients.open` builds the options, applies the lease to
-  the provider they carry (the library's tracing configurator, present only with a tracer provider
-  installed, stays first) and builds again, with the transport's executor factory wrapped so a
+  the provider they carry (the library's tracing configurator, present only when the options'
+  OpenTelemetry instance is not the no-op one, stays first) and builds again, with the transport's executor factory wrapped so a
   failed creation gives its executor back; an emulator client sends every call through
   `EmulatorFirestoreRpc` (a `GrpcFirestoreStub` set through `setServiceRpcFactory`) on a
   caller-owned plaintext channel, and always sets the emulator host so the library never reads the
   variable. Keep `EmulatorFirestoreRpc`'s retry settings equal to `GrpcFirestoreRpc`'s
   (`EmulatorFirestoreRpcTest`), its own background executor (stopped by `shutdownNow()`) apart
   from the shared one it gives back, and cut the channel before its bounded close.
+- **Native client tracing (`docs/adr/0227`, on ADR-0214's supplier and ADR-0224's owners) overrides
+  the library's default-on tracing.** `FirestoreClients.settings` takes the resolved instance as a
+  required argument and always sets `FirestoreOpenTelemetryOptions` before the first build, with
+  `OpenTelemetry.noop()` for `null`: given none, the library reads `GlobalOpenTelemetry.get()` on
+  every build, which pins the no-op global (a later `set` throws). Never build Native options that
+  carry no instance, including in a new client-opening path. Each TaskManager-side owner resolves
+  through `FirestoreTracing.resolve`, which refuses `FIRESTORE_ENABLE_TRACING=false|off` before
+  calling the supplier and then applies `TRACING`'s checks, at the places ADR-0224 names (writer
+  guard, `createReader`, lookup `open`, `FULL` format `configure`); the enumerator never resolves
+  and its planner's client gets the no-op instance. `FirestoreTracingITCase` holds the unset case
+  against a registered global, and `FirestoreClientsTest` the pinning and the service path's gRPC
+  `CLIENT` span. On a BOM bump re-read `TraceUtil.getInstance`, the global fallback in
+  `EnabledTraceUtil`, and `MetricsUtil.shouldCreateEnabledInstance` (hard-coded `false` in 3.55.0):
+  once built-in metrics default on, the tracing instance governs them too.
   **Close a Native client through `FirestoreClients.close`** (`shutdownNow()` then `close()`):
   cancelling a query's future does not end its `RunQuery` stream, and `close()` alone waited 300 s
   for it (`ClientQueryPlannerCloseITCase`).

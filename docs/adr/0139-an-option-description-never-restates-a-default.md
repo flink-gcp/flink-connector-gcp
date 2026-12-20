@@ -18,8 +18,9 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-08-23; BigQuery key examples refreshed by [#1047] (2026-08-23); shared enforcement
-  centralized by [#1073] (2026-08-23)
-- Issues: [#1045] (carried from [#866] via the [#782] cross-module review), [#1047], [#1073]
+  centralized by [#1073] (2026-08-23); `unset or false` added by [#2456] (2026-12-21)
+- Issues: [#1045] (carried from [#866] via the [#782] cross-module review), [#1047], [#1073],
+  [#2456]
 - Modules: all connectors, test-utils
 - Current behavior: a mapped option's default lives in the connector's
   `docs/content/docs/reference/<connector>.md` table; a table-owned option's default lives in its
@@ -39,7 +40,7 @@ rule was applied across modules while being recorded in one. [#1045] is the deci
 
 ## Decision
 
-The rule binds all five connectors, in both halves.
+The rule binds every connector, in both halves.
 
 **`defaultValue()` half.** A mapped option is declared without a default; its default lives on
 the builder and is applied by not calling the setter. Each module's `*ConnectorOptionsTest`
@@ -65,8 +66,8 @@ deliberately outside the rule, because none of them states a value a default own
 `*ConnectorOptionsTest`: the `hasDefaultValue()` assertion, and
 `noDescriptionRestatesADefault`, which formats each description through `HtmlFormatter` and calls
 the shared `OptionDescriptionAssertions` test utility.
-That utility owns the twelve case-insensitive phrases, so the five connector guards cannot drift
-onto different lists.
+That utility owns the thirteen case-insensitive phrases, so the connector guards cannot drift onto
+different lists.
 The phrase list is a regression guard over the forms the repository has actually produced, not a
 semantic parser; a new restatement form extends the shared list once.
 Each connector keeps its own reflection and formatting because their option-discovery rules differ.
@@ -80,6 +81,10 @@ Pub/Sub supplied the first two phrases before the cross-module sweep.
 By [#778], `Off by default:` and two `Defaults to twice the effective flow-control ... limit`
 descriptions had accumulated while every existing check stayed green; [#838] removed all three.
 [#1001] later added `when unset` and `unset means` after both forms bypassed that earlier instrument.
+[#2456] added `unset or false` after the Firestore table's `opentelemetry-tracing.enabled`
+description carried "Unset or false, the client records none." through two self-review rounds
+and was caught by the independent review; no option description in any of the six connector
+modules contained the phrase when it was added.
 
 Measured 2026-08-23 at `4be8cb7b`. The four-phrase instrument [#1045] carried named five
 candidate sites; the full sweep of the four unguarded modules found **26**:
@@ -123,7 +128,7 @@ candidate sites; the full sweep of the four unguarded modules found **26**:
   Adding those fragments without a real site would turn the evidence-backed regression guard into
   a speculative English grammar with no measured false-positive boundary.
   A new form joins the shared list when an actual restatement supplies the case the guard must
-  reject and the five modules prove that the phrase matches no exempt prose.
+  reject and every connector module proves that the phrase matches no exempt prose.
 - **Narrowing the rule to declared defaults, exempting absent-value behaviour statements.**
   Declined for Pub/Sub in [#778]/[#838] because the exemption set starts empty; measured here,
   every "behaviour" site (the FILE_LOADS location derivation included) was already stated in the
@@ -134,8 +139,8 @@ candidate sites; the full sweep of the four unguarded modules found **26**:
 A new option's default goes to its docs row only — the reference page for a mapped option, the
 table page's option row for a table-owned one. A guard failure edits the description,
 never the test. The three exempt prose classes above are the judgment a reviewer applies before
-extending the phrase list; a phrase is added only with zero false positives across all five
-modules, and to the shared guard once.
+extending the phrase list; a phrase is added only with zero false positives across every connector
+module, and to the shared guard once.
 
 [#778]: https://github.com/flink-gcp/flink-connector-gcp/issues/778
 [#782]: https://github.com/flink-gcp/flink-connector-gcp/issues/782
@@ -145,3 +150,4 @@ modules, and to the shared guard once.
 [#1045]: https://github.com/flink-gcp/flink-connector-gcp/issues/1045
 [#1047]: https://github.com/flink-gcp/flink-connector-gcp/issues/1047
 [#1073]: https://github.com/flink-gcp/flink-connector-gcp/issues/1073
+[#2456]: https://github.com/flink-gcp/flink-connector-gcp/issues/2456

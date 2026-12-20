@@ -36,6 +36,7 @@ import io.github.flink.gcp.connector.base.lineage.internal.TableLineageSink;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.sink.FirestoreBulkWriterSink;
 import io.github.flink.gcp.connector.firestore.sink.FirestoreSinkConfig;
@@ -424,5 +425,23 @@ class FirestoreDynamicTableFactoryTest {
                         e ->
                                 assertThat(ExceptionUtils.stringifyException(e))
                                         .doesNotContain(key + " must be"));
+    }
+
+    @Test
+    void theTracingOptionReachesTheRuntimeSinkAndIsKeptByACopy() {
+        Map<String, String> traced = options("opentelemetry-tracing.enabled", "true");
+        DynamicTableSink sink = FactoryMocks.createTableSink(KEYED, traced);
+
+        assertThat(config(KEYED, traced).getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(sink.copy())
+                .isEqualTo(sink)
+                .hasSameHashCodeAs(sink)
+                .isNotEqualTo(FactoryMocks.createTableSink(KEYED, options()));
+        assertThat(config(KEYED, options()).getOpenTelemetrySupplier()).isNull();
+        assertThat(
+                        config(KEYED, options("opentelemetry-tracing.enabled", "false"))
+                                .getOpenTelemetrySupplier())
+                .isNull();
     }
 }

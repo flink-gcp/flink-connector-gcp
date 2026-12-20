@@ -55,6 +55,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
     @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
+    private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
     @Nullable private final FirestoreTableLineage lineage;
 
@@ -70,6 +71,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
         this.endpoint = builder.endpoint;
         this.emulatorEndpoint = builder.emulatorEndpoint;
         this.serviceAccountKeyFile = builder.serviceAccountKeyFile;
+        this.openTelemetryTracing = builder.openTelemetryTracing;
         this.parallelism = builder.parallelism;
         this.lineage = lineage;
     }
@@ -117,6 +119,9 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         Sink<RowData> sink = builder.build();
         return SinkV2Provider.of(lineage == null ? sink : lineage.sink(sink), parallelism);
     }
@@ -132,6 +137,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
                 .endpoint(endpoint)
                 .emulatorEndpoint(emulatorEndpoint)
                 .serviceAccountKeyFile(serviceAccountKeyFile)
+                .openTelemetryTracing(openTelemetryTracing)
                 .parallelism(parallelism)
                 .build(lineage);
     }
@@ -158,6 +164,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
                 && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(parallelism, that.parallelism)
                 && Objects.equals(lineage, that.lineage);
     }
@@ -173,6 +180,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
                 endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
+                openTelemetryTracing,
                 parallelism,
                 lineage);
     }
@@ -187,6 +195,7 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
         @Nullable private String endpoint;
         @Nullable private String emulatorEndpoint;
         @Nullable private String serviceAccountKeyFile;
+        private boolean openTelemetryTracing;
         @Nullable private Integer parallelism;
 
         private Builder() {}
@@ -236,6 +245,15 @@ public final class FirestoreDynamicSink implements DynamicTableSink {
         /** Sets the service-account key file, or {@code null} for application default ones. */
         public Builder serviceAccountKeyFile(@Nullable String serviceAccountKeyFile) {
             this.serviceAccountKeyFile = serviceAccountKeyFile;
+            return this;
+        }
+
+        /**
+         * Sets whether the writers trace their client calls into the TaskManager's global
+         * OpenTelemetry instance.
+         */
+        public Builder openTelemetryTracing(boolean openTelemetryTracing) {
+            this.openTelemetryTracing = openTelemetryTracing;
             return this;
         }
 

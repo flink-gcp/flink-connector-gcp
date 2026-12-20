@@ -30,12 +30,16 @@ import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.FirestoreMetricNames;
 import io.github.flink.gcp.connector.firestore.sink.serializer.FirestoreWriteSerializationSchema;
 import io.github.flink.gcp.connector.testutils.StubWriterInitContext;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -85,9 +89,10 @@ class FirestoreBulkWriterSinkTest {
                         () ->
                                 sink.createWriter(
                                         new StubWriterInitContext(0),
-                                        policy -> {
-                                            throw new IOException("no client");
-                                        }))
+                                        openTelemetry ->
+                                                policy -> {
+                                                    throw new IOException("no client");
+                                                }))
                 .isInstanceOf(IOException.class)
                 .hasMessage("no client");
         assertThat(EVENTS).containsExactly("open", "close");
@@ -152,6 +157,97 @@ class FirestoreBulkWriterSinkTest {
             assertThat(vertex).isNotInstanceOf(SourceLineageVertex.class);
             assertThat(vertex.datasets()).isEmpty();
         }
+    }
+
+    @Test
+    void theWriterResolvesTheTracingSupplierOnceAndHandsTheInstanceToTheFactory() {
+        EVENTS.clear();
+        SUPPLIER_CALLS.set(0);
+        List<OpenTelemetry> handedOver = new ArrayList<>();
+        FirestoreBulkWriterSink<String> sink =
+                (FirestoreBulkWriterSink<String>)
+                        FirestoreSink.<String>builder()
+                                .database(DATABASE)
+                                .serializer(SERIALIZER)
+                                .failedWriteHandler(recordingHandler())
+                                .enableOpenTelemetryTracing(FirestoreBulkWriterSinkTest::countedSdk)
+                                .build();
+
+        // The factory stops the creation once it has the instance, so no client is needed.
+        assertThatThrownBy(
+                        () ->
+                                sink.createWriter(
+                                        new StubWriterInitContext(0),
+                                        openTelemetry -> {
+                                            handedOver.add(openTelemetry);
+                                            return policy -> {
+                                                throw new IOException("stop here");
+                                            };
+                                        }))
+                .hasMessage("stop here");
+        assertThat(SUPPLIER_CALLS).hasValue(1);
+        assertThat(handedOver).containsExactly(SDK);
+        assertThat(EVENTS).containsExactly("open", "close");
+    }
+
+    @Test
+    void withoutTracingTheWriterHandsNoInstance() {
+        List<OpenTelemetry> handedOver = new ArrayList<>();
+        FirestoreBulkWriterSink<String> sink = sinkWithHandler(recordingHandler());
+
+        assertThatThrownBy(
+                        () ->
+                                sink.createWriter(
+                                        new StubWriterInitContext(0),
+                                        openTelemetry -> {
+                                            handedOver.add(openTelemetry);
+                                            return policy -> {
+                                                throw new IOException("stop here");
+                                            };
+                                        }))
+                .hasMessage("stop here");
+        assertThat(handedOver).containsExactly((OpenTelemetry) null);
+    }
+
+    @Test
+    void aNoOpInstanceFailsTheWriterBeforeItsClientAndReleasesTheHandler() {
+        EVENTS.clear();
+        List<OpenTelemetry> handedOver = new ArrayList<>();
+        FirestoreBulkWriterSink<String> sink =
+                (FirestoreBulkWriterSink<String>)
+                        FirestoreSink.<String>builder()
+                                .database(DATABASE)
+                                .serializer(SERIALIZER)
+                                .failedWriteHandler(recordingHandler())
+                                .enableOpenTelemetryTracing(OpenTelemetry::noop)
+                                .build();
+
+        assertThatThrownBy(
+                        () ->
+                                sink.createWriter(
+                                        new StubWriterInitContext(0),
+                                        openTelemetry -> {
+                                            handedOver.add(openTelemetry);
+                                            return policy -> null;
+                                        }))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
+        assertThat(handedOver).isEmpty();
+        assertThat(EVENTS).containsExactly("open", "close");
+    }
+
+    /** One SDK for the whole class: the tests only compare it by identity and never export. */
+    private static final OpenTelemetry SDK =
+            OpenTelemetrySdk.builder()
+                    .setTracerProvider(SdkTracerProvider.builder().build())
+                    .build();
+
+    private static final AtomicInteger SUPPLIER_CALLS = new AtomicInteger();
+
+    /** The supplier the tracing tests take; a static method reference captures nothing. */
+    private static OpenTelemetry countedSdk() {
+        SUPPLIER_CALLS.incrementAndGet();
+        return SDK;
     }
 
     private static FirestoreBulkWriterSink<String> sinkWithHandler(

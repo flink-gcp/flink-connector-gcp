@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.firestore.sql;
 
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.TableEnvironment;
+import org.apache.flink.util.ExceptionUtils;
 
 import com.google.cloud.Timestamp;
 import com.google.cloud.firestore.DocumentReference;
@@ -25,6 +26,8 @@ import com.google.cloud.firestore.DocumentSnapshot;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreOptions;
 import com.google.cloud.firestore.GeoPoint;
+import io.github.flink.gcp.connector.firestore.DatabaseDestination;
+import io.github.flink.gcp.connector.firestore.sink.FirestoreSink;
 import io.github.flink.gcp.connector.testutils.firestore.FirestoreEmulatorContainers;
 import io.github.flink.gcp.connector.testutils.sql.AbstractSqlConnectorSmokeITCase;
 import io.github.flink.gcp.connector.testutils.sql.ShadedJar;
@@ -39,6 +42,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Runs a SQL insert through the shaded classes against the Firestore emulator.
@@ -127,5 +131,79 @@ class FirestoreSqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
         assertThat(stored.getBlob("logo").toBytes()).containsExactly(0xCA, 0xFE);
         assertThat(stored.getTimestamp("opened"))
                 .isEqualTo(Timestamp.ofTimeSecondsAndNanos(1_700_000_000L, 123_000_000));
+    }
+
+    /**
+     * The jar relocates the OpenTelemetry API, so nothing outside it can supply the instance the
+     * client would record into, and the option is refused when the job is planned, in either
+     * direction, rather than accepted and left producing nothing. Only this jar can show it: the
+     * check reads the relocated class name, which the connector module's own tests never see.
+     */
+    @Test
+    void openTelemetryTracingIsRefusedWhenTheJobIsPlanned() {
+        TableEnvironment tEnv = TableEnvironment.create(EnvironmentSettings.inBatchMode());
+        tEnv.executeSql(
+                "CREATE TABLE traced (id STRING NOT NULL, PRIMARY KEY (id) NOT ENFORCED) WITH (\n"
+                        + "  'connector' = 'firestore',\n"
+                        + "  'project' = '"
+                        + PROJECT
+                        + "',\n"
+                        + "  'collection' = 'traced',\n"
+                        + "  'emulator-endpoint' = '"
+                        + EMULATOR.getEmulatorEndpoint()
+                        + "',\n"
+                        + "  'opentelemetry-tracing.enabled' = 'true'\n"
+                        + ")");
+
+        String refusal =
+                "Option 'opentelemetry-tracing.enabled' = 'true' cannot be used with the"
+                        + " flink-sql-connector-gcp-firestore jar.";
+        assertThatThrownBy(() -> tEnv.executeSql("INSERT INTO traced VALUES ('a')"))
+                .hasStackTraceContaining(refusal);
+        assertThatThrownBy(() -> tEnv.executeSql("SELECT id FROM traced").collect())
+                .hasStackTraceContaining(refusal);
+
+        // The refusal removes an option outright, so it comes before the endpoint's grammar.
+        tEnv.executeSql(
+                "CREATE TABLE malformed (id STRING NOT NULL, PRIMARY KEY (id) NOT ENFORCED) WITH (\n"
+                        + "  'connector' = 'firestore',\n"
+                        + "  'project' = '"
+                        + PROJECT
+                        + "',\n"
+                        + "  'collection' = 'traced',\n"
+                        + "  'emulator-endpoint' = 'no-port',\n"
+                        + "  'opentelemetry-tracing.enabled' = 'true'\n"
+                        + ")");
+        for (String statement :
+                new String[] {"INSERT INTO malformed VALUES ('a')", "SELECT id FROM malformed"}) {
+            assertThatThrownBy(() -> tEnv.executeSql(statement).collect())
+                    .as(statement)
+                    .hasStackTraceContaining(refusal)
+                    .satisfies(
+                            e ->
+                                    assertThat(ExceptionUtils.stringifyException(e))
+                                            .doesNotContain("emulator-endpoint must be"));
+        }
+    }
+
+    /**
+     * A DataStream job built against this jar meets the same refusal from the builder. The
+     * connector's own packages are not relocated, so the builder is reachable here without naming
+     * an OpenTelemetry type. The source builder makes the same check, but its deserializer names a
+     * relocated client-library type, which this test cannot implement.
+     */
+    @Test
+    void openTelemetryTracingIsRefusedByTheSinkBuilder() {
+        assertThatThrownBy(
+                        () ->
+                                FirestoreSink.<String>builder()
+                                        .database(DatabaseDestination.of(PROJECT))
+                                        .serializer((element, context) -> null)
+                                        .enableOpenTelemetryTracing()
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(
+                        "enableOpenTelemetryTracing(...) cannot be used with the"
+                                + " flink-sql-connector-gcp-firestore jar.");
     }
 }

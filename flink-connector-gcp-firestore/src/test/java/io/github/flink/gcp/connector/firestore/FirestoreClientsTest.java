@@ -17,10 +17,13 @@
 package io.github.flink.gcp.connector.firestore;
 
 import com.google.api.core.ApiFunction;
+import com.google.api.core.ApiFuture;
 import com.google.api.gax.grpc.GrpcTransportChannel;
 import com.google.api.gax.grpc.InstantiatingGrpcChannelProvider;
+import com.google.auth.Credentials;
 import com.google.auth.oauth2.AccessToken;
 import com.google.auth.oauth2.GoogleCredentials;
+import com.google.cloud.firestore.DocumentSnapshot;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreOptions;
 import com.google.cloud.firestore.spi.v1.FirestoreRpc;
@@ -34,6 +37,14 @@ import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.testutils.FirstByteServer;
 import io.github.flink.gcp.connector.testutils.LogCapture;
 import io.grpc.ManagedChannelBuilder;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.api.trace.SpanKind;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.testing.exporter.InMemorySpanExporter;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.data.SpanData;
+import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +64,7 @@ import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -66,7 +78,14 @@ class FirestoreClientsTest {
 
     /** The library reads the variable in every build below, which the tests model on their own. */
     @BeforeAll
-    static void theEmulatorVariableIsUnset() {
+    static void theLibrarysVariablesAreUnset() {
+        String tracingSwitch = System.getenv(FirestoreTracing.ENABLE_TRACING_VARIABLE);
+        assertThat(FirestoreTracing.turnsTracingOff(tracingSwitch))
+                .as(
+                        "%s is set to '%s', and the client library would record no spans for the"
+                                + " tracing tests here; unset it to run these tests",
+                        FirestoreTracing.ENABLE_TRACING_VARIABLE, tracingSwitch)
+                .isFalse();
         assertThat(System.getenv(FirestoreClients.EMULATOR_HOST_VARIABLE))
                 .as(
                         "%s is set, and the client library would read it in every build here;"
@@ -79,7 +98,11 @@ class FirestoreClientsTest {
     void theDatabaseReachesTheSettings() {
         FirestoreOptions settings =
                 FirestoreClients.settings(
-                                DATABASE, ClientEndpoint.serviceDefault(), credentials(), null)
+                                DATABASE,
+                                ClientEndpoint.serviceDefault(),
+                                credentials(),
+                                null,
+                                null)
                         .build();
 
         assertThat(settings.getProjectId()).isEqualTo("p");
@@ -94,6 +117,7 @@ class FirestoreClientsTest {
                                         DATABASE,
                                         ClientEndpoint.emulator(EMULATOR),
                                         credentials(),
+                                        null,
                                         null))
                 .isInstanceOf(IllegalArgumentException.class);
     }
@@ -140,7 +164,11 @@ class FirestoreClientsTest {
                 };
         FirestoreOptions.Builder settings =
                 FirestoreClients.settings(
-                                DATABASE, ClientEndpoint.serviceDefault(), credentials(), null)
+                                DATABASE,
+                                ClientEndpoint.serviceDefault(),
+                                credentials(),
+                                null,
+                                null)
                         .setChannelProvider(
                                 FirestoreSettings.defaultGrpcTransportProviderBuilder()
                                         .setChannelConfigurator(library)
@@ -192,6 +220,7 @@ class FirestoreClientsTest {
                                                     DATABASE,
                                                     ClientEndpoint.serviceDefault(),
                                                     credentials(),
+                                                    null,
                                                     null),
                                             null,
                                             lease)
@@ -225,7 +254,11 @@ class FirestoreClientsTest {
                 ServiceEndpoint.parse("https://my-localhost-proxy.example:8443", "endpoint");
         FirestoreOptions.Builder settings =
                 FirestoreClients.settings(
-                                DATABASE, ClientEndpoint.service(service), credentials(), null)
+                                DATABASE,
+                                ClientEndpoint.service(service),
+                                credentials(),
+                                null,
+                                null)
                         .setChannelProvider(
                                 FirestoreSettings.defaultGrpcTransportProviderBuilder()
                                         .setChannelConfigurator(library)
@@ -274,7 +307,7 @@ class FirestoreClientsTest {
                                         DATABASE,
                                         endpoint,
                                         FirestoreClients.settings(
-                                                DATABASE, endpoint, credentials(), null),
+                                                DATABASE, endpoint, credentials(), null, null),
                                         variable ->
                                                 FirestoreClients.EMULATOR_HOST_VARIABLE.equals(
                                                                 variable)
@@ -310,7 +343,8 @@ class FirestoreClientsTest {
                     FirestoreClients.open(
                             DATABASE,
                             endpoint,
-                            FirestoreClients.settings(DATABASE, endpoint, credentials(), null),
+                            FirestoreClients.settings(
+                                    DATABASE, endpoint, credentials(), null, null),
                             variable -> null)) {
                 assertThat(server.firstByte(client.client().document("c/d").get()))
                         .isEqualTo(FirstByteServer.TLS_HANDSHAKE);
@@ -331,7 +365,7 @@ class FirestoreClientsTest {
             FirestoreOptions options =
                     FirestoreClients.emulatorOptions(
                             FirestoreClients.settings(
-                                    DATABASE, ClientEndpoint.emulator(EMULATOR), null, null),
+                                    DATABASE, ClientEndpoint.emulator(EMULATOR), null, null, null),
                             EMULATOR,
                             channel.client());
             FirestoreRpc rpc = (FirestoreRpc) options.getRpc();
@@ -386,7 +420,11 @@ class FirestoreClientsTest {
         // The factory goes in through the settings, where a caller would set one.
         FirestoreOptions.Builder settings =
                 FirestoreClients.settings(
-                                DATABASE, ClientEndpoint.serviceDefault(), credentials(), null)
+                                DATABASE,
+                                ClientEndpoint.serviceDefault(),
+                                credentials(),
+                                null,
+                                null)
                         .setTransportOptions(
                                 GrpcTransportOptions.newBuilder()
                                         .setExecutorFactory(executors)
@@ -426,7 +464,7 @@ class FirestoreClientsTest {
                         DATABASE,
                         ClientEndpoint.emulator(endpoint),
                         FirestoreClients.settings(
-                                DATABASE, ClientEndpoint.emulator(endpoint), null, null),
+                                DATABASE, ClientEndpoint.emulator(endpoint), null, null, null),
                         variable -> null)) {
             assertThat(client.client().getOptions().getEmulatorHost()).isEqualTo(emulatorHost);
         }
@@ -480,13 +518,177 @@ class FirestoreClientsTest {
                         DATABASE,
                         ClientEndpoint.serviceDefault(),
                         FirestoreClients.settings(
-                                DATABASE, ClientEndpoint.serviceDefault(), credentials(), null));
+                                DATABASE,
+                                ClientEndpoint.serviceDefault(),
+                                credentials(),
+                                null,
+                                null));
         try {
             assertThat(GrpcEventLoops.isRunning()).as("the client's lease").isTrue();
         } finally {
             client.close();
         }
         assertThat(GrpcEventLoops.isRunning()).as("the lease was released").isFalse();
+    }
+
+    /**
+     * With tracing off the settings carry the no-op instance, so the client library, which traces
+     * by default, neither reads the global instance nor installs its gRPC interceptor; with it on
+     * they carry the instance the owner resolved (ADR-0227).
+     */
+    @Test
+    void theSettingsCarryTheResolvedInstanceOrTheNoOpOne() {
+        OpenTelemetry sdk = recordingSdk(InMemorySpanExporter.create());
+        for (ClientEndpoint endpoint :
+                List.of(ClientEndpoint.serviceDefault(), ClientEndpoint.emulator(EMULATOR))) {
+            Credentials credentials = endpoint.isEmulator() ? null : credentials();
+            assertThat(
+                            FirestoreClients.settings(DATABASE, endpoint, credentials, null, null)
+                                    .build()
+                                    .getOpenTelemetryOptions()
+                                    .getOpenTelemetry())
+                    .isSameAs(OpenTelemetry.noop());
+            assertThat(
+                            FirestoreClients.settings(DATABASE, endpoint, credentials, null, sdk)
+                                    .build()
+                                    .getOpenTelemetryOptions()
+                                    .getOpenTelemetry())
+                    .isSameAs(sdk);
+        }
+    }
+
+    /**
+     * Opening clients with tracing off leaves the global instance unregistered, so a component that
+     * registers an SDK afterwards, in the same class loader, still can. Given no instance, the
+     * client library read the global one in every build of its settings, which registers the no-op
+     * instance when nothing else has and makes that later registration throw. {@code resetForTest}
+     * gives the global state of a fresh JVM.
+     */
+    @Test
+    void clientsOpenedWithTracingOffLeaveTheGlobalInstanceForALaterRegistration() throws Exception {
+        GlobalOpenTelemetry.resetForTest();
+        OpenTelemetrySdk sdk = recordingSdk(InMemorySpanExporter.create());
+        try {
+            ClientEndpoint emulator = ClientEndpoint.emulator(EMULATOR);
+            try (GrpcEventLoops.LeasedClient<Firestore> service =
+                            FirestoreClients.open(
+                                    DATABASE,
+                                    ClientEndpoint.serviceDefault(),
+                                    FirestoreClients.settings(
+                                            DATABASE,
+                                            ClientEndpoint.serviceDefault(),
+                                            credentials(),
+                                            null,
+                                            null),
+                                    variable -> null);
+                    GrpcEventLoops.LeasedClient<Firestore> emulated =
+                            FirestoreClients.open(
+                                    DATABASE,
+                                    emulator,
+                                    FirestoreClients.settings(DATABASE, emulator, null, null, null),
+                                    variable -> null)) {
+                assertThat(service.client()).isNotNull();
+                assertThat(emulated.client()).isNotNull();
+            }
+
+            GlobalOpenTelemetry.set(sdk);
+            assertThat(GlobalOpenTelemetry.getTracerProvider().get("probe"))
+                    .isNotSameAs(OpenTelemetry.noop().getTracerProvider().get("probe"));
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+            sdk.close();
+        }
+    }
+
+    /**
+     * On the service path the client library's gRPC interceptor reaches the channel the connector
+     * puts on its event-loop group, so an RPC records a {@code CLIENT} span into the resolved
+     * instance; with tracing off nothing is recorded, though an SDK is registered as the global
+     * instance. The RPC is never answered: the server closes the connection after its first byte,
+     * and the client's close ends the call, which ends its span.
+     */
+    @Test
+    void theServicePathRecordsClientSpansOnlyIntoTheResolvedInstance() throws Exception {
+        InMemorySpanExporter resolved = InMemorySpanExporter.create();
+        InMemorySpanExporter global = InMemorySpanExporter.create();
+        OpenTelemetrySdk resolvedSdk = recordingSdk(resolved);
+        OpenTelemetrySdk globalSdk = recordingSdk(global);
+        GlobalOpenTelemetry.resetForTest();
+        GlobalOpenTelemetry.set(globalSdk);
+        try {
+            getThroughTheServicePath(resolvedSdk);
+            assertThat(awaitClientSpans(resolved))
+                    .as("%s", resolved.getFinishedSpanItems())
+                    .isNotEmpty()
+                    .allSatisfy(
+                            span ->
+                                    assertThat(span.getName())
+                                            .isEqualTo(
+                                                    "google.firestore.v1.Firestore/"
+                                                            + "BatchGetDocuments"));
+
+            getThroughTheServicePath(null);
+            // The traced half shows the spans end once the call has; give an untraced one a
+            // margin beyond that before reading the global exporter's emptiness.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+            while (System.nanoTime() < deadline) {
+                assertThat(global.getFinishedSpanItems()).isEmpty();
+                Thread.sleep(50);
+            }
+        } finally {
+            GlobalOpenTelemetry.resetForTest();
+            resolvedSdk.close();
+            globalSdk.close();
+        }
+    }
+
+    private static void getThroughTheServicePath(@Nullable OpenTelemetry openTelemetry)
+            throws Exception {
+        try (FirstByteServer server = new FirstByteServer(InetAddress.getByName("localhost"))) {
+            ClientEndpoint endpoint =
+                    ClientEndpoint.service(
+                            ServiceEndpoint.parse("localhost:" + server.port(), "endpoint"));
+            try (GrpcEventLoops.LeasedClient<Firestore> client =
+                    FirestoreClients.open(
+                            DATABASE,
+                            endpoint,
+                            FirestoreClients.settings(
+                                    DATABASE, endpoint, credentials(), null, openTelemetry),
+                            variable -> null)) {
+                ApiFuture<DocumentSnapshot> call = client.client().document("c/d").get();
+                assertThat(server.firstByte(call)).isEqualTo(FirstByteServer.TLS_HANDSHAKE);
+                // Cancelled rather than awaited: the close drops a retry gax has scheduled without
+                // completing the call (ADR-0208). Each attempt's span ends when its RPC does.
+                call.cancel(true);
+            }
+        }
+    }
+
+    /** The finished {@code CLIENT} spans, once gRPC has delivered the cancelled call's close. */
+    private static List<SpanData> awaitClientSpans(InMemorySpanExporter exporter)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        List<SpanData> spans;
+        do {
+            spans =
+                    exporter.getFinishedSpanItems().stream()
+                            .filter(span -> span.getKind() == SpanKind.CLIENT)
+                            .collect(Collectors.toList());
+            if (!spans.isEmpty()) {
+                return spans;
+            }
+            Thread.sleep(50);
+        } while (System.nanoTime() < deadline);
+        return spans;
+    }
+
+    private static OpenTelemetrySdk recordingSdk(InMemorySpanExporter exporter) {
+        return OpenTelemetrySdk.builder()
+                .setTracerProvider(
+                        SdkTracerProvider.builder()
+                                .addSpanProcessor(SimpleSpanProcessor.create(exporter))
+                                .build())
+                .build();
     }
 
     private static GoogleCredentials credentials() {
