@@ -195,6 +195,8 @@ The client library keys the pool by endpoint as well as by location and credenti
 
 The BigQuery client library can record OpenTelemetry spans for the calls it makes to the BigQuery API (REST).
 `enableOpenTelemetryTracing()` on `BigQuerySink.builder()` turns that on for the sink, and so does `'sink.opentelemetry-tracing.enabled' = 'true'` on a [table]({{< relref "docs/connectors/table/bigquery" >}}#sink-options).
+`enableQueryOpenTelemetryTracing()` on `BigQuerySource.builder()` turns it on for a source that runs a query, and so does `'scan.query-opentelemetry-tracing.enabled' = 'true'` on a [table]({{< relref "docs/connectors/table/bigquery" >}}#source-options).
+The two are separate because the sink's calls run on the TaskManagers and the source's on the JobManager, each recording into its own process's instance.
 Left unset, the client records no spans.
 
 ### What the sink traces
@@ -203,26 +205,38 @@ The traced calls are the sink's REST calls: table creation, schema look-ups and 
 Some of the sink's traffic stays untraced.
 The conditional label update that moves a CDC table between states is sent outside the client library, so the library's tracing never sees it.
 The Storage Write API connections and the Cloud Storage staging of `FILE_LOADS` belong to other client libraries, which this setting does not reach.
-A source's calls are not traced either.
+A source's calls are traced only by the source's own setting.
+
+### What the query source traces
+
+The traced calls are the REST calls a [`query(...)` or `materializeViews()`](#reading-a-query-or-a-view) source makes to run its query: the view look-up, the query job's submission and its polling, the look-ups of a previous attempt's job under [`reuseQueryResultWithin(...)`](#reusing-the-query-job-across-a-failover), and the look-up and expiration of a result table in a named `queryResultDataset(...)`.
+The Storage Read API session and streams that read the rows belong to another client library, which this setting does not reach.
+A source reading a `table(...)` without `materializeViews()` makes no REST call, so the builder refuses the method there and the table refuses the option, rather than accepting a setting that would record nothing.
+
+These calls run in the source's split enumerator, so their spans are recorded on the JobManager.
+A job restored from a checkpoint taken after the source finished planning reads the session that plan created and runs no query, so it records nothing; one restored from an earlier checkpoint plans, and records, again.
 
 ### Where the instance comes from
 
-Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
-An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs, for example through `env.java.opts.taskmanager`, provides that instance, and so does code that registers a global SDK on the TaskManager before the job's BigQuery sink writers and committers start.
+Without an argument, the client records into the global OpenTelemetry instance of the process that makes the calls, which `GlobalOpenTelemetry.get()` returns there: each TaskManager for the sink, and the JobManager for the query source.
+An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to those JVMs, for example through `env.java.opts.taskmanager` or `env.java.opts.jobmanager`, provides that instance, and so does code that registers a global SDK in that process before the job's BigQuery sink writers and committers, or its source's split enumerator, start.
 Such code must run in the class loader the connector loads the OpenTelemetry API from, which is the job's own when the job jar bundles the API, as the plain artifact's dependencies do.
 A global the job's `main()` registers does not reach a TaskManager in another JVM, because `main()` runs on the client or the JobManager.
 
-`enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead.
+`enableOpenTelemetryTracing(OpenTelemetrySupplier)` and `enableQueryOpenTelemetryTracing(OpenTelemetrySupplier)` record into an instance the job supplies instead.
 `OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`, which the plain artifact depends on.
-The supplier is serialized with the job and called on the TaskManager: once by each Storage Write API writer as it starts, and under `FILE_LOADS` once by each committer as it is created, whose commit workers then share the instance.
-A `FILE_LOADS` writer only stages files and does not call it.
-The connector never closes the instance, so the supplier must return one that outlives the writer or committer, such as one held in a static field; the [Pub/Sub page]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) describes what such an SDK needs on a session cluster.
+The supplier is serialized with the job and called where the calls are made.
+On the TaskManager, each Storage Write API writer calls it once as it starts, and under `FILE_LOADS` each committer calls it once as it is created, whose commit workers then share the instance; a `FILE_LOADS` writer only stages files and does not call it.
+On the JobManager, the query source calls it when its split enumerator makes its first REST call, and keeps the client built from the instance for as long as the JobManager keeps the source object.
+Under the default scheduler, an enumerator rebuilt after a failover reuses that client and does not call the supplier again; the adaptive scheduler deserializes a new source object at every restart, as a new JobManager does, and its enumerator calls the supplier again if it has to plan again, as does the next call after one that the supplier failed.
+The source's readers do not call it.
+The connector never closes the instance, so the supplier must return one that outlives the writer, committer or enumerator, such as one held in a static field; the [Pub/Sub page]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) describes what such an SDK needs on a session cluster.
 
-A writer or committer whose instance has a no-op tracer provider fails to start, naming the cause.
+An instance with a no-op tracer provider is refused with a message naming the cause: a writer or committer that receives one fails to start, and a query source's enumerator fails its planning, which fails the job.
 That is what the global instance is when no agent is attached and nothing registered one, and tracing that was asked for and then records nothing would otherwise go unnoticed.
 
 The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
-The option and the builder method are refused there when the job is planned; use the plain `flink-connector-gcp-bigquery` artifact with its dependencies for tracing.
+The options and the builder methods are refused there when the job is planned; use the plain `flink-connector-gcp-bigquery` artifact with its dependencies for tracing.
 
 ### What the client records
 
@@ -230,7 +244,7 @@ The spans are the client library's, and their names and attributes may change wi
 A call such as table creation records three nested spans: one named after the API method, such as `com.google.cloud.bigquery.BigQuery.createTable`, one for the library's retry helper, and one for the request, of kind `CLIENT`, such as `com.google.cloud.bigquery.BigQueryRpc.createTable`.
 A query, which the CDC table contract runs, records further method spans above them.
 When the library retries a failed request, each attempt adds a request span under the same two outer spans; a call the connector itself retries records all three again.
-The connector polls a job with one `getJob` call at a time, so a `FILE_LOADS` job records a span per poll and no span covers the whole time the job runs.
+The connector polls a job with one `getJob` call at a time, so a `FILE_LOADS` job or a source's query job records a span per poll and no span covers the whole time the job runs.
 
 The spans carry resource names, job ids and locations, and the request span carries the full request URL, with only its user information and five named query parameters, such as signatures, redacted.
 A request the service answers with an error marks its span as an error and carries the service's error message and its error reason, or the HTTP status code when it gives none, as attributes rather than as an exception event; a request that fails without a response records the exception.
@@ -246,6 +260,20 @@ Untraced, the client library fetches that job and the committer attaches to it.
 Traced, the library's tracing fails on the job it fetches, which carries no status ([googleapis/google-cloud-java#15650](https://github.com/googleapis/google-cloud-java/issues/15650)).
 The commit then fails as a failed load does, and the restart is one an untraced sink does not make.
 On recovery the restored committables are committed again, as [File loads](#file-loads) describes: they re-attach to the job by its id if it is running or succeeded, and probe past it if it failed. A conflict during a stop-with-savepoint fails the stop, with the consequences described there.
+
+### A query job submission the tracing breaks
+
+The query source names every job it submits, so the client library meets the same conflict there.
+It happens when the response to a submission is lost and the library's retry finds the job the first request created, or, under [`reuseQueryResultWithin(...)`](#reusing-the-query-job-across-a-failover), when another attempt submits the same id after this one looked for it.
+Untraced, the library fetches the job and the source attaches to it, provided the library's look-up finds the job: that look-up names the job's location only when the source sets `queryLocation(...)`, and without one it does not find a job in a single region (measured against `us-central1`), so such a query fails here traced or not.
+Traced, the library's tracing fails on the job it fetches, for the same reason as above.
+The source's planning then fails, and with it the job, which an untraced source would not do; the job then restarts as its restart strategy allows.
+
+What a restart costs depends on the job id.
+With the default random id, the restarted attempt runs the query again under a new id, as any re-plan before the first checkpoint does, while the first job runs on in BigQuery; [Reusing the query job across a failover](#reusing-the-query-job-across-a-failover) describes what a repeated query costs.
+In a named `queryResultDataset(...)`, the first job's result table is then never given the connector's one-day expiration, and it stays until the dataset's default table expiration, if one is set, or until someone removes it.
+Under `reuseQueryResultWithin(...)`, the restarted attempt finds the job under its id and re-attaches to it if it is running or succeeded, or probes past it if it failed.
+The connector does not work around the library in either case.
 
 ## Source
 

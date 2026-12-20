@@ -25,6 +25,8 @@ import com.google.cloud.bigquery.BigQuery;
 import com.google.cloud.bigquery.FieldValueList;
 import com.google.cloud.bigquery.QueryJobConfiguration;
 import com.google.cloud.bigquery.TableId;
+import io.github.flink.gcp.connector.bigquery.source.BigQuerySource;
+import io.github.flink.gcp.connector.bigquery.source.serializer.BigQueryRowDeserializationSchema;
 import io.github.flink.gcp.connector.testutils.ContainerExitCheck;
 import io.github.flink.gcp.connector.testutils.bigquery.BigQueryEmulatorContainers;
 import io.github.flink.gcp.connector.testutils.sql.AbstractSqlConnectorSmokeITCase;
@@ -37,6 +39,7 @@ import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -194,6 +197,58 @@ class BigQuerySqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
                 .hasStackTraceContaining(
                         "Option 'sink.opentelemetry-tracing.enabled' = 'true' cannot be used with"
                                 + " the flink-sql-connector-gcp-bigquery jar.");
+    }
+
+    /** The source's option is refused the same way, when a query reading the table is planned. */
+    @Test
+    void queryOpenTelemetryTracingIsRefusedWhenTheStatementIsPlanned() {
+        TableEnvironment tEnv = TableEnvironment.create(EnvironmentSettings.inBatchMode());
+        tEnv.executeSql(
+                "CREATE TABLE traced (name STRING) "
+                        + withOptions(
+                                "sql_tracing",
+                                Map.of(
+                                        "scan.materialize-views",
+                                        "true",
+                                        "scan.query-opentelemetry-tracing.enabled",
+                                        "true")));
+
+        assertThatThrownBy(() -> tEnv.executeSql("SELECT * FROM traced"))
+                .hasStackTraceContaining(
+                        "Option 'scan.query-opentelemetry-tracing.enabled' = 'true' cannot be used"
+                                + " with the flink-sql-connector-gcp-bigquery jar.");
+    }
+
+    /**
+     * A DataStream job built against this jar meets the same refusal from the source builder,
+     * naming its own method. The connector's own packages are not relocated, so the builder is
+     * reachable here without naming an OpenTelemetry type; the deserializer is a proxy because the
+     * jar relocates Avro, whose types a real one would name.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void queryOpenTelemetryTracingIsRefusedByTheBuilder() {
+        BigQueryRowDeserializationSchema<Object> deserializer =
+                (BigQueryRowDeserializationSchema<Object>)
+                        Proxy.newProxyInstance(
+                                getClass().getClassLoader(),
+                                new Class<?>[] {BigQueryRowDeserializationSchema.class},
+                                (proxy, method, args) -> {
+                                    throw new UnsupportedOperationException(method.getName());
+                                });
+
+        assertThatThrownBy(
+                        () ->
+                                BigQuerySource.builder()
+                                        .query("SELECT 1")
+                                        .parentProject(PROJECT)
+                                        .deserializer(deserializer)
+                                        .enableQueryOpenTelemetryTracing()
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(
+                        "enableQueryOpenTelemetryTracing(...) cannot be used with the"
+                                + " flink-sql-connector-gcp-bigquery jar.");
     }
 
     private static String qualified(String table) {

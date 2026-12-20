@@ -984,7 +984,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   That target bounds neither the retained response block nor decoded-object heap, and Flink may hold
   `(source.reader.element.queue.capacity + 2)` batches per reader.
 
-## OpenTelemetry tracing (`docs/adr/0222`, `docs/adr/0214`, #2457)
+## OpenTelemetry tracing (`docs/adr/0222`, `docs/adr/0214`, #2457, #2558)
 
 - REST tracing is the client library's: set `setEnableOpenTelemetryTracing(true)` and
   `setOpenTelemetryTracer` together, through `BigQueryTableAdmin`'s option factories, never the
@@ -994,14 +994,22 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   (inside the failure-handler guard) and once per `FILE_LOADS` committer, outside the lazy worker
   factory. The `FILE_LOADS` writer makes no REST call and must not resolve it.
 - The table key is `sink.opentelemetry-tracing.enabled`, direction-prefixed because the source's
-  REST calls run on the JobManager. Do not trace the query runner from the sink's setting; its
-  own switch is #2558.
+  REST calls run on the JobManager. Do not trace the query runner from the sink's setting.
+- The query source's switch is `enableQueryOpenTelemetryTracing` and
+  `scan.query-opentelemetry-tracing.enabled`, for `query(...)` and `materializeViews()` only; a
+  direct table read refuses it in `build()`. Resolve its supplier in `BigQueryQueryRunner.client()`
+  under the guard, never in the builder or when an enumerator is created: an enumerator restored
+  after planning makes no REST call. Keep one `BigQueryTracing.TRACING` and widen its components string rather
+  than adding a constant.
 - The CDC conditional label update bypasses the library and stays untraced; Storage Read/Write
   tracing is #2553's question.
 - Traced, a `FILE_LOADS` submission that finds its job already there fails instead of attaching
   (googleapis/google-cloud-java#15650: the library's span reads the status its statistics-only
   re-fetch omits). Do not work around it in the runner (owner, 2026-12-20); the DataStream page
   documents the restart, and `BigQueryLoadJobRunnerTracingTest` fails once a release fixes it.
+  The query runner meets the same defect on a lost-response retry and under
+  `reuseQueryResultWithin`; it is documented, not worked around either, and
+  `BigQueryQueryRunnerTracingTest` holds both paths (#2561).
 
 ## Metrics (`docs/adr/0034`; conventions in the base module's detailed guidance)
 

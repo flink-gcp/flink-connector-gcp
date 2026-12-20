@@ -27,17 +27,19 @@ import java.io.Serializable;
  * Supplies the {@link OpenTelemetry} instance a connector's client library records its spans into
  * when the connector enables OpenTelemetry tracing.
  *
- * <p>The supplier is serialized with the job and called on the TaskManager, once for each runtime
- * component that owns the connector's clients, as that connector's builder documents. Return a
- * shared instance, such as one held in a static field: every such component calls the supplier, and
- * the connector never closes what it returns, so building a new SDK on each call would leave its
- * exporter running once the component is gone.
+ * <p>The supplier is serialized with the job and called at most once for each runtime component
+ * that owns the connector's clients, in the Flink process that runs that component, as that
+ * connector's builder documents: a TaskManager for a source reader, a sink writer or a committer,
+ * and the JobManager for a source's split enumerator. Return a shared instance, such as one held in
+ * a static field: every such component calls the supplier, and the connector never closes what it
+ * returns, so building a new SDK on each call would leave its exporter running once the component
+ * is gone.
  *
  * <p>A static field in the job jar lives as long as the job's class loader. On a session cluster
  * that loader is released when the job ends while an export thread the SDK started keeps running,
- * so shut such an SDK down on each TaskManager that created one when that TaskManager releases the
- * job's class loader, or use an OpenTelemetry Java agent, whose SDK belongs to the TaskManager
- * process.
+ * so shut such an SDK down in each process that created one when that process releases the job's
+ * class loader, or use an OpenTelemetry Java agent, whose SDK belongs to the process it is attached
+ * to.
  */
 @Public
 @FunctionalInterface
@@ -51,9 +53,9 @@ public interface OpenTelemetrySupplier extends Serializable {
     OpenTelemetry get();
 
     /**
-     * Returns a supplier of {@link GlobalOpenTelemetry#get()}, read on the TaskManager. An
-     * OpenTelemetry Java agent attached to the TaskManager provides that instance, as does a global
-     * instance registered there before the job's sources and sinks start.
+     * Returns a supplier of {@link GlobalOpenTelemetry#get()}, read in the Flink process that calls
+     * it. An OpenTelemetry Java agent attached to that process provides that instance, as does a
+     * global instance registered there before the component that calls the supplier starts.
      *
      * @return the supplier of the global instance
      */

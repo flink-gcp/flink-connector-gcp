@@ -33,8 +33,9 @@ import javax.annotation.Nullable;
  * <p>Two such cases are refused. In a {@code flink-sql-connector-gcp-*} jar the OpenTelemetry API
  * is relocated, so neither an OpenTelemetry Java agent nor any SDK outside the jar can supply the
  * instance the client records into; that is refused before the job is submitted. Elsewhere the
- * instance can still turn out to be the no-op one, which is known only on the TaskManager, so the
- * component that resolves the supplier refuses it there.
+ * instance can still turn out to be the no-op one, which is known only in the Flink process that
+ * runs the component resolving the supplier, a TaskManager or the JobManager, so that component
+ * refuses it there.
  *
  * <p>Applying the instance to a client's settings stays with each connector, because every client
  * library takes it differently, and so do the builder methods and the table option that enable
@@ -71,10 +72,9 @@ public final class ClientTracing {
      * @param module the word that names the connector's artifacts and its SQL jar's relocation
      *     root, such as {@code pubsub} for {@code flink-connector-gcp-pubsub}
      * @param client the client library's name in messages, such as {@code Pub/Sub}
-     * @param components the components that resolve the supplier, in messages, such as {@code
-     *     Pub/Sub sources and sinks}
-     * @return the checks for that connector; their refusals name the builder methods {@code
-     *     enableOpenTelemetryTracing}, the name every connector gives them (ADR-0137)
+     * @param components the components that resolve the supplier, in messages that name the Flink
+     *     processes running them, such as {@code Pub/Sub sources and sinks}
+     * @return the checks for that connector
      */
     public static ClientTracing of(String module, String client, String components) {
         return new ClientTracing(
@@ -120,20 +120,36 @@ public final class ClientTracing {
                         + " SDK outside the jar can supply the instance the %s client records"
                         + " its spans into, and the client would record none. Use the"
                         + " flink-connector-gcp-%s artifact with its dependencies instead, and"
-                        + " attach an OpenTelemetry Java agent to the TaskManagers.",
-                setting, module, client, module);
+                        + " attach an OpenTelemetry Java agent to the Flink processes that run the"
+                        + " job's %s.",
+                setting, module, client, module, components);
     }
 
     /**
-     * Refuses tracing in the connector's SQL jar, naming the builder method; a {@code null}
+     * Refuses tracing in the connector's SQL jar, naming the builder methods {@code
+     * enableOpenTelemetryTracing}, the name every connector gives them (ADR-0137); a {@code null}
      * supplier means tracing is off and passes.
      *
      * @param supplier the configured supplier, or {@code null} when tracing is off
      * @throws IllegalStateException if tracing is on in the connector's SQL jar
      */
     public void checkAvailable(@Nullable OpenTelemetrySupplier supplier) {
+        checkAvailable(supplier, "enableOpenTelemetryTracing");
+    }
+
+    /**
+     * Refuses tracing in the connector's SQL jar, naming the given builder methods, for a builder
+     * whose methods name what they trace as well; a {@code null} supplier means tracing is off and
+     * passes.
+     *
+     * @param supplier the configured supplier, or {@code null} when tracing is off
+     * @param method the name of the builder methods that enabled tracing, without parentheses
+     * @throws IllegalStateException if tracing is on in the connector's SQL jar
+     */
+    public void checkAvailable(@Nullable OpenTelemetrySupplier supplier, String method) {
+        Preconditions.checkNotNull(method, "method must not be null");
         if (supplier != null && isApiRelocated()) {
-            throw new IllegalStateException(relocatedApiMessage("enableOpenTelemetryTracing(...)"));
+            throw new IllegalStateException(relocatedApiMessage(method + "(...)"));
         }
     }
 
@@ -183,10 +199,10 @@ public final class ClientTracing {
                             "OpenTelemetry tracing is enabled, but the OpenTelemetry instance has"
                                     + " a no-op tracer provider, so the %s client would record no"
                                     + " spans. With the global instance, attach an OpenTelemetry"
-                                    + " Java agent to the TaskManagers, or register a global"
-                                    + " instance there before the job's %s start. With an"
-                                    + " OpenTelemetrySupplier, return an instance built with a"
-                                    + " tracer provider.",
+                                    + " Java agent to the Flink processes that run the job's %s,"
+                                    + " or register a global instance in them before those"
+                                    + " components start. With an OpenTelemetrySupplier, return"
+                                    + " an instance built with a tracer provider.",
                             client, components));
         }
         return openTelemetry;

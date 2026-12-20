@@ -87,6 +87,7 @@ public final class BigQueryDynamicSource
     @Nullable private final String queryResultKmsKeyName;
     @Nullable private final QueryPriority queryPriority;
     @Nullable private final Duration reuseQueryResultWithin;
+    private final boolean queryOpenTelemetryTracing;
     @Nullable private final String rowRestriction;
     @Nullable private final Instant snapshotTime;
     @Nullable private final Integer maxStreamCount;
@@ -121,6 +122,7 @@ public final class BigQueryDynamicSource
         this.queryResultKmsKeyName = builder.queryResultKmsKeyName;
         this.queryPriority = builder.queryPriority;
         this.reuseQueryResultWithin = builder.reuseQueryResultWithin;
+        this.queryOpenTelemetryTracing = builder.queryOpenTelemetryTracing;
         this.rowRestriction = builder.rowRestriction;
         this.snapshotTime = builder.snapshotTime;
         this.maxStreamCount = builder.maxStreamCount;
@@ -317,6 +319,9 @@ public final class BigQueryDynamicSource
                 BigQueryConnectorOptions.SCAN_REUSE_QUERY_RESULT_WITHIN.key(),
                 reuseQueryResultWithin,
                 builder::reuseQueryResultWithin);
+        if (queryOpenTelemetryTracing) {
+            builder.enableQueryOpenTelemetryTracing();
+        }
         OptionSetters.accept(
                 BigQueryConnectorOptions.SCAN_ROW_RESTRICTION.key(),
                 rowRestriction,
@@ -402,6 +407,7 @@ public final class BigQueryDynamicSource
                 .queryResultKmsKeyName(queryResultKmsKeyName)
                 .queryPriority(queryPriority)
                 .reuseQueryResultWithin(reuseQueryResultWithin)
+                .queryOpenTelemetryTracing(queryOpenTelemetryTracing)
                 .rowRestriction(rowRestriction)
                 .snapshotTime(snapshotTime)
                 .maxStreamCount(maxStreamCount)
@@ -447,6 +453,7 @@ public final class BigQueryDynamicSource
                 && Objects.equals(queryResultKmsKeyName, that.queryResultKmsKeyName)
                 && queryPriority == that.queryPriority
                 && Objects.equals(reuseQueryResultWithin, that.reuseQueryResultWithin)
+                && queryOpenTelemetryTracing == that.queryOpenTelemetryTracing
                 && Objects.equals(rowRestriction, that.rowRestriction)
                 && Objects.equals(snapshotTime, that.snapshotTime)
                 && Objects.equals(maxStreamCount, that.maxStreamCount)
@@ -480,6 +487,7 @@ public final class BigQueryDynamicSource
                 queryResultKmsKeyName,
                 queryPriority,
                 reuseQueryResultWithin,
+                queryOpenTelemetryTracing,
                 rowRestriction,
                 snapshotTime,
                 maxStreamCount,
@@ -526,6 +534,7 @@ public final class BigQueryDynamicSource
         @Nullable private String queryResultKmsKeyName;
         @Nullable private QueryPriority queryPriority;
         @Nullable private Duration reuseQueryResultWithin;
+        private boolean queryOpenTelemetryTracing;
         @Nullable private String rowRestriction;
         @Nullable private Instant snapshotTime;
         @Nullable private Integer maxStreamCount;
@@ -657,6 +666,18 @@ public final class BigQueryDynamicSource
          */
         public Builder reuseQueryResultWithin(@Nullable Duration reuseQueryResultWithin) {
             this.reuseQueryResultWithin = reuseQueryResultWithin;
+            return this;
+        }
+
+        /**
+         * Sets whether the client library records OpenTelemetry spans for the REST calls that run
+         * the source's query into the JobManager's global instance. Off when not set.
+         *
+         * @param queryOpenTelemetryTracing whether tracing is on
+         * @return this builder
+         */
+        public Builder queryOpenTelemetryTracing(boolean queryOpenTelemetryTracing) {
+            this.queryOpenTelemetryTracing = queryOpenTelemetryTracing;
             return this;
         }
 

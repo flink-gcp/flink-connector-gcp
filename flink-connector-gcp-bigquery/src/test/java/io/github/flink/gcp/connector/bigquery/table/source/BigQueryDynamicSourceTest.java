@@ -248,6 +248,7 @@ class BigQueryDynamicSourceTest {
         varied.put(
                 "reuseQueryResultWithin",
                 args -> args.reuseQueryResultWithin = Duration.ofMinutes(10));
+        varied.put("queryOpenTelemetryTracing", args -> args.queryOpenTelemetryTracing = true);
         varied.put("rowRestriction", args -> args.rowRestriction = "id > 0");
         varied.put("snapshotTime", args -> args.snapshotTime = Instant.EPOCH);
         varied.put("maxStreamCount", args -> args.maxStreamCount = 7);
@@ -293,6 +294,7 @@ class BigQueryDynamicSourceTest {
         @Nullable String queryResultKmsKeyName;
         @Nullable QueryPriority queryPriority;
         @Nullable Duration reuseQueryResultWithin;
+        boolean queryOpenTelemetryTracing;
         @Nullable String rowRestriction;
         @Nullable Instant snapshotTime;
         @Nullable Integer maxStreamCount;
@@ -321,6 +323,7 @@ class BigQueryDynamicSourceTest {
                     .queryResultKmsKeyName(queryResultKmsKeyName)
                     .queryPriority(queryPriority)
                     .reuseQueryResultWithin(reuseQueryResultWithin)
+                    .queryOpenTelemetryTracing(queryOpenTelemetryTracing)
                     .rowRestriction(rowRestriction)
                     .snapshotTime(snapshotTime)
                     .maxStreamCount(maxStreamCount)

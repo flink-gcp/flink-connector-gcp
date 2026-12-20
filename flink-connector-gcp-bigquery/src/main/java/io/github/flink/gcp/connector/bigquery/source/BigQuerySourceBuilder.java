@@ -26,6 +26,8 @@ import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.bigquery.BigQueryTracing;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.BigQueryReadEnumeratorState;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.DefaultReadSessionCreatorFactory;
@@ -116,6 +118,7 @@ public class BigQuerySourceBuilder<T> {
     @Nullable private ServiceEndpoint restEndpoint;
     @Nullable private EmulatorEndpoint emulatorEndpoint;
     @Nullable private EmulatorEndpoint emulatorRestEndpoint;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
     @Nullable private ReadSessionCreatorFactory sessionCreatorFactory;
     @Nullable private RowStreamOpener rowStreamOpener;
     @Nullable private QueryRunner queryRunner;
@@ -663,6 +666,51 @@ public class BigQuerySourceBuilder<T> {
         return this;
     }
 
+    /**
+     * Enables the BigQuery client library's OpenTelemetry tracing of the REST calls the source
+     * makes to run its query, recording into the global OpenTelemetry instance of the JobManager;
+     * see {@link #enableQueryOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public BigQuerySourceBuilder<T> enableQueryOpenTelemetryTracing() {
+        return enableQueryOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables the BigQuery client library's OpenTelemetry tracing of the REST calls the source
+     * makes to run its query, recording into the instance the supplier returns. Optional; when
+     * unset the client records no spans.
+     *
+     * <p>The REST calls are those of {@link #query(String)} and {@link #materializeViews()}: the
+     * view look-up, the query job's submission and its polling, the look-ups of a previous
+     * attempt's job under {@link #reuseQueryResultWithin(Duration)}, and the look-up and expiration
+     * of a result table in {@link #queryResultDataset(String)}. The Storage Read API calls that
+     * read the rows are not traced, so a source reading a {@link #table(TableDestination)} without
+     * {@link #materializeViews()}, which makes no REST call, refuses this setting.
+     *
+     * <p>The spans carry resource names, full request URLs and error messages. Each call that
+     * carries a valid span context also sends it to BigQuery in a {@code traceparent} header,
+     * whether the span is sampled or not.
+     *
+     * <p>The source's split enumerator calls the supplier on the JobManager, when it makes its
+     * first REST call, and fails the job if the instance it returns has a no-op tracer provider.
+     * Under the default scheduler, an enumerator rebuilt after a failover reuses the client built
+     * from that instance and does not call it again; the adaptive scheduler builds a new source
+     * object at every restart, whose enumerator calls it again if it has to plan again. The
+     * source's readers make no REST call and do not call it.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public BigQuerySourceBuilder<T> enableQueryOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
     @VisibleForTesting
     BigQuerySourceBuilder<T> sessionCreatorFactory(
             ReadSessionCreatorFactory sessionCreatorFactory) {
@@ -686,6 +734,9 @@ public class BigQuerySourceBuilder<T> {
      * Builds the source.
      *
      * @return the source
+     * @throws IllegalStateException if a required setting is missing, settings conflict, or
+     *     OpenTelemetry tracing is enabled in the SQL connector jar, whose relocated OpenTelemetry
+     *     API nothing outside the jar can supply
      */
     public Source<T, ReadStreamSplit, BigQueryReadEnumeratorState> build() {
         Preconditions.checkState(
@@ -738,6 +789,11 @@ public class BigQuerySourceBuilder<T> {
                         + " source makes no REST call. Its Storage Read API calls go to"
                         + " endpoint(...).");
         Preconditions.checkState(
+                runsAQuery || openTelemetrySupplier == null,
+                "enableQueryOpenTelemetryTracing(...) applies to query(...) or materializeViews()"
+                        + " only; a table source makes no REST call, so the client would record no"
+                        + " spans. Its Storage Read API calls are not traced.");
+        Preconditions.checkState(
                 (endpoint == null && restEndpoint == null)
                         || (emulatorEndpoint == null && emulatorRestEndpoint == null),
                 "endpoint(...) and restEndpoint(...) cannot be combined with emulatorEndpoint(...)"
@@ -778,6 +834,8 @@ public class BigQuerySourceBuilder<T> {
                 "preferredMinStreamCount must be at most maxStreamCount: %s > %s.",
                 preferredMinStreamCount,
                 maxStreamCount);
+        BigQueryTracing.TRACING.checkAvailable(
+                openTelemetrySupplier, "enableQueryOpenTelemetryTracing");
         BigQuerySourceConfig.Builder<T> config =
                 BigQuerySourceConfig.<T>builder()
                         .table(table)
@@ -804,7 +862,8 @@ public class BigQuerySourceBuilder<T> {
                     queryRunner == null
                             ? new BigQueryQueryRunner(
                                     serviceAccountKeyFile,
-                                    ClientEndpoint.of(restEndpoint, emulatorRestEndpoint))
+                                    ClientEndpoint.of(restEndpoint, emulatorRestEndpoint),
+                                    openTelemetrySupplier)
                             : queryRunner);
         }
         ClientEndpoint readEndpoint = ClientEndpoint.of(endpoint, emulatorEndpoint);

@@ -97,7 +97,8 @@ class PubSubStreamingPullSourceTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no-op tracer provider, so the Pub/Sub client")
                 .hasMessageContaining(
-                        "before the job's Pub/Sub sources, sinks and dead-letter queues start");
+                        "Flink processes that run the job's Pub/Sub sources, sinks and dead-letter"
+                                + " queues");
     }
 
     /** The configured supplier, not the global one, and once per reader rather than per split. */

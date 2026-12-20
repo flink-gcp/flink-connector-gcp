@@ -22,6 +22,7 @@ import org.apache.flink.api.connector.source.SplitEnumerator;
 import org.apache.flink.util.InstantiationUtil;
 
 import com.google.cloud.bigquery.storage.v1.CreateReadSessionRequest;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.BigQueryReadEnumeratorState;
 import io.github.flink.gcp.connector.bigquery.source.enumerator.DefaultReadSessionCreatorFactory;
@@ -32,6 +33,7 @@ import io.github.flink.gcp.connector.bigquery.source.reader.ReadClientRowStreamO
 import io.github.flink.gcp.connector.bigquery.source.serializer.BigQueryRowDeserializationSchema;
 import io.github.flink.gcp.connector.bigquery.source.split.ReadStreamSplit;
 import io.github.flink.gcp.connector.testutils.FakeSplitEnumeratorContext;
+import io.opentelemetry.api.OpenTelemetry;
 import org.apache.avro.generic.GenericRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -518,6 +520,72 @@ class BigQuerySourceBuilderTest {
                 .isEqualTo(Duration.ofHours(24));
         // Off unless asked for: the default keeps today's random id and runs the query per plan.
         assertThat(TestSources.queryConfig().getReuseQueryResultWithin()).isNull();
+    }
+
+    @Test
+    void queryTracingIsOffUnlessAskedFor() {
+        assertThat(
+                        TestQueryRunners.openTelemetrySupplier(
+                                TestSources.queryConfig().getQueryRunner()))
+                .isNull();
+        assertThat(
+                        TestQueryRunners.openTelemetrySupplier(
+                                TestSources.queryConfig(b -> b.enableQueryOpenTelemetryTracing())
+                                        .getQueryRunner()))
+                .isSameAs(OpenTelemetrySupplier.global());
+    }
+
+    /** A supplier distinct from the global one, so that dropping the argument would show. */
+    private static OpenTelemetry noInstance() {
+        throw new UnsupportedOperationException("never called while the source is built");
+    }
+
+    /** The view look-up and the materializing query job are REST calls of the same runner. */
+    @Test
+    void theSuppliedInstanceReachesTheRunnerOfAMaterializingSource() {
+        OpenTelemetrySupplier supplier = BigQuerySourceBuilderTest::noInstance;
+        assertThat(
+                        TestQueryRunners.openTelemetrySupplier(
+                                TestSources.config(
+                                                b ->
+                                                        b.materializeViews()
+                                                                .enableQueryOpenTelemetryTracing(
+                                                                        supplier))
+                                        .getQueryRunner()))
+                .isSameAs(supplier);
+    }
+
+    /** A direct table read makes no REST call, so tracing would record nothing. */
+    @Test
+    void rejectsQueryTracingOnADirectTableRead() {
+        assertThatThrownBy(() -> TestSources.config(b -> b.enableQueryOpenTelemetryTracing()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith(
+                        "enableQueryOpenTelemetryTracing(...) applies to query(...) or"
+                                + " materializeViews() only");
+        assertThatThrownBy(() -> builder().enableQueryOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("openTelemetrySupplier must not be null");
+    }
+
+    /** The supplier travels with the job to the JobManager, where the enumerator calls it. */
+    @Test
+    void theSupplierShipsWithTheRunner() throws Exception {
+        BigQueryStorageReadSource<GenericRecord> source =
+                (BigQueryStorageReadSource<GenericRecord>)
+                        BigQuerySource.<GenericRecord>builder()
+                                .query("SELECT 1 AS id")
+                                .parentProject("p")
+                                .deserializer(deserializer())
+                                .emulatorEndpoint("localhost:1")
+                                .emulatorRestEndpoint("localhost:1")
+                                .enableQueryOpenTelemetryTracing()
+                                .build();
+
+        BigQueryStorageReadSource<GenericRecord> copy = InstantiationUtil.clone(source);
+
+        assertThat(TestQueryRunners.openTelemetrySupplier(copy.getConfig().getQueryRunner()))
+                .isSameAs(OpenTelemetrySupplier.global());
     }
 
     @Test

@@ -125,7 +125,13 @@ record — context, evidence, declined alternatives — is the named ADR under `
   module. `ClientTracing` names no table-layer type: the builders load it on a DataStream classpath
   without `flink-table-common`, where such a type fails the class (`ClientTracingClassLoadingTest`). Name the builder methods
   `enableOpenTelemetryTracing` (ADR-0137), which the builder refusal names, and declare
-  `opentelemetry-api` in the connector, because base's copy is optional.
+  `opentelemetry-api` in the connector, because base's copy is optional. A method family whose
+  name must say what it traces (BigQuery's `enableQueryOpenTelemetryTracing`, ADR-0222) passes its
+  name to `checkAvailable(supplier, method)`.
+- The shared contract covers components on either process: `OpenTelemetrySupplier`'s Javadoc and
+  `ClientTracing`'s messages say "the Flink processes that run the job's" components. Keep them
+  process-neutral, and put which components resolve the supplier in the `components` string, one
+  `ClientTracing` per module even when its components run on the TaskManagers and the JobManager.
 - `ClientTracing.of`'s module word is the artifact's (`pubsub`, `firestore` for Datastore mode
   too), because the SQL jar relocates `io.opentelemetry` under
   `io.github.flink.gcp.connector.<module>.shaded`. Never derive that prefix from a class: a SQL jar

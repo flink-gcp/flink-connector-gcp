@@ -23,11 +23,11 @@ import io.opentelemetry.api.OpenTelemetry;
 
 /**
  * The supplier {@link OpenTelemetrySupplier#global()} returns. It holds no state: each call reads
- * the global instance of the OpenTelemetry API this class links against, on the TaskManager once
- * the supplier has travelled there with the job.
+ * the global instance of the OpenTelemetry API this class links against, in the TaskManager or the
+ * JobManager the supplier has travelled to with the job.
  *
  * <p>It is an enum so that it stays one object across serialization. Java deserializes an enum
- * constant to the constant itself, so the copy a TaskManager receives is {@code global()}'s own
+ * constant to the constant itself, so the copy a Flink process receives is {@code global()}'s own
  * object and can be compared with it by identity, as the builder tests do after a serialization
  * round trip.
  */

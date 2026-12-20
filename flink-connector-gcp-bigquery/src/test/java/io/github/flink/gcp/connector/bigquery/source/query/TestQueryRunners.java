@@ -17,6 +17,9 @@
 package io.github.flink.gcp.connector.bigquery.source.query;
 
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
+
+import javax.annotation.Nullable;
 
 /** Test access to internal properties of production query runners. */
 public final class TestQueryRunners {
@@ -31,5 +34,11 @@ public final class TestQueryRunners {
     /** Returns where a production runner sends its REST calls. */
     public static ClientEndpoint endpoint(QueryRunner runner) {
         return ((BigQueryQueryRunner) runner).endpoint();
+    }
+
+    /** Returns the supplier a production runner's client records into, or {@code null}. */
+    @Nullable
+    public static OpenTelemetrySupplier openTelemetrySupplier(QueryRunner runner) {
+        return ((BigQueryQueryRunner) runner).openTelemetrySupplier();
     }
 }
