@@ -667,7 +667,8 @@ class PubSubDeadLetterQueueTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no-op tracer provider, so the Pub/Sub client")
                 .hasMessageContaining(
-                        "before the job's Pub/Sub sources, sinks and dead-letter queues start");
+                        "Flink processes that run the job's Pub/Sub sources, sinks and dead-letter"
+                                + " queues");
         assertThat(GrpcEventLoops.isRunning()).as("no lease was left behind").isFalse();
     }
 

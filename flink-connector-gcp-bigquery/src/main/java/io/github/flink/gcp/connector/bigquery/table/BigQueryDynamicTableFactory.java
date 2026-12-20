@@ -134,6 +134,7 @@ public class BigQueryDynamicTableFactory
                         BigQueryConnectorOptions.SCAN_QUERY_RESULT_KMS_KEY_NAME,
                         BigQueryConnectorOptions.SCAN_QUERY_PRIORITY,
                         BigQueryConnectorOptions.SCAN_REUSE_QUERY_RESULT_WITHIN,
+                        BigQueryConnectorOptions.SCAN_QUERY_OPENTELEMETRY_TRACING_ENABLED,
                         BigQueryConnectorOptions.SCAN_ROW_RESTRICTION,
                         BigQueryConnectorOptions.SCAN_SNAPSHOT_TIME,
                         BigQueryConnectorOptions.SCAN_MAX_STREAM_COUNT,
@@ -333,7 +334,10 @@ public class BigQueryDynamicTableFactory
                 .parentProject(
                         config.getOptional(BigQueryConnectorOptions.SINK_PARENT_PROJECT)
                                 .orElse(null))
-                .openTelemetryTracing(sinkOpenTelemetryTracing(config))
+                .openTelemetryTracing(
+                        openTelemetryTracing(
+                                config,
+                                BigQueryConnectorOptions.SINK_OPENTELEMETRY_TRACING_ENABLED))
                 .schemaUpdateOptions(schemaUpdateOptions)
                 .defaultStreamOptions(DefaultStreamOptionsMapper.map(config))
                 .bufferedStreamOptions(bufferedStreamOptions)
@@ -494,6 +498,10 @@ public class BigQueryDynamicTableFactory
                 .reuseQueryResultWithin(
                         config.getOptional(BigQueryConnectorOptions.SCAN_REUSE_QUERY_RESULT_WITHIN)
                                 .orElse(null))
+                .queryOpenTelemetryTracing(
+                        openTelemetryTracing(
+                                config,
+                                BigQueryConnectorOptions.SCAN_QUERY_OPENTELEMETRY_TRACING_ENABLED))
                 .rowRestriction(
                         config.getOptional(BigQueryConnectorOptions.SCAN_ROW_RESTRICTION)
                                 .orElse(null))
@@ -1125,18 +1133,17 @@ public class BigQueryDynamicTableFactory
     }
 
     /**
-     * Reads whether the client library's OpenTelemetry tracing of the sink's REST calls is on,
-     * refusing it in the SQL connector jar, where nothing outside the jar can supply the instance
-     * the client would record into (ADR-0214). The builder refuses it too, but under its method's
-     * name, and only at plan-to-runtime translation.
+     * Reads whether the client library's OpenTelemetry tracing is on under one of the module's two
+     * tracing options, refusing it in the SQL connector jar, where nothing outside the jar can
+     * supply the instance the client would record into (ADR-0214). The builders refuse it too, but
+     * under their methods' names, and only at plan-to-runtime translation. On a direct table read
+     * the source builder refuses the source's option, under its own sentence, since that check
+     * spans two options (ADR-0133).
      */
-    private static boolean sinkOpenTelemetryTracing(ReadableConfig config) {
-        boolean enabled =
-                config.getOptional(BigQueryConnectorOptions.SINK_OPENTELEMETRY_TRACING_ENABLED)
-                        .orElse(false);
-        String refusal =
-                BigQueryTracing.TRACING.optionRefusal(
-                        enabled, BigQueryConnectorOptions.SINK_OPENTELEMETRY_TRACING_ENABLED);
+    private static boolean openTelemetryTracing(
+            ReadableConfig config, ConfigOption<Boolean> option) {
+        boolean enabled = config.getOptional(option).orElse(false);
+        String refusal = BigQueryTracing.TRACING.optionRefusal(enabled, option);
         if (refusal != null) {
             throw new ValidationException(refusal);
         }

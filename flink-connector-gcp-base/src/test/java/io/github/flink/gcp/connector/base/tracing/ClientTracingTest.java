@@ -92,12 +92,16 @@ class ClientTracingTest {
                 .startsWith("Option 'opentelemetry-tracing.enabled' cannot be used with the")
                 .contains("flink-sql-connector-gcp-pubsub jar")
                 .contains("the Pub/Sub client records its spans into")
-                .contains("Use the flink-connector-gcp-pubsub artifact");
+                .contains("Use the flink-connector-gcp-pubsub artifact")
+                .endsWith(
+                        "attach an OpenTelemetry Java agent to the Flink processes that run the"
+                                + " job's Pub/Sub sources and sinks.");
     }
 
     @Test
     void tracingThatIsOffPassesTheAvailabilityChecks() {
         PUBSUB.checkAvailable(null);
+        PUBSUB.checkAvailable(null, "enableQueryOpenTelemetryTracing");
         assertThat(PUBSUB.optionRefusal(false, TRACING_OPTION)).isNull();
     }
 
@@ -105,6 +109,7 @@ class ClientTracingTest {
     @Test
     void tracingThatIsOnPassesWhereTheApiIsNotRelocated() {
         PUBSUB.checkAvailable(OpenTelemetrySupplier.global());
+        PUBSUB.checkAvailable(OpenTelemetrySupplier.global(), "enableQueryOpenTelemetryTracing");
         assertThat(PUBSUB.optionRefusal(true, TRACING_OPTION)).isNull();
     }
 
@@ -122,7 +127,8 @@ class ClientTracingTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no-op tracer provider, so the Pub/Sub client")
                 .hasMessageContaining("OpenTelemetry Java agent")
-                .hasMessageContaining("before the job's Pub/Sub sources and sinks start");
+                .hasMessageContaining(
+                        "Flink processes that run the job's Pub/Sub sources and sinks");
         assertThatThrownBy(() -> PUBSUB.resolve(OpenTelemetrySupplier.global()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no-op tracer provider");

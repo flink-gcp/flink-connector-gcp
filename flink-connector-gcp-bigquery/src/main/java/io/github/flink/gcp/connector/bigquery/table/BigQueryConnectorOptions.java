@@ -305,6 +305,27 @@ public final class BigQueryConnectorOptions {
                                     + " Requires scan.query-location.");
 
     /**
+     * Whether the BigQuery client library records OpenTelemetry spans for the REST calls that run
+     * the source's scan.query or scan.materialize-views, such as the query job and its polling,
+     * into the global OpenTelemetry instance of the JobManager, such as an OpenTelemetry Java
+     * agent's. Turning it on is refused for a direct table read, which makes no REST call. Not
+     * available in the flink-sql-connector-gcp-bigquery jar.
+     */
+    public static final ConfigOption<Boolean> SCAN_QUERY_OPENTELEMETRY_TRACING_ENABLED =
+            ConfigOptions.key("scan.query-opentelemetry-tracing.enabled")
+                    .booleanType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Whether the BigQuery client library records OpenTelemetry spans for"
+                                    + " the REST calls that run the source's scan.query or"
+                                    + " scan.materialize-views, such as the query job and its"
+                                    + " polling, into the global OpenTelemetry instance of the"
+                                    + " JobManager, such as an OpenTelemetry Java agent's. Turning"
+                                    + " it on is refused for a direct table read, which makes no"
+                                    + " REST call. Not available in the"
+                                    + " flink-sql-connector-gcp-bigquery jar.");
+
+    /**
      * A BigQuery Storage Read row restriction, written as a WHERE clause without the WHERE keyword.
      */
     public static final ConfigOption<String> SCAN_ROW_RESTRICTION =

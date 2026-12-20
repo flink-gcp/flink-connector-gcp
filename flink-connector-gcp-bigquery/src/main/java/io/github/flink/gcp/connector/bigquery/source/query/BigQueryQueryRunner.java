@@ -33,6 +33,8 @@ import com.google.cloud.bigquery.TableId;
 import io.github.flink.gcp.connector.base.retry.Retries;
 import io.github.flink.gcp.connector.base.retry.RetrySchedule;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.bigquery.BigQueryTracing;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
 import org.slf4j.Logger;
@@ -117,6 +119,7 @@ public final class BigQueryQueryRunner implements QueryRunner {
 
     @Nullable private final String serviceAccountKeyFile;
     private final ClientEndpoint endpoint;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     private transient BigQuery client;
 
@@ -127,31 +130,44 @@ public final class BigQueryQueryRunner implements QueryRunner {
      *     emulator
      */
     public BigQueryQueryRunner(ClientEndpoint endpoint) {
-        this(null, endpoint);
+        this(null, endpoint, null);
     }
 
     /**
-     * Creates the runner.
+     * Creates the runner, recording the client's spans into the instance the supplier returns.
      *
      * @param serviceAccountKeyFile the service-account key-file path, or {@code null} for ADC
      * @param endpoint where the REST calls go: the default endpoint, a production endpoint or an
      *     emulator
+     * @param openTelemetrySupplier supplies the instance the client records its spans into, called
+     *     when the client is opened; or {@code null} for no tracing
      */
-    public BigQueryQueryRunner(@Nullable String serviceAccountKeyFile, ClientEndpoint endpoint) {
+    public BigQueryQueryRunner(
+            @Nullable String serviceAccountKeyFile,
+            ClientEndpoint endpoint,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     @VisibleForTesting
     BigQueryQueryRunner(BigQuery client) {
         this.serviceAccountKeyFile = null;
         this.endpoint = ClientEndpoint.serviceDefault();
+        this.openTelemetrySupplier = null;
         this.client = client;
     }
 
     @VisibleForTesting
     ClientEndpoint endpoint() {
         return endpoint;
+    }
+
+    @VisibleForTesting
+    @Nullable
+    OpenTelemetrySupplier openTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 
     @Override
@@ -372,14 +388,16 @@ public final class BigQueryQueryRunner implements QueryRunner {
      */
     Submitted submit(JobId jobId, QueryJobConfiguration configuration, QuerySpec spec)
             throws IOException {
+        // Opened before the try: a failure to open the client, the OpenTelemetry supplier's
+        // included, is not a conflict, and must not reach the handler that looks the job up.
+        BigQuery client = client(spec.getProject());
         try {
-            return new Submitted(
-                    client(spec.getProject()).create(JobInfo.of(jobId, configuration)), false);
+            return new Submitted(client.create(JobInfo.of(jobId, configuration)), false);
         } catch (BigQueryException e) {
             if (e.getCode() == HttpURLConnection.HTTP_CONFLICT) {
                 Job existing;
                 try {
-                    existing = client(spec.getProject()).getJob(jobId);
+                    existing = client.getJob(jobId);
                 } catch (BigQueryException lookupFailure) {
                     lookupFailure.addSuppressed(e);
                     throw new IOException(
@@ -496,12 +514,23 @@ public final class BigQueryQueryRunner implements QueryRunner {
      * this class can release, since the REST client holds no resource on the paths this runner
      * uses. The lock covers construction only.
      *
+     * <p>The OpenTelemetry supplier is called here, under the same guard, rather than where the
+     * source is built: the supplier is user code that travels with the job and has to run on the
+     * JobManager, the process whose instance records the spans (ADR-0222). A supplier that fails,
+     * or an instance that cannot record, therefore fails the planning call, and the next call tries
+     * again, since no client was kept.
+     *
      * @param project the project the job is submitted to, which is also what satisfies the
      *     emulator's builder
      */
     private synchronized BigQuery client(String project) throws IOException {
         if (client == null) {
-            client = BigQueryTableAdmin.restClient(serviceAccountKeyFile, endpoint, project);
+            client =
+                    BigQueryTableAdmin.restClient(
+                            serviceAccountKeyFile,
+                            endpoint,
+                            project,
+                            BigQueryTracing.TRACING.resolve(openTelemetrySupplier));
         }
         return client;
     }

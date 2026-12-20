@@ -20,8 +20,9 @@ limitations under the License.
 - Date: 2026-12-10
 - Updated: 2026-12-11 (the supplier and the checks move to the base module before v1.6.0 releases
   them, [#2452]); 2026-12-12 (the dead-letter queue gains a switch of its own and topic creation
-  follows the sink's, [#2460])
-- Issues: [#2013], [#2452], [#2460]
+  follows the sink's, [#2460]); revised by [#2558] (2026-12-20: the shared supplier contract and
+  refusal messages name the process generically, for a JobManager-side component)
+- Issues: [#2013], [#2452], [#2460], [#2558]
 - Modules: pubsub, base, `flink-sql-connector-gcp-pubsub`
 - Current behavior: `docs/content/docs/connectors/datastream/pubsub.md` § OpenTelemetry tracing;
   `docs/content/docs/connectors/table/pubsub.md` § Shared;
@@ -98,7 +99,10 @@ no-argument form uses `OpenTelemetrySupplier.global()`, an enum singleton return
 `GlobalOpenTelemetry.get()`. The supplier is called on the TaskManager once per sink writer or
 source reader, in `createWriter` and `createReader`, and the instance is shared by every client that
 writer or reader creates, including clients rebuilt after an eviction or a pause. The connector never
-closes it. `get()` rather than `getOrNoop()`: it covers autoconfiguration and every agent version,
+closes it. The base module's supplier contract and the refusal messages of `ClientTracing` name the
+process generically, "the Flink processes that run the job's" components, because the BigQuery query
+source resolves the instance in its split enumerator on the JobManager ([ADR-0222]); the Pub/Sub
+components that resolve the supplier all run on the TaskManagers. `get()` rather than `getOrNoop()`: it covers autoconfiguration and every agent version,
 and the pinning it causes only happens when nothing is registered, which the next rule turns into a
 failure anyway.
 
@@ -184,7 +188,9 @@ gets no tracer, because it runs on the JobManager (see Context).
 [#2452]: https://github.com/flink-gcp/flink-connector-gcp/issues/2452
 [#2453]: https://github.com/flink-gcp/flink-connector-gcp/issues/2453
 [#2460]: https://github.com/flink-gcp/flink-connector-gcp/issues/2460
+[#2558]: https://github.com/flink-gcp/flink-connector-gcp/issues/2558
 [ADR-0015]: 0015-everything-bundled-in-a-sql-uber-jar-is-relocated-and-its-notice-is-generated.md
 [ADR-0141]: 0141-a-surfaces-stability-tier-is-set-by-what-can-reshape-its-inputs-and-outputs.md
 [ADR-0186]: 0186-client-library-metrics-reach-flink-reporters-through-a-narrow-opentelemetry-api.md
 [ADR-0199]: 0199-public-api-compatibility-follows-the-google-cloud-libraries.md
+[ADR-0222]: 0222-bigquery-rest-tracing-is-a-switch-per-direction-resolved-once-per-component-that-makes-the-calls.md

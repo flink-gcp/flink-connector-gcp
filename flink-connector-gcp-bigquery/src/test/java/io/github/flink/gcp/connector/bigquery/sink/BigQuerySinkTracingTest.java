@@ -124,7 +124,8 @@ class BigQuerySinkTracingTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("no-op tracer provider, so the BigQuery client")
                 .hasMessageContaining(
-                        "before the job's BigQuery sink writers and committers start");
+                        "Flink processes that run the job's BigQuery sink writers and committers and"
+                                + " source split enumerators");
         assertThat(handler.opens).isEqualTo(1);
         assertThat(handler.closes).isEqualTo(1);
     }

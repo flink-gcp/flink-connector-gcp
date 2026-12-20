@@ -24,9 +24,16 @@ import io.github.flink.gcp.connector.base.tracing.ClientTracing;
 @Internal
 public final class BigQueryTracing {
 
-    /** The checks, naming the BigQuery artifacts and the components that resolve the supplier. */
+    /**
+     * The checks, naming the BigQuery artifacts and the components that resolve the supplier: the
+     * sink's writers and committers on the TaskManagers, and the query source's split enumerator on
+     * the JobManager (ADR-0222).
+     */
     public static final ClientTracing TRACING =
-            ClientTracing.of("bigquery", "BigQuery", "BigQuery sink writers and committers");
+            ClientTracing.of(
+                    "bigquery",
+                    "BigQuery",
+                    "BigQuery sink writers and committers and source split enumerators");
 
     private BigQueryTracing() {}
 }

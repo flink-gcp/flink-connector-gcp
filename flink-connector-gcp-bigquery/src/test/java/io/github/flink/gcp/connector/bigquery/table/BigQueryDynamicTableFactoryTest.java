@@ -1821,6 +1821,49 @@ class BigQueryDynamicTableFactoryTest {
     }
 
     @Test
+    void theQueryTracingOptionReachesTheRunnerOfAQueryOrAViewSource() {
+        Map<String, String> query = minimalOptions();
+        query.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        Map<String, String> view = minimalOptions();
+        view.put("scan.materialize-views", "true");
+
+        for (Map<String, String> options : Arrays.asList(query, view)) {
+            assertThat(
+                            io.github.flink.gcp.connector.bigquery.source.query.TestQueryRunners
+                                    .openTelemetrySupplier(sourceConfig(options).getQueryRunner()))
+                    .isNull();
+
+            options.put("scan.query-opentelemetry-tracing.enabled", "true");
+            assertThat(
+                            io.github.flink.gcp.connector.bigquery.source.query.TestQueryRunners
+                                    .openTelemetrySupplier(sourceConfig(options).getQueryRunner()))
+                    .isSameAs(OpenTelemetrySupplier.global());
+
+            options.put("scan.query-opentelemetry-tracing.enabled", "false");
+            assertThat(
+                            io.github.flink.gcp.connector.bigquery.source.query.TestQueryRunners
+                                    .openTelemetrySupplier(sourceConfig(options).getQueryRunner()))
+                    .isNull();
+        }
+    }
+
+    @Test
+    void theQueryTracingOptionIsRefusedOnADirectTableRead() {
+        Map<String, String> table = minimalOptions();
+        table.put("scan.query-opentelemetry-tracing.enabled", "true");
+
+        // A cross-field check, so it keeps the builder's sentence (ADR-0133).
+        assertThatThrownBy(() -> sourceConfig(table))
+                .hasStackTraceContaining(
+                        "enableQueryOpenTelemetryTracing(...) applies to query(...) or"
+                                + " materializeViews() only");
+
+        // Only turning it on is refused; 'false' asks for nothing a table read cannot give.
+        table.put("scan.query-opentelemetry-tracing.enabled", "false");
+        assertThat(sourceConfig(table).getQueryRunner()).isNull();
+    }
+
+    @Test
     void aTableCreateColumnOutsideTheDdlIsRejected() {
         // The check only this layer can make: the emulator would accept the create request and
         // real BigQuery would refuse it, so a plan-time failure is what keeps the two apart.
