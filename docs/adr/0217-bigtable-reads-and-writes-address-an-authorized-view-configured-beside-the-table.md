@@ -17,8 +17,8 @@ limitations under the License.
 # ADR-0217: Bigtable reads and writes address an authorized view configured beside the table
 
 - Status: Accepted
-- Date: 2026-12-12; revised by [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474) (2026-12-12); materialized views pointed to ADR-0223 (2026-12-19)
-- Issues: [#1997](https://github.com/flink-gcp/flink-connector-gcp/issues/1997), [#2473](https://github.com/flink-gcp/flink-connector-gcp/issues/2473), [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474)
+- Date: 2026-12-12; revised by [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474) (2026-12-12); materialized views pointed to ADR-0223 (2026-12-19); revised by [#2563](https://github.com/flink-gcp/flink-connector-gcp/issues/2563) (2026-12-20)
+- Issues: [#1997](https://github.com/flink-gcp/flink-connector-gcp/issues/1997), [#2473](https://github.com/flink-gcp/flink-connector-gcp/issues/2473), [#2474](https://github.com/flink-gcp/flink-connector-gcp/issues/2474), [#2563](https://github.com/flink-gcp/flink-connector-gcp/issues/2563)
 - Modules: base (`lineage.internal`), bigtable (`connector.bigtable`, `.source`, `.sink`, `.table`, `.table.function`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md` § Authorized views, and the `authorized-view-id` row of `docs/content/docs/connectors/table/bigtable.md` § Options
 
@@ -39,6 +39,7 @@ Two places had to be settled: where the view is configured, and which connector 
 The Flink 2 SQL write functions take `bigtable.functions.<name>.authorized-view-id`.
 A sink applies the one view id to every table its destination resolver names, so a view of that name must exist on each.
 One internal helper, `BigtableTargets.of(TableDestination, String)`, turns the pair into the client's `TargetId`, and every read and write a view can reach builds its target through it; the Change Streams calls and the staged committable, which a view never reaches, still name the table.
+What holds that rule is the tests that assert the name each request carries, where a path has one (see Alternatives declined).
 
 - **A view is a path to the table's cells, not another address.**
   A write through the view and a write to the table land on the same cell, the client labels a view request's metrics with the parent table, and the admin API, the catalog and lineage all name tables.
@@ -64,6 +65,7 @@ One internal helper, `BigtableTargets.of(TableDestination, String)`, turns the p
 
 - SDK, google-cloud-bigtable 2.90.0, from its bytecode: `Query.toProto`, `SampleRowKeysRequest`, `RowMutationEntry` batches, `ConditionalRowMutation` and `ReadModifyWriteRow` set `authorized_view_name` and leave `table_name` empty for an `AuthorizedViewId`.
   `ConditionalRowMutation.fromProto`, which the staged committer replays through, reads either name through `NameUtil.extractTargetId`.
+- SDK, google-cloud-bigtable 2.91.0, from `javap` on 2026-12-20 ([#2563](https://github.com/flink-gcp/flink-connector-gcp/issues/2563)): each request a view can reach has a deprecated overload that takes the table id as a `String`: `Query.create(String)`, `readRow` and `readRowAsync(String, ...)`, `sampleRowKeysAsync(String)`, `newBulkMutationBatcher(String)`, `ConditionalRowMutation.create(String, ...)` and `ReadModifyWriteRow.create(String, ...)`.
 - Emulator, `google-cloud-cli:594.0.1-emulators`, measured 2026-12-12 with a throwaway probe: `CreateAuthorizedView` and `GetAuthorizedView` answered `UNIMPLEMENTED: the emulator does not currently support authorized views`, and every view-scoped data call tried (read, point read, sample, mutate) answered `NOT_FOUND: table "" not found`, because the emulator reads only `table_name`.
   `BigtableEmulatorReadDeviationITCase` pins the `CreateAuthorizedView` answer and a `ReadRows` through a view.
   The connector's view targets are therefore proven against a recording gRPC service on the emulator-endpoint path (`AuthorizedViewWireTest`, `AuthorizedViewLookupWireTest`, `AuthorizedViewSinkTest`, `ConditionalAuthorizedViewTest`, `ReadModifyWriteAuthorizedViewTest`, `SqlWriteRuntimeAuthorizedViewTest`), which assert the view name on every request kind, with table-only controls.
@@ -100,6 +102,20 @@ One internal helper, `BigtableTargets.of(TableDestination, String)`, turns the p
   No user has asked for either, and the staged mode has no supported workload ([ADR-0166](0166-bigtable-implementation-precedes-final-stage2-acceptance.md)).
   The question reopens when a user needs a non-idempotent write through a view and can grant the metadata reads, or when the service exposes a profile's routing and a family's GC rule to a grant on the view.
   The staged mode leaving experimental status would not reopen it alone, because the conflict is between the checks and the view's permissions, not about performance.
+- **A resolved table-target type shared by reads and writes** ([#2563](https://github.com/flink-gcp/flink-connector-gcp/issues/2563)).
+  An internal value holding a `TableDestination` and the optional view id, built once per destination on the write paths and composed by `BigtableReadTarget`, would replace the write-side calls that hand the pair to `BigtableTargets`, failure reporting among them, which receives the table and the view as separate arguments.
+  It would tidy the code but guard nothing.
+  The conversion already lives in one helper, which the read target delegates to, and a materialized view already has no way onto a write path through configuration ([ADR-0223](0223-bigtable-sources-read-a-continuous-materialized-view-in-place-of-a-table.md)).
+  The type would also leave `TableDestination.getTable()` callable, because writer state, metric labels and `PER_KEY` ordering key on the table, so a request built from the table alone would still compile.
+  One target type for reads and writes that refused a materialized view on writes at run time was declined as well, because it would make an invalid write configuration representable.
+- **A structural test of where SDK targets are built** ([#2563](https://github.com/flink-gcp/flink-connector-gcp/issues/2563)).
+  A test that only `BigtableTargets` calls `TableId.of` and `AuthorizedViewId.of` would miss the likelier bypass.
+  Every request a view can reach can also be built through a deprecated overload that takes the table id as a `String` (see Evidence), and the client builds the `TableId` itself.
+  Forbidding those overloads as well would take resolved method signatures, from bytecode inspection such as ArchUnit or from compiler-assisted source analysis, neither of which the repository runs, and a list of SDK signatures to keep current; a plain text scan cannot tell `create(String, ...)` from `create(TargetId, ...)`.
+  Even then the test would pass `BigtableTargets.of(table, null)` on a path that should carry the view, and a hand-built proto that sets `table_name`.
+  A test that asserts the name a request carries catches each of these, because it observes the request rather than the code that built it; most such tests run against the recording service.
+  The single-row sink writer is held in two halves: a writer test asserts the target each request is started on, and recording-service tests assert the name each single-row request kind sends.
+  The profile checks, which run only at a production endpoint ([ADR-0213](0213-connectors-reach-a-configured-production-endpoint-over-tls.md)), have no such test, and a structural test would not guard them either, because dropping the view there takes no forbidden call.
 - **Reporting the view as its own lineage dataset.**
   It would separate a view scan from the table's writers, though both touch the same cells.
 
