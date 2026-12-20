@@ -45,6 +45,8 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -117,6 +119,20 @@ public final class BigQueryQueryRunner implements QueryRunner {
     private static final RetrySchedule POLL_SCHEDULE =
             new RetrySchedule(500, 10_000, Integer.MAX_VALUE, RetrySchedule.DEFAULT_JITTER_RATIO);
 
+    /**
+     * The job label a deterministic-id submission carries, with a value drawn for that submission
+     * alone, so that its job can be told apart from one another submission created under the same
+     * id (#2572).
+     *
+     * <p>A label is the one per-submission mark the service keeps on the job and returns with it
+     * that changes nothing about the query: BigQuery answers a query that differs from a cached one
+     * only in its labels from the cache (measured 2026-12-20), and the job's id, its creator, its
+     * creation time and the request that created it all fail to tell two submissions apart. The
+     * label is visible on the job and in {@code INFORMATION_SCHEMA.JOBS}, and is set only under
+     * {@code reuseQueryResultWithin(...)}; a random id needs no such mark.
+     */
+    @VisibleForTesting static final String SUBMISSION_LABEL = "flink_gcp_submission";
+
     @Nullable private final String serviceAccountKeyFile;
     private final ClientEndpoint endpoint;
     @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
@@ -181,9 +197,11 @@ public final class BigQueryQueryRunner implements QueryRunner {
             LOG.info("Running the BigQuery source's query as job {}: {}", queryJobId, spec);
             Submitted submitted =
                     submit(jobId(spec, queryJobId), configuration(spec, queryJobId), spec);
-            // Read rather than written as false: a random id cannot collide, so the conflict this
-            // reports is unreachable here — but stating that twice is how two paths drift apart.
-            return new QueryResult(landed(await(submitted.job, spec), spec), submitted.conflicted);
+            // Read rather than written as false: a random id is no other submission's, so the
+            // ownership this reports is always this submission's here — but stating that twice is
+            // how two paths drift apart.
+            return new QueryResult(
+                    landed(await(submitted.job, spec), spec), !submitted.byThisSubmission);
         }
         return new QueryJobReuseOrchestrator(this, identity, spec).run();
     }
@@ -192,9 +210,12 @@ public final class BigQueryQueryRunner implements QueryRunner {
      * Whether the job has finished and reports an error — the one state that can never be reused,
      * since BigQuery keeps the failed id for six months and refuses it.
      *
-     * <p>{@code null} is not failed, and that is load-bearing: the job the SDK's own already-exists
-     * absorber returns carries no status at all (measured 2026-08-08 against google-cloud-bigquery
-     * 2.68.0, ADR-0018), and such a job must be attached to and polled rather than probed past.
+     * <p>{@code null} is not failed, and that is load-bearing: a response without a status says
+     * nothing about how the job ended, and such a job must be attached to and polled rather than
+     * probed past. The job the SDK's own already-exists absorber returns is one (measured
+     * 2026-08-08 against google-cloud-bigquery 2.68.0, ADR-0018), which is why {@link
+     * #submit(JobId, QueryJobConfiguration, QuerySpec)} looks such a job up again before anything
+     * judges it.
      */
     static boolean isFailed(@Nullable JobStatus status) {
         return status != null
@@ -207,12 +228,11 @@ public final class BigQueryQueryRunner implements QueryRunner {
      *
      * <p>{@code null} — adopt the job — covers three cases deliberately. A job that is not {@code
      * DONE} without error has no result table to check: a running one's table is created when it
-     * completes, a statusless one (the SDK's already-exists absorber) is attached to and polled,
-     * and a failed one was probed past before this is asked. A completed job naming no destination
-     * at all is a contract violation, and adopting it is what routes it to {@link #landed}'s report
-     * rather than guessing here. Only a job whose named table answers {@code getTable} with nothing
-     * is refused — one more use of the call {@link #expire}'s backstop already makes, not a new
-     * client surface.
+     * completes, a statusless one is attached to and polled, and a failed one was probed past
+     * before this is asked. A completed job naming no destination at all is a contract violation,
+     * and adopting it is what routes it to {@link #landed}'s report rather than guessing here. Only
+     * a job whose named table answers {@code getTable} with nothing is refused — one more use of
+     * the call {@link #expire}'s backstop already makes, not a new client surface.
      */
     @Nullable
     TableId vanishedResultTable(Job job, String project) throws IOException {
@@ -359,58 +379,137 @@ public final class BigQueryQueryRunner implements QueryRunner {
 
     /**
      * What {@link #submit(JobId, QueryJobConfiguration, QuerySpec)} produced: the job, and whether
-     * another attempt created it first.
+     * this submission created it.
      */
     static final class Submitted {
         final Job job;
-        final boolean conflicted;
+        final boolean byThisSubmission;
 
-        Submitted(Job job, boolean conflicted) {
+        Submitted(Job job, boolean byThisSubmission) {
             this.job = job;
-            this.conflicted = conflicted;
+            this.byThisSubmission = byThisSubmission;
         }
     }
 
     /**
-     * Submits the job, absorbing the conflict a racing attempt produces and answering the runner's
-     * {@link IOException} rather than the client's type.
+     * Submits the job and reports whether this submission created it, answering the runner's {@link
+     * IOException} rather than the client's type.
      *
-     * <p>The only submission either path makes. A random id cannot collide, so the conflict below
-     * is reachable only under a deterministic one — but a second method without the branch would be
-     * this one minus a case and identical in all three messages it throws, which is two places to
-     * keep saying the same thing.
+     * <p>The only submission either path makes. Under a deterministic id, which {@code
+     * reuseQueryResultWithin(...)} sets unless the Flink job name is unavailable, the job found
+     * there may be another submission's: a coordinator this one is failing over from, most likely,
+     * that submitted the id between this attempt's look-up and its create. The client library hides
+     * most of those conflicts. For a job id the caller names, it answers "Already Exists: Job" by
+     * fetching the job and returning it as if it had been created, when the job's creation time
+     * lies between a day ago and the local clock's now; it answers this submission's own retried
+     * insert, after a lost response, the same way. A conflict reaches the {@code catch} below only
+     * when the library lets it through, as when the local clock is behind the service's, and it is
+     * just as ambiguous there.
      *
-     * <p>An HTTP 409 means another attempt — a coordinator this one is failing over from, most
-     * likely — submitted the id between that attempt's look-up and its create. Its job is looked up
-     * and handed back for the caller's judgment, marked as a reuse; a conflict whose job then
-     * cannot be found is reported as the submission failure it is, with the conflict kept as a
+     * <p>So whose job it is is read from the job, never from how it came back. A deterministic-id
+     * submission carries {@code SUBMISSION_LABEL} with a value drawn once per call, which the
+     * library's retries of that insert send unchanged; the job is this submission's exactly when it
+     * reports that value. A job whose configuration reports no such label was created by another
+     * submission, including one an older connector version made. A job reporting no query
+     * configuration, which neither the service nor the library's field selection produces, decides
+     * nothing and is taken as this submission's, the conservative reading: a failed job of its own
+     * fails the attempt (#2181), where another submission's would be probed past.
+     *
+     * <p>A job the library fetched carries no status, and is looked up again before it is returned,
+     * so that the caller judges whether it failed on what the service reports. A conflict whose job
+     * then cannot be found is reported as the submission failure it is, with the conflict kept as a
      * suppressed exception because it names the one thing the look-up failure does not.
      */
     Submitted submit(JobId jobId, QueryJobConfiguration configuration, QuerySpec spec)
             throws IOException {
+        // A random id is no other submission's, so only a deterministic one carries the label.
+        String submission =
+                spec.getJobIdentity() == null
+                        ? null
+                        : UUID.randomUUID().toString().replace("-", "");
+        QueryJobConfiguration sent =
+                submission == null ? configuration : labelled(configuration, submission);
         // Opened before the try: a failure to open the client, the OpenTelemetry supplier's
         // included, is not a conflict, and must not reach the handler that looks the job up.
         BigQuery client = client(spec.getProject());
+        Job job;
         try {
-            return new Submitted(client.create(JobInfo.of(jobId, configuration)), false);
+            job = client.create(JobInfo.of(jobId, sent));
         } catch (BigQueryException e) {
-            if (e.getCode() == HttpURLConnection.HTTP_CONFLICT) {
-                Job existing;
-                try {
-                    existing = client.getJob(jobId);
-                } catch (BigQueryException lookupFailure) {
-                    lookupFailure.addSuppressed(e);
-                    throw new IOException(
-                            "Failed to submit the BigQuery query job " + jobId.getJob() + ".",
-                            lookupFailure);
-                }
-                if (existing != null) {
-                    return new Submitted(existing, true);
-                }
-            }
-            throw new IOException(
-                    "Failed to submit the BigQuery query job " + jobId.getJob() + ".", e);
+            job = conflictingJob(client, jobId, e);
         }
+        if (job.getStatus() == null) {
+            // Outside the try, so that a failure of this look-up is never handled as a conflict.
+            job = lookUpAfterSubmitting(client, jobId);
+        }
+        return new Submitted(job, isThisSubmissions(job, submission));
+    }
+
+    /**
+     * Returns the configuration labelled with the submission's value, the only label {@link
+     * #configuration(QuerySpec, String)} ever carries.
+     */
+    private static QueryJobConfiguration labelled(
+            QueryJobConfiguration configuration, String submission) {
+        return configuration.toBuilder()
+                .setLabels(Collections.singletonMap(SUBMISSION_LABEL, submission))
+                .build();
+    }
+
+    /** Returns the job a conflicting create met, or throws the create's failure as the runner's. */
+    private static Job conflictingJob(BigQuery client, JobId jobId, BigQueryException e)
+            throws IOException {
+        if (e.getCode() == HttpURLConnection.HTTP_CONFLICT) {
+            Job existing;
+            try {
+                existing = client.getJob(jobId);
+            } catch (BigQueryException lookupFailure) {
+                lookupFailure.addSuppressed(e);
+                throw new IOException(
+                        "Failed to submit the BigQuery query job " + jobId.getJob() + ".",
+                        lookupFailure);
+            }
+            if (existing != null) {
+                return existing;
+            }
+        }
+        throw new IOException("Failed to submit the BigQuery query job " + jobId.getJob() + ".", e);
+    }
+
+    /** Looks up, in full, the job the client library fetched with only its statistics. */
+    private static Job lookUpAfterSubmitting(BigQuery client, JobId jobId) throws IOException {
+        Job job;
+        try {
+            job = client.getJob(jobId);
+        } catch (BigQueryException e) {
+            throw new IOException(
+                    "Failed to look up the BigQuery query job "
+                            + jobId.getJob()
+                            + " after submitting it.",
+                    e);
+        }
+        if (job == null) {
+            throw new IOException(
+                    "The BigQuery query job "
+                            + jobId.getJob()
+                            + " disappeared after it was submitted.");
+        }
+        return job;
+    }
+
+    /**
+     * Returns whether the job reports the submission's label value; a job submitted under no label
+     * is the submission's by construction.
+     */
+    private static boolean isThisSubmissions(Job job, @Nullable String submission) {
+        if (submission == null) {
+            return true;
+        }
+        if (!(job.getConfiguration() instanceof QueryJobConfiguration)) {
+            return true;
+        }
+        Map<String, String> labels = ((QueryJobConfiguration) job.getConfiguration()).getLabels();
+        return labels != null && submission.equals(labels.get(SUBMISSION_LABEL));
     }
 
     /** Polls until the job is done, then reports a job that failed as a failure. */

@@ -154,49 +154,29 @@ final class QueryJobReuseOrchestrator {
     /**
      * Submits under this id, adopting instead the job a racing attempt got in first.
      *
-     * <p>Reached only where the look-up found nothing, so the two judgments {@link #adopt(String,
-     * Job)} makes are made again here — on the conflict winner's job, which is as much a previous
-     * attempt's as one the look-up would have found.
+     * <p>Reached only where the look-up found nothing, so a job another submission created under
+     * this id since then is as much a previous attempt's as one the look-up would have found, and
+     * {@link #adopt(String, Job)} judges it the same way. Which submission created the job is the
+     * runner's to say, because the client library returns most conflicts as if this submission had
+     * created the job (#2572).
      */
     @Nullable
     private QueryResult submitOrAttach(String queryJobId) throws IOException {
-        BigQueryQueryRunner.Submitted created =
+        BigQueryQueryRunner.Submitted submitted =
                 runner.submit(
                         jobId(queryJobId),
                         BigQueryQueryRunner.configuration(spec, queryJobId),
                         spec);
-        if (BigQueryQueryRunner.isFailed(created.job.getStatus())) {
-            if (!created.conflicted) {
-                // This attempt's own submission, refused as it was submitted. The next id would
-                // be refused the same way, one job after another for as long as the attempt
-                // lasted; failing the attempt submits one, and the retry probes past it.
-                throw new IOException(
-                        "The BigQuery query job "
-                                + queryJobId
-                                + " was refused as it was submitted: "
-                                + created.job.getStatus().getError());
-            }
-            // create lost its race to a zombie that had itself already failed, or this
-            // submission's response was lost and the SDK's retry was answered 409; either way the
-            // id is as unusable as one the look-up would have found failed, and the walk moves on.
-            probePast(queryJobId, created.job.getStatus());
-            return null;
+        if (!submitted.byThisSubmission) {
+            return adopt(queryJobId, submitted.job);
         }
-        if (created.conflicted) {
-            TableId vanished = runner.vanishedResultTable(created.job, spec.getProject());
-            if (vanished != null) {
-                probePastVanished(queryJobId, vanished);
-                return null;
-            }
-            LOG.info(
-                    "Re-attached to the BigQuery query job {} another attempt submitted first"
-                            + " (state {}).",
-                    queryJobId,
-                    state(created.job.getStatus()));
-        } else {
-            LOG.info("Running the BigQuery source's query as job {}: {}", queryJobId, spec);
-        }
-        return new QueryResult(awaitAndLand(created.job), created.conflicted);
+        // This attempt's own job is never probed past. One that failed — refused as it was
+        // submitted, or failed while running before the library's retry after a lost response
+        // found it — fails the attempt through the poll's report of the failure, which names the
+        // query; probing past it would submit the next id to the same failure, one job after
+        // another for as long as the attempt lasted (#2181), and the retry probes past it instead.
+        LOG.info("Running the BigQuery source's query as job {}: {}", queryJobId, spec);
+        return new QueryResult(awaitAndLand(submitted.job), false);
     }
 
     /**

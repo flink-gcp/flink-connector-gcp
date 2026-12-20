@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.bigquery.source.query;
 
 import com.google.cloud.bigquery.BigQueryError;
 import com.google.cloud.bigquery.BigQueryException;
+import com.google.cloud.bigquery.JobId;
 import com.google.cloud.bigquery.JobStatus;
 import com.google.cloud.bigquery.QueryJobConfiguration;
 import com.google.cloud.bigquery.TableId;
@@ -25,12 +26,14 @@ import com.google.cloud.bigquery.TestJobs;
 import io.github.flink.gcp.connector.bigquery.StubBigQuery;
 import io.github.flink.gcp.connector.bigquery.StubBigQuery.JobAnswer;
 import io.github.flink.gcp.connector.bigquery.StubBigQuery.TableAnswer;
+import org.assertj.core.api.Condition;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -48,6 +51,9 @@ class BigQueryQueryRunnerReuseTest {
     private static final String SQL = "SELECT id FROM `p.d.v`";
     private static final Duration WINDOW = Duration.ofHours(1);
     private static final TableId ANONYMOUS = TableId.of("p", "_anon1", "anon1");
+    private static final Map<String, String> ANOTHER_SUBMISSION =
+            Collections.singletonMap(
+                    BigQueryQueryRunner.SUBMISSION_LABEL, "0123456789abcdef0123456789abcdef");
 
     private static final JobStatus DONE = TestJobs.status(JobStatus.State.DONE);
     private static final JobStatus FAILED =
@@ -87,6 +93,12 @@ class BigQueryQueryRunnerReuseTest {
         QueryJobConfiguration sent =
                 (QueryJobConfiguration) client.created.get(0).getConfiguration();
         assertThat(sent.getDestinationTable().getTable()).isEqualTo(currentId(spec));
+        // A value of its own, which is how its job is told apart from another submission's.
+        assertThat(sent.getLabels())
+                .containsOnlyKeys(BigQueryQueryRunner.SUBMISSION_LABEL)
+                .hasValueSatisfying(
+                        new Condition<>(
+                                value -> value.matches("[0-9a-f]{32}"), "32 hex characters"));
     }
 
     @Test
@@ -175,7 +187,8 @@ class BigQueryQueryRunnerReuseTest {
 
         assertThatThrownBy(() -> new BigQueryQueryRunner(client).run(spec))
                 .isInstanceOf(IOException.class)
-                .hasMessageContaining(currentId(spec) + " was refused as it was submitted");
+                .hasMessageContaining(currentId(spec) + " failed: ")
+                .hasMessageContaining(SQL);
         assertThat(client.created).hasSize(1);
     }
 
@@ -195,6 +208,233 @@ class BigQueryQueryRunnerReuseTest {
         QueryResult result = new BigQueryQueryRunner(client).run(spec);
 
         assertThat(result.isReattached()).isTrue();
+    }
+
+    @Test
+    void aJobTheLibraryReturnsAsCreatedIsAnotherSubmissionsWhenItReportsAnotherLabel()
+            throws Exception {
+        StubBigQuery client = new StubBigQuery();
+        // The library absorbed the conflict: create returns the racing attempt's job, fetched with
+        // only its statistics, so with no status. It is looked up again, and its label says whose
+        // it is.
+        client.createdStatus = null;
+        QuerySpec spec = reusableSpec(null);
+        client.reportedLabels.put(currentId(spec), ANOTHER_SUBMISSION);
+        client.answering(JobAnswer.absent(), JobAnswer.absent(), JobAnswer.withStatus(DONE));
+        client.tablesAnswering(TableAnswer.existing());
+        client.completedConfiguration =
+                QueryJobConfiguration.newBuilder(SQL).setDestinationTable(ANONYMOUS).build();
+
+        QueryResult result = new BigQueryQueryRunner(client).run(spec);
+
+        assertThat(result.isReattached()).isTrue();
+        assertThat(client.created).hasSize(1);
+        // Judged as any adopted job is: a finished one has its result table checked.
+        assertThat(client.getTableCalls).containsExactly(ANONYMOUS);
+    }
+
+    @Test
+    void aJobTheLibraryReturnsAsCreatedIsThisSubmissionsWhenItReportsItsLabel() throws Exception {
+        StubBigQuery client = new StubBigQuery();
+        // The same absorbed answer, for this submission's own insert whose response was lost: the
+        // job reports the label value this submission sent, so the query was submitted here.
+        client.createdStatus = null;
+        client.answering(JobAnswer.absent(), JobAnswer.absent(), JobAnswer.withStatus(DONE));
+        client.completedConfiguration =
+                QueryJobConfiguration.newBuilder(SQL).setDestinationTable(ANONYMOUS).build();
+        QuerySpec spec = reusableSpec(null);
+
+        QueryResult result = new BigQueryQueryRunner(client).run(spec);
+
+        assertThat(result.isReattached()).isFalse();
+        assertThat(client.getTableCalls).isEmpty();
+    }
+
+    @Test
+    void anotherSubmissionsFailedJobTheLibraryReturnsAsCreatedIsProbedPast() throws Exception {
+        StubBigQuery client = new StubBigQuery();
+        // The racing attempt's job had already failed. Its missing status is not taken for a job
+        // still running, which would fail this attempt when the poll saw the error.
+        client.createdStatus = null;
+        QuerySpec spec = reusableSpec("scratch");
+        client.reportedLabels.put(currentId(spec), ANOTHER_SUBMISSION);
+        client.answering(
+                JobAnswer.absent(),
+                JobAnswer.absent(),
+                JobAnswer.withStatus(FAILED),
+                JobAnswer.absent(),
+                JobAnswer.withStatus(DONE));
+
+        QueryResult result = new BigQueryQueryRunner(client).run(spec);
+
+        assertThat(result.isReattached()).isFalse();
+        assertThat(client.created).hasSize(2);
+        assertThat(client.created.get(1).getJobId().getJob()).isEqualTo(currentId(spec) + "_r1");
+    }
+
+    @Test
+    void eachSubmissionUnderTheSameIdDrawsItsOwnLabelValue() throws Exception {
+        // Two attempts submitting one id, as a failing-over coordinator and its successor do: a
+        // value derived from the id, or drawn once per runner, would make the racing attempt's job
+        // look like this one's.
+        StubBigQuery client = new StubBigQuery();
+        QuerySpec spec = reusableSpec(null);
+        BigQueryQueryRunner runner = new BigQueryQueryRunner(client);
+        JobId jobId = BigQueryQueryRunner.jobId(spec, currentId(spec));
+
+        runner.submit(jobId, BigQueryQueryRunner.configuration(spec, currentId(spec)), spec);
+        runner.submit(jobId, BigQueryQueryRunner.configuration(spec, currentId(spec)), spec);
+
+        assertThat(label(client, 0)).matches("[0-9a-f]{32}");
+        assertThat(label(client, 1)).isNotEqualTo(label(client, 0));
+    }
+
+    private static String label(StubBigQuery client, int submission) {
+        return ((QueryJobConfiguration) client.created.get(submission).getConfiguration())
+                .getLabels()
+                .get(BigQueryQueryRunner.SUBMISSION_LABEL);
+    }
+
+    @Test
+    void thisSubmissionsFailedJobTheLibraryReturnsAsCreatedFailsTheAttempt() {
+        StubBigQuery client = new StubBigQuery();
+        // Refused as it was submitted, and the response lost: probing past it would submit the next
+        // id to the same refusal (#2181), so the attempt fails.
+        client.createdStatus = null;
+        client.answering(JobAnswer.absent(), JobAnswer.absent(), JobAnswer.withStatus(FAILED));
+        QuerySpec spec = reusableSpec("scratch");
+
+        assertThatThrownBy(() -> new BigQueryQueryRunner(client).run(spec))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(currentId(spec) + " failed: ")
+                .hasMessageContaining(SQL);
+        assertThat(client.created).hasSize(1);
+    }
+
+    @Test
+    void aConflictTheLibraryLetsThroughIsThisSubmissionsWhenItsJobReportsItsLabel()
+            throws Exception {
+        StubBigQuery client = new StubBigQuery();
+        // The library lets a conflict through when the job looks created in the future by the
+        // local clock. Here the job is this submission's own, created by an insert whose response
+        // was lost, and it failed: the attempt fails rather than probing past it.
+        client.createFailure =
+                new BigQueryException(HttpURLConnection.HTTP_CONFLICT, "already exists");
+        client.createFailureCreatesJob = true;
+        client.answering(JobAnswer.absent(), JobAnswer.absent(), JobAnswer.withStatus(FAILED));
+        QuerySpec spec = reusableSpec("scratch");
+
+        assertThatThrownBy(() -> new BigQueryQueryRunner(client).run(spec))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(currentId(spec) + " failed: ")
+                .hasMessageContaining(SQL);
+        assertThat(client.created).hasSize(1);
+    }
+
+    @Test
+    void aConflictTheLibraryLetsThroughIsCountedAsSubmittedWhenTheJobIsThisSubmissions()
+            throws Exception {
+        StubBigQuery client = new StubBigQuery();
+        // The same let-through conflict over this submission's own job, which succeeded: the query
+        // ran here, so it is no reuse.
+        client.createFailure =
+                new BigQueryException(HttpURLConnection.HTTP_CONFLICT, "already exists");
+        client.createFailureCreatesJob = true;
+        client.answering(JobAnswer.absent(), JobAnswer.absent(), JobAnswer.withStatus(DONE));
+        client.completedConfiguration =
+                QueryJobConfiguration.newBuilder(SQL).setDestinationTable(ANONYMOUS).build();
+        QuerySpec spec = reusableSpec(null);
+
+        QueryResult result = new BigQueryQueryRunner(client).run(spec);
+
+        assertThat(result.isReattached()).isFalse();
+        assertThat(client.created).hasSize(1);
+        assertThat(client.getTableCalls).isEmpty();
+    }
+
+    @Test
+    void anotherSubmissionsFailedJobBehindALetThroughConflictIsProbedPast() throws Exception {
+        StubBigQuery client = new StubBigQuery();
+        client.createFailure =
+                new BigQueryException(HttpURLConnection.HTTP_CONFLICT, "already exists");
+        QuerySpec spec = reusableSpec(null);
+        client.reportedLabels.put(currentId(spec), ANOTHER_SUBMISSION);
+        client.answering(
+                JobAnswer.absent(),
+                JobAnswer.absent(),
+                JobAnswer.withStatus(FAILED),
+                JobAnswer.absent());
+        client.completedConfiguration =
+                QueryJobConfiguration.newBuilder(SQL).setDestinationTable(ANONYMOUS).build();
+
+        QueryResult result = new BigQueryQueryRunner(client).run(spec);
+
+        assertThat(result.isReattached()).isFalse();
+        assertThat(client.created).hasSize(2);
+        assertThat(client.created.get(1).getJobId().getJob()).isEqualTo(currentId(spec) + "_r1");
+    }
+
+    @Test
+    void aFailedJobReportingNoQueryConfigurationIsTakenAsThisSubmissionsAndFailsTheAttempt() {
+        StubBigQuery client = new StubBigQuery();
+        // No query configuration to read a label from (the stub's placeholder is a copy job's, and
+        // a null configuration takes the same branch): taken as this submission's, so a failure
+        // stops the walk here instead of submitting the next id.
+        client.createFailure =
+                new BigQueryException(HttpURLConnection.HTTP_CONFLICT, "already exists");
+        client.answering(JobAnswer.absent(), JobAnswer.absent(), JobAnswer.withStatus(FAILED));
+        QuerySpec spec = reusableSpec("scratch");
+
+        assertThatThrownBy(() -> new BigQueryQueryRunner(client).run(spec))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(currentId(spec) + " failed: ")
+                .hasMessageContaining(SQL);
+        assertThat(client.created).hasSize(1);
+    }
+
+    @Test
+    void aFailedLookUpOfAJobTheLibraryReturnsAsCreatedIsReported() {
+        StubBigQuery client = new StubBigQuery();
+        client.createdStatus = null;
+        client.answering(
+                JobAnswer.absent(),
+                JobAnswer.absent(),
+                JobAnswer.failing(new BigQueryException(500, "backend error")));
+        QuerySpec spec = reusableSpec("scratch");
+
+        assertThatThrownBy(() -> new BigQueryQueryRunner(client).run(spec))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(currentId(spec) + " after submitting it")
+                .hasRootCauseMessage("backend error");
+        assertThat(client.created).hasSize(1);
+    }
+
+    @Test
+    void aJobReportingNoSubmissionLabelIsAnotherSubmissions() throws Exception {
+        StubBigQuery client = new StubBigQuery();
+        // A job created under this id by a connector version that set no label: the configuration
+        // came back complete, so the missing label is another submission's, not an unknown.
+        client.createdStatus = null;
+        QuerySpec spec = reusableSpec(null);
+        client.reportedLabels.put(currentId(spec), Collections.emptyMap());
+        client.answering(JobAnswer.absent(), JobAnswer.absent(), JobAnswer.withStatus(DONE));
+        client.tablesAnswering(TableAnswer.existing());
+        client.completedConfiguration =
+                QueryJobConfiguration.newBuilder(SQL).setDestinationTable(ANONYMOUS).build();
+
+        assertThat(new BigQueryQueryRunner(client).run(spec).isReattached()).isTrue();
+    }
+
+    @Test
+    void aJobTheLibraryReturnsAsCreatedThatThenVanishesIsReported() {
+        StubBigQuery client = new StubBigQuery();
+        client.createdStatus = null;
+        client.answering(JobAnswer.absent(), JobAnswer.absent(), JobAnswer.absent());
+        QuerySpec spec = reusableSpec("scratch");
+
+        assertThatThrownBy(() -> new BigQueryQueryRunner(client).run(spec))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining(currentId(spec) + " disappeared after it was submitted");
     }
 
     @Test

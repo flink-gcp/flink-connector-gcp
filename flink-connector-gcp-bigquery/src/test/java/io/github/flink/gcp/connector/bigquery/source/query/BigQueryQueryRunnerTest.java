@@ -69,6 +69,8 @@ class BigQueryQueryRunnerTest {
         // the whole of the default path's cost argument.
         assertThat(sent.getDestinationTable()).isNull();
         assertThat(sent.getWriteDisposition()).isNull();
+        // A random id is no other submission's, so nothing marks whose job it is.
+        assertThat(sent.getLabels()).isNull();
         assertThat(client.getTableCalls).isEmpty();
     }
 

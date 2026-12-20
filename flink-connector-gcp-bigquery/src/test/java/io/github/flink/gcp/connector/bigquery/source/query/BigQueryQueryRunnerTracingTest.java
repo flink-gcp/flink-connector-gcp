@@ -59,9 +59,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The query runner's tracing: when the supplier is called, what a query job exports, and the
- * submission the client library's tracing breaks. The runner opens its client as in production,
- * against a local HTTP server standing in for BigQuery through the emulator endpoint, so the real
- * client library records the spans.
+ * submission the client library's tracing breaks, with how the runner counts that submission when
+ * untraced. The runner opens its client as in production, against a local HTTP server standing in
+ * for BigQuery through the emulator endpoint, so the real client library records the spans and
+ * absorbs the conflicts.
  */
 class BigQueryQueryRunnerTracingTest {
 
@@ -240,22 +241,54 @@ class BigQueryQueryRunnerTracingTest {
                 .isEqualTo(script.submittedJobIds.get(0));
     }
 
-    /** Both cases, untraced: the runner attaches to the job the library fetched. */
+    /**
+     * Both cases, untraced: the runner attaches to the job the library fetched, and counts it by
+     * whose job it is. Another attempt's job, which carries no label of this submission's, is a
+     * reuse; the random id's own retried submission is not (#2572).
+     */
     @Test
     void anUntracedSubmissionThatFindsItsJobAlreadyThereAttachesToIt() throws Exception {
         script.conflicting = true;
-        assertThat(runner(null).run(reusableSpec()).getTable())
-                .isEqualTo(TableDestination.of("p", "_anon", "anon1"));
+        QueryResult reused = runner(null).run(reusableSpec());
+        assertThat(reused.getTable()).isEqualTo(TableDestination.of("p", "_anon", "anon1"));
+        assertThat(reused.isReattached()).isTrue();
 
-        script = new Script();
+        restart(new Script());
         script.failFirstSubmission = true;
         script.conflicting = true;
-        server.removeContext("/");
-        server.createContext("/", script::handle);
-        assertThat(runner(null).run(new QuerySpec(SQL, "p", null, null)).getTable())
-                .isEqualTo(TableDestination.of("p", "_anon", "anon1"));
+        QueryResult retried = runner(null).run(new QuerySpec(SQL, "p", null, null));
+        assertThat(retried.getTable()).isEqualTo(TableDestination.of("p", "_anon", "anon1"));
+        assertThat(retried.isReattached()).isFalse();
         assertThat(script.submittedJobIds).hasSize(2).doesNotContain("");
         assertThat(script.submittedJobIds.get(1)).isEqualTo(script.submittedJobIds.get(0));
+        assertThat(script.submittedLabels).containsExactly("", "");
+    }
+
+    /**
+     * A deterministic-id submission whose response was lost, untraced: the library's retry meets
+     * the job the first request created and returns it as created, just as it returns another
+     * attempt's. The retry sent the same label value, the job reports it, and the query counts as
+     * submitted here rather than as a reuse (#2572).
+     */
+    @Test
+    void anUntracedRetriedDeterministicSubmissionIsTheSubmissionsOwn() throws Exception {
+        script.failFirstSubmission = true;
+        script.conflicting = true;
+
+        QueryResult result = runner(null).run(reusableSpec());
+
+        assertThat(result.isReattached()).isFalse();
+        assertThat(script.submittedLabels).hasSize(2);
+        assertThat(script.submittedLabels.get(0)).matches("[0-9a-f]{32}");
+        assertThat(script.submittedLabels.get(1))
+                .as("the library's retry sends the label value unchanged")
+                .isEqualTo(script.submittedLabels.get(0));
+    }
+
+    private void restart(Script next) {
+        script = next;
+        server.removeContext("/");
+        server.createContext("/", script::handle);
     }
 
     private QueryRunner runner(@Nullable OpenTelemetrySupplier supplier) {
@@ -293,16 +326,22 @@ class BigQueryQueryRunnerTracingTest {
      * and a submitted job running, then finished. With {@link #conflicting}, the submission finds
      * the job another attempt created after this one looked, and with {@link #failFirstSubmission}
      * the first submission creates the job but its answer is lost. A look-up that selects fields
-     * gets only those, as from the service: a status only when the selection names it.
+     * gets only those, as from the service: a status only when the selection names it. A job
+     * reports the submission label of the request that created it, and another attempt's job none.
      */
     private static final class Script {
         private static final Pattern JOB_ID = Pattern.compile("\"jobId\"\\s*:\\s*\"([^\"]+)\"");
+        private static final Pattern LABEL =
+                Pattern.compile(
+                        "\"" + BigQueryQueryRunner.SUBMISSION_LABEL + "\"\\s*:\\s*\"([^\"]+)\"");
 
         final List<String> requests = new CopyOnWriteArrayList<>();
         final List<String> submittedJobIds = new CopyOnWriteArrayList<>();
+        final List<String> submittedLabels = new CopyOnWriteArrayList<>();
         volatile boolean conflicting;
         volatile boolean failFirstSubmission;
         private volatile boolean submitted;
+        @Nullable private volatile String createdLabel;
 
         void handle(HttpExchange exchange) throws IOException {
             String method = exchange.getRequestMethod();
@@ -310,9 +349,13 @@ class BigQueryQueryRunnerTracingTest {
             String query = exchange.getRequestURI().getRawQuery();
             requests.add(method + " " + path);
             String body = body(exchange);
+            String label = "";
             if ("POST".equals(method)) {
                 Matcher jobId = JOB_ID.matcher(body);
                 submittedJobIds.add(jobId.find() ? jobId.group(1) : "");
+                Matcher labelled = LABEL.matcher(body);
+                label = labelled.find() ? labelled.group(1) : "";
+                submittedLabels.add(label);
             }
             if (path.contains("/tables/")) {
                 respond(
@@ -323,6 +366,7 @@ class BigQueryQueryRunnerTracingTest {
             } else if ("POST".equals(method) && failFirstSubmission && !submitted) {
                 // The job is created, but its answer is lost: the connection closes unanswered.
                 submitted = true;
+                createdLabel = label;
                 exchange.close();
             } else if ("POST".equals(method) && conflicting) {
                 submitted = true;
@@ -334,6 +378,7 @@ class BigQueryQueryRunnerTracingTest {
                                 + "\"message\":\"Already Exists: Job p:US.x\"}]}}");
             } else if ("POST".equals(method)) {
                 submitted = true;
+                createdLabel = label;
                 respond(exchange, 200, job(path, "RUNNING", true));
             } else if (!submitted) {
                 respond(
@@ -374,15 +419,24 @@ class BigQueryQueryRunnerTracingTest {
             return null;
         }
 
-        private static String job(String path, String state, boolean withStatus) {
+        private String job(String path, String state, boolean withStatus) {
             String id =
                     path.endsWith("/jobs")
                             ? "submitted"
                             : path.substring(path.lastIndexOf('/') + 1);
+            String label = createdLabel;
             return "{\"jobReference\":{\"projectId\":\"p\",\"jobId\":\""
                     + id
                     + "\",\"location\":\"US\"},"
-                    + "\"configuration\":{\"query\":{\"query\":\"SELECT 1\","
+                    + "\"configuration\":{"
+                    + (label == null || label.isEmpty()
+                            ? ""
+                            : "\"labels\":{\""
+                                    + BigQueryQueryRunner.SUBMISSION_LABEL
+                                    + "\":\""
+                                    + label
+                                    + "\"},")
+                    + "\"query\":{\"query\":\"SELECT 1\","
                     + "\"destinationTable\":{\"projectId\":\"p\",\"datasetId\":\"_anon\","
                     + "\"tableId\":\"anon1\"}}},"
                     + (withStatus ? "\"status\":{\"state\":\"" + state + "\"}," : "")
