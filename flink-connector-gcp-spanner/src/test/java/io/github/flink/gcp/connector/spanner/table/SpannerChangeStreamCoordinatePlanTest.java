@@ -77,6 +77,29 @@ class SpannerChangeStreamCoordinatePlanTest {
                     + ")";
 
     @Test
+    void plansEnvelopeWithCommitMetadataAndSourceWatermark() {
+        TableEnvironment env = TableEnvironment.create(EnvironmentSettings.inStreamingMode());
+        env.executeSql(
+                """
+                CREATE TABLE envelopes (
+                    `before` ROW<id BIGINT, name STRING>, `after` ROW<id BIGINT, name STRING>, op STRING,
+                    key_id BIGINT, `source` ROW<mod_number INT, `table` STRING>,
+                    commit_ts TIMESTAMP_LTZ(3) METADATA FROM 'commit-timestamp' VIRTUAL,
+                    WATERMARK FOR commit_ts AS SOURCE_WATERMARK()
+                ) WITH (
+                    'connector' = 'spanner', 'project' = 'p', 'instance' = 'i', 'database' = 'd',
+                    'table' = 'Orders', 'scan.mode' = 'change-stream',
+                    'scan.change-stream.name' = 'changes',
+                    'scan.change-stream.changelog-mode' = 'envelope'
+                )
+                """);
+        assertThat(
+                        env.explainSql(
+                                "SELECT e.`before`.name, e.`after`.name, op, key_id, e.`source`.`table`, e.`source`.mod_number, commit_ts FROM envelopes AS e"))
+                .contains("envelopes", "commit_ts");
+    }
+
+    @Test
     void physicalCoordinateColumnsLetFlink2HandADeleteOnAsItIs() {
         String plan =
                 plan(

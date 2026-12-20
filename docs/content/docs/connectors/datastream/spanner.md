@@ -24,7 +24,7 @@ limitations under the License.
 
 An at-least-once sink applies one Spanner `Mutation` per record.
 The module also provides a bounded snapshot source and a Change Streams source, which is unbounded unless it is bounded at a commit timestamp.
-Both dialects, GoogleSQL and PostgreSQL, are supported from the same code; the dialect is a property of the database rather than a builder option.
+The source and sink support both GoogleSQL and PostgreSQL databases. Set the dialect explicitly on the [envelope adapter](#debezium-envelopes) for PostgreSQL because it converts records without contacting the database.
 
 Every option is listed on the [Spanner options]({{< relref "docs/reference/spanner" >}}) page.
 
@@ -320,6 +320,46 @@ Returning successfully without emitting output skips that data-change record and
 If deserialization fails, the split progress does not advance, so recovery can replay the data-change record under the source's at-least-once contract.
 Heartbeats and child-partitions records do not call the user deserializer.
 
+### Debezium envelopes
+
+Use `SpannerChangeStreamDeserializationSchema.identity()` to read raw records once.
+Attach a `DebeziumEnvelopeFunction` from `source.changestream.debezium` to each branch of that stream.
+Each adapter matches one native table name under the configured dialect and skips other tables.
+For a matching record, the function requires `NEW_ROW_AND_OLD_VALUES`, the same set of key fields as `primaryKey(...)`, and every column in `imageType` with a compatible type.
+A violation fails the task. Restoring from the last checkpoint replays the same record.
+
+The example uses one GoogleSQL stream watching both `orders` and `items`.
+Supply the source's database and stream name to both functions so the values identify their origin.
+Start a new builder for each table to keep its dialect, type markers and generated columns independent.
+
+In addition to the [Quickstart dependencies]({{< relref "docs/quickstart" >}}#getting-the-connector-onto-the-classpath), add `org.apache.flink:flink-table-runtime`, `org.apache.flink:flink-connector-kafka` and `org.apache.flink:flink-json`.
+Use `compile` scope for `flink-table-runtime` when running in an IDE or on the embedded MiniCluster.
+Use `provided` when the cluster ships it in `lib/`.
+If `flink-table-runtime` is missing from the classpath, the job fails with a `NoClassDefFoundError` for a Flink table class.
+
+{{< java-snippet file="SpannerDebeziumKafka.java" tag="split-stream" >}}
+
+The adapter emits one insert per modification. `getValueType()` returns `before`, `after`, `op`, the complete [source row]({{< relref "docs/connectors/table/spanner" >}}#source-fields), then `ts_ms`, `ts_us` and `ts_ns`.
+The outer timestamps share one processing instant per record and can change on replay. The nested timestamps preserve commit time.
+Supply all key parts in serialization order. `getKeyType()` returns those fields with their original names.
+`keySerializationSchema(...)` returns a `DebeziumEnvelopeKeySerializationSchema`. It opens the supplied Flink serializer and projects its input from `after` for creates and updates or `before` for deletes.
+Returning null from that serializer fails the write. A delete produces a keyed value, without a Kafka tombstone.
+
+`AT_LEAST_ONCE` makes each Kafka sink flush pending writes before an aligned checkpoint completes, so failover cannot skip those writes and [partition hand-off](#one-keys-changes-across-a-partition-split-or-merge) waits for the parent's writes to reach Kafka.
+Recovery can repeat writes.
+The sink writes ordinary JSON with `TimestampFormat.SQL`, the default timestamp format of the downstream `debezium-json` reader.
+
+{{< java-snippet file="SpannerDebeziumKafka.java" tag="json-sink" >}}
+
+For registry Avro, also add `org.apache.flink:flink-avro` and `org.apache.flink:flink-avro-confluent-registry` and set `registryUrl` to the Schema Registry endpoint.
+Replace the two `json` calls with `avro(table.getKeyType(), topic + "-key", registryUrl)` and `avro(table.getValueType(), topic + "-value", registryUrl)`.
+Choose fresh subjects and topics. Use JSON if the image contains a Spanner TIMESTAMP.
+Flink's `debezium-avro-confluent` reader does not expose `source` metadata.
+For BigQuery ordering, read the full Avro envelope as a `GenericRecord` and copy `connector`, `ts_ns`, `sequence` and `mod_number` from its nested `source` record, as in the [BigQuery envelope adapter]({{< relref "docs/examples/bigquery" >}}#debezium-spanner-envelope-adapter).
+See [consumer compatibility]({{< relref "docs/connectors/table/spanner" >}}#consumer-compatibility) for the image, metadata and replay differences and [adapter options]({{< relref "docs/reference/spanner" >}}#debeziumenvelopefunctionbuilder) for type markers.
+
+{{< java-snippet file="SpannerDebeziumKafka.java" tag="avro-sink" >}}
+
 ### Output filters
 
 The source can filter tables and project columns after decoding a data-change record and before calling the user deserializer.
@@ -480,7 +520,7 @@ A job that supplies another strategy is choosing that strategy's timestamp and w
 
 ### Table API CDC
 
-The Table API can map one physical DDL to this source and emit either a full retract changelog or a keyed upsert changelog.
+The Table API can map one physical DDL to this source and emit full retractions, keyed upserts or insert-only envelopes.
 Its value-capture constraints, row reconstruction, and DDL options are documented under [Change Streams scan behavior]({{< relref "docs/connectors/table/spanner" >}}#change-streams-scan-behavior).
 
 ## Sink

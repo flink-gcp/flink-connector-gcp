@@ -119,6 +119,10 @@ enum ReadableMetadata {
         this.converter = converter;
     }
 
+    DataType getDataType() {
+        return dataType;
+    }
+
     MetadataConverter getConverter() {
         return converter;
     }

@@ -73,6 +73,7 @@ artifacts = [
     "flink-streaming-java",
     "flink-connector-base",
     "flink-table-common",
+    "flink-table-runtime",
     "flink-table-api-java-bridge",
     "flink-table-api-java",
     "flink-test-utils",
@@ -83,6 +84,13 @@ artifacts = [
 # ---------------------------------------------------------------------------
 # @Internal — Flink reserves the right to change these in any release.
 # ---------------------------------------------------------------------------
+
+[internal."org.apache.flink.table.runtime.typeutils.InternalTypeInfo"]
+reason = """
+DebeziumEnvelopeFunction must supply Flink's RowData serializer for its exact nested
+RowType when a DataStream crosses a network boundary. Generic RowData type information
+cannot do this. If Flink moves this adapter, follow its table runtime equivalent or
+supply TypeInformation backed by the runtime's row serializer."""
 
 [internal."org.apache.flink.annotation.VisibleForTesting"]
 reason = """

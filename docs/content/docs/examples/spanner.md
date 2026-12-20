@@ -198,7 +198,8 @@ That order must match the physical Spanner primary key, or the point read addres
 
 ### Comparing changelog modes and materializing changes
 
-The Table source offers two changelog shapes over the same physical Change Stream.
+This example compares `full` and `upsert` for materializing changes from the same Spanner Change Stream.
+To publish one insert per modification to Kafka, see [Debezium envelopes]({{< relref "docs/connectors/table/spanner" >}}#debezium-envelopes).
 Create the watched table, a stream that captures old and new values, and a separate materialization table first:
 
 {{< sql-snippet file="spanner/SpannerGoogleSqlExamples.sql" tag="orders-change-stream-and-replica" >}}

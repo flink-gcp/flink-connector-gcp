@@ -106,6 +106,36 @@ public final class SpannerTableSchemaConverter implements Serializable {
             List<String> generatedColumns,
             Map<String, String> protoTypes,
             Map<String, String> enumTypes) {
+        return of(
+                rowType,
+                primaryKeyIndexes,
+                dialect,
+                jsonPaths,
+                uuidPaths,
+                generatedColumns,
+                protoTypes,
+                enumTypes,
+                Declaration.TABLE);
+    }
+
+    /** How the caller declared the watched fields and their key. */
+    public enum Declaration {
+        TABLE,
+        ENVELOPE,
+        DATA_STREAM
+    }
+
+    /** Validates the schema using the names the caller used to declare it. */
+    public static SpannerTableSchemaConverter of(
+            RowType rowType,
+            int[] primaryKeyIndexes,
+            Dialect dialect,
+            List<String> jsonPaths,
+            List<String> uuidPaths,
+            List<String> generatedColumns,
+            Map<String, String> protoTypes,
+            Map<String, String> enumTypes,
+            Declaration declaration) {
         Markers markers =
                 new Markers(jsonPaths, uuidPaths, generatedColumns, protoTypes, enumTypes);
         List<Column> columns = new ArrayList<>(rowType.getFieldCount());
@@ -120,10 +150,25 @@ public final class SpannerTableSchemaConverter implements Serializable {
                             toSpannerType(name, logicalType, dialect, markers),
                             markers.generated(name)));
         }
-        markers.checkAllConsumed();
-        checkPrimaryKey(primaryKeyIndexes, columns);
+        markers.checkAllConsumed(declaration);
+        checkPrimaryKey(primaryKeyIndexes, columns, declaration);
         return new SpannerTableSchemaConverter(
                 columns, Arrays.copyOf(primaryKeyIndexes, primaryKeyIndexes.length));
+    }
+
+    /** Spanner watches generated columns only when they are part of the primary key. */
+    public List<String> unwatchedGeneratedColumns() {
+        Set<Integer> key = new HashSet<>();
+        for (int index : primaryKeyIndexes) {
+            key.add(index);
+        }
+        List<String> unwatched = new ArrayList<>();
+        for (Column column : columns) {
+            if (column.isGenerated() && !key.contains(column.getIndex())) {
+                unwatched.add(column.getName());
+            }
+        }
+        return unwatched;
     }
 
     private static Type toSpannerType(
@@ -256,12 +301,19 @@ public final class SpannerTableSchemaConverter implements Serializable {
                         + reason);
     }
 
-    private static void checkPrimaryKey(int[] indexes, List<Column> columns) {
+    private static void checkPrimaryKey(
+            int[] indexes, List<Column> columns, Declaration declaration) {
         Set<Integer> seen = new HashSet<>();
         for (int index : indexes) {
             if (index < 0 || index >= columns.size() || !seen.add(index)) {
                 throw new ValidationException(
-                        "The declared PRIMARY KEY contains an invalid physical column index.");
+                        switch (declaration) {
+                            case TABLE ->
+                                    "The declared PRIMARY KEY contains an invalid physical column index.";
+                            case ENVELOPE ->
+                                    "The key_<column> copies must name distinct image fields.";
+                            case DATA_STREAM -> "primaryKey(...) must name distinct image fields.";
+                        });
             }
             Type.Code code = columns.get(index).spannerType.getCode();
             if (!(code == Type.Code.BOOL
@@ -273,12 +325,15 @@ public final class SpannerTableSchemaConverter implements Serializable {
                     || code == Type.Code.TIMESTAMP
                     || code == Type.Code.DATE
                     || code == Type.Code.UUID)) {
+                String name = columns.get(index).name;
+                String field =
+                        switch (declaration) {
+                            case TABLE -> "PRIMARY KEY column '" + name + "'";
+                            case ENVELOPE -> "Envelope key copy 'key_" + name + "'";
+                            case DATA_STREAM -> "primaryKey(...) field '" + name + "'";
+                        };
                 throw new ValidationException(
-                        "PRIMARY KEY column '"
-                                + columns.get(index).name
-                                + "' maps to "
-                                + code
-                                + ", which cannot be a Spanner key part.");
+                        field + " maps to " + code + ", which cannot be a Spanner key part.");
             }
         }
     }
@@ -446,7 +501,40 @@ public final class SpannerTableSchemaConverter implements Serializable {
             return enumTypes.get(path);
         }
 
-        private void checkAllConsumed() {
+        private void checkAllConsumed(Declaration declaration) {
+            if (declaration != Declaration.TABLE) {
+                checkImageFields(
+                        json,
+                        consumed,
+                        declaration,
+                        SpannerConnectorOptions.JSON_FIELD_PATHS.key(),
+                        "jsonFieldPaths");
+                checkImageFields(
+                        uuid,
+                        consumed,
+                        declaration,
+                        SpannerConnectorOptions.UUID_FIELD_PATHS.key(),
+                        "uuidFieldPaths");
+                checkImageFields(
+                        proto.keySet(),
+                        consumed,
+                        declaration,
+                        SpannerConnectorOptions.PROTO_TYPE_NAMES.key(),
+                        "protoTypeNames");
+                checkImageFields(
+                        enumTypes.keySet(),
+                        consumed,
+                        declaration,
+                        SpannerConnectorOptions.ENUM_TYPE_NAMES.key(),
+                        "enumTypeNames");
+                checkImageFields(
+                        generated,
+                        generatedConsumed,
+                        declaration,
+                        SpannerConnectorOptions.GENERATED_COLUMNS.key(),
+                        "generatedColumns");
+                return;
+            }
             Set<String> declared = new LinkedHashSet<>(json);
             declared.addAll(uuid);
             declared.addAll(proto.keySet());
@@ -465,6 +553,25 @@ public final class SpannerTableSchemaConverter implements Serializable {
                                 + unknownGenerated
                                 + ", which are not top-level physical fields of the table.");
             }
+        }
+
+        private static void checkImageFields(
+                Set<String> declared,
+                Set<String> consumed,
+                Declaration declaration,
+                String option,
+                String method) {
+            if (consumed.containsAll(declared)) {
+                return;
+            }
+            Set<String> unknown = new LinkedHashSet<>(declared);
+            unknown.removeAll(consumed);
+            String setting = declaration == Declaration.DATA_STREAM ? method + "(...)" : option;
+            throw new ValidationException(
+                    setting
+                            + " names unknown image fields "
+                            + unknown
+                            + ". Use image field names without the 'before.' or 'after.' prefix.");
         }
     }
 }
