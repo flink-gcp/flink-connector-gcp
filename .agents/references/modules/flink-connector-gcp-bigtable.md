@@ -448,7 +448,11 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   the one id to every table its resolver names. Destination identity, metric labels, `TableRowKey`
   ordering and every serializer stay table-only.
 - **Every data request builds its target through `BigtableTargets.of(table, view)`**; a new
-  `TableId.of(...)` on a data path is a bypass that reads or writes the table behind the view. A read
+  `TableId.of(...)` or a deprecated `String`-table-id SDK overload on a data path is a bypass that
+  reads or writes the table behind the view. No structural test or shared target type holds this
+  (both declined under #2563, ADR-0217); tests asserting the view name a request sends do, so a new
+  view-reachable request path adds one. The profile checks, which run only at a production
+  endpoint, have none. A read
   reaches it through `BigtableReadTarget.toTargetId()` (see Materialized views below); the batcher
   factory carries the view as a constructor argument, and the single-row runtimes resolve it once
   into `DestinationState.target`.
