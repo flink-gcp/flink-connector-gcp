@@ -27,6 +27,8 @@ import io.github.flink.gcp.connector.bigquery.sink.storage.writer.WriteClientBuf
 import io.github.flink.gcp.connector.bigquery.sink.tables.BigQueryTableAdmin;
 import io.github.flink.gcp.connector.bigquery.sink.tables.RetryingTableAdmin;
 import io.github.flink.gcp.connector.bigquery.sink.tables.TableAdmin;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -155,6 +157,41 @@ class BigQueryStorageSinkTableAdminWiringTest {
                                 .getEndpoint())
                 .isEqualTo(STORAGE_API);
         assertThat(delegate(sink.createTableAdmin()).getEndpoint()).isEqualTo(REST);
+    }
+
+    /**
+     * The instance each storage sink's writer resolves is the one its admin's client records into.
+     */
+    @Test
+    void eachStorageSinkHandsTheResolvedInstanceToItsAdmin() {
+        try (OpenTelemetrySdk sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build()) {
+            BigQueryDefaultStreamSink<String> atLeastOnce =
+                    (BigQueryDefaultStreamSink<String>)
+                            BigQuerySink.<String>builder()
+                                    .table(DESTINATION)
+                                    .serializer(new NameValueRowSerializer())
+                                    .enableOpenTelemetryTracing(() -> sdk)
+                                    .build();
+            BigQueryBufferedStreamSink<String> exactlyOnce =
+                    (BigQueryBufferedStreamSink<String>)
+                            BigQuerySink.<String>builder()
+                                    .writeMethod(WriteMethod.STORAGE_API_EXACTLY_ONCE)
+                                    .table(DESTINATION)
+                                    .serializer(new NameValueRowSerializer())
+                                    .bufferedStreamOptions(BufferedStreamOptions.builder().build())
+                                    .enableOpenTelemetryTracing(() -> sdk)
+                                    .build();
+
+            assertThat(delegate(atLeastOnce.createTableAdmin()).getOpenTelemetry()).isSameAs(sdk);
+            assertThat(delegate(exactlyOnce.createTableAdmin()).getOpenTelemetry()).isSameAs(sdk);
+            assertThat(delegate(atLeastOnceSink(null).createTableAdmin()).getOpenTelemetry())
+                    .isNull();
+            assertThat(delegate(exactlyOnceSink(null).createTableAdmin()).getOpenTelemetry())
+                    .isNull();
+        }
     }
 
     private static final ClientEndpoint STORAGE_API =

@@ -423,6 +423,24 @@ public final class BigQueryConnectorOptions {
                                     + " create no jobs.");
 
     /**
+     * Whether the BigQuery client library records OpenTelemetry spans for the sink's REST calls,
+     * such as table creation, schema updates and FILE_LOADS jobs, into the global OpenTelemetry
+     * instance of each TaskManager, such as an OpenTelemetry Java agent's. Not available in the
+     * flink-sql-connector-gcp-bigquery jar.
+     */
+    public static final ConfigOption<Boolean> SINK_OPENTELEMETRY_TRACING_ENABLED =
+            ConfigOptions.key("sink.opentelemetry-tracing.enabled")
+                    .booleanType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Whether the BigQuery client library records OpenTelemetry spans for"
+                                    + " the sink's REST calls, such as table creation, schema"
+                                    + " updates and FILE_LOADS jobs, into the global OpenTelemetry"
+                                    + " instance of each TaskManager, such as an OpenTelemetry Java"
+                                    + " agent's. Not available in the"
+                                    + " flink-sql-connector-gcp-bigquery jar.");
+
+    /**
      * Whether the default-stream sink writes the table changelog as BigQuery CDC UPSERT and DELETE
      * mutations. Requires a declared primary key, a sequence metadata column and
      * storage-api-at-least-once. With create-if-needed, the sink creates and verifies the CDC table

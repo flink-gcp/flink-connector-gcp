@@ -1520,7 +1520,8 @@ class BigQueryTableAdminTest {
         BigQueryOptions options =
                 BigQueryTableAdmin.emulatorOptions(
                         EmulatorEndpoint.parse("localhost:9050", "emulatorRestEndpoint"),
-                        DESTINATION.getProject());
+                        DESTINATION.getProject(),
+                        null);
 
         assertThat(options.getHost()).isEqualTo("http://localhost:9050");
         // The project id is load-bearing rather than cosmetic: BigQueryOptions refuses to build

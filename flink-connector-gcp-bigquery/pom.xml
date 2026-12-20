@@ -160,6 +160,13 @@ limitations under the License.
             <artifactId>google-cloud-storage</artifactId>
         </dependency>
         <dependency>
+            <!-- OpenTelemetry on the public OpenTelemetrySupplier and the tracer the REST clients
+                 record their spans with (ADR-0214). Version managed by the root opentelemetry-bom
+                 import; the client brings it already. -->
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-api</artifactId>
+        </dependency>
+        <dependency>
             <!-- Avro staging files for the FILE_LOADS write method, and the record type of
                  AvroRecordSerializationSchema — so this is on the module's public API. -->
             <groupId>org.apache.avro</groupId>
@@ -260,6 +267,14 @@ limitations under the License.
         </dependency>
 
         <!-- Test dependencies -->
+        <dependency>
+            <!-- An OpenTelemetry SDK with an in-memory span exporter, so the tracing tests read the
+                 spans the REST client records. Test scope only: nothing of the SDK is bundled.
+                 Version managed by the root opentelemetry-bom import. -->
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-sdk-testing</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <!-- Shared test utilities (#27). -->
             <groupId>io.github.flink-gcp</groupId>
