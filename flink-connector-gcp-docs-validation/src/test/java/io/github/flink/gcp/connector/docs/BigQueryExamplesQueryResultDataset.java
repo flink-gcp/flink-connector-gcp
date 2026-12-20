@@ -32,6 +32,7 @@ final class BigQueryExamplesQueryResultDataset {
                         "SELECT o.id, c.region FROM `my-project.sales.orders` o"
                                 + " JOIN `my-project.sales.customers` c USING (customer_id)")
                 .parentProject("my-project")
+                .queryLocation("US")
                 .queryResultDataset("scratch")
                 .deserializer(BigQueryRowDeserializationSchema.genericRecord(readerSchema))
                 .build();

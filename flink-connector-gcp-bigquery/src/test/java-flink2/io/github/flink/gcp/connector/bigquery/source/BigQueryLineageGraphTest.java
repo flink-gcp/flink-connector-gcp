@@ -187,7 +187,7 @@ class BigQueryLineageGraphTest {
                         + " 'scan.parent-project'='billing-project', 'scan.query-location'='US',"
                         + " 'scan.query-result-dataset'='scratch'";
         } else if (mode.equals("view")) {
-            inputOptions += ", 'scan.materialize-views'='true'";
+            inputOptions += ", 'scan.materialize-views'='true', 'scan.query-location'='US'";
         } else if (mode.equals("filtered")) {
             inputOptions +=
                     ", 'scan.row-restriction'='id > 0',"

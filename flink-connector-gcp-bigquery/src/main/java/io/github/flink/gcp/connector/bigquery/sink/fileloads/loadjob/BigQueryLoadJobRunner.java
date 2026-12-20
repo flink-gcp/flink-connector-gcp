@@ -70,13 +70,13 @@ import java.util.stream.Collectors;
  * the next attempt's probe steps past its id (ADR-0018, #2181).
  *
  * <p><b>Every job id the runner builds names a location.</b> BigQuery scopes a job to (project,
- * location, id), and a look-up naming no location resolves against the US multi-region only — so a
- * location-less re-attach probe can never find a previous attempt's job on any other dataset, and
- * the colliding resubmission fails instead of attaching (measured 2026-08-10, #491; ADR-0018). The
- * configured location wins when set; otherwise the runner derives each job's location from its
- * destination dataset's metadata — the destination dataset decides, because BigQuery runs a load
- * job in the location of the dataset it writes — one {@code datasets.get} per dataset for the
- * runner's lifetime.
+ * location, id), and a look-up naming no location finds a job only in the US or EU multi-region —
+ * so a location-less re-attach probe can never find a previous attempt's job on a regional dataset,
+ * and the colliding resubmission fails instead of attaching (measured 2026-08-10, #491; ADR-0018;
+ * the EU multi-region checked 2026-12-20, #2571). The configured location wins when set; otherwise
+ * the runner derives each job's location from its destination dataset's metadata — the destination
+ * dataset decides, because BigQuery runs a load job in the location of the dataset it writes — one
+ * {@code datasets.get} per dataset for the runner's lifetime.
  *
  * <p><b>Every job id names the spec's job project when it has one</b> (#2178): BigQuery scopes a
  * job id to its project, so the creation and every look-up of a job must name the same project, or

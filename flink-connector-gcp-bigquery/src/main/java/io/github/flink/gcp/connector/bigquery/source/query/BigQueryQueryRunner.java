@@ -259,12 +259,21 @@ public final class BigQueryQueryRunner implements QueryRunner {
         }
     }
 
+    /**
+     * Returns the id a job is submitted and looked up under.
+     *
+     * <p>It always names the location, which is why the source requires one: BigQuery scopes a job
+     * to (project, location, id). Every job this runner submits carries an id of its own, so the
+     * client library treats a conflict on it as the job already being there and fetches it under
+     * this id — after a lost submission response, for one — and that fetch finds a job outside the
+     * US and EU multi-regions only through the location named here.
+     */
     static JobId jobId(QuerySpec spec, String queryJobId) {
-        JobId.Builder jobId = JobId.newBuilder().setJob(queryJobId).setProject(spec.getProject());
-        if (spec.getLocation() != null) {
-            jobId.setLocation(spec.getLocation());
-        }
-        return jobId.build();
+        return JobId.newBuilder()
+                .setJob(queryJobId)
+                .setProject(spec.getProject())
+                .setLocation(spec.getLocation())
+                .build();
     }
 
     static QueryJobConfiguration configuration(QuerySpec spec, String queryJobId) {

@@ -38,7 +38,7 @@ public final class QuerySpec {
 
     private final String sql;
     private final String project;
-    @Nullable private final String location;
+    private final String location;
     @Nullable private final String resultDataset;
     @Nullable private final String resultKmsKeyName;
     private final QueryPriority priority;
@@ -49,27 +49,25 @@ public final class QuerySpec {
      *
      * @param sql the query to run
      * @param project the project the job is submitted to and billed to
-     * @param location the BigQuery location the job runs in, or {@code null} to let BigQuery infer
-     *     it from the tables the query names
+     * @param location the BigQuery location the job runs in
      * @param resultDataset the dataset the result is written to, or {@code null} to let BigQuery
      *     write it into its own anonymous dataset and expire it
      */
-    public QuerySpec(
-            String sql, String project, @Nullable String location, @Nullable String resultDataset) {
+    public QuerySpec(String sql, String project, String location, @Nullable String resultDataset) {
         this(sql, project, location, resultDataset, null, QueryPriority.INTERACTIVE, null);
     }
 
     private QuerySpec(
             String sql,
             String project,
-            @Nullable String location,
+            String location,
             @Nullable String resultDataset,
             @Nullable String resultKmsKeyName,
             QueryPriority priority,
             @Nullable QueryJobIdentity jobIdentity) {
         this.sql = Preconditions.checkNotNull(sql, "sql must not be null");
         this.project = Preconditions.checkNotNull(project, "project must not be null");
-        this.location = location;
+        this.location = Preconditions.checkNotNull(location, "location must not be null");
         this.resultDataset = resultDataset;
         this.resultKmsKeyName = resultKmsKeyName;
         this.priority = Preconditions.checkNotNull(priority, "priority must not be null");
@@ -148,8 +146,7 @@ public final class QuerySpec {
      * @param view the view to materialize
      * @param selectedFields the columns to read, or empty for every column
      * @param project the project the job is submitted to and billed to
-     * @param location the BigQuery location the job runs in, or {@code null} to let BigQuery infer
-     *     it
+     * @param location the BigQuery location the job runs in
      * @param resultDataset the dataset the result is written to, or {@code null} for BigQuery's
      *     anonymous one
      * @return the specification
@@ -158,7 +155,7 @@ public final class QuerySpec {
             TableDestination view,
             List<String> selectedFields,
             String project,
-            @Nullable String location,
+            String location,
             @Nullable String resultDataset) {
         Preconditions.checkNotNull(view, "view must not be null");
         Preconditions.checkNotNull(selectedFields, "selectedFields must not be null");
@@ -210,8 +207,7 @@ public final class QuerySpec {
         return project;
     }
 
-    /** Returns the location the job runs in, or {@code null} to let BigQuery infer it. */
-    @Nullable
+    /** Returns the location the job runs in. */
     public String getLocation() {
         return location;
     }

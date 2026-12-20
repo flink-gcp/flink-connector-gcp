@@ -182,7 +182,7 @@ The connector does not check that the endpoint's region matches the dataset, the
 
 - **The Storage Read API and a REST table creation** answer `NOT_FOUND`, naming the dataset.
 - **The Storage Write API** answers the same masked `PERMISSION_DENIED` ("... (or it may not exist)") it gives for a missing table. With the REST endpoint in the dataset's region, the sink under `CREATE_IF_NEEDED` takes it for a missing table, attempts a creation that the REST API answers with a conflict, and fails only once its recovery budget is spent, which took 57 to 69 seconds; under `CREATE_NEVER` the default-stream sink fails at its first append and the exactly-once sink when it opens its buffered stream. The sink keeps that repair, which a table another writer has just created needs while it propagates, and with an endpoint configured, a failure of the writers or the exactly-once committer that ends on the masked denial names the endpoint as a possible cause ([A missing table does not say `NOT_FOUND`](#a-missing-table-does-not-say-not_found)); one that ends on a refused table creation names the creation's missing permission instead.
-- **A `query(...)` source** without `queryLocation(...)` has its query job accepted at another region's REST endpoint and run in that region, where it fails because the dataset is not found there; the job's record stays in that region. A query job with `queryLocation(...)` set, the query jobs of `materializeViews()`, the CDC jobs and a `FILE_LOADS` load job at another region's REST endpoint were not measured.
+- **The query jobs of `query(...)` and `materializeViews()`**, the CDC jobs and a `FILE_LOADS` load job at another region's REST endpoint were not measured.
 - **Cloud Storage** answers `404` naming the endpoint's location.
 
 With a staging endpoint, staged files are deleted one request per object rather than in JSON batch requests.
@@ -267,7 +267,7 @@ On recovery the restored committables are committed again, as [File loads](#file
 
 The query source names every job it submits, so the client library meets the same conflict there.
 It happens when the response to a submission is lost and the library's retry finds the job the first request created, or, under [`reuseQueryResultWithin(...)`](#reusing-the-query-job-across-a-failover), when another attempt submits the same id after this one looked for it.
-Untraced, the library fetches the job and the source attaches to it, provided the library's look-up finds the job: that look-up names the job's location only when the source sets `queryLocation(...)`, and without one it does not find a job in a single region (measured against `us-central1`), so such a query fails here traced or not.
+Untraced, the library fetches the job and the source attaches to it.
 Traced, the library's tracing fails on the job it fetches, for the same reason as above.
 The source's planning then fails, and with it the job, which an untraced source would not do; the job then restarts as its restart strategy allows.
 
@@ -488,6 +488,16 @@ aggregate, a `FOR SYSTEM_TIME AS OF`:
 
 {{< java-snippet file="BigQueryConnectorQueryOrView.java" tag="bigquery-connector-query-or-view" >}}
 
+**`queryLocation(...)` is required**, though BigQuery itself would infer a location from the
+tables a query names. The source names every job it submits, and looks a job up by that id in two
+cases: the client library does so when the response to a submission is lost and its retry finds the
+job already there, and [`reuseQueryResultWithin(...)`](#reusing-the-query-job-across-a-failover)
+does so to find a previous attempt's job. BigQuery scopes a job to (project, location, id), and a
+look-up that names no location finds a job only in the `US` or `EU` multi-region (measured
+against both and against `us-central1`), so without a location both cases would fail anywhere
+else. The builder therefore
+refuses a `query(...)` or `materializeViews()` source without one.
+
 The query runs as an ordinary query job from the enumerator's planning call, guarded by the same
 checkpointed flag that stops a second read session: a restore from a checkpoint that recorded the
 plan adopts the session that plan created and does not run the query again. A failover that
@@ -521,6 +531,9 @@ or materialized — is read by generating `SELECT … FROM the_view` and reading
 table is read directly, exactly as without it.
 
 {{< java-snippet file="BigQueryConnectorViewMaterialization.java" tag="bigquery-connector-view-materialization" >}}
+
+It requires `queryLocation(...)` for the reason given above, set to the location of the view's
+dataset, where a query over the view runs.
 
 Off by default for two reasons, and both are what the opt-in buys back. It costs a metadata call,
 and a source pointed at a table should not pay a round trip to be told it is a table — without it
@@ -572,8 +585,6 @@ finish inside that anyway.
 the anonymous dataset alike (measured).
 The key must be in the query's location, and BigQuery's encryption service account needs the
 `roles/cloudkms.cryptoKeyEncrypterDecrypter` role on it.
-A query that names no table runs in the US multi-region unless `queryLocation(...)` says otherwise,
-and BigQuery refuses a regional key there (measured), so set the location with a regional key.
 BigQuery keys its result cache by the key: a query that states no key is not answered from a keyed
 run's cached result, and a re-run with the same key is.
 Without it, a result in `queryResultDataset` takes that dataset's default key, and an anonymous result
@@ -615,11 +626,8 @@ failover starts it again from zero, so there the repeated query is the new serie
 `reuseQueryResultWithin(...)` closes that window ([#477]({{< param BookRepo >}}/issues/477),
 recorded in ADR-0089). With it, the job id is derived from the **Flink job name**, a digest of the
 query configuration, and the window, so a re-plan finds the first attempt's job under the same id
-and adopts it. It requires `queryLocation(...)`: BigQuery scopes a job to (project, location, id),
-and a look-up naming no location sees only jobs in the US multi-region — anywhere else the
-previous attempt's job would never be found (measured against a regional dataset) — a running job
-is waited for, a finished one has its result table checked and read if it still exists, a failed
-one is probed past to the next retry id. `queryJobsReattached` reports each reuse. A query BigQuery
+and adopts it: a running job is waited for, a finished one has its result table checked and read
+if it still exists, a failed one is probed past to the next retry id. `queryJobsReattached` reports each reuse. A query BigQuery
 refuses as this attempt submits it fails the attempt with BigQuery's error, and the retry probes
 past it.
 

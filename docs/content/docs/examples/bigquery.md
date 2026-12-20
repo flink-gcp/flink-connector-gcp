@@ -71,7 +71,9 @@ as a query instead, and the source reads the table its result lands in.
 {{< java-snippet file="BigQueryExamplesReadingView.java" tag="bigquery-examples-reading-view" >}}
 
 `parentProject` is required here rather than optional: no table is named, so nothing else says which
-project runs the query job and is billed for it. By default the result goes to BigQuery's own
+project runs the query job and is billed for it. `queryLocation` is required too, and names the
+location the job runs in, where the view's dataset is; the source looks its job up by id, which
+finds a job outside the `US` and `EU` multi-regions only when the location is named. By default the result goes to BigQuery's own
 anonymous dataset, which expires it in about a day and charges no storage for it — nothing to create
 and nothing to clean up.
 
@@ -88,8 +90,9 @@ views — `materializeViews()` handles both without the job having to know which
 {{< java-snippet file="BigQueryExamplesMaterializingViews.java" tag="bigquery-examples-materializing-views" >}}
 
 A view is materialized and read; an ordinary table is read directly, with nothing billed for a
-query. It is off by default because it costs one metadata call each time the source plans to tell
-the two apart, and
+query. `queryLocation` is required, as for a query, and a view among the names is materialized in
+the location it names, so the views have to be there; an ordinary table is read where it is. It is
+off by default because it costs one metadata call each time the source plans to tell the two apart, and
 because materializing bills a query nobody wrote. `selectedFields` is folded into the generated
 `SELECT`, so a view is not scanned for columns that would only be discarded.
 

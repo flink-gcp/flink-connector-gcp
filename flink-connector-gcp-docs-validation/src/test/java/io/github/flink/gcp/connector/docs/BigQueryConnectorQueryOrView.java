@@ -33,6 +33,7 @@ final class BigQueryConnectorQueryOrView {
                 BigQuerySource.<GenericRecord>builder()
                         .query("SELECT id, name FROM `my-project.my_dataset.my_view`")
                         .parentProject("my-project")
+                        .queryLocation("US")
                         .deserializer(BigQueryRowDeserializationSchema.genericRecord(schema))
                         .build();
         // end::bigquery-connector-query-or-view[]

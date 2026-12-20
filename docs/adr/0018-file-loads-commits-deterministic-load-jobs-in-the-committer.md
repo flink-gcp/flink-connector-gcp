@@ -281,7 +281,8 @@ limitations under the License.
   cost, because no verdict exists to read at attach time.
 - **Every job id names its location, derived from the destination dataset when `location()` is
   unset** ([#491]). BigQuery scopes a job to (project, location, id), and a `jobs.get` naming no
-  location resolves against the US multi-region only. Measured 2026-08-10 with standalone SDK
+  location finds a job only in the US or EU multi-region (the EU case checked against the service
+  on 2026-12-20, [#2571]). Measured 2026-08-10 with standalone SDK
   calls against a us-central1 dataset: a load submitted under a location-less `JobId` succeeds —
   the server infers the location from the destination dataset — but the same location-less id
   then answers `null` to `jobs.get`, and resubmitting it throws the SDK's own
@@ -293,7 +294,7 @@ limitations under the License.
   attach to). Normal runs never noticed, because ids are fresh per attempt and `awaitJob` polls
   the server-returned `JobId`, which carries the server-filled location — so the gated suite's
   green against its regional dataset was no evidence about re-attach. A commit retry or failover
-  recovery against anything but the US multi-region was permanently stuck, with BigQuery holding
+  recovery against a regional dataset was permanently stuck, with BigQuery holding
   the id for six months. The runner now derives each job's location from its destination
   dataset's metadata — the dataset decides, because BigQuery runs a load job in the location of
   the dataset it writes, so the derived value is exactly where the previous attempt's job lives —
@@ -305,9 +306,8 @@ limitations under the License.
   answer it for a resource the caller may not see, and the wrong-location measurement below
   answers it for a dataset that demonstrably exists. Setting `location()` remains the escape
   that makes no metadata call. A configured `location()` wins unchanged. Multi-region datasets need no special case:
-  `datasets.get` reports `US`/`EU`, valid job locations — and `US` pins exactly what the
-  location-less lookup already resolved to, which is why only US-multi-region deployments were
-  ever unaffected. The declined alternative was requiring `location()` at `build()` under
+  `datasets.get` reports `US`/`EU`, valid job locations — and either pins what the location-less
+  lookup already found, which is why only multi-region deployments were ever unaffected. The declined alternative was requiring `location()` at `build()` under
   `FILE_LOADS`, mirroring the query source's reuse knob (ADR-0089): FILE_LOADS supports dynamic
   destinations across datasets, where one value cannot cover cross-region routing — an explicit
   location that disagrees with a job's destination dataset fails the submission (measured
@@ -783,3 +783,4 @@ are the ones this record's decisions rest on:
 [#2542]: https://github.com/flink-gcp/flink-connector-gcp/issues/2542
 [#2543]: https://github.com/flink-gcp/flink-connector-gcp/issues/2543
 [#2544]: https://github.com/flink-gcp/flink-connector-gcp/issues/2544
+[#2571]: https://github.com/flink-gcp/flink-connector-gcp/issues/2571

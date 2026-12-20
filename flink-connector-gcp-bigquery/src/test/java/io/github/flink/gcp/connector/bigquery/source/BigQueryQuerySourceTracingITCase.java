@@ -116,6 +116,7 @@ class BigQueryQuerySourceTracingITCase extends AbstractBigQuerySourceEmulatorITC
                                 BigQuerySource.<GenericRecord>builder()
                                         .query(query())
                                         .parentProject(PROJECT)
+                                        .queryLocation("US")
                                         .queryResultDataset(DATASET)
                                         .deserializer(
                                                 BigQueryRowDeserializationSchema.genericRecord(
@@ -210,6 +211,7 @@ class BigQueryQuerySourceTracingITCase extends AbstractBigQuerySourceEmulatorITC
                 + "'scan.parent-project' = '"
                 + PROJECT
                 + "', "
+                + "'scan.query-location' = 'US', "
                 + "'scan.query-result-dataset' = '"
                 + DATASET
                 + "', "

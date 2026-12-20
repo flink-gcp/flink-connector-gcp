@@ -229,6 +229,8 @@ class BigQuerySqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
                                 Map.of(
                                         "scan.materialize-views",
                                         "true",
+                                        "scan.query-location",
+                                        "US",
                                         "scan.query-opentelemetry-tracing.enabled",
                                         "true")));
 

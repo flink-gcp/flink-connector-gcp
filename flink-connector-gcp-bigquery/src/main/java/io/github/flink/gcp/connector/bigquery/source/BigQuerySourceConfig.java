@@ -117,7 +117,7 @@ public final class BigQuerySourceConfig<T> implements Serializable {
         return query;
     }
 
-    /** Returns the location the query job runs in, or {@code null} to let BigQuery infer it. */
+    /** Returns the location the query job runs in, or {@code null} for a source that runs none. */
     @Nullable
     public String getQueryLocation() {
         return queryLocation;
@@ -299,7 +299,7 @@ public final class BigQuerySourceConfig<T> implements Serializable {
             return this;
         }
 
-        /** Sets the location the query job runs in, or {@code null} to let BigQuery infer it. */
+        /** Sets the location the query job runs in, or {@code null} for a source that runs none. */
         Builder<T> queryLocation(@Nullable String queryLocation) {
             this.queryLocation = queryLocation;
             return this;

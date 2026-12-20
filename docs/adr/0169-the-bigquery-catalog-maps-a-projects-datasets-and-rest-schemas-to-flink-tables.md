@@ -18,8 +18,8 @@ limitations under the License.
 
 - Status: Accepted; refined by [ADR-0193](0193-bigquery-cdc-writes-require-a-change-sequence-number.md) (2026-10-31), under which a CDC
   write needs a sequence column a catalog table cannot carry
-- Date: 2026-09-27; revised by [#2196](https://github.com/flink-gcp/flink-connector-gcp/issues/2196) (2026-11-19) and [#2448](https://github.com/flink-gcp/flink-connector-gcp/issues/2448) (2026-12-12)
-- Issues: [#1213](https://github.com/flink-gcp/flink-connector-gcp/issues/1213), [#1212](https://github.com/flink-gcp/flink-connector-gcp/issues/1212), [#2196](https://github.com/flink-gcp/flink-connector-gcp/issues/2196), [#2448](https://github.com/flink-gcp/flink-connector-gcp/issues/2448)
+- Date: 2026-09-27; revised by [#2196](https://github.com/flink-gcp/flink-connector-gcp/issues/2196) (2026-11-19), [#2448](https://github.com/flink-gcp/flink-connector-gcp/issues/2448) (2026-12-12) and [#2571](https://github.com/flink-gcp/flink-connector-gcp/issues/2571) (2026-12-20)
+- Issues: [#1213](https://github.com/flink-gcp/flink-connector-gcp/issues/1213), [#1212](https://github.com/flink-gcp/flink-connector-gcp/issues/1212), [#2196](https://github.com/flink-gcp/flink-connector-gcp/issues/2196), [#2448](https://github.com/flink-gcp/flink-connector-gcp/issues/2448), [#2571](https://github.com/flink-gcp/flink-connector-gcp/issues/2571)
 - Modules: bigquery
 - Refines: ADR-0087's view opt-in, for catalog tables; ADR-0100's "planning does not fetch the live schema", which now holds for hand-written tables only
 - Current behavior: [BigQuery catalog](../content/docs/connectors/table/bigquery.md#catalog)
@@ -116,7 +116,8 @@ An upsert `INSERT INTO` a keyed catalog table takes ADR-0111's CDC path through 
 
 ### Views
 
-A logical or materialized view resolves as a `CatalogTable` carrying `scan.materialize-views = true`.
+A logical or materialized view resolves as a `CatalogTable` carrying `scan.materialize-views = true`, and `scan.query-location` set to the location of the view's dataset, which the materializing query job requires (ADR-0087's 2026-12-20 revision) and where a query over the view runs.
+The catalog reads that location with the same metadata-only dataset look-up `databaseExists` makes, one more call for a table that turns out to be a view, and fails the resolution with a `CatalogException` naming the view if the dataset reports none.
 A read therefore runs a billed query job and reads its result, unless the statement opts into ADR-0089's reuse, whose job-name key and stale-result trade-off apply unchanged.
 ADR-0087 made view reads opt-in because nothing tells a hand-written table's author that a view costs a query; through the catalog, naming the view is that opt-in, since the catalog knows the table is a view.
 The alternative, carrying nothing, would hand the view to the Storage Read API, which refuses it (`non-table entities cannot be read with the storage API`, measured against the service on 2026-08-10 and recorded on the DataStream page) and leaves the user a service error rather than an option to set.

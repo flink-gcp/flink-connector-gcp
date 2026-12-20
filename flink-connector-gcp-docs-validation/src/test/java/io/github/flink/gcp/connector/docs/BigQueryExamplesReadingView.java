@@ -30,6 +30,7 @@ final class BigQueryExamplesReadingView {
         BigQuerySource.<GenericRecord>builder()
                 .query("SELECT id, name FROM `my-project.my_dataset.active_accounts`")
                 .parentProject("my-project")
+                .queryLocation("US")
                 .deserializer(BigQueryRowDeserializationSchema.genericRecord(readerSchema))
                 .build();
         // end::bigquery-examples-reading-view[]

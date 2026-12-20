@@ -176,8 +176,17 @@ class BigQueryNestedPushDownRealGcpITCase {
                         + dataset
                         + "."
                         + TABLE
-                        + "`')",
-                TableDdl.withOptions(project, dataset, VIEW, "scan.materialize-views", "true"));
+                        + "`', 'scan.query-location' = '"
+                        + RealBigQuery.datasetLocation()
+                        + "')",
+                TableDdl.withOptions(
+                        project,
+                        dataset,
+                        VIEW,
+                        "scan.materialize-views",
+                        "true",
+                        "scan.query-location",
+                        RealBigQuery.datasetLocation()));
     }
 
     private static TableEnvironment tableEnvironment(String options) {

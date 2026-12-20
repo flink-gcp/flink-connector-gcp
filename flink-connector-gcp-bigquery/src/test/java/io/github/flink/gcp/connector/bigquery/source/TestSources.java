@@ -93,6 +93,7 @@ public final class TestSources {
                 BigQuerySource.<GenericRecord>builder()
                         .query(QUERY)
                         .parentProject(TABLE.getProject())
+                        .queryLocation("US")
                         .deserializer(
                                 BigQueryRowDeserializationSchema.genericRecord(
                                         TestRows.SCHEMA_JSON))

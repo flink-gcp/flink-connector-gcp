@@ -475,6 +475,21 @@ public class BigQueryDynamicTableFactory
         boolean queryOpenTelemetryTracing =
                 openTelemetryTracing(
                         config, BigQueryConnectorOptions.SCAN_QUERY_OPENTELEMETRY_TRACING_ENABLED);
+        Optional<String> queryLocation =
+                config.getOptional(BigQueryConnectorOptions.SCAN_QUERY_LOCATION);
+        if (runsQuery && !queryLocation.isPresent()) {
+            throw new ValidationException(
+                    String.format(
+                            "Option '%s' is required for a source with '%s' or '%s': it is the"
+                                    + " location the query job runs in, such as 'US' or"
+                                    + " 'us-central1'. BigQuery scopes a job to (project, location,"
+                                    + " id), and a look-up that names no location finds a job only"
+                                    + " in the US or EU multi-region, so a submission whose job has to be"
+                                    + " looked up would fail anywhere else.",
+                            BigQueryConnectorOptions.SCAN_QUERY_LOCATION.key(),
+                            BigQueryConnectorOptions.SCAN_QUERY.key(),
+                            BigQueryConnectorOptions.SCAN_MATERIALIZE_VIEWS.key()));
+        }
         // After the checks that refuse an option outright, and after the ones that report a
         // required option missing; see validateEndpoints.
         validateEndpoints(config);
@@ -486,9 +501,7 @@ public class BigQueryDynamicTableFactory
                 .query(query.orElse(null))
                 .parentProject(parentProject)
                 .materializeViews(materializeViews)
-                .queryLocation(
-                        config.getOptional(BigQueryConnectorOptions.SCAN_QUERY_LOCATION)
-                                .orElse(null))
+                .queryLocation(queryLocation.orElse(null))
                 .queryResultDataset(
                         config.getOptional(BigQueryConnectorOptions.SCAN_QUERY_RESULT_DATASET)
                                 .orElse(null))

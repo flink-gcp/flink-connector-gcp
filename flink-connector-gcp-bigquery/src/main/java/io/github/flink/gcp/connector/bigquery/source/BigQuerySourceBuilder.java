@@ -157,7 +157,8 @@ public class BigQuerySourceBuilder<T> {
      * is BigQuery's own anonymous dataset — nothing this connector has to create, expire or delete.
      *
      * <p>Requires {@link #parentProject(String)}: with no table named, nothing else says which
-     * project the query job is submitted to and billed to.
+     * project the query job is submitted to and billed to. Requires {@link #queryLocation(String)}
+     * too, for the reason given there.
      *
      * @param query the query, in GoogleSQL
      * @return this builder
@@ -189,7 +190,8 @@ public class BigQuerySourceBuilder<T> {
      * it stays where a table source applies it, on the read session.
      *
      * <p>Where the materialized result lands, and what it costs, is {@link
-     * #queryResultDataset(String)}'s choice, exactly as for {@link #query(String)}.
+     * #queryResultDataset(String)}'s choice, exactly as for {@link #query(String)}. Requires {@link
+     * #queryLocation(String)}, as {@link #query(String)} does: the location of the view's dataset.
      *
      * @return this builder
      */
@@ -201,9 +203,13 @@ public class BigQuerySourceBuilder<T> {
     /**
      * Sets the BigQuery location the query job runs in.
      *
-     * <p>Optional; defaults to letting BigQuery infer it from the tables the query names, which is
-     * what it does for a query submitted without one. Set it where the inference has nothing to go
-     * on, or where the job must be pinned to a region.
+     * <p><b>Required</b> by {@link #query(String)} and {@link #materializeViews()}, though BigQuery
+     * itself would infer a location from the tables a query names. The source looks its job up by
+     * id: the client library does so when a submission's response is lost and its retry finds the
+     * job already there, and {@link #reuseQueryResultWithin(Duration)} does so to find a previous
+     * attempt's job. BigQuery scopes a job to (project, location, id), and a look-up that names no
+     * location finds a job only in the US or EU multi-region, so without this a submission whose
+     * job has to be looked up would fail anywhere else.
      *
      * @param queryLocation the location, for example {@code "US"} or {@code "asia-northeast1"}
      * @return this builder
@@ -324,11 +330,6 @@ public class BigQuerySourceBuilder<T> {
      * <p>At most 24 hours, the nominal one-day retention of a query's result table in either place
      * it can land. The window does not guarantee the table is still there: an adoption whose table
      * is gone is probed past like a failed job.
-     *
-     * <p><b>Requires {@link #queryLocation(String)}</b>: BigQuery scopes a job to (project,
-     * location, id), and a look-up that names no location sees only the US multi-region — outside
-     * it the previous attempt's job would never be found, so the reuse this knob asks for could
-     * never happen (measured 2026-08-10 against a us-central1 dataset).
      *
      * @param reuseQueryResultWithin the window, positive and at most 24 hours
      * @return this builder
@@ -778,13 +779,6 @@ public class BigQuerySourceBuilder<T> {
                 "reuseQueryResultWithin(...) applies to query(...) or materializeViews() only; a"
                         + " table source runs no query job to reuse.");
         Preconditions.checkState(
-                reuseQueryResultWithin == null || queryLocation != null,
-                "reuseQueryResultWithin(...) requires queryLocation(...): BigQuery scopes a job to"
-                        + " (project, location, id), and a look-up that names no location sees"
-                        + " only the US multi-region — outside it a previous attempt's job would"
-                        + " never be found, and the colliding resubmission fails instead of"
-                        + " reusing (measured 2026-08-10 against a us-central1 dataset).");
-        Preconditions.checkState(
                 runsAQuery || emulatorRestEndpoint == null,
                 "emulatorRestEndpoint(...) applies to query(...) or materializeViews() only; a"
                         + " table source makes no REST call, so there is nothing to point at an"
@@ -842,6 +836,13 @@ public class BigQuerySourceBuilder<T> {
                 maxStreamCount);
         BigQueryTracing.TRACING.checkAvailable(
                 openTelemetrySupplier, "enableQueryOpenTelemetryTracing");
+        Preconditions.checkState(
+                !runsAQuery || queryLocation != null,
+                "query(...) and materializeViews() require queryLocation(...), the location the"
+                        + " query job runs in, such as \"US\" or \"us-central1\": BigQuery scopes"
+                        + " a job to (project, location, id), and a look-up that names no location"
+                        + " finds a job only in the US or EU multi-region, so a submission whose job has"
+                        + " to be looked up would fail anywhere else.");
         BigQuerySourceConfig.Builder<T> config =
                 BigQuerySourceConfig.<T>builder()
                         .table(table)

@@ -205,6 +205,7 @@ class BigQuerySourceBuilderTest {
                         built(
                                 productionTableBuilder()
                                         .materializeViews()
+                                        .queryLocation("US")
                                         .serviceAccountKeyFile(missingPath)));
 
         for (BigQueryStorageReadSource<GenericRecord> source : sources) {
@@ -229,7 +230,7 @@ class BigQuerySourceBuilderTest {
                 assertSanitizedCredentialFailure(
                         () ->
                                 config.getQueryRunner()
-                                        .run(new QuerySpec("SELECT 1", "p", null, null)),
+                                        .run(new QuerySpec("SELECT 1", "p", "US", null)),
                         missingPath);
             }
         }
@@ -245,6 +246,7 @@ class BigQuerySourceBuilderTest {
                         built(
                                 productionTableBuilder()
                                         .materializeViews()
+                                        .queryLocation("US")
                                         .serviceAccountKeyFile(missingPath)));
         BigQueryReadEnumeratorState beforePlanning =
                 new BigQueryReadEnumeratorState(false, null, null, Collections.emptyList());
@@ -371,6 +373,7 @@ class BigQuerySourceBuilderTest {
                         TestSources.config(
                                         builder ->
                                                 builder.materializeViews()
+                                                        .queryLocation("US")
                                                         .queryPriority(QueryPriority.BATCH))
                                 .getQueryPriority())
                 .as("a view is materialized through the same query job")
@@ -389,6 +392,7 @@ class BigQuerySourceBuilderTest {
                 (BigQueryStorageReadSource<GenericRecord>)
                         BigQuerySource.<GenericRecord>builder()
                                 .query("SELECT 1 AS id")
+                                .queryLocation("US")
                                 .parentProject("p")
                                 .queryResultDataset("scratch")
                                 .queryPriority(QueryPriority.BATCH)
@@ -496,16 +500,45 @@ class BigQuerySourceBuilderTest {
     }
 
     @Test
-    void theReuseWindowRequiresAQueryLocation() {
-        // BigQuery scopes a job to (project, location, id); a look-up naming no location sees
-        // only the US multi-region, so without one the previous attempt's job would never be
-        // found — measured against a regional dataset, and rejected where the knob is typed.
+    void aQueryAndAMaterializingSourceRequireAQueryLocation() {
+        // BigQuery scopes a job to (project, location, id), and a look-up naming no location sees
+        // only the US and EU multi-regions: the client library's look-up after a lost submission
+        // response
+        // and the reuse window's look-up would both miss a job anywhere else.
         assertThatThrownBy(
                         () ->
-                                TestSources.queryConfig(
-                                        b -> b.reuseQueryResultWithin(Duration.ofHours(1))))
+                                BigQuerySource.<GenericRecord>builder()
+                                        .query("SELECT 1")
+                                        .parentProject("p")
+                                        .deserializer(deserializer())
+                                        .emulatorEndpoint("localhost:1")
+                                        .emulatorRestEndpoint("localhost:1")
+                                        .build())
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("requires queryLocation(...)");
+                .hasMessageContaining(
+                        "query(...) and materializeViews() require queryLocation(...)");
+        // After the refusals of a setting that does not apply, which the user has to remove first.
+        assertThatThrownBy(
+                        () ->
+                                BigQuerySource.<GenericRecord>builder()
+                                        .query("SELECT 1")
+                                        .parentProject("p")
+                                        .snapshotTime(Instant.EPOCH)
+                                        .deserializer(deserializer())
+                                        .emulatorEndpoint("localhost:1")
+                                        .emulatorRestEndpoint("localhost:1")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("snapshotTime(...) applies to table(...) only");
+        assertThatThrownBy(
+                        () ->
+                                builder()
+                                        .materializeViews()
+                                        .emulatorRestEndpoint("localhost:1")
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "query(...) and materializeViews() require queryLocation(...)");
     }
 
     @Test
@@ -549,6 +582,7 @@ class BigQuerySourceBuilderTest {
                                 TestSources.config(
                                                 b ->
                                                         b.materializeViews()
+                                                                .queryLocation("US")
                                                                 .enableQueryOpenTelemetryTracing(
                                                                         supplier))
                                         .getQueryRunner()))
@@ -575,6 +609,7 @@ class BigQuerySourceBuilderTest {
                 (BigQueryStorageReadSource<GenericRecord>)
                         BigQuerySource.<GenericRecord>builder()
                                 .query("SELECT 1 AS id")
+                                .queryLocation("US")
                                 .parentProject("p")
                                 .deserializer(deserializer())
                                 .emulatorEndpoint("localhost:1")
@@ -591,12 +626,17 @@ class BigQuerySourceBuilderTest {
     @Test
     void materializeViewsIsOffUnlessAskedFor() {
         assertThat(TestSources.config().isMaterializeViewsEnabled()).isFalse();
-        assertThat(TestSources.config(b -> b.materializeViews()).isMaterializeViewsEnabled())
+        assertThat(
+                        TestSources.config(b -> b.materializeViews().queryLocation("US"))
+                                .isMaterializeViewsEnabled())
                 .isTrue();
         // The runner is what makes the metadata call, so a source without the opt-in must not even
         // hold one — that absence is the "no REST call on the read path" property.
         assertThat(TestSources.config().getQueryRunner()).isNull();
-        assertThat(TestSources.config(b -> b.materializeViews()).getQueryRunner()).isNotNull();
+        assertThat(
+                        TestSources.config(b -> b.materializeViews().queryLocation("US"))
+                                .getQueryRunner())
+                .isNotNull();
     }
 
     @Test
@@ -682,6 +722,7 @@ class BigQuerySourceBuilderTest {
                         built(
                                 productionTableBuilder()
                                         .materializeViews()
+                                        .queryLocation("US")
                                         .endpoint(STORAGE_API)
                                         .restEndpoint(REST)));
 
@@ -774,6 +815,7 @@ class BigQuerySourceBuilderTest {
         return BigQuerySource.<GenericRecord>builder()
                 .query("SELECT 1")
                 .parentProject("p")
+                .queryLocation("US")
                 .deserializer(deserializer());
     }
 

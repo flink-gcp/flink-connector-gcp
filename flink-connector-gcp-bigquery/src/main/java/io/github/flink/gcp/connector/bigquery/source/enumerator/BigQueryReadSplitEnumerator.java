@@ -202,6 +202,15 @@ public class BigQueryReadSplitEnumerator
     }
 
     /**
+     * Returns the location the query job runs in, which the builder and the table factory require
+     * of every source that runs one.
+     */
+    private String queryLocation() {
+        return Preconditions.checkNotNull(
+                config.getQueryLocation(), "a query source needs a query location");
+    }
+
+    /**
      * Returns the table to read: the configured one, or the one the query's result landed in.
      *
      * <p>Runs off the coordinator thread, once per plan. A restore from a checkpoint that recorded
@@ -223,7 +232,7 @@ public class BigQueryReadSplitEnumerator
                             Preconditions.checkNotNull(
                                     config.getQuery(), "a query source needs a query"),
                             config.getParentProject(),
-                            config.getQueryLocation(),
+                            queryLocation(),
                             config.getQueryResultDataset());
         } else {
             // The one metadata call this source makes, and only because it was asked to: a name
@@ -238,7 +247,7 @@ public class BigQueryReadSplitEnumerator
                             configured,
                             config.getSelectedFields(),
                             config.getParentProject(),
-                            config.getQueryLocation(),
+                            queryLocation(),
                             config.getQueryResultDataset());
         }
         spec =

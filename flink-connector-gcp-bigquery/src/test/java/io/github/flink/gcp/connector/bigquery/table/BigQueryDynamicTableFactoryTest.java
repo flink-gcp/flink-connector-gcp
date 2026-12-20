@@ -302,6 +302,7 @@ class BigQueryDynamicTableFactoryTest {
         options.remove("dataset");
         options.remove("table");
         options.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        options.put("scan.query-location", "US");
         BigQueryDynamicSource source = (BigQueryDynamicSource) source(options);
         source.applyFilters(
                 Collections.singletonList(
@@ -352,6 +353,7 @@ class BigQueryDynamicTableFactoryTest {
         options.remove("dataset");
         options.remove("table");
         options.put("scan.query", "SELECT 1");
+        options.put("scan.query-location", "US");
         options.put("scan.parent-project", "billing-project");
 
         BigQuerySourceConfig<?> config = sourceConfig(options);
@@ -425,8 +427,10 @@ class BigQueryDynamicTableFactoryTest {
     void queryAndViewSourcesCarryTheRestEmulatorEndpoint() {
         Map<String, String> query = minimalOptions();
         query.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        query.put("scan.query-location", "US");
         Map<String, String> view = minimalOptions();
         view.put("scan.materialize-views", "true");
+        view.put("scan.query-location", "US");
 
         for (Map<String, String> options : Arrays.asList(query, view)) {
             options.put("emulator-endpoint", "localhost:9060");
@@ -463,8 +467,10 @@ class BigQueryDynamicTableFactoryTest {
         Map<String, String> table = minimalOptions();
         Map<String, String> query = minimalOptions();
         query.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        query.put("scan.query-location", "US");
         Map<String, String> view = minimalOptions();
         view.put("scan.materialize-views", "true");
+        view.put("scan.query-location", "US");
 
         for (Map<String, String> options : Arrays.asList(table, query, view)) {
             options.put("service-account-key-file", missing);
@@ -497,7 +503,7 @@ class BigQueryDynamicTableFactoryTest {
                                                         new QuerySpec(
                                                                 "SELECT 1",
                                                                 "my-project",
-                                                                null,
+                                                                "US",
                                                                 null)))
                         .isInstanceOf(java.io.IOException.class)
                         .hasMessage(
@@ -537,6 +543,7 @@ class BigQueryDynamicTableFactoryTest {
 
         Map<String, String> view = minimalOptions();
         view.put("scan.materialize-views", "true");
+        view.put("scan.query-location", "US");
         view.put("emulator-endpoint", "localhost:9060");
         view.put("emulator-rest-endpoint", "localhost:9050");
         BigQueryDynamicSource viewSource = (BigQueryDynamicSource) source(view);
@@ -579,6 +586,20 @@ class BigQueryDynamicTableFactoryTest {
         assertThatThrownBy(() -> source(queryAndView))
                 .hasStackTraceContaining(
                         "Options 'scan.query' and 'scan.materialize-views' cannot be combined");
+
+        // Checked here under the option key, not left to the builder's message, which names
+        // queryLocation(...): a WITH clause has no such setter.
+        Map<String, String> queryWithoutLocation = minimalOptions();
+        queryWithoutLocation.put("scan.query", "SELECT 1");
+        Map<String, String> viewWithoutLocation = minimalOptions();
+        viewWithoutLocation.put("scan.materialize-views", "true");
+        for (Map<String, String> withoutLocation :
+                List.of(queryWithoutLocation, viewWithoutLocation)) {
+            assertThatThrownBy(() -> source(withoutLocation))
+                    .hasStackTraceContaining(
+                            "Option 'scan.query-location' is required for a source with"
+                                    + " 'scan.query' or 'scan.materialize-views'");
+        }
 
         Map<String, String> malformedSnapshot = minimalOptions();
         malformedSnapshot.put("scan.snapshot-time", "yesterday");
@@ -1373,6 +1394,7 @@ class BigQueryDynamicTableFactoryTest {
 
         Map<String, String> query = new HashMap<>(table);
         query.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        query.put("scan.query-location", "US");
         assertThat(
                         io.github.flink.gcp.connector.bigquery.source.query.TestQueryRunners
                                 .endpoint(sourceConfig(query).getQueryRunner()))
@@ -1422,6 +1444,7 @@ class BigQueryDynamicTableFactoryTest {
         }
         Map<String, String> query = minimalOptions();
         query.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        query.put("scan.query-location", "US");
         query.put("endpoint", STORAGE_API);
         assertThatThrownBy(() -> source(query))
                 .rootCause()
@@ -1627,6 +1650,7 @@ class BigQueryDynamicTableFactoryTest {
 
                 Map<String, String> querySource = minimalOptions();
                 querySource.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+                querySource.put("scan.query-location", "US");
                 querySource.put(key, malformed);
                 assertThatThrownBy(() -> source(querySource))
                         .as("query source, '%s' = '%s'", key, malformed)
@@ -1702,6 +1726,15 @@ class BigQueryDynamicTableFactoryTest {
                 .rootCause()
                 .hasMessageContaining("query source requires option")
                 .hasMessageNotContaining("must be host:port");
+
+        Map<String, String> queryWithoutLocation = minimalOptions();
+        queryWithoutLocation.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        queryWithoutLocation.put("emulator-endpoint", "localhost");
+        assertThatThrownBy(() -> source(queryWithoutLocation))
+                .as("a query source with no location")
+                .rootCause()
+                .hasMessageContaining("Option 'scan.query-location' is required")
+                .hasMessageNotContaining("must be host:port");
     }
 
     @Test
@@ -1774,6 +1807,7 @@ class BigQueryDynamicTableFactoryTest {
         options.remove("dataset");
         options.remove("table");
         options.put("scan.query", "SELECT id FROM `p.d.t`");
+        options.put("scan.query-location", "US");
         options.put(
                 "scan.query-result-kms-key-name", "projects/p/locations/l/keyRings/r/cryptoKeys/k");
 
@@ -1792,6 +1826,7 @@ class BigQueryDynamicTableFactoryTest {
         options.remove("dataset");
         options.remove("table");
         options.put("scan.query", "SELECT id FROM `p.d.t`");
+        options.put("scan.query-location", "US");
 
         assertThat(sourceConfig(options).getQueryPriority()).isEqualTo(QueryPriority.INTERACTIVE);
 
@@ -1809,6 +1844,7 @@ class BigQueryDynamicTableFactoryTest {
     void theQueryPriorityReachesAMaterializedViewAndIsRefusedOnADirectTableRead() {
         Map<String, String> view = minimalOptions();
         view.put("scan.materialize-views", "true");
+        view.put("scan.query-location", "US");
         view.put("scan.query-priority", "batch");
         assertThat(sourceConfig(view).getQueryPriority()).isEqualTo(QueryPriority.BATCH);
 
@@ -1824,8 +1860,10 @@ class BigQueryDynamicTableFactoryTest {
     void theQueryTracingOptionReachesTheRunnerOfAQueryOrAViewSource() {
         Map<String, String> query = minimalOptions();
         query.put("scan.query", "SELECT id, amount FROM `p.d.t`");
+        query.put("scan.query-location", "US");
         Map<String, String> view = minimalOptions();
         view.put("scan.materialize-views", "true");
+        view.put("scan.query-location", "US");
 
         for (Map<String, String> options : Arrays.asList(query, view)) {
             assertThat(
@@ -1952,6 +1990,7 @@ class BigQueryDynamicTableFactoryTest {
     void namesTheSupplyingOptionKeyWhenTheBillingProjectIsRejected() {
         Map<String, String> parent = minimalOptions();
         parent.put("scan.query", "SELECT 1");
+        parent.put("scan.query-location", "US");
         parent.put("scan.parent-project", "a/b");
         assertThatThrownBy(() -> source(parent))
                 .as("scan.parent-project supplied it")
@@ -1960,6 +1999,7 @@ class BigQueryDynamicTableFactoryTest {
 
         Map<String, String> fallback = minimalOptions();
         fallback.put("scan.query", "SELECT 1");
+        fallback.put("scan.query-location", "US");
         fallback.put("project", "a/b");
         assertThatThrownBy(() -> source(fallback))
                 .as("project supplied it, as the fallback")

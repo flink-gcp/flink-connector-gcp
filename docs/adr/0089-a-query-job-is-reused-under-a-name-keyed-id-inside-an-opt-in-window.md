@@ -18,9 +18,10 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-08-10 (the Flink measurements ran the same day); retry ids uncapped by [#2181]
-  (2026-11-19); the window cap's rationale restated by [#2014] (2026-12-10); whose job a
-  submission met read from a label by [#2572] (2026-12-20)
-- Issues: [#477], [#392], [#2181], [#2014], [#2572]
+  (2026-11-19); the window cap's rationale restated by [#2014] (2026-12-10); its location check
+  generalized to every query source by [#2571] and whose job a submission met read from a label by
+  [#2572] (2026-12-20)
+- Issues: [#477], [#392], [#2181], [#2014], [#2571], [#2572]
 - Modules: bigquery (`source`, `source.query`), test-utils
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § Source
 
@@ -77,14 +78,16 @@ nothing left to reuse — the adoption's existence check ([#485]) refuses a job 
 **Reuse is opt-in, one knob: `reuseQueryResultWithin(Duration)`.** Unset — the default — the id
 stays random and every plan runs the query, which is always correct and merely sometimes paid
 twice. The knob is bounded at the setter (ADR-0068's rule applied) to positive and **at most 24
-hours**, for the expiration fact above, whose reasoning the 2026-12-10 revision restates — and
-it **requires `queryLocation(...)`**, measured rather than reasoned: BigQuery scopes a job to
-(project, location, id), a `jobs.get` naming no location sees only the US multi-region, and
-against the gated suite's us-central1 dataset the first version of this path found nothing to
-reuse and then hit the SDK's own conflict absorber NPE-ing on its location-less re-fetch
-(google-cloud-bigquery 2.68.0, `BigQueryImpl.create` line 611; measured 2026-08-10, first gated
-run of the reuse case). Requiring the location where the knob is typed is
-what keeps both failures unreachable.
+hours**, for the expiration fact above, whose reasoning the 2026-12-10 revision restates. The
+reuse needs the job's location, measured rather than reasoned: BigQuery scopes a job to (project,
+location, id), a `jobs.get` naming no location finds a job only in the `US` or `EU` multi-region
+(rechecked 2026-12-20), and against the
+gated suite's us-central1 dataset the first version of this path found nothing to reuse and then
+hit the SDK's own conflict absorber NPE-ing on its location-less re-fetch (google-cloud-bigquery
+2.68.0, `BigQueryImpl.create` line 611; measured 2026-08-10, first gated run of the reuse case).
+Every query source requires `queryLocation(...)` (ADR-0087's 2026-12-20 revision), because the
+same absorber meets a random id after a lost submission response, so the knob carries no check of
+its own and both failures stay unreachable.
 
 **The id is `flink_bigquery_source_<name>_<digest>_<bucket>`.** The sanitised job name is the
 readable, user-controlled part; sanitisation is lossy on purpose (`my job` and `my-job` collapse)
@@ -225,5 +228,6 @@ A submitted query that BigQuery answers from its cache is not billed, nor is any
 [#485]: https://github.com/flink-gcp/flink-connector-gcp/issues/485
 [#2014]: https://github.com/flink-gcp/flink-connector-gcp/issues/2014
 [#2181]: https://github.com/flink-gcp/flink-connector-gcp/issues/2181
+[#2571]: https://github.com/flink-gcp/flink-connector-gcp/issues/2571
 [#2572]: https://github.com/flink-gcp/flink-connector-gcp/issues/2572
 [googleapis/google-cloud-java#15650]: https://github.com/googleapis/google-cloud-java/issues/15650

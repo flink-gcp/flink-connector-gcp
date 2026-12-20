@@ -181,7 +181,8 @@ class BigQueryTablePlanTest {
         table.executeSql(
                 "CREATE TABLE query_events (id BIGINT, name STRING, score DOUBLE) WITH ("
                         + "'connector'='bigquery', 'project'='p', "
-                        + "'scan.query'='SELECT id, name, score FROM `p.d.t`')");
+                        + "'scan.query'='SELECT id, name, score FROM `p.d.t`',"
+                        + " 'scan.query-location'='US')");
 
         String plan = table.explainSql("SELECT name FROM query_events WHERE id = 7");
 

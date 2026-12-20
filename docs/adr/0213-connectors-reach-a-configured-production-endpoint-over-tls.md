@@ -226,10 +226,12 @@ and they do not restrict creating resources elsewhere.
   `AppendErrorClassifier.endpointHint` instead adds the configured endpoint to the writers'
   masked-denial failures, and to the buffered-stream committer's, whose flushes of restored
   committables reach a changed endpoint before any writer does (ADR-0030's repair, refined). A
-  `query(...)` source's job, without `queryLocation(...)`, is accepted
-  at another region's REST endpoint and fails there on the missing dataset ([#2498]); the connector
-  reads no region from an endpoint's name, since a Private Service Connect name is the operator's
-  own, so the DataStream page documents the outcome instead of refusing it.
+  `query(...)` source's job, without `queryLocation(...)`, was accepted
+  at another region's REST endpoint and failed there on the missing dataset ([#2498]), measured
+  before ADR-0087's 2026-12-20 revision made the location required; a job that names its location
+  was not measured there. The connector reads no region from an endpoint's name, since a Private
+  Service Connect name is the operator's own, so it leaves a query job at a mismatched endpoint to
+  the service rather than refusing it, and the DataStream page says that case was not measured.
 
 ### Cloud Tasks
 

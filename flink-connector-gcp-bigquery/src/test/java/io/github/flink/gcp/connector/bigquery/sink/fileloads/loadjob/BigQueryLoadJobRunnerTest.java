@@ -806,8 +806,8 @@ class BigQueryLoadJobRunnerTest {
 
     @Test
     void noConfiguredLocationDerivesTheJobLocationFromTheDestinationDataset() throws Exception {
-        // A location-less id must not be built at all: a jobs.get naming no location resolves
-        // against the US multi-region only, so on any other dataset the re-attach probe would
+        // A location-less id must not be built at all: a jobs.get naming no location finds a job
+        // only in the US or EU multi-region, so on a regional dataset the re-attach probe would
         // never find a previous attempt's job and the resubmission would collide (measured
         // 2026-08-10, #491).
         client.locatedDataset(DATASET, "europe-west1");
@@ -1479,8 +1479,8 @@ class BigQueryLoadJobRunnerTest {
 
     @Test
     void whetherAQuerySucceededIsAskedWhereTheQueryRuns() throws Exception {
-        // A look-up naming no location resolves against the US multi-region only, so the question
-        // must name the location the query was submitted in, the destination dataset's.
+        // A look-up naming no location finds a job only in the US or EU multi-region, so the
+        // question must name the location the query was submitted in, the destination dataset's.
         client.locatedDataset(DATASET, "europe-west1");
         client.answering(JobAnswer.absent());
 

@@ -59,8 +59,10 @@ import javax.annotation.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The parts of {@link BigQuery} this module's REST callers read, with everything else unsupported —
@@ -162,6 +164,8 @@ public final class StubBigQuery implements BigQuery {
      * What {@code getDataset} answers, by id; an unscripted id answers {@code null} (no dataset).
      */
     private final Map<DatasetId, String> datasetLocations = new HashMap<>();
+
+    private final Set<DatasetId> unlocatedDatasets = new HashSet<>();
 
     /** Thrown by {@code getDataset} when set. */
     @Nullable public BigQueryException getDatasetFailure;
@@ -407,6 +411,11 @@ public final class StubBigQuery implements BigQuery {
         datasetLocations.put(datasetId, location);
     }
 
+    /** Scripts {@code getDataset} to answer a dataset that reports no location. */
+    public void unlocatedDataset(DatasetId datasetId) {
+        unlocatedDatasets.add(datasetId);
+    }
+
     @Override
     public BigQueryOptions getOptions() {
         return options;
@@ -568,6 +577,9 @@ public final class StubBigQuery implements BigQuery {
         getDatasetOptions.add(List.of(options));
         if (getDatasetFailure != null) {
             throw getDatasetFailure;
+        }
+        if (unlocatedDatasets.contains(datasetId)) {
+            return TestJobs.dataset(this, datasetId, null);
         }
         String location = datasetLocations.get(datasetId);
         // An unscripted id answers null, as the service answers a dataset that does not exist.

@@ -479,7 +479,8 @@ class BigQueryReadSplitEnumeratorTest {
         try (BigQueryReadSplitEnumerator enumerator =
                 new BigQueryReadSplitEnumerator(
                         context,
-                        TestSources.config(builder -> builder.materializeViews()),
+                        TestSources.config(
+                                builder -> builder.materializeViews().queryLocation("US")),
                         creator,
                         runner,
                         null)) {
@@ -508,7 +509,8 @@ class BigQueryReadSplitEnumeratorTest {
         try (BigQueryReadSplitEnumerator enumerator =
                 new BigQueryReadSplitEnumerator(
                         context,
-                        TestSources.config(builder -> builder.materializeViews()),
+                        TestSources.config(
+                                builder -> builder.materializeViews().queryLocation("US")),
                         creator,
                         runner,
                         null)) {
@@ -555,6 +557,7 @@ class BigQueryReadSplitEnumeratorTest {
                         TestSources.config(
                                 builder ->
                                         builder.materializeViews()
+                                                .queryLocation("US")
                                                 .selectedFields("id")
                                                 .rowRestriction("id > 3")),
                         ScriptedReadSessionCreator.withStreams(1),
@@ -581,7 +584,8 @@ class BigQueryReadSplitEnumeratorTest {
         try (BigQueryReadSplitEnumerator enumerator =
                 new BigQueryReadSplitEnumerator(
                         context,
-                        TestSources.config(builder -> builder.materializeViews()),
+                        TestSources.config(
+                                builder -> builder.materializeViews().queryLocation("US")),
                         ScriptedReadSessionCreator.withStreams(1),
                         runner,
                         null)) {

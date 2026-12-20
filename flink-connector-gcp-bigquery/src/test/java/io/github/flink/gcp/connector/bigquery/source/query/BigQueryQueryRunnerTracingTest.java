@@ -160,7 +160,7 @@ class BigQueryQueryRunnerTracingTest {
     void aSupplierFailureIsNotTakenForAConflict() {
         QueryRunner runner = runner(BigQueryQueryRunnerTracingTest::conflicting);
 
-        assertThatThrownBy(() -> runner.run(new QuerySpec(SQL, "p", null, null)))
+        assertThatThrownBy(() -> runner.run(new QuerySpec(SQL, "p", "US", null)))
                 .isInstanceOf(BigQueryException.class)
                 .hasMessage("supplier failed");
         assertThat(SUPPLIER_CALLS).hasValue(1);
@@ -180,7 +180,7 @@ class BigQueryQueryRunnerTracingTest {
     void aQueryJobExportsItsSubmissionAndItsPolling() throws Exception {
         QueryRunner runner = runner(BigQueryQueryRunnerTracingTest::counted);
 
-        QueryResult result = runner.run(new QuerySpec(SQL, "p", null, null));
+        QueryResult result = runner.run(new QuerySpec(SQL, "p", "US", null));
 
         assertThat(result.getTable()).isEqualTo(TableDestination.of("p", "_anon", "anon1"));
         List<SpanData> spans = exporter.getFinishedSpanItems();
@@ -229,7 +229,7 @@ class BigQueryQueryRunnerTracingTest {
         script.conflicting = true;
         QueryRunner runner = runner(BigQueryQueryRunnerTracingTest::counted);
 
-        assertThatThrownBy(() -> runner.run(new QuerySpec(SQL, "p", null, null)))
+        assertThatThrownBy(() -> runner.run(new QuerySpec(SQL, "p", "US", null)))
                 .isInstanceOf(IOException.class)
                 .hasMessageStartingWith("Failed to submit the BigQuery query job")
                 .rootCause()
@@ -253,10 +253,13 @@ class BigQueryQueryRunnerTracingTest {
         assertThat(reused.getTable()).isEqualTo(TableDestination.of("p", "_anon", "anon1"));
         assertThat(reused.isReattached()).isTrue();
 
+        // In a single region, which a look-up naming no location would not find: the library's
+        // fetch after the lost answer finds the job only through the location the id carries.
         restart(new Script());
         script.failFirstSubmission = true;
         script.conflicting = true;
-        QueryResult retried = runner(null).run(new QuerySpec(SQL, "p", null, null));
+        script.location = "us-central1";
+        QueryResult retried = runner(null).run(new QuerySpec(SQL, "p", "us-central1", null));
         assertThat(retried.getTable()).isEqualTo(TableDestination.of("p", "_anon", "anon1"));
         assertThat(retried.isReattached()).isFalse();
         assertThat(script.submittedJobIds).hasSize(2).doesNotContain("");
@@ -327,7 +330,9 @@ class BigQueryQueryRunnerTracingTest {
      * the job another attempt created after this one looked, and with {@link #failFirstSubmission}
      * the first submission creates the job but its answer is lost. A look-up that selects fields
      * gets only those, as from the service: a status only when the selection names it. A job
-     * reports the submission label of the request that created it, and another attempt's job none.
+     * outside the {@code US} and {@code EU} multi-regions is found only by a look-up that names its
+     * {@link #location}, as from the service, and reports the submission label of the request that
+     * created it, another attempt's job none.
      */
     private static final class Script {
         private static final Pattern JOB_ID = Pattern.compile("\"jobId\"\\s*:\\s*\"([^\"]+)\"");
@@ -340,6 +345,7 @@ class BigQueryQueryRunnerTracingTest {
         final List<String> submittedLabels = new CopyOnWriteArrayList<>();
         volatile boolean conflicting;
         volatile boolean failFirstSubmission;
+        volatile String location = "US";
         private volatile boolean submitted;
         @Nullable private volatile String createdLabel;
 
@@ -380,7 +386,7 @@ class BigQueryQueryRunnerTracingTest {
                 submitted = true;
                 createdLabel = label;
                 respond(exchange, 200, job(path, "RUNNING", true));
-            } else if (!submitted) {
+            } else if (!submitted || !locates(query)) {
                 respond(
                         exchange,
                         404,
@@ -395,6 +401,16 @@ class BigQueryQueryRunnerTracingTest {
             }
         }
 
+        /**
+         * Whether a look-up finds the job: in the US or EU multi-region always, as from the
+         * service, and elsewhere only when it names the job's location.
+         */
+        private boolean locates(@Nullable String query) {
+            return "US".equals(location)
+                    || "EU".equals(location)
+                    || location.equals(parameter(query, "location"));
+        }
+
         /** The request body, which the client library gzips. */
         private static String body(HttpExchange exchange) throws IOException {
             InputStream in = exchange.getRequestBody();
@@ -407,13 +423,18 @@ class BigQueryQueryRunnerTracingTest {
 
         @Nullable
         private static String fields(@Nullable String query) {
+            return parameter(query, "fields");
+        }
+
+        @Nullable
+        private static String parameter(@Nullable String query, String name) {
             if (query == null) {
                 return null;
             }
             for (String parameter : query.split("&")) {
-                if (parameter.startsWith("fields=")) {
+                if (parameter.startsWith(name + "=")) {
                     return URLDecoder.decode(
-                            parameter.substring("fields=".length()), StandardCharsets.UTF_8);
+                            parameter.substring(name.length() + 1), StandardCharsets.UTF_8);
                 }
             }
             return null;
@@ -427,7 +448,9 @@ class BigQueryQueryRunnerTracingTest {
             String label = createdLabel;
             return "{\"jobReference\":{\"projectId\":\"p\",\"jobId\":\""
                     + id
-                    + "\",\"location\":\"US\"},"
+                    + "\",\"location\":\""
+                    + location
+                    + "\"},"
                     + "\"configuration\":{"
                     + (label == null || label.isEmpty()
                             ? ""

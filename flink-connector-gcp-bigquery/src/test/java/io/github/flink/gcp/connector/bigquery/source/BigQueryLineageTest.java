@@ -148,6 +148,7 @@ class BigQueryLineageTest {
                         .deserializer(new ForbiddenDeserializer())
                         .serviceAccountKeyFile(keyFile())
                         .materializeViews()
+                        .queryLocation("US")
                         .build();
         assertThat(vertex(InstantiationUtil.clone(source)).datasets())
                 .singleElement()
