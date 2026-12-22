@@ -63,7 +63,7 @@ class BigQueryReadSplitEnumeratorTest {
         FakeSplitEnumeratorContext<ReadStreamSplit> context = new FakeSplitEnumeratorContext<>(2);
 
         try (BigQueryReadSplitEnumerator enumerator = enumerator(context, creator, null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(creator.creations()).isEqualTo(1);
@@ -86,7 +86,7 @@ class BigQueryReadSplitEnumeratorTest {
                         Collections.singletonList(split(0, 7)));
 
         try (BigQueryReadSplitEnumerator enumerator = enumerator(context, creator, restored)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(creator.creations()).isZero();
@@ -101,7 +101,7 @@ class BigQueryReadSplitEnumeratorTest {
         FakeSplitEnumeratorContext<ReadStreamSplit> context = new FakeSplitEnumeratorContext<>(2);
 
         try (BigQueryReadSplitEnumerator enumerator = enumerator(context, creator, null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             BigQueryReadEnumeratorState beforeCreation = enumerator.snapshotState(1L);
 
             assertThat(beforeCreation.isInitialized()).isFalse();
@@ -125,7 +125,7 @@ class BigQueryReadSplitEnumeratorTest {
         FakeSplitEnumeratorContext<ReadStreamSplit> context = new FakeSplitEnumeratorContext<>(1);
 
         try (BigQueryReadSplitEnumerator enumerator = enumerator(context, creator, null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
 
             assertThatThrownBy(context::runAsyncCalls)
                     .isInstanceOf(FlinkRuntimeException.class)
@@ -141,7 +141,7 @@ class BigQueryReadSplitEnumeratorTest {
         FakeSplitEnumeratorContext<ReadStreamSplit> context = new FakeSplitEnumeratorContext<>(1);
         BigQueryReadSplitEnumerator enumerator = enumerator(context, creator, null);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         enumerator.close();
 
         assertThat(creator.closes()).isEqualTo(1);
@@ -200,7 +200,7 @@ class BigQueryReadSplitEnumeratorTest {
         FakeSplitEnumeratorContext<ReadStreamSplit> context = new FakeSplitEnumeratorContext<>(1);
 
         try (BigQueryReadSplitEnumerator enumerator = queryEnumerator(context, creator, runner)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.runs()).isEqualTo(1);
@@ -230,7 +230,7 @@ class BigQueryReadSplitEnumeratorTest {
                         ScriptedReadSessionCreator.withStreams(1),
                         runner,
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.lastSpec().getJobIdentity()).isNotNull();
@@ -293,7 +293,7 @@ class BigQueryReadSplitEnumeratorTest {
                         ScriptedReadSessionCreator.withStreams(1),
                         runner,
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
             return runner.lastSpec();
         }
@@ -317,7 +317,7 @@ class BigQueryReadSplitEnumeratorTest {
                         ScriptedReadSessionCreator.withStreams(1),
                         runner,
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.runs()).isEqualTo(1);
@@ -333,7 +333,7 @@ class BigQueryReadSplitEnumeratorTest {
 
         try (BigQueryReadSplitEnumerator enumerator =
                 queryEnumerator(context, ScriptedReadSessionCreator.withStreams(1), runner)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.lastSpec().getJobIdentity()).isNull();
@@ -359,7 +359,7 @@ class BigQueryReadSplitEnumeratorTest {
                         ScriptedReadSessionCreator.withStreams(1),
                         runner,
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.viewChecks()).isEqualTo(1);
@@ -375,7 +375,7 @@ class BigQueryReadSplitEnumeratorTest {
 
         try (BigQueryReadSplitEnumerator enumerator =
                 queryEnumerator(context, ScriptedReadSessionCreator.withStreams(1), runner)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             // queryJobsSubmitted means "the query was billed"; a reuse is exactly a billing that
@@ -398,7 +398,7 @@ class BigQueryReadSplitEnumeratorTest {
         try (BigQueryReadSplitEnumerator enumerator =
                 new BigQueryReadSplitEnumerator(
                         context, config, ScriptedReadSessionCreator.withStreams(1), runner, null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.lastSpec().getSql()).isEqualTo(TestSources.QUERY);
@@ -429,7 +429,7 @@ class BigQueryReadSplitEnumeratorTest {
                         ScriptedReadSessionCreator.withStreams(1),
                         runner,
                         restored)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.runs()).isZero();
@@ -443,7 +443,7 @@ class BigQueryReadSplitEnumeratorTest {
 
         try (BigQueryReadSplitEnumerator enumerator =
                 enumerator(context, ScriptedReadSessionCreator.withStreams(1), null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             // Registered by every source so a dashboard reads one set of metrics, so the zero here
@@ -460,7 +460,7 @@ class BigQueryReadSplitEnumeratorTest {
 
         try (BigQueryReadSplitEnumerator enumerator =
                 queryEnumerator(context, ScriptedReadSessionCreator.withStreams(1), runner)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
 
             assertThatThrownBy(context::runAsyncCalls)
                     .isInstanceOf(FlinkRuntimeException.class)
@@ -483,7 +483,7 @@ class BigQueryReadSplitEnumeratorTest {
                         creator,
                         runner,
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.viewChecks()).isEqualTo(1);
@@ -512,7 +512,7 @@ class BigQueryReadSplitEnumeratorTest {
                         creator,
                         runner,
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.viewChecks()).isEqualTo(1);
@@ -536,7 +536,7 @@ class BigQueryReadSplitEnumeratorTest {
                         ScriptedReadSessionCreator.withStreams(1),
                         runner,
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(runner.viewChecks()).isZero();
@@ -560,7 +560,7 @@ class BigQueryReadSplitEnumeratorTest {
                         ScriptedReadSessionCreator.withStreams(1),
                         runner,
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             // The projection is folded, so the view is not scanned for columns nobody reads. The
@@ -585,7 +585,7 @@ class BigQueryReadSplitEnumeratorTest {
                         ScriptedReadSessionCreator.withStreams(1),
                         runner,
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
 
             assertThatThrownBy(context::runAsyncCalls)
                     .isInstanceOf(FlinkRuntimeException.class)
@@ -606,7 +606,7 @@ class BigQueryReadSplitEnumeratorTest {
         try (LogCapture capture = LogCapture.of(BigQueryReadSplitEnumerator.class);
                 BigQueryReadSplitEnumerator enumerator =
                         enumerator(context, ScriptedReadSessionCreator.withStreams(1), restored)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             // The warning is the whole report: nothing can recover the session — creating a second
@@ -634,7 +634,7 @@ class BigQueryReadSplitEnumeratorTest {
         try (LogCapture capture = LogCapture.of(BigQueryReadSplitEnumerator.class);
                 BigQueryReadSplitEnumerator enumerator =
                         enumerator(context, ScriptedReadSessionCreator.withStreams(1), restored)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(capture.getMessages()).isEmpty();
@@ -648,7 +648,7 @@ class BigQueryReadSplitEnumeratorTest {
         try (LogCapture capture = LogCapture.of(BigQueryReadSplitEnumerator.class);
                 BigQueryReadSplitEnumerator enumerator =
                         enumerator(context, ScriptedReadSessionCreator.withStreams(1), null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             // The warning is the whole report: the subtasks left without a stream finish
@@ -669,7 +669,7 @@ class BigQueryReadSplitEnumeratorTest {
         try (LogCapture capture = LogCapture.of(BigQueryReadSplitEnumerator.class);
                 BigQueryReadSplitEnumerator enumerator =
                         enumerator(context, ScriptedReadSessionCreator.withStreams(2), null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(capture.getMessages()).isEmpty();
@@ -689,7 +689,7 @@ class BigQueryReadSplitEnumeratorTest {
                         new WithoutMetrics(submitDelegate),
                         ScriptedReadSessionCreator.withStreams(1),
                         submitted)) {
-            enumerator.start();
+            submitDelegate.startAndRequestPlan(enumerator);
             submitDelegate.runAsyncCalls();
 
             assertThat(submitted.runs()).isEqualTo(1);
@@ -705,7 +705,7 @@ class BigQueryReadSplitEnumeratorTest {
                         new WithoutMetrics(reuseDelegate),
                         ScriptedReadSessionCreator.withStreams(1),
                         reused)) {
-            enumerator.start();
+            reuseDelegate.startAndRequestPlan(enumerator);
             reuseDelegate.runAsyncCalls();
 
             assertThat(reused.runs()).isEqualTo(1);
@@ -804,7 +804,7 @@ class BigQueryReadSplitEnumeratorTest {
             FakeSplitEnumeratorContext<ReadStreamSplit> context, int streamCount) {
         BigQueryReadSplitEnumerator enumerator =
                 enumerator(context, ScriptedReadSessionCreator.withStreams(streamCount), null);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         return enumerator;
     }

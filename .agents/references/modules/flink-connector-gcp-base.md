@@ -264,6 +264,12 @@ record — context, evidence, declined alternatives — is the named ADR under `
   three assignment methods are **`final`** — a connector able to override them could lose the guard
   in one module and keep it in the other. A connector supplies five hooks plus its own
   `snapshotState`, and **the checkpointed state type stays per connector** (`StateT`).
+- **The first split request starts the plan; `start()` does not** (#2583, `docs/adr/0083`): a source
+  restored as finished gets a new enumerator and no request, and must not spend a planning call. A
+  reader built on this protocol therefore requests a split when it starts with none. A test makes
+  the enumerator plan through `FakeSplitEnumeratorContext#startAndRequestPlan`. A test that a
+  restore does not plan again needs that request too: after a bare `start()` it passes even when the
+  restored plan was ignored.
 - **The counters are registered by the connector, in `registerCounters`, and that is not style**:
   `scripts/check-metric-docs.py` reads a literal `.counter(<Product>MetricNames.X)` out of the
   module's own sources to decide a documented metric is registered, so a name passed in here as a

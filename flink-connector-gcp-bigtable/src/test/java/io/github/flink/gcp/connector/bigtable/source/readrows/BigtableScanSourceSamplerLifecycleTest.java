@@ -62,14 +62,14 @@ class BigtableScanSourceSamplerLifecycleTest {
                 new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<RowRangeSplit, BigtableScanEnumeratorState> first =
                 source.createEnumerator(firstContext)) {
-            first.start();
+            firstContext.startAndRequestPlan(first);
             firstContext.runAsyncCalls();
         }
 
         FakeSplitEnumeratorContext<RowRangeSplit> context = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<RowRangeSplit, BigtableScanEnumeratorState> second =
                 source.createEnumerator(context)) {
-            second.start();
+            context.startAndRequestPlan(second);
             context.runAsyncCalls();
 
             assertThat(second.snapshotState(1L).isPlanned())
@@ -117,7 +117,7 @@ class BigtableScanSourceSamplerLifecycleTest {
                 new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<RowRangeSplit, BigtableScanEnumeratorState> first =
                 source.createEnumerator(firstContext)) {
-            first.start();
+            firstContext.startAndRequestPlan(first);
             firstContext.runAsyncCalls();
         }
 
@@ -125,7 +125,7 @@ class BigtableScanSourceSamplerLifecycleTest {
         try (SplitEnumerator<RowRangeSplit, BigtableScanEnumeratorState> restored =
                 source.restoreEnumerator(
                         context, new BigtableScanEnumeratorState(true, Collections.emptyList()))) {
-            restored.start();
+            context.startAndRequestPlan(restored);
             context.runAsyncCalls();
 
             assertThat(restored.snapshotState(1L).isPlanned())

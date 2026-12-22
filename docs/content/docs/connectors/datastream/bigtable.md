@@ -313,8 +313,8 @@ API notes:
 - `table(...)` takes the same `TableDestination` the sink does, and `appProfileId(...)` is a source
   option for the same reason it is a sink one: it chooses a path to the data, not the data's
   address.
-- `serviceAccountKeyFile(path)` is read by the JobManager when the enumerator plans or restores
-  splits and by each TaskManager when its reader starts.
+- `serviceAccountKeyFile(path)` is read by the JobManager when it creates or restores the
+  enumerator, whether or not that enumerator then plans, and by each TaskManager when its reader starts.
   The key authenticates both `SampleRowKeys` and `ReadRows` clients.
   It is rejected beside `emulatorEndpoint(...)`; when absent, ADC remains in effect.
 - Reading and writing this table from SQL exist today, on the [Bigtable SQL

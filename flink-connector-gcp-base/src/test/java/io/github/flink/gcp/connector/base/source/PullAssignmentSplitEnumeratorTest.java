@@ -206,11 +206,72 @@ class PullAssignmentSplitEnumeratorTest {
     }
 
     @Test
-    void plansOnceOnAFreshStart() throws Exception {
+    void plansNothingUntilASplitIsRequested() throws Exception {
+        // A finished source that Flink restores without enumerator state gets a new enumerator and
+        // no request, so whatever start() planned would be planned for nobody.
         FakeSplitEnumeratorContext<TestSplit> context = new FakeSplitEnumeratorContext<>(1);
         ScriptedPlanner planner = ScriptedPlanner.planning(2);
         try (TestEnumerator enumerator = enumerator(context, planner)) {
             enumerator.start();
+            context.registerReader(0);
+            enumerator.addReader(0);
+            context.runAsyncCalls();
+
+            assertThat(planner.planCalls).isZero();
+            assertThat(enumerator.planningStartedCalls).isZero();
+            assertThat(enumerator.snapshotState(1L).planned).isFalse();
+
+            enumerator.handleSplitRequest(0, "localhost");
+            context.runAsyncCalls();
+
+            assertThat(planner.planCalls).isEqualTo(1);
+            assertThat(context.events()).containsExactly("assign:0");
+        }
+    }
+
+    @Test
+    void plansNothingForARequestThatArrivesAfterItWasClosed() throws Exception {
+        FakeSplitEnumeratorContext<TestSplit> context = new FakeSplitEnumeratorContext<>(1);
+        ScriptedPlanner planner = ScriptedPlanner.planning(1);
+        TestEnumerator enumerator = enumerator(context, planner);
+        context.registerReader(0);
+        enumerator.start();
+        enumerator.close();
+
+        enumerator.handleSplitRequest(0, "localhost");
+        context.runAsyncCalls();
+
+        assertThat(planner.planCalls).isZero();
+        assertThat(enumerator.planningStartedCalls).isZero();
+    }
+
+    @Test
+    void plansOnceForRequestsThatArriveWhilePlanning() throws Exception {
+        FakeSplitEnumeratorContext<TestSplit> context = new FakeSplitEnumeratorContext<>(2);
+        ScriptedPlanner planner = ScriptedPlanner.planning(2);
+        try (TestEnumerator enumerator = enumerator(context, planner)) {
+            context.registerReader(0);
+            context.registerReader(1);
+            enumerator.start();
+
+            enumerator.handleSplitRequest(0, "localhost");
+            enumerator.handleSplitRequest(1, "localhost");
+            context.runAsyncCalls();
+            enumerator.handleSplitRequest(0, "localhost");
+            context.runAsyncCalls();
+
+            assertThat(planner.planCalls).isEqualTo(1);
+            assertThat(enumerator.planningStartedCalls).isEqualTo(1);
+            assertThat(context.counter(PLANS_COMPLETED)).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void plansOnceOnAFreshStart() throws Exception {
+        FakeSplitEnumeratorContext<TestSplit> context = new FakeSplitEnumeratorContext<>(1);
+        ScriptedPlanner planner = ScriptedPlanner.planning(2);
+        try (TestEnumerator enumerator = enumerator(context, planner)) {
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(planner.planCalls).isEqualTo(1);
@@ -229,7 +290,7 @@ class PullAssignmentSplitEnumeratorTest {
         TestState restored = new TestState(true, Collections.singletonList(new TestSplit("7")));
         try (TestEnumerator enumerator = new TestEnumerator(context, planner, restored)) {
             context.registerReader(0);
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
             enumerator.handleSplitRequest(0, "localhost");
 
@@ -251,7 +312,7 @@ class PullAssignmentSplitEnumeratorTest {
         TestState restored = new TestState(true, Collections.emptyList());
         try (TestEnumerator enumerator = new TestEnumerator(context, planner, restored)) {
             context.registerReader(0);
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
             enumerator.handleSplitRequest(0, "localhost");
 
@@ -266,7 +327,7 @@ class PullAssignmentSplitEnumeratorTest {
         ScriptedPlanner planner =
                 ScriptedPlanner.failingWith(new IllegalStateException("permission denied"));
         try (TestEnumerator enumerator = enumerator(context, planner)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
 
             assertThatThrownBy(context::runAsyncCalls)
                     .isInstanceOf(FlinkRuntimeException.class)
@@ -282,7 +343,7 @@ class PullAssignmentSplitEnumeratorTest {
         TestEnumerator enumerator =
                 enumerator(context, ScriptedPlanner.failingWith(new IllegalStateException("late")));
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         enumerator.close();
         context.runAsyncCalls();
     }
@@ -294,7 +355,7 @@ class PullAssignmentSplitEnumeratorTest {
         FakeSplitEnumeratorContext<TestSplit> context = new FakeSplitEnumeratorContext<>(1);
         IllegalStateException failure = new IllegalStateException("permission denied");
         TestEnumerator enumerator = enumerator(context, ScriptedPlanner.failingWith(failure));
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         List<Runnable> handlers = context.runAsyncCallsDeferringHandlers();
 
         try (LogCapture capture = LogCapture.of(TestEnumerator.class, LogCapture.Level.INFO)) {
@@ -319,7 +380,7 @@ class PullAssignmentSplitEnumeratorTest {
         FakeSplitEnumeratorContext<TestSplit> context = new FakeSplitEnumeratorContext<>(1);
         IllegalStateException failure = new IllegalStateException("permission denied");
         TestEnumerator enumerator = enumerator(context, ScriptedPlanner.failingWith(failure));
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCallsDeferringHandlers();
 
         try (LogCapture capture = LogCapture.of(TestEnumerator.class)) {
@@ -343,7 +404,7 @@ class PullAssignmentSplitEnumeratorTest {
                         context,
                         ScriptedPlanner.failingWith(
                                 new IllegalStateException("permission denied")));
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         assertThatThrownBy(context::runAsyncCalls).isInstanceOf(FlinkRuntimeException.class);
 
         try (LogCapture capture = LogCapture.of(TestEnumerator.class, LogCapture.Level.INFO)) {
@@ -359,7 +420,7 @@ class PullAssignmentSplitEnumeratorTest {
         FakeSplitEnumeratorContext<TestSplit> context = new FakeSplitEnumeratorContext<>(1);
         IllegalStateException failure = new IllegalStateException("channel closed");
         TestEnumerator enumerator = enumerator(context, ScriptedPlanner.failingWith(failure));
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         try (LogCapture capture = LogCapture.of(TestEnumerator.class, LogCapture.Level.INFO)) {
             enumerator.close();
@@ -386,7 +447,7 @@ class PullAssignmentSplitEnumeratorTest {
         List<Runnable> handlers = new ArrayList<>();
         planner.onClose(() -> handlers.addAll(context.runAsyncCallsDeferringHandlers()));
         TestEnumerator enumerator = enumerator(context, planner);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         try (LogCapture capture = LogCapture.of(TestEnumerator.class, LogCapture.Level.INFO)) {
             enumerator.close();
@@ -442,7 +503,7 @@ class PullAssignmentSplitEnumeratorTest {
         planner.failOnClose(new IllegalStateException("still in use"));
         TestEnumerator enumerator = enumerator(context, planner);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         assertThatThrownBy(enumerator::close)
                 .isInstanceOf(IOException.class)
@@ -459,7 +520,7 @@ class PullAssignmentSplitEnumeratorTest {
         IllegalStateException failure = new IllegalStateException("still in use");
         planner.failOnClose(failure);
         TestEnumerator enumerator = enumerator(context, planner);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         try (LogCapture capture = LogCapture.of(TestEnumerator.class)) {
             assertThatThrownBy(enumerator::close).isInstanceOf(IOException.class);
@@ -482,7 +543,7 @@ class PullAssignmentSplitEnumeratorTest {
         NoClassDefFoundError failure = new NoClassDefFoundError("released class loader");
         planner.failOnClose(failure);
         TestEnumerator enumerator = enumerator(context, planner);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         try (LogCapture capture = LogCapture.of(TestEnumerator.class)) {
             assertThatThrownBy(enumerator::close).isSameAs(failure);
@@ -502,7 +563,7 @@ class PullAssignmentSplitEnumeratorTest {
         FakeSplitEnumeratorContext<TestSplit> context = new FakeSplitEnumeratorContext<>(1);
         ScriptedPlanner planner = ScriptedPlanner.planning(1);
         TestEnumerator enumerator = enumerator(context, planner);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         StackOverflowError failure = new StackOverflowError("gauge");
         enumerator.gaugeFailure = failure;
 
@@ -518,7 +579,7 @@ class PullAssignmentSplitEnumeratorTest {
         ScriptedPlanner planner = ScriptedPlanner.planning(2);
         planner.failOnClose(new IllegalStateException("still in use"));
         TestEnumerator enumerator = enumerator(context, planner);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 
@@ -532,7 +593,7 @@ class PullAssignmentSplitEnumeratorTest {
     void logsNothingWhenThePlannerCloses() throws Exception {
         FakeSplitEnumeratorContext<TestSplit> context = new FakeSplitEnumeratorContext<>(1);
         TestEnumerator enumerator = enumerator(context, ScriptedPlanner.planning(1));
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         try (LogCapture capture = LogCapture.of(TestEnumerator.class)) {
             enumerator.close();
@@ -616,7 +677,7 @@ class PullAssignmentSplitEnumeratorTest {
         WithoutMetrics context = new WithoutMetrics(delegate);
         try (TestEnumerator enumerator = enumerator(context, ScriptedPlanner.planning(1))) {
             delegate.registerReader(0);
-            enumerator.start();
+            delegate.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             enumerator.handleSplitRequest(0, "localhost");
@@ -650,7 +711,7 @@ class PullAssignmentSplitEnumeratorTest {
     private static TestEnumerator started(
             FakeSplitEnumeratorContext<TestSplit> context, int splitCount) {
         TestEnumerator enumerator = enumerator(context, ScriptedPlanner.planning(splitCount));
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         return enumerator;
     }

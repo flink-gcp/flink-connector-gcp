@@ -363,12 +363,15 @@ class SpannerSourceGlobalFailoverITCase extends AbstractSpannerEmulatorITCase {
 
         @Override
         public void handleSplitRequest(int subtaskId, @Nullable String requesterHostname) {
+            // Delegated first, because the first request is what starts the planning call: the
+            // failure then lands on an enumerator that has begun to plan, and the next one plans
+            // again.
+            delegate.handleSplitRequest(subtaskId, requesterHostname);
             if (FAILED.add(runId)) {
                 // Thrown from a coordinator action, which is what escalates to a global failure and
                 // therefore rebuilds this enumerator. A task-side throw would not.
                 throw new IllegalStateException("deliberate failure to force a global failover");
             }
-            delegate.handleSplitRequest(subtaskId, requesterHostname);
         }
 
         @Override

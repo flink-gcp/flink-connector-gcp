@@ -55,7 +55,7 @@ class DatastoreBatchSplitEnumeratorTest {
                 new DatastoreBatchSplitEnumerator(context, config(), planner, null);
         context.registerReader(0);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         for (int i = 0; i < 3; i++) {
             enumerator.handleSplitRequest(0, "localhost");
@@ -90,7 +90,7 @@ class DatastoreBatchSplitEnumeratorTest {
         context.registerReader(0);
         context.registerReader(1);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
         enumerator.handleSplitRequest(1, "localhost");
@@ -117,7 +117,7 @@ class DatastoreBatchSplitEnumeratorTest {
                         new DatastoreBatchEnumeratorState(true, List.of(held)));
         context.registerReader(0);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 
@@ -139,7 +139,7 @@ class DatastoreBatchSplitEnumeratorTest {
                         new DatastoreBatchEnumeratorState(true, Collections.emptyList()));
         context.registerReader(0);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 
@@ -159,7 +159,7 @@ class DatastoreBatchSplitEnumeratorTest {
                                 new IllegalStateException("permission denied")),
                         null);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         assertThatThrownBy(context::runAsyncCalls)
                 .isInstanceOf(FlinkRuntimeException.class)
@@ -181,7 +181,7 @@ class DatastoreBatchSplitEnumeratorTest {
                         ScriptedQueryPlanner.failingWith(new IllegalStateException("bad GQL")),
                         null);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         assertThatThrownBy(context::runAsyncCalls)
                 .hasMessageContaining(
@@ -212,7 +212,7 @@ class DatastoreBatchSplitEnumeratorTest {
         context.registerReader(0);
 
         assertThat(enumerator.snapshotState(1L).isPlanned()).isFalse();
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 

@@ -164,7 +164,7 @@ public class SpannerBatchReadSplitEnumerator
 
     /**
      * Reports the plan, which is the only place a read Spanner declined to divide shows itself
-     * before the job runs.
+     * before any split is read.
      *
      * <p>A plan of one partition is called out by name rather than folded into the
      * fewer-than-parallelism warning: it is the shape a small table, a narrow key range or an
