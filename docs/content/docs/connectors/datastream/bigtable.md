@@ -1185,7 +1185,7 @@ the input, and an answer landing after that retry started is taken as the outcom
 runs. Two behaviours of the operator itself shape the arithmetic: on
 Flink 1.20 a failure raised by the timeout goes back through the predicate, so a predicate that
 accepts it schedules further attempts, each bounded by `requestTimeout` alone and by the strategy's
-attempt count, while 2.2 refuses a retry once the timeout has elapsed; and at the end of a bounded
+attempt count, while Flink 2.x refuses a retry once the timeout has elapsed; and at the end of a bounded
 input Flink gives every input in its retry set one immediate attempt, under whatever remains of
 its operator timeout, beside a retry of it already in flight if there is one.
 

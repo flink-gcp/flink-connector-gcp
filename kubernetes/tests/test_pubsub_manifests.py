@@ -84,7 +84,7 @@ def test_pubsub_recovery_deployment_contract(module, phase, parallelism, records
     )
     spec = app["spec"]
     assert spec["image"] == f"{PUBSUB_IMAGE}@{SYNTHETIC_DIGEST}"
-    assert spec["flinkVersion"] == "v2_2"
+    assert spec["flinkVersion"] == "v2_3"
     assert spec["serviceAccount"] == "pubsub"
     assert spec["mode"] == "native"
     job = spec["job"]
@@ -250,7 +250,7 @@ def test_pubsub_namespace_policy_without_application_package(module, parallelism
     assert valid.returncode == 0, valid.stderr
     [app] = list(yaml.safe_load_all(valid.stdout))
     assert app["metadata"]["namespace"] == "tier3-pubsub"
-    assert app["spec"]["flinkVersion"] == "v2_2"
+    assert app["spec"]["flinkVersion"] == "v2_3"
     for override in [
         {"serviceAccount": "smoke"},
         {"flinkVersion": "v1_20"},

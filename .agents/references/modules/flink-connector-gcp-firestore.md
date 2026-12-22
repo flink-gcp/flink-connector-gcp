@@ -502,14 +502,14 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
 - **`sink.unindexed-columns` marks the column and every value nested in it**; an array's elements
   carry the mark because `entity.proto` forbids it on the array value. The emulator enforces the
   1,500-byte indexed-string limit, so `DatastoreTableSinkITCase` has a real firing control.
-- **The sink declares key-only deletes (`upsert(true)`) unconditionally.** Flink 2.2/2.3 fail a
+- **The sink declares key-only deletes (`upsert(true)`) unconditionally.** Flink 2.3 fails a
   key-only delete into a table with a `NOT NULL` non-key column (FLINK-40477, fixed in 2.4.0);
   that is Flink's bug, and asking for full deletes instead drops deletes of keys the job never saw
   (measured). Owner, 2026-10-10: do not work around it; document nullable columns. No test may
-  assert the failure: the weekly next-Flink build would break on the fix.
+  assert the failure: the Flink 2.4 build has the fix.
 - **A test of a query keyed differently from the table sets `table.exec.sink.require-on-conflict`
   to `false`.** Flink 2.3 otherwise refuses the statement in the planner before the sink sees it
-  (#1757), while 1.20 and 2.2 ignore the setting, so one assertion holds on every CI version.
+  (#1757), while 1.20 ignores the setting and 2.4 defaults it to `false`, so one assertion holds on every CI version.
 - **Option keys follow ADR-0137**: `sink.buffer-flush.*` (connector-owned buffer),
   `sink.request-timeout`, `sink.recovery.*`, `sink.throttling.*`. Docs live on their own page,
   `docs/content/docs/connectors/table/datastore.md`, one page per `connector` identifier.

@@ -24,15 +24,15 @@ The [publication workflow](../../.github/workflows/tier3-images.yaml) builds the
 | GAR package | Source and bundled dependencies | Publication |
 | --- | --- | --- |
 | `operator` | [Flink Kubernetes Operator 1.16.1](https://github.com/apache/flink-kubernetes-operator/tree/release-1.16.1), Java and Operator/standalone JARs | Copy the AMD64 digest pinned in the workflow |
-| `flink` | [Flink 2.2.1, Scala 2.12, Java 17](https://github.com/apache/flink-docker/tree/983be3455636eb12cd1d3dee1efc8e32c4b875db/2.2/scala_2.12-java17-ubuntu), including `opt/flink-gs-fs-hadoop-2.2.1.jar` | Copy the AMD64 digest pinned in the workflow |
+| `flink` | [Flink 2.3.1, Scala 2.12, Java 17](https://github.com/apache/flink-docker/tree/f7b2ef9408d07cdaaaf29e4a35f44e25e13de9f9/2.3/scala_2.12-java17-ubuntu), including `opt/flink-gs-fs-hadoop-2.3.1.jar` | Copy the AMD64 digest pinned in the workflow |
 | `lifecycle-tools` | [Python 3.12.14 slim-bookworm](https://github.com/docker-library/python/tree/688a0b86bb44289df16a363e9f41d90514c1a5f9/3.12/slim-bookworm), CA certificates, kubectl 1.35.7 and the [locked official Python SDKs](../../tools/tier3/pyproject.toml) | Export the Tier-3 member dependencies, then build [the Dockerfile](lifecycle/Dockerfile) for AMD64 with its pinned base and kubectl checksum |
-| `bigquery-recovery` | Reviewed Flink 2.2.1/Java 17 base, the [BigQuery recovery application](../apps/bigquery/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
-| `pubsub-recovery` | Reviewed Flink 2.2.1/Java 17 base, the [Pub/Sub recovery application](../apps/pubsub/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
-| `cloudtasks-recovery` | Reviewed Flink 2.2.1/Java 17 base, the [Cloud Tasks recovery application](../apps/cloudtasks/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
-| `bigtable-recovery` | Reviewed Flink 2.2.1/Java 17 base, the [Bigtable recovery application](../apps/bigtable/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
-| `spanner-recovery` | Reviewed Flink 2.2.1/Java 17 base, the [Spanner recovery application](../apps/spanner/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
-| `firestore-recovery` | Reviewed Flink 2.2.1/Java 17 base, the [Firestore recovery application](../apps/firestore/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
-| `smoke` | Reviewed Flink base pin, the [generic smoke application](../apps/smoke/README.md) and the unchanged Apache Datagen 2.2.1 JAR | Build the application payload with Maven, then its Dockerfile for AMD64 |
+| `bigquery-recovery` | Reviewed Flink 2.3.1/Java 17 base, the [BigQuery recovery application](../apps/bigquery/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
+| `pubsub-recovery` | Reviewed Flink 2.3.1/Java 17 base, the [Pub/Sub recovery application](../apps/pubsub/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
+| `cloudtasks-recovery` | Reviewed Flink 2.3.1/Java 17 base, the [Cloud Tasks recovery application](../apps/cloudtasks/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
+| `bigtable-recovery` | Reviewed Flink 2.3.1/Java 17 base, the [Bigtable recovery application](../apps/bigtable/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
+| `spanner-recovery` | Reviewed Flink 2.3.1/Java 17 base, the [Spanner recovery application](../apps/spanner/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
+| `firestore-recovery` | Reviewed Flink 2.3.1/Java 17 base, the [Firestore recovery application](../apps/firestore/README.md) and unmodified runtime dependency JARs | Verify the application reactor, then build its Dockerfile for AMD64; publication requires separate approval |
+| `smoke` | Reviewed Flink base pin, the [generic smoke application](../apps/smoke/README.md) and the unchanged Apache Datagen 2.3.1 JAR | Build the application payload with Maven, then its Dockerfile for AMD64 |
 
 Operator and Flink use `crane copy`; they are not rebuilt.
 Digest-addressed content and transfer integrity are handled by the registry tools.
@@ -62,7 +62,7 @@ Source images retain their upstream notices, licenses and OS package metadata.
 Flink and Operator use Apache-2.0, Python uses PSF-2.0, and kubectl uses Apache-2.0; the base distributions retain their component licenses.
 
 The idle Operator configuration requires no init container, sidecar, webhook or certificate image.
-Each application image includes its JAR, which its `just tier3-<connector>-verify` recipe builds, and enables the bundled GCS plugin through `ENABLE_BUILT_IN_PLUGINS=flink-gs-fs-hadoop-2.2.1.jar`.
+Each application image includes its JAR, which its `just tier3-<connector>-verify` recipe builds, and enables the bundled GCS plugin through `ENABLE_BUILT_IN_PLUGINS=flink-gs-fs-hadoop-2.3.1.jar`.
 `lifecycle-tools` supplies only the supervisor's runtime tools; its program arrives through the [lifecycle](../lifecycle/README.md) ConfigMap.
 Required packages and JARs are present in images before admission, so startup does not download them from public endpoints.
 

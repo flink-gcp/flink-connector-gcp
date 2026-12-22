@@ -1,6 +1,6 @@
 # Pub/Sub Tier-3 recovery application
 
-This internal Flink 2.2.1 / Java 17 application is the DataStream relay of [issue #1361](https://github.com/flink-gcp/flink-connector-gcp/issues/1361).
+This internal Flink 2.3.1 / Java 17 application is the DataStream relay of [issue #1361](https://github.com/flink-gcp/flink-connector-gcp/issues/1361).
 It relays two pre-created subscriptions through the production Pub/Sub source and publisher sink into a pre-created output topic.
 Its Table entry point, which no trial ever ran, was removed with the reviewed trial files ([#2240](https://github.com/flink-gcp/flink-connector-gcp/issues/2240)).
 It is an unbounded streaming job over a bounded logical input domain: receiving every expected ID does not stop the job, Pods or Operator.
@@ -17,7 +17,7 @@ The opt-in `tier3-pubsub` Maven profile keeps the application outside published 
 The build produces `target/pubsub-recovery.jar` and copies runtime dependencies with their original licenses/notices into `target/image-lib/`.
 The Dockerfile adds these files to `/opt/flink/usrlib/` over the reviewed Flink image and enables its bundled GCS filesystem plugin.
 The entry point is `io.github.flink.gcp.connector.tier3.pubsub.PubSubRecoveryJob`.
-The [image publication workflow](../../../.github/workflows/tier3-images.yaml) packages it as `pubsub-recovery` on the fixed Flink 2.2.1 / Java 17 AMD64 base.
+The [image publication workflow](../../../.github/workflows/tier3-images.yaml) packages it as `pubsub-recovery` on the fixed Flink 2.3.1 / Java 17 AMD64 base.
 The application CI lane builds the Dockerfile without publishing; its context admits only the Dockerfile, application JAR and packaged runtime dependency JARs.
 The [first publication](https://github.com/flink-gcp/flink-connector-gcp/actions/runs/35494622116) built main commit `cba9043faee0ceb067cba23b56fe3e0abe7f0542`; a GAR read confirmed its application digest.
 The reusable deployment definition below consumes a supplied digest; it does not select or admit an active run.
@@ -89,7 +89,7 @@ Arguments use `--name=value`; unknown or repeated arguments fail.
 
 ## Deployment definition
 
-[`pkg/pubsub.#Application`](../../pkg/pubsub/application.cue) defines the relay on Flink 2.2.1 / Java 17.
+[`pkg/pubsub.#Application`](../../pkg/pubsub/application.cue) defines the relay on Flink 2.3.1 / Java 17.
 A delivery below `runs/` supplies `run.id`, `run.expiresAt`, `run.namespace: "tier3-pubsub"` and the application's `id`, `image`, `phase`, `recordsPerSubscription` and `parallelism` inputs.
 The lifecycle delivery also supplies `restoreDeduplication` and `recordDelayMillis`; the source runs at the connector's default flow control.
 Unless a delivery names them, the package takes the fault sequence's input and relay settings, 4,800 records per subscription with restore deduplication on and 100 milliseconds before each record, and every delivery names the parallelism.

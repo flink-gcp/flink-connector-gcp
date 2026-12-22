@@ -198,9 +198,9 @@ public final class PubSubWatermarkPushDownSource extends PubSubDynamicSource
      * Reads the source with the pushed strategy, which a {@code SourceProvider} cannot carry.
      *
      * <p>It returns the source stream itself, so the planner's parallelism lands on the source
-     * operator as it does for a {@code SourceProvider}. Flink 1.20 and 2.2 also overwrite its name
-     * and uid with their own; Flink 2.3 does so only for plans compiled before 2.3, which is why
-     * the uid is set here from {@code generateUid("source")}, the name the planner gives a {@code
+     * operator as it does for a {@code SourceProvider}. Flink 1.20 also overwrites its name and uid
+     * with its own; Flink 2.3 does so only for plans compiled before 2.3, which is why the uid is
+     * set here from {@code generateUid("source")}, the name the planner gives a {@code
      * SourceProvider}'s scan, and why the operator name is the connector's on 2.3.
      */
     private static final class WatermarkedScanProvider implements DataStreamScanProvider {

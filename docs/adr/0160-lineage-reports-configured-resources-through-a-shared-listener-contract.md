@@ -182,9 +182,9 @@ This establishes the current release's shared API, not arbitrary compatibility b
 
 | Flink | Contract |
 | --- | --- |
-| 1.20.4 | Build/source compatibility and direct metadata inspection; no automatic FLIP-314 listener delivery |
-| 2.2.1 | Build floor; Source/Sink graph extraction, configured listener delivery and Table planner behavior tested |
-| 2.3.0 | The 2.2.1-built artifacts and test classes rerun without recompilation under the binary compatibility recipe |
+| 1.20.6 | Build/source compatibility and direct metadata inspection; no automatic FLIP-314 listener delivery |
+| 2.3.1 | Build floor; Source/Sink graph extraction, configured listener delivery and Table planner behavior tested |
+| 2.4.0 | The 2.3.1-built artifacts and test classes rerun without recompilation under the binary compatibility recipe |
 
 `LineageTest` covers immutable values, equality, order, duplicates, serialization, names, empty vertices and boundedness.
 `LineageClassLoaderTest` uses Flink's actual user-code loader to verify the documented parent-first configuration and a negative control in which identical API class names cannot be cast across loaders.

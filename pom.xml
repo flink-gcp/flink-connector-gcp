@@ -127,7 +127,7 @@ limitations under the License.
              is the direction that works. Moving this is a deliberate change to the
              version matrix in .github/workflows/weekly.yaml, never a dependabot
              minor bump (see the ignore rule in .github/dependabot.yml). -->
-        <flink.version>2.2.1</flink.version>
+        <flink.version>2.3.1</flink.version>
         <!-- The same literal again, referenced only by the central-release profile's
              enforce-version-line-toolchain rule: a bare-version release must build at
              exactly this floor, and comparing ${flink.version} against a second
@@ -135,7 +135,7 @@ limitations under the License.
              effective-model rule can express. scripts/check-flink-release.sh names
              both properties in its edit list, so a range move keeps them equal; a
              drift fails the next release build loudly, which is the safe direction. -->
-        <flink.version.floor>2.2.1</flink.version.floor>
+        <flink.version.floor>2.3.1</flink.version.floor>
         <!-- Which per-major source root the modules compile
              (src/main/java-${flink.compat}): the roots absorb API differences
              between the supported majors, one small same-FQCN file per root per difference.
@@ -1276,7 +1276,7 @@ limitations under the License.
         </profile>
 
         <!-- Resolves Flink SNAPSHOT builds, for the early-warning row of the version
-             matrix (`-Pflink-snapshots -Dflink.version=2.4-SNAPSHOT`). The connector
+             matrix (`-Pflink-snapshots -Dflink.version=2.5-SNAPSHOT`). The connector
              parent declares a <pluginRepositories> entry only, so snapshot artifacts
              are not otherwise resolvable. Activated explicitly rather than always on:
              an unconditional snapshot repository slows every build down with update

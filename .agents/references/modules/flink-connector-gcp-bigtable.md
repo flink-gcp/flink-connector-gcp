@@ -201,7 +201,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   it, do not make the settle-lost timeout yield or defer its completion to the answer, and do not
   count a no-entry or an answered-at-timeout timeout under any request counter; the refinement
   records the measurement or review finding behind each. Retry mode is the job's retry,
-  supported; its semantics, and the Flink 1.20/2.2 difference in what a failure raised from
+  supported; its semantics, and the Flink 1.20/2.x difference in what a failure raised from
   `timeout` does, are on the DataStream page and in the refinement, not here.
 - The ten runtime counters are registered with their `BigtableMetricNames` constant spelled at
   each `counter(...)` call: `check-metric-docs` reads the registrations and cannot see through a
@@ -902,8 +902,8 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   infer the query's upsert key, including a plain `INSERT .. VALUES`; that is the cost of exposing
   Flink's conflict strategies and Bigtable's physical upsert capability. The
   `sink.insert-only-input-mode = insert-only` escape restores #488's append answer for an
-  INSERT-only requested changelog, so a clause-less statement is portable across 1.20, 2.2 and
-  2.3; it must never narrow an updating requested changelog. The existing
+  INSERT-only requested changelog, so a clause-less statement is portable across 1.20, 2.3 and
+  2.4; it must never narrow an updating requested changelog. The existing
   `CrossVersionChangelogMode` remains the only per-major API seam. The planner-wide alternative is
   `table.exec.sink.require-on-conflict = false`, which older versions ignore. The docs page's ON
   CONFLICT section is owed an edit with any change here.

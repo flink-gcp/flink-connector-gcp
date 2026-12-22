@@ -57,21 +57,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class AbstractReadOnlyCatalogTest {
 
     private static final String READ_ONLY = "The stub catalog is read-only.";
-    private static final Pattern MUTATOR = Pattern.compile("create|alter|drop|rename");
+    private static final Pattern MUTATOR = Pattern.compile("create|alter|drop|rename|convert");
 
     /**
      * Mutators whose parameter types 1.20 lacks ({@code CatalogModel}, and {@code
      * CatalogConnection} on 2.4), so a source compiled against both lines cannot declare them; they
-     * keep Flink's own refusal. {@code dropConnection} takes no such type, but 2.4 is not a
-     * supported line yet.
+     * keep Flink's own refusal.
      */
     private static final List<String> UNDECLARABLE =
-            Arrays.asList(
-                    "createModel",
-                    "alterModel",
-                    "createConnection",
-                    "alterConnection",
-                    "dropConnection");
+            Arrays.asList("createModel", "alterModel", "createConnection", "alterConnection");
 
     private static final ObjectPath EVENTS = new ObjectPath("analytics", "events");
     private static final CatalogPartitionSpec SPEC =

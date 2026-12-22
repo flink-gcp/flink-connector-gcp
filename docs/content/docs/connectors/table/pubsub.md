@@ -35,7 +35,7 @@ both it and the DataStream types the options map onto are in the
 
 ## Lineage
 
-On Flink 2.2 and 2.3, the planner keeps the SQL catalog identifier as the logical dataset name.
+On Flink 2.3 and 2.4, the planner keeps the SQL catalog identifier as the logical dataset name.
 The dataset has namespace `pubsub` and a `gcp` facet containing every configured physical subscription for a source, or the configured topic for a sink.
 A source with several subscriptions retains the complete set in this single facet.
 Physical names are `subscription:{project}:{subscription}` and `topic:{project}:{topic}`, respectively; the source is unbounded.

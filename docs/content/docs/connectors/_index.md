@@ -124,7 +124,7 @@ coordinator assigned just before that checkpoint, and it reports no error
 Flink 1.20 is not affected.
 A checkpoint taken while `execution.checkpointing.aligned-checkpoint-timeout` is `1 s`, or while
 unaligned checkpoints are off, does not lose a split this way.
-FLINK-41442 plans the fix for Flink 2.2.3, 2.3.2 and 2.4.0, and
+FLINK-41442 plans the fix for Flink 2.3.2 and 2.4.1, and
 [#2411]({{< param BookRepo >}}/issues/2411) tracks it here.
 
 ## gRPC threads and job shutdown

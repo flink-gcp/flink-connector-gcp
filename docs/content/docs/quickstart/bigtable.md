@@ -92,8 +92,8 @@ fields are its qualifiers.
 
 The sink is upsert-shaped, so an updating query works as it stands and a delete removes the whole
 row. The example selects the table-local `insert-only` compatibility mode so its plain insert runs
-unchanged on Flink 1.20, 2.2 and 2.3; the default `upsert` mode exposes Flink 2.3 conflict
-strategies and may require an `ON CONFLICT` clause, which the SQL connector page below explains.
+unchanged on Flink 1.20, 2.3 and 2.4; the default `upsert` mode exposes Flink 2.3 conflict
+strategies and may require an `ON CONFLICT` clause on that version, which the SQL connector page below explains.
 For the SQL client, put the `flink-sql-connector-gcp-bigtable` uber-jar in Flink's `lib/` —
 it carries the connector and its whole runtime tree, relocated. The full `WITH` surface, the cell
 encodings and the type mapping are on the

@@ -1,6 +1,6 @@
 # Firestore Tier-3 recovery application
 
-This internal Flink 2.2.1 / Java 17 application is the workload of the Firestore recovery trials of [issue #1879](https://github.com/flink-gcp/flink-connector-gcp/issues/1879), as its [scope](https://github.com/flink-gcp/flink-connector-gcp/issues/1879#issuecomment-6707006890) decided.
+This internal Flink 2.3.1 / Java 17 application is the workload of the Firestore recovery trials of [issue #1879](https://github.com/flink-gcp/flink-connector-gcp/issues/1879), as its [scope](https://github.com/flink-gcp/flink-connector-gcp/issues/1879#issuecomment-6707006890) decided.
 One job graph carries all four components the trials recover.
 A finite, checkpointed input reaches the production Native-mode `FirestoreSink` and the production Datastore-mode `DatastoreSink`, and the production `FirestoreSource` and `DatastoreSource` each copy a seeded collection or kind.
 Every connector uses the workload's application default credentials; no emulator endpoint can be configured from the arguments.
@@ -15,7 +15,7 @@ The opt-in `tier3-firestore` Maven profile keeps the application outside publish
 The build produces `target/firestore-recovery.jar` and copies runtime dependencies into `target/image-lib/`.
 The Dockerfile adds these files to `/opt/flink/usrlib/` over the reviewed Flink image and enables its bundled GCS filesystem plugin.
 The entry point is `io.github.flink.gcp.connector.tier3.firestore.FirestoreRecoveryJob`.
-The [image publication workflow](../../../.github/workflows/tier3-images.yaml) packages it as `firestore-recovery` on the fixed Flink 2.2.1 / Java 17 AMD64 base, and the application CI lane builds the Dockerfile without publishing.
+The [image publication workflow](../../../.github/workflows/tier3-images.yaml) packages it as `firestore-recovery` on the fixed Flink 2.3.1 / Java 17 AMD64 base, and the application CI lane builds the Dockerfile without publishing.
 
 Unit tests cover argument and input bounds, the input writes, the copies, the Datastore-mode deserializer, the delivery names, and refusal of state from another trial.
 A MiniCluster test runs the production graph against the Firestore emulator, one container per mode, through savepoint upgrades at parallelism 2→2, 2→1 and 1→2.

@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * reads a delete's key alone, so Flink hands the delete on without normalizing the input, and the
  * entity goes even when the job never saw its key.
  *
- * <p>The table's other columns are nullable: on Flink 2.2 and 2.3 the not-null enforcer checks a
+ * <p>The table's other columns are nullable: on Flink 2.3 the not-null enforcer checks a
  * key-only delete's other columns too and fails the job, a Flink bug fixed in 2.4.0 (FLINK-40477).
  */
 @Testcontainers

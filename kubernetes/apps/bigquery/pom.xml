@@ -28,7 +28,7 @@ limitations under the License.
     <description>Internal BigQuery recovery application for the on-demand Tier-3 rig.</description>
     <properties>
         <!-- Default image runtime; explicit Maven user properties can override it for compatibility checks. -->
-        <flink.version>2.2.1</flink.version>
+        <flink.version>2.3.1</flink.version>
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
         <project.build.outputTimestamp>2026-09-20T00:00:00Z</project.build.outputTimestamp>

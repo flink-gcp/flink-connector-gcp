@@ -43,9 +43,9 @@ import java.util.Map;
  * no Flink type the connector can carry fails the whole table, naming the column by its dotted
  * path; a column is never dropped, because a schema missing one reads as a table that lacks it.
  *
- * <p>{@code TIME} is {@code TIME(3)}, the finest precision the source converts. Flink 1.20 and 2.2
- * plan it as {@code TIME(0)} while the connector still receives {@code TIME(3)}; see the connector
- * page's {@code TIME} note.
+ * <p>{@code TIME} is {@code TIME(3)}, the finest precision the source converts. Flink 1.20 plans it
+ * as {@code TIME(0)} while the connector still receives {@code TIME(3)}; see the connector page's
+ * {@code TIME} note.
  */
 @Internal
 final class BigQuerySchemaToFlinkConverter {

@@ -1,6 +1,6 @@
 # Cloud Tasks Tier-3 recovery application
 
-This internal Flink 2.2.1 / Java 17 application is the workload of the Cloud Tasks recovery trial, which [issue #1362](https://github.com/flink-gcp/flink-connector-gcp/issues/1362) introduced.
+This internal Flink 2.3.1 / Java 17 application is the workload of the Cloud Tasks recovery trial, which [issue #1362](https://github.com/flink-gcp/flink-connector-gcp/issues/1362) introduced.
 `CloudTasksRecoveryJob` writes a finite, checkpointed input through the production `CloudTasksSink` in `EXACTLY_ONCE` (staged) mode to one paused queue in `flink-gcp/us-central1`.
 The JAR's manifest names it, and the image installs the JAR as `/opt/flink/usrlib/cloudtasks-recovery.jar`.
 The application creates no queue and changes, resumes or deletes none: the lifecycle runner creates the run's queue paused before the job starts and deletes it at cleanup.
@@ -13,7 +13,7 @@ mise x -- just tier3-cloudtasks-verify
 
 The opt-in `tier3-cloudtasks` Maven profile keeps the application outside published connector artifacts.
 The build produces `target/cloudtasks-recovery.jar` and copies runtime dependencies into `target/image-lib/`.
-The [Dockerfile](Dockerfile) adds these files to `/opt/flink/usrlib/` over the reviewed Flink 2.2.1 image and enables its bundled GCS filesystem plugin.
+The [Dockerfile](Dockerfile) adds these files to `/opt/flink/usrlib/` over the reviewed Flink 2.3.1 image and enables its bundled GCS filesystem plugin.
 The [image publication workflow](../../../.github/workflows/tier3-images.yaml) packages it as `cloudtasks-recovery`, and the application CI lane builds the Dockerfile without publishing.
 
 `RecoveryJobITCase` runs the deployed graph and the production sink against `FakeCloudTasks`, an in-process `CreateTask` server that refuses a repeated name with `ALREADY_EXISTS`.

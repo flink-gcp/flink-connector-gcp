@@ -31,9 +31,9 @@ limitations under the License.
 
     <properties>
         <!-- Kafka connectors are released independently for each Flink minor. This default
-             matches the repository's Flink 2.2 compilation floor; the Flink 1 profile below
+             matches the repository's Flink 2.3 compilation floor; the Flink 1 profile below
              selects the corresponding 1.20 connector. -->
-        <flink.kafka.connector.version>5.0.0-2.2</flink.kafka.connector.version>
+        <flink.kafka.connector.version>5.1.0-2.3</flink.kafka.connector.version>
     </properties>
 
     <dependencies>

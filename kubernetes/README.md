@@ -128,7 +128,7 @@ A real application is rendered by the lifecycle, from the paths the [layout](#la
 
 | Field | Package default |
 | --- | --- |
-| `spec.flinkVersion` | `v2_2` |
+| `spec.flinkVersion` | `v2_3` |
 | `spec.imagePullPolicy` | `IfNotPresent` |
 | JobManager and TaskManager `resource` | 1 CPU, `2Gi` memory each |
 | `spec.job.parallelism` | 1 |
@@ -142,13 +142,13 @@ An upgrade requiring state preservation must explicitly select its upgrade mode 
 
 The root supplies common project labels.
 `runs/common.cue` adds the run ID, RFC 3339 expiry and application namespace (`tier3-smoke` by default, `tier3-bigquery`, `tier3-pubsub`, `tier3-cloudtasks`, `tier3-bigtable`, `tier3-spanner` or `tier3-firestore`) to resource metadata.
-For FlinkDeployments it constrains `spec.image` to a GAR digest and requires a nonempty ServiceAccount and `allowNonRestoredState: false`; in `tier3-smoke` it also requires parallelism from one to two and `v2_2`.
-In `tier3-bigquery` it requires the `bigquery` ServiceAccount, the `bigquery-recovery` GAR package, parallelism one or two and `v2_2`.
-In `tier3-cloudtasks` it requires the `cloudtasks` ServiceAccount, the `cloudtasks-recovery` GAR package, parallelism one or two and `v2_2`.
-In `tier3-pubsub` it requires the `pubsub` ServiceAccount, parallelism one or two and `v2_2`.
-In `tier3-bigtable` it requires the `bigtable` ServiceAccount, the `bigtable-recovery` GAR package, parallelism one or two and `v2_2`.
-In `tier3-spanner` it requires the `spanner` ServiceAccount, the `spanner-recovery` GAR package, parallelism one or two and `v2_2`.
-In `tier3-firestore` it requires the `firestore` ServiceAccount, the `firestore-recovery` GAR package, parallelism one or two and `v2_2`.
+For FlinkDeployments it constrains `spec.image` to a GAR digest and requires a nonempty ServiceAccount and `allowNonRestoredState: false`; in `tier3-smoke` it also requires parallelism from one to two and `v2_3`.
+In `tier3-bigquery` it requires the `bigquery` ServiceAccount, the `bigquery-recovery` GAR package, parallelism one or two and `v2_3`.
+In `tier3-cloudtasks` it requires the `cloudtasks` ServiceAccount, the `cloudtasks-recovery` GAR package, parallelism one or two and `v2_3`.
+In `tier3-pubsub` it requires the `pubsub` ServiceAccount, parallelism one or two and `v2_3`.
+In `tier3-bigtable` it requires the `bigtable` ServiceAccount, the `bigtable-recovery` GAR package, parallelism one or two and `v2_3`.
+In `tier3-spanner` it requires the `spanner` ServiceAccount, the `spanner-recovery` GAR package, parallelism one or two and `v2_3`.
+In `tier3-firestore` it requires the `firestore` ServiceAccount, the `firestore-recovery` GAR package, parallelism one or two and `v2_3`.
 Images in extra Pod-template containers and generic Jobs/Deployments are not constrained by this policy; the lifecycle must supply and verify those images before execution.
 Each delivery supplies its application's complete image; the [image runbook](images/README.md) describes publication and the [pins](images/pins.cue) of the Flink base, supervisor and smoke images.
 The common and manager-specific Flink Pod templates select AMD64 and carry the run label; the TaskManager template adds Spot, and the JobManager template selects no capacity class, which is how a Pod asks Autopilot for normal capacity.
@@ -193,7 +193,7 @@ The pin lists `dlcdn.apache.org` before the permanent `archive.apache.org` copy.
 The CDN serves only the releases the Flink project still distributes; once the project removes the pinned release from distribution, only the archive serves it.
 `just tier3-schemas fetch --chart <path>` writes the verified chart, and `check` or `refresh` with `--chart <path>` reads it without downloading.
 The Tier-3 lint job caches that file under a key derived from `upstream.toml` and downloads the chart only when no cache entry for that key is available.
-The 1.16.1 archive's FlinkVersion enum ends at `v2_4`; the runtime is Flink 2.2.1 on Java 17, enum `v2_2`.
+The 1.16.1 archive's FlinkVersion enum ends at `v2_4`; the runtime is Flink 2.3.1 on Java 17, enum `v2_3`.
 
 `just tier3-schemas refresh` verifies the archive hash and chart version, then runs `cue get crd` over all four CRD documents.
 It also writes complete CRD YAML to `opentofu/tier3-bootstrap/crds/` for the Kubernetes provider.

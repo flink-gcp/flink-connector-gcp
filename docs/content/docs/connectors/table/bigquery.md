@@ -161,7 +161,7 @@ A `scan.query` source retains its logical catalog dataset but has an empty physi
 Sink lineage names the output table, without adding internal streams, staging objects, temporary tables or jobs.
 Extraction performs no authentication, client creation or RPC.
 
-Flink 2.2 and 2.3 retain the physical-resource facet beside the planner's catalog name.
+Flink 2.3 and 2.4 retain the physical-resource facet beside the planner's catalog name.
 Flink 1.20 supports the connector metadata API, but does not automatically deliver it to FLIP-314 listeners.
 See [Lineage]({{< relref "docs/connectors/lineage" >}}) for listener configuration and the distinction from OpenLineage-specific integration.
 
@@ -187,7 +187,7 @@ type each BigQuery column resolves to.
 | `FLOAT`, `DOUBLE` | `FLOAT64` | `FLOAT64` | `DOUBLE` |
 | `DECIMAL(p, s)` | A fitting `NUMERIC` or `BIGNUMERIC` value | `NUMERIC` when `s <= 9` and `p - s <= 29`; otherwise `BIGNUMERIC` | `DECIMAL(p, s)`; a `NUMERIC` without parameters as `DECIMAL(38, 9)`; a `BIGNUMERIC` without parameters or wider than 38 digits fails the lookup |
 | `DATE` | `DATE` | `DATE` | `DATE` |
-| `TIME(p)` | `TIME`; Flink 1.20 and 2.2 resolve SQL `p` to `0`, while 2.3 retains it through `3` | `TIME`; the same Flink-version boundary applies | `TIME(3)` |
+| `TIME(p)` | `TIME`; Flink 1.20 resolves SQL `p` to `0`, while 2.3 and newer retain it through `3` | `TIME`; the same Flink-version boundary applies | `TIME(3)` |
 | `TIMESTAMP(p)` | `DATETIME`; `p > 6` is rejected | `DATETIME`; `p > 6` is rejected | `TIMESTAMP(6)` |
 | `TIMESTAMP_LTZ(p)` | `TIMESTAMP`; `p > 6` is rejected | `TIMESTAMP`; `p > 6` is rejected | `TIMESTAMP_LTZ(6)` |
 | `ROW` | `STRUCT`, recursively | `STRUCT`, recursively, or `JSON` when marked | `ROW`, recursively; a marked one as `STRING` |
@@ -239,11 +239,11 @@ are migrating from it, this is the row to check.
 
 #### SQL `TIME` precision depends on the Flink version
 
-BigQuery Storage Read returns `TIME` as Avro `time-micros`. Flink 1.20 and 2.2 resolve a SQL
+BigQuery Storage Read returns `TIME` as Avro `time-micros`. Flink 1.20 resolves a SQL
 declaration such as `TIME(3)` to `TIME(0)` before the connector sees the schema, so source and sink
-SQL paths on those versions carry only whole seconds. Flink 2.3 and newer retain the declared
+SQL paths on that version carry only whole seconds. Flink 2.3 and newer retain the declared
 precision and the connector preserves milliseconds through `TIME(3)`. Use a query source that casts
-the value to `STRING` when fractional text must be preserved on the earlier versions.
+the value to `STRING` when fractional text must be preserved on Flink 1.20.
 
 A catalog schema constructed programmatically can carry `TIME(1)` through `TIME(3)` to the
 connector on every supported version, whose internal value stores milliseconds. The connector
@@ -305,14 +305,14 @@ A table the catalog resolves behaves as the equivalent hand-written `CREATE TABL
 - **Primary key**: a BigQuery primary key becomes a `PRIMARY KEY ... NOT ENFORCED` whose columns are `NOT NULL`, as a primary key in Flink DDL makes them.
   A key column that holds a `NULL` all the same breaks that declaration, as it would for a hand-written table: BigQuery does not enforce the key.
   An upsert `INSERT INTO` takes the [CDC](#change-data-capture) path through a table created `LIKE` the catalog table with a sequence column added, since the catalog table has no column to carry the sequence a CDC sink requires.
-  On Flink 2.2 and 2.3 a `NOT NULL` non-key column, which a `REQUIRED` one becomes, fails an input whose deletes carry the key alone ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477), [FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528)); [CDC](#change-data-capture) describes the hand-written table that avoids it.
+  On Flink 2.3 a `NOT NULL` non-key column, which a `REQUIRED` one becomes, fails an input whose deletes carry the key alone ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477), [FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528)); [CDC](#change-data-capture) describes the hand-written table that avoids it.
 
 A column the connector cannot carry fails the lookup, naming the table, the column path and the BigQuery type; the table never resolves with the column missing.
 Those are `INTERVAL`, a `BIGNUMERIC` without parameters or wider than 38 digits, a `TIMESTAMP` finer than microseconds, and a type the client does not know, such as `FOREIGN`.
 For those, a hand-written query source that casts the column, as [`INTERVAL` remains unsupported](#interval-remains-unsupported) describes, is the way to read the table.
 
 `TIME` resolves as `TIME(3)`, the finest precision the source converts.
-On Flink 1.20 and 2.2, `DESCRIBE` shows `TIME(3)` while queries treat the column as `TIME(0)`; the connector still receives milliseconds, as the [`TIME` note](#sql-time-precision-depends-on-the-flink-version) describes.
+On Flink 1.20, `DESCRIBE` shows `TIME(3)` while queries treat the column as `TIME(0)`; the connector still receives milliseconds, as the [`TIME` note](#sql-time-precision-depends-on-the-flink-version) describes.
 
 ### Views
 
@@ -396,7 +396,7 @@ For example, equality to `12:34:56.123` at precision 3 reads every BigQuery micr
 `TIMESTAMP(6)` and `TIMESTAMP_LTZ(6)` preserve BigQuery microseconds and use the literal directly.
 Temporal literals must align with the declared precision and fit BigQuery's value range; other literals remain with Flink.
 `TIMESTAMP` predicates use BigQuery `DATETIME` literals, while `TIMESTAMP_LTZ` predicates use UTC `TIMESTAMP` literals.
-The source uses the precision the planner supplies: SQL `TIME(p)` resolves to `TIME(0)` on Flink 1.20 and 2.2, while Flink 2.3 and newer retain precision through 3.
+The source uses the precision the planner supplies: SQL `TIME(p)` resolves to `TIME(0)` on Flink 1.20, while Flink 2.3 and newer retain precision through 3.
 A programmatically constructed catalog schema can retain `TIME(1..3)` on every supported version.
 The source rejects `TIME` precision above 3 and timestamp precision above 6; these schemas cannot be read with residual filtering alone.
 Binary literals preserve every byte, including empty and non-UTF-8 values, and ordered comparisons use unsigned lexicographic byte order.
@@ -533,10 +533,11 @@ each row with BigQuery's CDC pseudocolumns, and it carries its own restrictions 
 
 Flink 2.3 ([FLIP-558](https://cwiki.apache.org/confluence/display/FLINK/FLIP-558%3A+Improvements+to+SinkUpsertMaterializer+and+changelog+disorder)) refuses to plan an updating statement into a table with `sink.cdc.enabled` unless the PRIMARY KEY contains an upsert key the planner infers for the query, or the statement carries one of the `ON CONFLICT DO DEDUPLICATE`, `DO ERROR` or `DO NOTHING` clauses that Flink 2.3 introduces.
 A query keyed by other columns, such as an aggregation written into a table keyed by its result, is refused, and so is one whose upsert key the planner cannot infer.
-The refusal is the planner's, not this connector's: rows with different upsert keys that map to one primary key reach the sink in no defined order, and Flink 2.3 asks the statement to say what that should mean instead of materializing silently, as Flink 2.2 does.
+The refusal is the planner's, not this connector's: rows with different upsert keys that map to one primary key reach the sink in no defined order, and Flink 2.3 asks the statement to say what that should mean instead of materializing silently, as Flink 1.20 does.
 An aggregation grouped by the key columns plans with no clause, and so does an insert-only statement, `INSERT INTO .. VALUES` included, because the sink answers an insert-only input with an insert-only changelog.
-`ON CONFLICT DO DEDUPLICATE`, or the planner-wide `table.exec.sink.require-on-conflict = false`, plans a refused statement with the materialization Flink 2.2 uses; `DO ERROR` and `DO NOTHING` plan it only when every table the statement scans declares a watermark, while a lookup join's dimension table needs none (measured on 2.3.0).
-Flink 1.20 and 2.2 do not parse the clause, and ignore the setting.
+`ON CONFLICT DO DEDUPLICATE`, or the planner-wide `table.exec.sink.require-on-conflict = false`, plans a refused statement with the materialization Flink 1.20 uses; `DO ERROR` and `DO NOTHING` plan it only when every table the statement scans declares a watermark, while a lookup join's dimension table needs none (measured on 2.3.0).
+Flink 2.4 keeps this check but turns the setting off by default, so it plans a statement with no clause as if it said `ON CONFLICT DO DEDUPLICATE`; set it to `true` to have the statement refused there too.
+Flink 1.20 does not parse the clause, and ignores the setting.
 All of this is streaming behaviour: in batch execution Flink 2.3 plans such a statement with no clause, and accepts an `ON CONFLICT` clause without watermarks but drops it, so the rows reach the sink with no materializer and the clause has no effect (measured on 2.3.0).
 
 ### Commit order of a table's rows
@@ -665,7 +666,7 @@ A primary-key change must therefore reach the sink as `DELETE` for the old key f
 Delete rows serialize only the declared primary-key fields, so a key-only delete does not need
 values for `REQUIRED` non-key BigQuery columns.
 
-On Flink 2.2 and 2.3, two Flink bugs fixed in 2.4.0 affect a key-only delete, whose non-key columns
+On Flink 2.3, two Flink bugs fixed in 2.4.0 affect a key-only delete, whose non-key columns
 are null.
 Flink's not-null enforcer checks those columns and fails the job when the table declares one of them
 `NOT NULL` ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477)); setting
@@ -727,7 +728,7 @@ table created `LIKE` it with the sequence column added:
 {{< sql-snippet file="flink/BigQueryTableReference.sql" tag="catalog-cdc-sequence" >}}
 
 `LIKE` copies the catalog table's `NOT NULL` columns, which a `REQUIRED` BigQuery column becomes, so
-on Flink 2.2 and 2.3 an input whose deletes carry the key alone still needs the hand-written table
+on Flink 2.3 an input whose deletes carry the key alone still needs the hand-written table
 described above.
 
 ### What the sequence value looks like

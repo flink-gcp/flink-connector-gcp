@@ -14,6 +14,6 @@
 
 ARG FLINK_IMAGE
 FROM ${FLINK_IMAGE}
-ENV ENABLE_BUILT_IN_PLUGINS=flink-gs-fs-hadoop-2.2.1.jar
+ENV ENABLE_BUILT_IN_PLUGINS=flink-gs-fs-hadoop-2.3.1.jar
 COPY --chown=flink:flink target/smoke.jar /opt/flink/usrlib/smoke.jar
-COPY --chown=flink:flink target/image-lib/flink-connector-datagen-2.2.1.jar /opt/flink/usrlib/
+COPY --chown=flink:flink target/image-lib/flink-connector-datagen-2.3.1.jar /opt/flink/usrlib/

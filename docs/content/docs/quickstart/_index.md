@@ -44,7 +44,7 @@ runs. Everything here writes to real Google Cloud — to run without touching a 
   and Flink 2.x supports Java 11; the jars are compiled for Java 17. On Flink 1.20 that means
   a Java 17 runtime, which the default `flink:1.20` image is not — see
   [Supported versions]({{< relref "/" >}}#supported-versions).
-- **Apache Flink 2.2 or 2.3**, or 1.20 (the 1.x LTS) — see
+- **Apache Flink 2.3 or 2.4**, or 1.20 (the 1.x LTS) — see
   [Supported versions]({{< relref "/" >}}#supported-versions) for how the range is verified. The
   jobs run on the embedded MiniCluster that `StreamExecutionEnvironment` starts from an IDE, so no
   cluster is needed to try them.
@@ -71,19 +71,19 @@ same code compiled for the Flink 1.20 LTS. An ordinary dependency resolves the 2
 <dependency>
   <groupId>org.apache.flink</groupId>
   <artifactId>flink-streaming-java</artifactId>
-  <version>2.2.1</version>
+  <version>2.3.1</version>
 </dependency>
 <dependency>
   <groupId>org.apache.flink</groupId>
   <artifactId>flink-clients</artifactId>
-  <version>2.2.1</version>
+  <version>2.3.1</version>
 </dependency>
 ```
 
 The other connector artifact ids are `flink-connector-gcp-pubsub`,
 `flink-connector-gcp-cloudtasks`, `flink-connector-gcp-bigtable`,
-`flink-connector-gcp-spanner` and `flink-connector-gcp-firestore`. The Flink version above is the floor the connectors are compiled
-against, and one artifact covers the whole 2.x range — a job on 2.3 needs no different artifact.
+`flink-connector-gcp-spanner` and `flink-connector-gcp-firestore`. The Flink version above is of the older supported
+2.x minor, and one artifact covers the whole 2.x range — a job on 2.4 needs no different artifact.
 **Flink 1.20 is the exception**: that claim spans 2.x only, so a 1.20 job depends on the `-1.20`
 line instead — the same coordinates with `<version>1.6.0-1.20</version>`. Building either line
 from source is covered by [Development]({{< relref "docs/development" >}}).

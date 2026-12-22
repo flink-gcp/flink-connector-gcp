@@ -100,7 +100,7 @@ import (
 		metadata: {name: run.id, namespace: "tier3-bigquery"}
 		spec: {
 			image:          run.image
-			flinkVersion:   "v2_2"
+			flinkVersion:   "v2_3"
 			serviceAccount: "bigquery"
 			mode:           "native"
 			flinkConfiguration: {

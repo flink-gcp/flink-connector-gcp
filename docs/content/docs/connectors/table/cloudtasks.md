@@ -511,14 +511,15 @@ The example's datagen source is synthetic input, not an event deduplication prot
 The Table runtime refuses `Context.isBounded() == true`, which the supported Flink batch planners report.
 Streaming planners report false even for finite input, so finite STREAMING jobs are supported when exactly-once checkpoints and checkpoints after tasks finish are enabled; their tail commits after a completed checkpoint.
 The shared graph check rejects BATCH, AUTOMATIC, disabled checkpointing, at-least-once checkpoint alignment and disabled checkpoints after tasks finish.
-In a Table job, `execution.runtime-mode=AUTOMATIC` does not get that far on the supported Flink versions: their Table API accepts only an explicit BATCH or STREAMING mode and refuses AUTOMATIC before the sink is planned.
+In a Table job, `execution.runtime-mode=AUTOMATIC` does not get that far on Flink 1.20 and 2.3: their Table API accepts only an explicit BATCH or STREAMING mode and refuses AUTOMATIC before the sink is planned.
+On Flink 2.4, `StreamTableEnvironment.create(env)` plans such a job in STREAMING mode instead.
 These are planning checks, not remote queue checks.
 The committer performs the retention readback at startup, using the same endpoint setting as task creation; an emulator endpoint skips it, and disabling verification makes retention the operator's responsibility.
 No path creates a queue or updates queue policy.
 
 Recovery requires the latest retained checkpoint, a finite restart policy, and the same mapped operator state and queue.
 Preserve the SQL job's topology and operator identities when restoring; keeping the same table name alone does not establish a state mapping.
-Flink's [UID generation documentation](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/table/config/#table-exec-uid-generation) explains persisted compiled plans and why setting `table.exec.uid.generation` to `ALWAYS` alone does not establish stable identities across translations.
+Flink's [UID generation documentation](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/dev/table/config/#table-exec-uid-generation) explains persisted compiled plans and why setting `table.exec.uid.generation` to `ALWAYS` alone does not establish stable identities across translations.
 Keep the original deployment artifact and checkpoint path with the recovery record.
 
 Follow the shared [recovery runbook]({{< relref "docs/connectors/datastream/cloudtasks" >}}#recovery-runbook) for poison state, expiry and stop-with-savepoint.

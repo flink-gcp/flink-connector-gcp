@@ -403,8 +403,8 @@ jobs:
           platforms: linux/amd64
           # Keep this public base aligned with FLINK_SOURCE in tier3-images.yaml.
           build-args: |
-            FLINK_IMAGE=docker.io/library/flink@sha256:a093c60a9ab038f8821a3bfce4c3236ce37c2ac8e2a94f741f49cb1689baa3cd
-            FLINK_VERSION=2.2.1
+            FLINK_IMAGE=docker.io/library/flink@sha256:06883f6efb19bfc4190e22f6836905e3277f631ff4b36e5da91324ce5c26077d
+            FLINK_VERSION=2.3.1
           push: false
 
   tier3_bigquery:
@@ -446,8 +446,8 @@ jobs:
           platforms: linux/amd64
           # Keep this public base aligned with FLINK_SOURCE in tier3-images.yaml.
           build-args: |
-            FLINK_IMAGE=docker.io/library/flink@sha256:a093c60a9ab038f8821a3bfce4c3236ce37c2ac8e2a94f741f49cb1689baa3cd
-            FLINK_VERSION=2.2.1
+            FLINK_IMAGE=docker.io/library/flink@sha256:06883f6efb19bfc4190e22f6836905e3277f631ff4b36e5da91324ce5c26077d
+            FLINK_VERSION=2.3.1
           push: false
 
   tier3_bigtable:
@@ -489,8 +489,8 @@ jobs:
           platforms: linux/amd64
           # Keep this public base aligned with FLINK_SOURCE in tier3-images.yaml.
           build-args: |
-            FLINK_IMAGE=docker.io/library/flink@sha256:a093c60a9ab038f8821a3bfce4c3236ce37c2ac8e2a94f741f49cb1689baa3cd
-            FLINK_VERSION=2.2.1
+            FLINK_IMAGE=docker.io/library/flink@sha256:06883f6efb19bfc4190e22f6836905e3277f631ff4b36e5da91324ce5c26077d
+            FLINK_VERSION=2.3.1
           push: false
 
   tier3_spanner:
@@ -532,8 +532,8 @@ jobs:
           platforms: linux/amd64
           # Keep this public base aligned with FLINK_SOURCE in tier3-images.yaml.
           build-args: |
-            FLINK_IMAGE=docker.io/library/flink@sha256:a093c60a9ab038f8821a3bfce4c3236ce37c2ac8e2a94f741f49cb1689baa3cd
-            FLINK_VERSION=2.2.1
+            FLINK_IMAGE=docker.io/library/flink@sha256:06883f6efb19bfc4190e22f6836905e3277f631ff4b36e5da91324ce5c26077d
+            FLINK_VERSION=2.3.1
           push: false
 
   tier3_firestore:
@@ -575,8 +575,8 @@ jobs:
           platforms: linux/amd64
           # Keep this public base aligned with FLINK_SOURCE in tier3-images.yaml.
           build-args: |
-            FLINK_IMAGE=docker.io/library/flink@sha256:a093c60a9ab038f8821a3bfce4c3236ce37c2ac8e2a94f741f49cb1689baa3cd
-            FLINK_VERSION=2.2.1
+            FLINK_IMAGE=docker.io/library/flink@sha256:06883f6efb19bfc4190e22f6836905e3277f631ff4b36e5da91324ce5c26077d
+            FLINK_VERSION=2.3.1
           push: false
 
   tier3_pubsub:
@@ -618,8 +618,8 @@ jobs:
           platforms: linux/amd64
           # Keep this public base aligned with FLINK_SOURCE in tier3-images.yaml.
           build-args: |
-            FLINK_IMAGE=docker.io/library/flink@sha256:a093c60a9ab038f8821a3bfce4c3236ce37c2ac8e2a94f741f49cb1689baa3cd
-            FLINK_VERSION=2.2.1
+            FLINK_IMAGE=docker.io/library/flink@sha256:06883f6efb19bfc4190e22f6836905e3277f631ff4b36e5da91324ce5c26077d
+            FLINK_VERSION=2.3.1
           push: false
 
   # The gate rejects an unrequested skip as well as failures in either build path.

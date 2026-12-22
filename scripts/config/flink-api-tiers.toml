@@ -227,12 +227,6 @@ source. A Flink change that breaks it surfaces in that module's just tier3-*-ver
 lane, which CI selects on any change to the module or the root pom, and the job adapts
 there."""
 
-[experimental."org.apache.flink.api.connector.source.util.ratelimit.RateLimiterStrategy"]
-reason = """
-How DataGeneratorSource takes its rate: the datagen-fed jobs call
-RateLimiterStrategy.perSecond, BigQuery with a rows-per-second value derived from its
-configured bytes per second. Same exposure as DataGeneratorSource."""
-
 # ---------------------------------------------------------------------------
 # Unannotated — no tier at all, which is weaker than @Internal, not stronger.
 # ---------------------------------------------------------------------------

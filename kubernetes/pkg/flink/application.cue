@@ -22,7 +22,7 @@ import upstream "github.com/flink-gcp/flink-connector-gcp/kubernetes/gen/flink/v
 	apiVersion: "flink.apache.org/v1beta1"
 	kind:       "FlinkDeployment"
 	spec: {
-		flinkVersion:    *"v2_2" | string
+		flinkVersion:    *"v2_3" | string
 		imagePullPolicy: *"IfNotPresent" | "Always" | "Never"
 		jobManager: resource: {
 			cpu:    *1 | number

@@ -221,7 +221,7 @@ These are never pushed, each because the service would drop an entity Flink keep
 - `<>` and `IS NOT NULL` on the key, which every entity has;
 - an `OR` across columns or holding anything but equalities, `LIKE`, and a whole `ARRAY` or `ROW` value.
 
-`ARRAY_CONTAINS` never reaches the source: Flink 1.20 and 2.2 do not offer it for pushdown.
+`ARRAY_CONTAINS` never reaches the source: no supported Flink version offers it for pushdown.
 
 A pushed filter also changes which entities the read checks: an entity the filter excludes is not read, so nothing in it fails the scan.
 That covers a mismatched value under `type-mismatch-policy = 'fail'` and, under either policy, a missing or mismatched value in a `NOT NULL` column, a key of the other form and a key with a parent.
@@ -323,7 +323,7 @@ With a PRIMARY KEY, `sink.write-mode` says what an insert or an update does to t
 - **`update`** replaces the table's properties of an existing entity, each one whole, a `ROW` column included, and properties the table does not declare keep their values; a missing entity fails the job, and nothing is created. The write is an `update` whose property mask names the row's columns other than the key.
   An `update` table takes inserts and updates but no deletes, and an input that carries deletes is refused when the statement is planned: an update replayed after a restart that meets an entity a later delete removed would fail the job again on every restart.
   The planner can still send a delete when the query's key differs from the table's PRIMARY KEY, as in an aggregation written into a table keyed by its result, because it then materializes the upsert and turns a retraction into a delete; such a delete fails the job without deleting anything, and the message says to key the query by the PRIMARY KEY or to use `merge` or `replace`.
-  Flink 2.3 refuses such a statement while planning it, so nothing reaches the sink, as [Flink 2.3 may demand ON CONFLICT](#flink-23-may-demand-on-conflict) explains; with `ON CONFLICT DO DEDUPLICATE` or `table.exec.sink.require-on-conflict = false`, the delete reaches the sink and fails the job as above without deleting anything (measured on the emulator).
+  Flink 2.3 refuses such a statement while planning it, so nothing reaches the sink, as [Flink 2.3 may demand ON CONFLICT](#flink-23-may-demand-on-conflict) explains; with `ON CONFLICT DO DEDUPLICATE` or `table.exec.sink.require-on-conflict = false`, which is the default from Flink 2.4, the delete reaches the sink and fails the job as above without deleting anything (measured on the emulator).
   A table that declares only its PRIMARY KEY has no property to update, and `update` is refused on it.
 
 For a table `(id STRING, tier STRING, address ROW<city STRING>)` whose key `c-1` holds `{name: "Alice", tier: "silver", address: {city: "Tokyo", zip: "100"}}`, an entity's properties written here as JSON-like shorthand, the row `('c-1', 'gold', ROW('Osaka'))` leaves:
@@ -353,7 +353,7 @@ The table offers no `insert` operation: a replay after a restart would meet `ALR
 
 A table with a PRIMARY KEY consumes an upsert changelog: inserts, updates after and, except under `update`, deletes, keyed by the entity key.
 On Flink 2.x a delete may carry the key alone, which is all the sink reads from it.
-On Flink 2.2 and 2.3, two Flink bugs fixed in 2.4.0 affect such a delete, whose non-key columns are null.
+On Flink 2.3, two Flink bugs fixed in 2.4.0 affect such a delete, whose non-key columns are null.
 Flink's not-null enforcer checks those columns and fails the job when the table declares one of them `NOT NULL` ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477)); setting `table.exec.sink.not-null-enforcer` to `DROP`, as the error suggests, drops the delete instead, so the entity is never deleted.
 A projection between the source and the sink also evaluates its expressions over those columns, which can fail the job when the source declares one of them `NOT NULL` ([FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528)).
 Declare the non-key columns nullable, in this table and in the source table, when the input's deletes carry the key alone.
@@ -374,10 +374,11 @@ A refused write fails the job: a `WITH` clause cannot name a serializable failur
 
 Flink 2.3 ([FLIP-558](https://cwiki.apache.org/confluence/display/FLINK/FLIP-558%3A+Improvements+to+SinkUpsertMaterializer+and+changelog+disorder)) refuses to plan an updating statement into a table with a PRIMARY KEY, under any `sink.write-mode`, unless the PRIMARY KEY contains an upsert key the planner infers for the query, or the statement carries one of the `ON CONFLICT DO DEDUPLICATE`, `DO ERROR` or `DO NOTHING` clauses that Flink 2.3 introduces.
 A query keyed by other columns, such as an aggregation written into a table keyed by its result, is refused, and so is one whose upsert key the planner cannot infer.
-The refusal is the planner's, not this connector's: rows with different upsert keys that map to one primary key reach the sink in no defined order, and Flink 2.3 asks the statement to say what that should mean instead of materializing silently, as Flink 2.2 does.
+The refusal is the planner's, not this connector's: rows with different upsert keys that map to one primary key reach the sink in no defined order, and Flink 2.3 asks the statement to say what that should mean instead of materializing silently, as Flink 1.20 does.
 An aggregation grouped by the key columns plans with no clause, and so does an insert-only statement, `INSERT INTO .. VALUES` included, because the sink answers an insert-only input with an insert-only changelog.
-`ON CONFLICT DO DEDUPLICATE`, or the planner-wide `table.exec.sink.require-on-conflict = false`, plans a refused statement with the materialization Flink 2.2 uses; `DO ERROR` and `DO NOTHING` plan it only when every table the statement scans declares a watermark, while a lookup join's dimension table needs none (measured on 2.3.0).
-Flink 1.20 and 2.2 do not parse the clause, and ignore the setting.
+`ON CONFLICT DO DEDUPLICATE`, or the planner-wide `table.exec.sink.require-on-conflict = false`, plans a refused statement with the materialization Flink 1.20 uses; `DO ERROR` and `DO NOTHING` plan it only when every table the statement scans declares a watermark, while a lookup join's dimension table needs none (measured on 2.3.0).
+Flink 2.4 keeps this check but turns the setting off by default, so it plans a statement with no clause as if it said `ON CONFLICT DO DEDUPLICATE`; set it to `true` to have the statement refused there too.
+Flink 1.20 does not parse the clause, and ignores the setting.
 All of this is streaming behaviour: in batch execution Flink 2.3 plans such a statement with no clause, and accepts an `ON CONFLICT` clause without watermarks but drops it, so the rows reach the sink with no materializer and the clause has no effect (measured on 2.3.0).
 
 ## Options

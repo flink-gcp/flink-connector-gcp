@@ -1,7 +1,7 @@
 # Generic Tier-3 smoke application
 
 This internal application is the stateful workload of the lifecycle's `smoke` scenario, which checks the Tier-3 environment itself without a connector.
-It was first built for [issue #1309](https://github.com/flink-gcp/flink-connector-gcp/issues/1309), uses Flink 2.2.1 on Java 17 and is built only through the `tier3-smoke` Maven profile.
+It was first built for [issue #1309](https://github.com/flink-gcp/flink-connector-gcp/issues/1309), uses Flink 2.3.1 on Java 17 and is built only through the `tier3-smoke` Maven profile.
 It is not a published connector artifact.
 
 ## Build and inspect

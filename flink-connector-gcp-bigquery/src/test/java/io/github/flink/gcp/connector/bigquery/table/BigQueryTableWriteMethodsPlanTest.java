@@ -353,11 +353,13 @@ class BigQueryTableWriteMethodsPlanTest {
         // the TableEnvironment is created — before any DDL and long before a connector factory.
         // BigQueryFileLoadsSink keeps its own AUTOMATIC refusal for the DataStream path, which is
         // where the mode can actually arrive. Should a later Flink accept it here, this fails and
-        // the guard's silent branch becomes reachable and has to be argued.
+        // the guard's silent branch becomes reachable and has to be argued. Flink 2.4's
+        // StreamTableEnvironment.create(env) does not reach this refusal, but it hands the factory
+        // STREAMING in place of AUTOMATIC, so the guard's rules apply (measured on 2.4.0).
         //
         // A framework assertion in a connector test, deliberately: the fact it pins is a premise
         // of this connector's code, and nothing in the connector can observe it. The string is
-        // byte-identical in flink-table-planner 1.20.6, 2.2.1 and 2.3.0 — the whole range
+        // byte-identical in flink-table-planner 1.20.6, 2.3.1 and 2.4.0 — the whole range
         // verify-flink covers — so it is a premise, not a version-fragile probe.
         Configuration configuration = new Configuration();
         configuration.set(ExecutionOptions.RUNTIME_MODE, RuntimeExecutionMode.AUTOMATIC);

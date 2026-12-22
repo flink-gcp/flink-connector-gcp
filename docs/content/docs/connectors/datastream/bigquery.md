@@ -52,7 +52,7 @@ Unknown destinations produce an empty dataset list.
 Stream names, staging objects, temporary tables and load-job identifiers are not reported as output datasets.
 
 Metadata extraction reads configuration only and performs no authentication, client creation, RPC, serialization, deserialization or destination resolution.
-Flink 2.2 and 2.3 extract this metadata into lineage graphs; Flink 1.20 supports direct inspection through the same connector API but does not deliver it automatically to FLIP-314 listeners.
+Flink 2.3 and 2.4 extract this metadata into lineage graphs; Flink 1.20 supports direct inspection through the same connector API but does not deliver it automatically to FLIP-314 listeners.
 See [Lineage]({{< relref "docs/connectors/lineage" >}}) for the listener API, SQL class loader configuration and coverage limits.
 
 ## Credentials

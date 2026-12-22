@@ -221,8 +221,8 @@ cbt -project my-project -instance my-instance createtable profile-totals familie
 
 {{< sql-snippet file="flink/BigtableExamples.sql" tag="batch-upsert" >}}
 
-The aggregate's upsert key is `user_id`, which maps directly to the sink's `rowkey`, so Flink 2.3 can plan this statement without an `ON CONFLICT` clause.
-Flink 2.3 requires an `ON CONFLICT DO DEDUPLICATE`, `DO ERROR`, or `DO NOTHING` strategy when the query key differs from the sink key or the planner cannot infer one.
+The aggregate's upsert key is `user_id`, which maps directly to the sink's `rowkey`, so this statement needs no `ON CONFLICT` clause in streaming execution either.
+In streaming execution, Flink 2.3 requires an `ON CONFLICT DO DEDUPLICATE`, `DO ERROR`, or `DO NOTHING` strategy when the query key differs from the sink key or the planner cannot infer one; Flink 2.4 requires it only when `table.exec.sink.require-on-conflict` is set to `true`.
 
 The default `sink.insert-only-input-mode = upsert` exposes those conflict strategies for an insert-only input too.
 An updating input remains upsert-shaped under either option value.
@@ -236,7 +236,7 @@ The table-local `insert-only` mode narrows an input containing inserts alone to 
 
 {{< sql-snippet file="flink/BigtableExamples.sql" tag="insert-only-sink" >}}
 
-This mode keeps the clause-less statement portable across Flink 1.20, 2.2, and 2.3.
+This mode keeps the clause-less statement portable across Flink 1.20, 2.3, and 2.4.
 It does not make Bigtable insert-if-absent because a physical write still overwrites cells under an existing row key.
 The option does not narrow an updating query, and the planner continues to request upserts and deletes for one.
 
@@ -364,7 +364,7 @@ That changelog can feed a BigQuery table with the same primary key and CDC enabl
 The source fills `commit_ts` and `tie_breaker` from each mutation, a delete included ([a delete's own commit time]({{< relref "docs/connectors/table/bigtable" >}}#a-deletes-own-commit-time)).
 They are physical columns rather than metadata columns because reading a metadata column makes the planner put a `ChangelogNormalize` operator between the source and the sink, and that operator completes a key-only `DELETE` from the last row it holds, so the delete would carry the commit time of the change it deletes.
 The query reads no metadata column and filters nothing, so on Flink 2.x a key-only `DELETE` reaches the BigQuery sink as it is, with its own commit time.
-Both tables declare `name` and `tier` nullable, which keeps the delete clear of the Flink 2.2 and 2.3 bugs the [selected-cell reference]({{< relref "docs/connectors/table/bigtable" >}}#selected-cell-upserts) describes.
+Both tables declare `name` and `tier` nullable, which keeps the delete clear of the Flink 2.3 bugs the [selected-cell reference]({{< relref "docs/connectors/table/bigtable" >}}#selected-cell-upserts) describes.
 
 The checkpoint interval persists the Change Streams position and flushes the BigQuery default
 stream, so it must remain enabled for at-least-once recovery.

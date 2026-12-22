@@ -1,6 +1,6 @@
 # Bigtable Tier-3 recovery application
 
-This internal Flink 2.2.1 / Java 17 application is the workload of the Bigtable recovery trials that [issue #1316](https://github.com/flink-gcp/flink-connector-gcp/issues/1316) and [issue #1317](https://github.com/flink-gcp/flink-connector-gcp/issues/1317) share, as their [scope](https://github.com/flink-gcp/flink-connector-gcp/issues/1316#issuecomment-6247061185) decided.
+This internal Flink 2.3.1 / Java 17 application is the workload of the Bigtable recovery trials that [issue #1316](https://github.com/flink-gcp/flink-connector-gcp/issues/1316) and [issue #1317](https://github.com/flink-gcp/flink-connector-gcp/issues/1317) share, as their [scope](https://github.com/flink-gcp/flink-connector-gcp/issues/1316#issuecomment-6247061185) decided.
 One job graph carries all three components the trials recover.
 A finite, checkpointed input reaches the production `BigtableSink` in both delivery modes, and the production `BigtableChangeStreamSource` relays what the `EXACTLY_ONCE` sink applied.
 Every connector uses the native transport and the workload's application default credentials; no emulator endpoint can be configured.
@@ -15,7 +15,7 @@ The opt-in `tier3-bigtable` Maven profile keeps the application outside publishe
 The build produces `target/bigtable-recovery.jar` and copies runtime dependencies into `target/image-lib/`.
 The Dockerfile adds these files to `/opt/flink/usrlib/` over the reviewed Flink image and enables its bundled GCS filesystem plugin.
 The entry point is `io.github.flink.gcp.connector.tier3.bigtable.BigtableRecoveryJob`.
-The [image publication workflow](../../../.github/workflows/tier3-images.yaml) packages it as `bigtable-recovery` on the fixed Flink 2.2.1 / Java 17 AMD64 base, and the application CI lane builds the Dockerfile without publishing.
+The [image publication workflow](../../../.github/workflows/tier3-images.yaml) packages it as `bigtable-recovery` on the fixed Flink 2.3.1 / Java 17 AMD64 base, and the application CI lane builds the Dockerfile without publishing.
 
 Unit tests cover argument and input bounds, the row keys and contributions both sinks write, the relay's deserializer and delivery cells, and refusal of state from another trial.
 A MiniCluster test runs the graph with in-memory connectors through savepoint upgrades at parallelism 2→2, 2→1 and 1→2, and requires every record at each connector afterwards.
@@ -90,7 +90,7 @@ The faults all land while the input runs, because the fault sequence ends a run 
 
 ## Deployment definition
 
-[`pkg/bigtable.#Application`](../../pkg/bigtable/application.cue) defines the job on Flink 2.2.1 / Java 17, and the [`bigtable-recovery`](../../lifecycle/bigtable.cue) lifecycle scenario renders its initial and upgrade phases from one input identity.
+[`pkg/bigtable.#Application`](../../pkg/bigtable/application.cue) defines the job on Flink 2.3.1 / Java 17, and the [`bigtable-recovery`](../../lifecycle/bigtable.cue) lifecycle scenario renders its initial and upgrade phases from one input identity.
 The delivery supplies the run ID, image digest, phase, parallelism and change-stream end, and optionally the record count and rate, unless given the fault sequence's 2,400 records at 10 per second; the package refuses more than 30 minutes of input.
 It names the instance `bt1316-<run-id>`, so the run ID has at most 26 characters, and passes no emulator endpoint or credentials file.
 

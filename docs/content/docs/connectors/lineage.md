@@ -71,7 +71,7 @@ Bigtable Change Streams reports its configured data table.
 
 Flink owns SQL catalog identities.
 The internal Table adapter supplies one logical dataset with its complete physical-resource list in the `gcp` facet.
-Flink 2.2.1 replaces the dataset name with the SQL catalog identifier and retains the facet.
+Flink 2.x replaces the dataset name with the SQL catalog identifier and retains the facet.
 This avoids the planner's selection of at most one dataset from a connector's physical list.
 A known logical table with unknown physical resources retains an empty resource list in its facet.
 The adapter does not change record routing or provide a user-facing lineage option.
@@ -81,14 +81,14 @@ The adapter does not change record routing or provide a user-facing lineage opti
 | Flink version | Shared contract coverage |
 | --- | --- |
 | 1.20 | Source/build compatibility and direct metadata inspection; no automatic FLIP-314 listener delivery |
-| 2.2 | Graph extraction, configured `JobCreatedEvent` listener delivery, and Table planner tests at the build floor |
-| 2.3 | The floor-built artifacts tested without recompilation on the supported ceiling |
+| 2.3 | Graph extraction, configured `JobCreatedEvent` listener delivery, and Table planner tests at the build floor |
+| 2.4 | The floor-built artifacts tested without recompilation on the supported ceiling |
 
 The pinned patch versions and the compatibility measurement are recorded in [ADR-0160]({{< param BookRepo >}}/blob/main/docs/adr/0160-lineage-reports-configured-resources-through-a-shared-listener-contract.md).
 
 ### Configure a listener
 
-Flink's [Job Status Changed Listener guide](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/deployment/advanced/job_status_listener/) describes the listener interfaces, job events and factory configuration.
+Flink's [Job Status Changed Listener guide](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/deployment/advanced/job_status_listener/) describes the listener interfaces, job events and factory configuration.
 These are Flink-wide facilities shared by DataStream and Table API/SQL jobs.
 The connectors provide metadata; an external lineage service, exporter and visualization are separate components.
 
@@ -110,7 +110,7 @@ execution.job-status-changed-listeners:
 Replace the example class name with the fully qualified name of the factory packaged in the listener JAR.
 Adding the JAR alone does not select the listener.
 
-For a Java Table API application, pass the configuration through `EnvironmentSettings` when creating the `TableEnvironment`, as described in [Flink's Table API configuration guide](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/dev/table/config/).
+For a Java Table API application, pass the configuration through `EnvironmentSettings` when creating the `TableEnvironment`, as described in [Flink's Table API configuration guide](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/dev/table/config/).
 For SQL Client or SQL Gateway, supply the setting in the configuration of the environment that submits the job and make the listener JAR available there before starting the session.
 This is an execution-environment setting, not an option in a connector table's `WITH` clause.
 An SQL-only user needs the environment operator to provide the listener if that user cannot install JARs or configure the submission environment.

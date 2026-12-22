@@ -29,7 +29,7 @@ The [bootstrap recovery apply](https://github.com/flink-gcp/flink-connector-gcp/
 | Helm provider | 3.3.0, with committed Linux amd64 and macOS arm64 checksums |
 | Helm rendering CLI | 3.20.2, matching the provider's Helm library |
 | Distributed chart and Operator | 1.16.1 |
-| Planned smoke runtime | Flink 2.2.1 on Java 17, API enum `v2_2` |
+| Planned smoke runtime | Flink 2.3.1 on Java 17, API enum `v2_3` |
 
 The root's `upstream.yaml` fixes the version, the SHA-512 and the ordered mirror URLs.
 Both runners download and verify that archive into `.terraform/operator-chart.tgz`; the resource uses this checkout-relative path and `values.yaml`.

@@ -68,10 +68,10 @@ jobs:
     env:
       GAR: us-central1-docker.pkg.dev/flink-gcp/flink-tier3
       OPERATOR_IMAGE: us-central1-docker.pkg.dev/flink-gcp/flink-tier3/operator:1.16.1
-      FLINK_IMAGE: us-central1-docker.pkg.dev/flink-gcp/flink-tier3/flink:2.2.1
-      # Single-platform linux/amd64 manifests: Operator 1.16.1 and Flink 2.2.1, Java 17.
+      FLINK_IMAGE: us-central1-docker.pkg.dev/flink-gcp/flink-tier3/flink:2.3.1
+      # Single-platform linux/amd64 manifests: Operator 1.16.1 and Flink 2.3.1, Java 17.
       OPERATOR_SOURCE: docker.io/apache/flink-kubernetes-operator@sha256:91250bb08c4f1ea358b201680e355139a530cb7318439926d62c6387d7c1369d
-      FLINK_SOURCE: docker.io/library/flink@sha256:a093c60a9ab038f8821a3bfce4c3236ce37c2ac8e2a94f741f49cb1689baa3cd
+      FLINK_SOURCE: docker.io/library/flink@sha256:06883f6efb19bfc4190e22f6836905e3277f631ff4b36e5da91324ce5c26077d
     steps:
       - name: Check the reviewed revision
         env:
@@ -218,7 +218,7 @@ jobs:
           platforms: linux/amd64
           build-args: |
             FLINK_IMAGE=${{ steps.recovery_base.outputs.image }}
-            FLINK_VERSION=2.2.1
+            FLINK_VERSION=2.3.1
           push: true
           tags: ${{ steps.bigquery_meta.outputs.tags }}
           labels: ${{ steps.bigquery_meta.outputs.labels }}
@@ -238,7 +238,7 @@ jobs:
           platforms: linux/amd64
           build-args: |
             FLINK_IMAGE=${{ steps.recovery_base.outputs.image }}
-            FLINK_VERSION=2.2.1
+            FLINK_VERSION=2.3.1
           push: true
           tags: ${{ steps.pubsub_meta.outputs.tags }}
           labels: ${{ steps.pubsub_meta.outputs.labels }}
@@ -258,7 +258,7 @@ jobs:
           platforms: linux/amd64
           build-args: |
             FLINK_IMAGE=${{ steps.recovery_base.outputs.image }}
-            FLINK_VERSION=2.2.1
+            FLINK_VERSION=2.3.1
           push: true
           tags: ${{ steps.cloudtasks_meta.outputs.tags }}
           labels: ${{ steps.cloudtasks_meta.outputs.labels }}
@@ -278,7 +278,7 @@ jobs:
           platforms: linux/amd64
           build-args: |
             FLINK_IMAGE=${{ steps.recovery_base.outputs.image }}
-            FLINK_VERSION=2.2.1
+            FLINK_VERSION=2.3.1
           push: true
           tags: ${{ steps.bigtable_meta.outputs.tags }}
           labels: ${{ steps.bigtable_meta.outputs.labels }}
@@ -298,7 +298,7 @@ jobs:
           platforms: linux/amd64
           build-args: |
             FLINK_IMAGE=${{ steps.recovery_base.outputs.image }}
-            FLINK_VERSION=2.2.1
+            FLINK_VERSION=2.3.1
           push: true
           tags: ${{ steps.spanner_meta.outputs.tags }}
           labels: ${{ steps.spanner_meta.outputs.labels }}
@@ -318,7 +318,7 @@ jobs:
           platforms: linux/amd64
           build-args: |
             FLINK_IMAGE=${{ steps.recovery_base.outputs.image }}
-            FLINK_VERSION=2.2.1
+            FLINK_VERSION=2.3.1
           push: true
           tags: ${{ steps.firestore_meta.outputs.tags }}
           labels: ${{ steps.firestore_meta.outputs.labels }}

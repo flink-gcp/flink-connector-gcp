@@ -101,7 +101,7 @@ def test_bigquery_initial_and_upgrade_preserve_the_trial(
             == "2026-09-20T08:00:00Z"
         )
         spec = app["spec"]
-        assert spec["flinkVersion"] == "v2_2"
+        assert spec["flinkVersion"] == "v2_3"
         assert spec["serviceAccount"] == "bigquery"
         assert spec["mode"] == "native"
         assert spec["image"].endswith("bigquery-recovery@" + SYNTHETIC_DIGEST)
@@ -364,7 +364,7 @@ def test_bigquery_file_loads_uploader_renders_its_default_bound(module):
 @pytest.mark.parametrize(
     "override",
     [
-        {"flinkVersion": "v2_3"},
+        {"flinkVersion": "v2_4"},
         {"serviceAccount": "smoke"},
         {"job": {"parallelism": 1}},
         {"job": {"allowNonRestoredState": True}},
@@ -435,7 +435,7 @@ def test_bigquery_namespace_policy_without_application_package(module, override)
     document["run"]["namespace"] = "tier3-bigquery"
     spec = document["delivery"]["resources"]["job"]["spec"]
     spec.update(
-        flinkVersion="v2_2",
+        flinkVersion="v2_3",
         serviceAccount="bigquery",
         image="us-central1-docker.pkg.dev/flink-gcp/flink-tier3/bigquery-recovery@"
         + SYNTHETIC_DIGEST,

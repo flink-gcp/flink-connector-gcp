@@ -32,9 +32,9 @@ import java.util.regex.Pattern;
  * FlinkVersionsTest} covers the whole supported range in every build.
  *
  * <p>That is not hypothetical. Both call sites here used to carry {@code
- * version.startsWith("2.3.")}, which is true of the ceiling and of nothing after it. It reached
- * main on 2026-08-13, and the first weekly run to evaluate it — 2026-08-16 — failed on the {@code
- * next} row's {@code 2.4-SNAPSHOT} (issue #933).
+ * version.startsWith("2.3.")}, which was true of the ceiling then and of nothing after it. It
+ * reached main on 2026-08-13, and the first weekly run to evaluate it — 2026-08-16 — failed on the
+ * {@code next} row's {@code 2.4-SNAPSHOT} (issue #933).
  */
 final class FlinkVersions {
 
@@ -61,13 +61,13 @@ final class FlinkVersions {
     /**
      * Whether {@code version} keeps the precision a SQL {@code TIME(p)} declares.
      *
-     * <p>True from 2.3 onwards. The floor (2.2) and the 1.x LTS resolve a declared {@code TIME(p)}
-     * to {@code TIME(0)} before the connector sees the schema, and 2.3 was the release that
-     * stopped. Flink promises none of this, so it is measured instead: the weekly matrix covers
-     * 1.20.6, 2.2.1 and 2.3.0, and its {@code next} row covers {@code 2.4-SNAPSHOT}. That the
-     * versions after those keep 2.3's behaviour is what this predicate assumes rather than
-     * something anyone has measured — and the {@code next} row is what would catch it if a release
-     * changed course, which is the whole reason the boundary lives in one place.
+     * <p>True from 2.3 onwards. Flink 2.2 and the 1.x LTS resolve a declared {@code TIME(p)} to
+     * {@code TIME(0)} before the connector sees the schema, and 2.3 was the release that stopped.
+     * Flink promises none of this, so it is measured instead: the weekly matrix covers 1.20.6,
+     * 2.3.1 and 2.4.0, and its {@code next} row covers {@code 2.5-SNAPSHOT}. That the versions
+     * after those keep 2.3's behaviour is what this predicate assumes rather than something anyone
+     * has measured — and the {@code next} row is what would catch it if a release changed course,
+     * which is the whole reason the boundary lives in one place.
      *
      * <p>Major and minor are compared as numbers, and the major first. Two shorter spellings get
      * that wrong, in different places, and both are covered in {@code FlinkVersionsTest}. Comparing
