@@ -287,7 +287,7 @@ public final class PubSubDynamicSink implements DynamicTableSink, SupportsWritin
             this.parallelism = parallelism;
         }
 
-        // Flink 2.2/2.3 inspect this sink for metadata; consumeDataStream builds its routed
+        // Flink 2.3/2.4 inspect this sink for metadata; consumeDataStream builds its routed
         // topology.
         @Override
         public Sink<RowData> createSink() {

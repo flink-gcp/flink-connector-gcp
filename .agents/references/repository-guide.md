@@ -21,7 +21,7 @@ without mise activated. Add a command here rather than to a workflow `run:` bloc
   integration tests, apache-rat license-header check. Requires JDK 21 or 17 (the build compiles
   with `maven.compiler.release` 17); `mise.toml` pins java (Temurin 21)/maven
 - `just format` — run before committing; CI fails on unformatted code
-- `just verify-flink 2.3.0` / `just verify-module flink-connector-gcp-bigquery` — one Flink
+- `just verify-flink 2.4.0` / `just verify-module flink-connector-gcp-bigquery` — one Flink
   version, one module. A 1.x version also selects the `flink1` compat source root (see the
   version policy), which is why the recipe exists rather than passing `-Dflink.version` by hand. `just verify <maven args>` is the passthrough the weekly matrix uses, and
   passing nothing means the version pinned in the pom. **`verify-module` carries `-am`**, and it is
@@ -98,7 +98,7 @@ without mise activated. Add a command here rather than to a workflow `run:` bloc
   concentrated in files the diff never touched. `just verify-flink 1.20.x` after a 2.x build
   needs a `clean` for the same reason: `target/classes` still holds the flink2
   `CrossVersionSink`, and the compile error reads exactly like a real 1.x incompatibility
-- `just binary-compat 2.3.0` — the floor-build/install/fingerprint/ceiling-rerun/diff sequence
+- `just binary-compat 2.4.0` — the floor-build/install/fingerprint/ceiling-rerun/diff sequence
   behind the one-artifact claim (ADR-0053 records why its order and its install step are
   load-bearing, and that the install set is derived from the poms rather than named in the recipe).
   Reproducing a red weekly `binary_compat` is what it is for, and run by hand it
@@ -837,8 +837,8 @@ facts); the rules a session needs:
   module list behind the `docs-snippets` profile and configures its module-local deploy plugin to
   skip deployment; it is build-time documentation validation, not one of the connector artifacts
   released to Maven Central
-- `main` supports **the current and previous Flink minor** — today **2.2 and 2.3**, with
-  `flink.version` pinned to the floor (`2.2.1`) — and **one artifact covers the range**, a
+- `main` supports **the current and previous Flink minor** — today **2.3 and 2.4**, with
+  `flink.version` pinned to the floor (`2.3.1`) — and **one artifact covers the range**, a
   claim the weekly `binary_compat` job measures rather than assumes (ADR-0053, which also
   carries the matrix design and the per-minor-artifact fallback). A new Flink minor moves both
   ends **deliberately**, never via a dependabot minor bump (an `ignore` rule suppresses those;
@@ -875,7 +875,7 @@ facts); the rules a session needs:
   connector, is still planned (#1502). Keep both when editing the row
 - **The test frameworks follow Flink across a major.** The root POM imports `junit-bom` and
   `testcontainers-bom` in `dependencyManagement`, so those imports set the version of artifacts
-  **Flink's own test utilities declare** — `flink-test-utils-junit` 2.2.1 declares
+  **Flink's own test utilities declare** — `flink-test-utils-junit` 2.3.1 declares
   `junit-vintage-engine` 5.11.4 and `testcontainers` 1.21.4 at explicit versions, and
   `dependency:tree` on `flink-connector-gcp-base` resolves the vintage engine at *our* 5.13.3
   rather than Flink's 5.11.4. Running ahead *inside* a major, as that shows, is fine and is what

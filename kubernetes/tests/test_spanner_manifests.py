@@ -128,7 +128,7 @@ def assert_spanner_application(
     assert app["metadata"]["labels"]["flink-gcp.io/run-id"] == run_id
     assert app["metadata"]["annotations"]["flink-gcp.io/expires-at"] == expires_at
     spec = app["spec"]
-    assert spec["flinkVersion"] == "v2_2"
+    assert spec["flinkVersion"] == "v2_3"
     assert spec["serviceAccount"] == "spanner"
     assert spec["mode"] == "native"
     assert spec["image"] == f"{SPANNER_IMAGE}@{SYNTHETIC_DIGEST}"
@@ -337,7 +337,7 @@ def test_spanner_namespace_policy_without_application_package(module, override):
     document["run"]["namespace"] = "tier3-spanner"
     spec = document["delivery"]["resources"]["job"]["spec"]
     spec.update(
-        flinkVersion="v2_2",
+        flinkVersion="v2_3",
         serviceAccount="spanner",
         image=f"{SPANNER_IMAGE}@{SYNTHETIC_DIGEST}",
     )

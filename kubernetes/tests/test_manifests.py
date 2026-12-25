@@ -153,7 +153,7 @@ def test_parent_metadata_and_run_policy_reach_the_leaf(module):
         },
         "annotations": {"flink-gcp.io/expires-at": "2026-09-11T04:00:00Z"},
     }
-    assert job["spec"]["flinkVersion"] == "v2_2"
+    assert job["spec"]["flinkVersion"] == "v2_3"
     assert job["spec"]["job"]["allowNonRestoredState"] is False
     assert job["spec"]["podTemplate"]["spec"]["nodeSelector"] == {
         "kubernetes.io/arch": "amd64"
@@ -172,7 +172,7 @@ def test_parent_metadata_and_run_policy_reach_the_leaf(module):
             {"app.kubernetes.io/managed-by": "helm"},
         ),
         (("delivery", "resources", "job", "spec", "image"), "flink:latest"),
-        (("delivery", "resources", "job", "spec", "flinkVersion"), "v2_3"),
+        (("delivery", "resources", "job", "spec", "flinkVersion"), "v2_4"),
         (("delivery", "resources", "job", "spec", "flinkVersion"), "v2_1"),
         (("delivery", "resources", "job", "spec", "serviceAccount"), ""),
         (("delivery", "resources", "job", "spec", "job", "parallelism"), 0),
@@ -451,7 +451,7 @@ def test_standard_application_defaults_and_environment_policy(module):
     assert app["kind"] == "FlinkDeployment"
     assert app["metadata"]["name"] == "smoke-001"
     spec = app["spec"]
-    assert spec["flinkVersion"] == "v2_2"
+    assert spec["flinkVersion"] == "v2_3"
     assert spec["imagePullPolicy"] == "IfNotPresent"
     assert spec["job"] == {
         "jarURI": "local:///opt/flink/usrlib/example.jar",

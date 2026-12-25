@@ -995,8 +995,9 @@ public class BigQueryDynamicTableFactory
         }
         // What this excludes is BATCH, which takes any disposition and triggers on end of input
         // rather than on checkpoints, so neither rule applies there. AUTOMATIC is refused by
-        // Flink's own DefaultPlannerFactory when the TableEnvironment is created (measured
-        // 2026-08-09 on Flink 2.2.1, one run), so it arrives only if set on the session
+        // Flink's own DefaultPlannerFactory when the TableEnvironment is created, or on Flink 2.4
+        // replaced with STREAMING by StreamTableEnvironment.create(env) (measured 2026-12-23 on
+        // Flink 2.4.0), so it arrives only if set on the session
         // afterwards — and the comparison is written against STREAMING rather than against BATCH
         // so that such a mode takes the silent path instead of falling through into rules it was
         // never checked against.

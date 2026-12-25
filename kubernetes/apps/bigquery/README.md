@@ -1,7 +1,7 @@
 # BigQuery Tier-3 recovery application
 
 This internal application supplies the finite workload for [issue #1312](https://github.com/flink-gcp/flink-connector-gcp/issues/1312).
-It uses the production BigQuery sinks on Flink 2.2.1 and Java 17: the two Storage Write sinks, and the FILE_LOADS sink that [issue #1549](https://github.com/flink-gcp/flink-connector-gcp/issues/1549) added for the [#1313](https://github.com/flink-gcp/flink-connector-gcp/issues/1313) finalization scenario.
+It uses the production BigQuery sinks on Flink 2.3.1 and Java 17: the two Storage Write sinks, and the FILE_LOADS sink that [issue #1549](https://github.com/flink-gcp/flink-connector-gcp/issues/1549) added for the [#1313](https://github.com/flink-gcp/flink-connector-gcp/issues/1313) finalization scenario.
 The opt-in `tier3-bigquery` profile builds it separately from the published connector artifacts.
 
 ## Build and local validation
@@ -20,7 +20,7 @@ The [manual publication workflow](../../../.github/workflows/tier3-images.yaml) 
 The [trial publication](../../../docs/adr/evidence/0165-tier3-image-publications.md#bigquery-trial-publication) built commit `8bfe56d5154d40b2ccef81f16129ea873ead43a5` with the appender observations for the Storage Write trials, and has since been deleted.
 The [FILE_LOADS trial publication](../../../docs/adr/evidence/0165-tier3-image-publications.md#bigquery-file_loads-trial-publication) built commit `ef183e0c63d273e59b05599d064caf79e79dfc22` with the FILE_LOADS mode; its image refuses the `--parallelism` argument every delivery renders since [#1782](https://github.com/flink-gcp/flink-connector-gcp/issues/1782).
 The [fault trial publication](../../../docs/adr/evidence/0165-tier3-image-publications.md#bigquery-fault-trial-publication) built commit `25260e67823edc4efd60cc12a0db1f4d12912161`, the first image that accepts it, and records its digest and retention; dispatch names the digest through `application_digest` and verifies it live, and it is not pinned.
-The application CI lane builds the Dockerfile against the same public Flink 2.2.1 digest without publishing or using GCP credentials.
+The application CI lane builds the Dockerfile against the same public Flink 2.3.1 digest without publishing or using GCP credentials.
 
 Unit tests cover argument bounds, destination identities, serialized row sizes, Java serialization, input gaps and checkpoint state incompatibility.
 Observation tests check original futures and exceptions, exact rows and offsets, failed opens/closes, reopening identities and log-output failures.
@@ -166,7 +166,7 @@ The `fl-10` trial ran Avro staging at 10 open destinations with TaskManager heap
 
 ## Deployment definition
 
-[`pkg/bigquery.#Application`](../../pkg/bigquery/application.cue) defines one finite trial as a FlinkDeployment for the pinned Operator schema and Flink 2.2.1 application image.
+[`pkg/bigquery.#Application`](../../pkg/bigquery/application.cue) defines one finite trial as a FlinkDeployment for the pinned Operator schema and Flink 2.3.1 application image.
 A delivery supplies `run.id`, `run.image`, `run.mode` (`ALO`, `EO` or `FILE_LOADS`), `run.destinations` (`10` or `50`) and `run.parallelism` (`1` or `2`); `run.phase` defaults to `initial` and `run.records` to the [fault sequence](#fault-sequence)'s six minutes of the mode's rows, 5,760 in ALO mode and 368,640 in EO and FILE_LOADS modes.
 A FILE_LOADS delivery may also set `run.fileLoads` (`stagingFormat`, `maxConcurrentCheckpointFinalizations`, `maxConcurrentDestinations`, `maxStagingFileBytes`, `maxOpenDestinations`, `backgroundStagingUploadEnabled`, and `maxInFlightUploadOperations` only when the uploader is on), whose defaults and ranges are the connector's except that `backgroundStagingUploadEnabled` defaults to `false`, so that only the uploader trials run it, with `maxOpenDestinations` capped at those 10,000 pending files; the package renders each knob that exists as an argument, and refuses an out-of-range or unknown knob or any knob in a Storage Write mode.
 The lifecycle delivery's `bigquery_mode` tag selects the mode and leaves the knobs at their defaults, its `bigquery_uploader` tag turns the background staging uploader on at its default bound, and its `bigquery_records` tag, which dispatch always sets, the record count; both phases run the writers at the parallelism in [parallelism.cue](../../lifecycle/parallelism.cue).

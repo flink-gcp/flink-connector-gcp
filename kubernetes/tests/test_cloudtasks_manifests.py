@@ -109,7 +109,7 @@ def assert_cloudtasks_application(
     assert app["metadata"]["labels"]["flink-gcp.io/run-id"] == run_id
     assert app["metadata"]["annotations"]["flink-gcp.io/expires-at"] == expires_at
     spec = app["spec"]
-    assert spec["flinkVersion"] == "v2_2"
+    assert spec["flinkVersion"] == "v2_3"
     assert spec["serviceAccount"] == "cloudtasks"
     assert spec["mode"] == "native"
     assert spec["image"] == f"{CLOUDTASKS_IMAGE}@{SYNTHETIC_DIGEST}"
@@ -307,7 +307,7 @@ def test_cloudtasks_namespace_policy_without_application_package(module, overrid
     document["run"]["namespace"] = "tier3-cloudtasks"
     spec = document["delivery"]["resources"]["job"]["spec"]
     spec.update(
-        flinkVersion="v2_2",
+        flinkVersion="v2_3",
         serviceAccount="cloudtasks",
         image=f"{CLOUDTASKS_IMAGE}@{SYNTHETIC_DIGEST}",
     )

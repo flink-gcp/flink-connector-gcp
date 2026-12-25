@@ -84,7 +84,7 @@ check-license-headers:
 # flink.compat property in pom.xml) — forgetting that flag by hand is exactly
 # the mistake this recipe exists to absorb.
 #
-# The full build against one Flink version, e.g. `just verify-flink 2.3.0`.
+# The full build against one Flink version, e.g. `just verify-flink 2.4.0`.
 verify-flink version *extra:
     @just verify -Dflink.version={{ version }} {{ if version =~ '^1\.' { '-Dflink.compat=flink1' } else { '' } }} {{ extra }}
 

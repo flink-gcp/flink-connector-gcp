@@ -28,7 +28,7 @@ limitations under the License.
     <description>Internal stateful application for the on-demand Tier-3 rig.</description>
     <properties>
         <!-- The application follows the image runtime, independently of connector compatibility. -->
-        <flink.version>2.2.1</flink.version>
+        <flink.version>2.3.1</flink.version>
         <project.build.outputTimestamp>2026-09-13T00:00:00Z</project.build.outputTimestamp>
         <maven.deploy.skip>true</maven.deploy.skip>
     </properties>

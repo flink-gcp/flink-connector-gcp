@@ -324,7 +324,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   exchange (#143). This is not bucketing: `sink.parallelism` is the writer count and no bucket
   count is exposed.
 - Preserve both `DataStreamSinkProvider` and `SinkV2Provider` on the ordering-key provider:
-  Flink 2.2/2.3 use the latter for lineage; all supported planners use the former for routing.
+  Flink 2.3/2.4 use the latter for lineage; all supported planners use the former for routing.
   Carry the catalog identity through Table copies/equality into the runtime's `LineageMetadata`
   and retain every subscription in the shared facet. Keep subscription/topic identity construction
   in the connector.

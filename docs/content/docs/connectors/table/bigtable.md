@@ -199,7 +199,7 @@ stores the changelog mode it was compiled with rather than asking the connector 
 written before this change therefore keeps the pre-upgrade topology, and the job running it keeps
 the pre-upgrade behaviour, until the plan is recompiled.
 
-**On Flink 2.2 and 2.3 a delete carrying the key alone meets two Flink bugs**, both fixed in 2.4.0.
+**On Flink 2.3 a delete carrying the key alone meets two Flink bugs**, both fixed in 2.4.0.
 Such a delete's non-key columns are null. Flink's not-null enforcer checks them and fails the job
 when the table declares one of them `NOT NULL` ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477)); setting
 `table.exec.sink.not-null-enforcer` to `DROP`, as the error suggests, drops the delete instead, so
@@ -824,7 +824,7 @@ the statement carries one of the `ON CONFLICT DO DEDUPLICATE` / `DO ERROR` / `DO
 Flink 2.3 introduces. The refusal is the planner's, not this connector's: rows with different
 upsert keys mapping to one primary key reach the sink in no defined order, and Flink 2.3 asks the
 query to say what that should mean instead of materializing silently. An updating query whose
-upsert key *is* the primary key plans with no clause, exactly as on 2.2.
+upsert key *is* the primary key plans with no clause, exactly as on 1.20.
 
 The default `sink.insert-only-input-mode = upsert` applies that rule to an insert-only input too.
 It exposes all three conflict strategies and reflects the physical write, which overwrites a row
@@ -835,20 +835,20 @@ statement scans, though not on a lookup join's dimension table. Neither inspects
 `DO NOTHING` is not an atomic insert-if-absent — a fresh job, expired state or cleared state can
 overwrite an existing row.
 
-For a plain insert that must use the same DDL on Flink 1.20, 2.2 and 2.3, set
+For a plain insert that must use the same DDL on Flink 1.20, 2.3 and 2.4, set
 `sink.insert-only-input-mode = insert-only`. This table-local compatibility mode restores the
 append answer introduced by [#488]({{< param BookRepo >}}/issues/488), so the statement plans
-without the 2.3-only clause. In exchange, Flink rejects an `ON CONFLICT` clause on that insert-only
+without an `ON CONFLICT` clause. In exchange, Flink rejects an `ON CONFLICT` clause on that insert-only
 statement because the sink has advertised only INSERT changes. Updating inputs remain upsert and
 are unaffected by the option.
 
 `table.exec.sink.require-on-conflict = false` is the supported planner-wide alternative. It lets
-2.3 plan a statement without the clause while leaving this sink in upsert mode; measured on 2.3.0,
-the plain insert plan then carries `upsertMaterialize=[true]`, while the connector's `insert-only`
-mode carries no materializer. Flink 1.20 and 2.2 do not define the setting and ignore it. Prefer
-the connector option when the compatibility decision belongs to one Bigtable table and the extra
-keyed state is not wanted; use the Flink setting when relaxing the check for every sink planned by
-the session is intentional.
+2.3 plan a statement without the clause while leaving this sink in upsert mode, and Flink 2.4 makes
+it the default. The plain insert then plans as with `ON CONFLICT DO DEDUPLICATE`, with no
+materializer (measured on 2.3.1 and 2.4.0); only 2.3.0 adds one, `upsertMaterialize=[true]`, and the
+keyed state it needs. Flink 1.20 does not define the setting and ignores it. Prefer the connector
+option when the compatibility decision belongs to one Bigtable table; use the Flink setting when
+relaxing the check for every sink planned by the session is intentional.
 
 All of this is streaming behaviour. In batch execution Flink 2.3 plans a plain insert, `VALUES`
 included, with no clause, and accepts an `ON CONFLICT` clause without watermarks but drops it: the
@@ -1155,7 +1155,7 @@ unless the query needs a `ChangelogNormalize`: reading a metadata column, filter
 column and aggregating each do.
 That operator, which Flink 1.20 always keeps, completes each delete from the last row it holds for
 the key and drops the delete of a key the job never saw.
-On Flink 2.2 and 2.3, two Flink bugs fixed in 2.4.0 affect a delete handed on as it is: a
+On Flink 2.3, two Flink bugs fixed in 2.4.0 affect a delete handed on as it is: a
 projection evaluates its expressions over the null columns, which can fail the job when this table
 declares one of them `NOT NULL` ([FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528)), and
 Flink's not-null enforcer fails the job when the sink table declares one of them `NOT NULL`
@@ -1310,7 +1310,7 @@ The connector's tests check it on every Flink version the connector supports, th
 the operator's absence and the Spanner emulator test for the values a delete carries, so a Flink
 release that changed it would fail them.
 
-Both columns are filled on every row, so declaring them `NOT NULL` is safe on Flink 2.2 and 2.3:
+Both columns are filled on every row, so declaring them `NOT NULL` is safe on Flink 2.3 too:
 the two Flink bugs [described with selected-cell upserts](#selected-cell-upserts) concern columns a
 delete leaves `NULL`.
 The [BigQuery replica example]({{< relref "docs/examples/bigtable" >}}#replicating-a-selected-cell-into-bigquery)
@@ -1481,7 +1481,7 @@ The [DataStream staged contract]({{< relref "docs/connectors/datastream/bigtable
 
 {{< sql-snippet file="flink/BigtableExamples.sql" tag="staged-sink" >}}
 
-Staged delivery does not require `sink.insert-only-input-mode`; the example sets it only so the same plain insert plans on Flink 1.20, 2.2 and 2.3, as [Flink 2.3 may demand ON CONFLICT](#flink-23-may-demand-on-conflict) explains.
+Staged delivery does not require `sink.insert-only-input-mode`; the example sets it only so the same plain insert plans on Flink 1.20, 2.3 and 2.4, as [Flink 2.3 may demand ON CONFLICT](#flink-23-may-demand-on-conflict) explains.
 
 Provision `cf` and the reserved raw `flink_commit` family before running this example, with no GC rule on `flink_commit` and transactional single-cluster routing on `transactional`.
 Keep the marker family outside the DDL's data families.

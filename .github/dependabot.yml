@@ -26,7 +26,7 @@ updates:
       # flink.version is the supported floor, decided together with the version
       # matrix in .github/workflows/weekly.yaml — moving a minor changes what the
       # project claims to support, so it is a deliberate edit rather than a PR to
-      # triage. Patch bumps (2.2.1 -> 2.2.2) still arrive: they stay inside the
+      # triage. Patch bumps (2.3.0 -> 2.3.1) still arrive: they stay inside the
       # supported minor and are exactly what dependabot is useful for.
       - dependency-name: org.apache.flink:*
         update-types:
@@ -34,7 +34,7 @@ updates:
           - version-update:semver-major
       # The test frameworks follow Flink across a major: the root POM imports
       # both BOMs in dependencyManagement, so they set the version of artifacts
-      # Flink's own test utilities declare — flink-test-utils-junit 2.2.1
+      # Flink's own test utilities declare — flink-test-utils-junit 2.3.1
       # declares junit-vintage-engine 5.11.4 and testcontainers 1.21.4, and
       # dependency:tree resolves the vintage engine at our 5.13.3 instead.
       # Ahead inside a major is fine; crossing one moves Flink's declared test

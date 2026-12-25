@@ -211,6 +211,9 @@ class PubSubSourceRestoreDeduplicationITCase extends AbstractPubSubSourceEmulato
         env.setRuntimeMode(RuntimeExecutionMode.STREAMING);
         env.setParallelism(parallelism);
         env.enableCheckpointing(CHECKPOINT_INTERVAL.toMillis());
+        // Flink 2.3 schedules a periodic checkpoint after the minimum pause alone once every task
+        // is RUNNING, so without one it would acknowledge messages at startup.
+        env.getCheckpointConfig().setMinPauseBetweenCheckpoints(CHECKPOINT_INTERVAL.toMillis());
         PubSubSourceBuilder<String> source =
                 PubSubSource.<String>builder()
                         .subscriptions(subscriptions)

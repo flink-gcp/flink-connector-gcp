@@ -49,7 +49,7 @@ import org.apache.flink.annotation.Public;
  * constant. Internal streams, staging objects, temporary tables and jobs are not output datasets.
  *
  * <p>Lineage extraction reads configuration only: it performs no authentication, client creation,
- * RPC, serialization or destination resolution. Flink 2.2 and 2.3 extract it into lineage graphs;
+ * RPC, serialization or destination resolution. Flink 2.3 and 2.4 extract it into lineage graphs;
  * Flink 1.20 supports direct metadata inspection but not automatic FLIP-314 listener delivery.
  *
  * <p>Example:

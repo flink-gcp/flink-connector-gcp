@@ -19,8 +19,9 @@ limitations under the License.
 - Status: Accepted
 - Date: 2026-07-25 ([#102], settled by measurement on PR
   [#108](https://github.com/flink-gcp/flink-connector-gcp/pull/108)); revised 2026-11-11
-  ([#2132]: Temurin 21 builds, so the floor row and the `binary_compat` rerun carry JDK 17)
-- Issues: [#102], [#29], [#39] (publishing deferred there), [#2132]
+  ([#2132]: Temurin 21 builds, so the floor row and the `binary_compat` rerun carry JDK 17); range moved to 2.3 and 2.4
+  2026-12-23 ([#2534])
+- Issues: [#102], [#29], [#39] (publishing deferred there), [#2132], [#2534]
 - Modules: all (build/CI)
 - Current behavior: `docs/content/_index.md` supported-versions table, `README.md`
   § Supported versions
@@ -95,6 +96,13 @@ did not: the fifth uber-jar landed without an edit there, and the weekly `binary
 Reproducing a red weekly `binary_compat` locally with this recipe is the first move when the
 row goes red.
 
+The range moved to 2.3 and 2.4 on this measurement ([#2534], 2026-12-23): built at the 2.3.1 floor,
+all 948 test classes passed there, and the same 948 passed on Flink 2.4.0 with nothing recompiled
+(a local run, both halves on JDK 21). The floor is the newest patch of the old ceiling's minor, which
+the release check now prints: the ceiling pin was still 2.3.0 when 2.3.1 was out, because only a new
+minor fails that check. Flink 2.4.0's `flink-test-utils-junit` declares Testcontainers 2.0.5 while
+this repository's BOM import holds 1.21.4, and the rerun passed with it.
+
 ## Alternatives declined
 
 - **Per-minor artifacts** as `apache/flink-connector-kafka` publishes them (`5.0.0-2.1` /
@@ -108,3 +116,4 @@ row goes red.
 [#181]: https://github.com/flink-gcp/flink-connector-gcp/issues/181
 [#932]: https://github.com/flink-gcp/flink-connector-gcp/issues/932
 [#2132]: https://github.com/flink-gcp/flink-connector-gcp/issues/2132
+[#2534]: https://github.com/flink-gcp/flink-connector-gcp/issues/2534

@@ -183,7 +183,7 @@ Change streams are not listed.
 An `OPTIONS` hint turns a catalog table into its change-stream source instead: ``SELECT * FROM `sales.orders` /*+ OPTIONS('scan.mode' = 'change-stream', 'scan.change-stream.name' = 'order_changes', 'scan.change-stream.changelog-mode' = 'upsert') */``.
 Spanner change streams do not watch a generated column outside the primary key, so a table with one refuses the hint when the statement is planned.
 Such a table's change stream is read through a hand-written table that leaves those columns out, as [Change Streams scan behavior](#change-streams-scan-behavior) describes.
-On Flink 2.2 and 2.3 the hint's key-only deletes can meet two Flink bugs ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477), [FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528)) when a non-key column is `NOT NULL`, which a catalog table keeps from Spanner; [Change Streams scan behavior](#change-streams-scan-behavior) describes them and the hand-written table that avoids them.
+On Flink 2.3 the hint's key-only deletes can meet two Flink bugs ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477), [FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528)) when a non-key column is `NOT NULL`, which a catalog table keeps from Spanner; [Change Streams scan behavior](#change-streams-scan-behavior) describes them and the hand-written table that avoids them.
 
 [`envelope` mode](#debezium-envelopes) requires a hand-written `CREATE TABLE` statement with `before` and `after` rows and no `PRIMARY KEY`.
 An `OPTIONS` hint keeps the catalog table's Spanner primary key and physical columns, so the planner rejects it for this mode.
@@ -272,7 +272,7 @@ The key may be composite, but every member must map to a Spanner key type.
 The sink reads the schema of its own table only, for the [batch limits]({{< relref "docs/connectors/datastream/spanner" >}}#batching) and, with `sink.ordering-mode` set to `per-key`, for the primary key.
 
 On Flink 2.x a delete may carry the key alone, which is all the sink reads from it.
-On Flink 2.2 and 2.3, two Flink bugs fixed in 2.4.0 affect such a delete, whose non-key columns are null.
+On Flink 2.3, two Flink bugs fixed in 2.4.0 affect such a delete, whose non-key columns are null.
 Flink's not-null enforcer checks those columns and fails the job when the table declares one of them `NOT NULL` ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477)); setting `table.exec.sink.not-null-enforcer` to `DROP`, as the error suggests, drops the delete instead, so the row is never deleted.
 A projection between the source and the sink also evaluates its expressions over those columns, which can fail the job when the source declares one of them `NOT NULL` ([FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528)).
 Declare the non-key columns nullable, in this table and in the source table, when the input's deletes carry the key alone.
@@ -290,10 +290,11 @@ As with other Flink connectors, `PRIMARY KEY ... NOT ENFORCED` describes the con
 
 Flink 2.3 ([FLIP-558](https://cwiki.apache.org/confluence/display/FLINK/FLIP-558%3A+Improvements+to+SinkUpsertMaterializer+and+changelog+disorder)) refuses to plan an updating statement into a table with a PRIMARY KEY unless the PRIMARY KEY contains an upsert key the planner infers for the query, or the statement carries one of the `ON CONFLICT DO DEDUPLICATE`, `DO ERROR` or `DO NOTHING` clauses that Flink 2.3 introduces.
 A query keyed by other columns, such as an aggregation written into a table keyed by its result, is refused, and so is one whose upsert key the planner cannot infer.
-The refusal is the planner's, not this connector's: rows with different upsert keys that map to one primary key reach the sink in no defined order, and Flink 2.3 asks the statement to say what that should mean instead of materializing silently, as Flink 2.2 does.
+The refusal is the planner's, not this connector's: rows with different upsert keys that map to one primary key reach the sink in no defined order, and Flink 2.3 asks the statement to say what that should mean instead of materializing silently, as Flink 1.20 does.
 An aggregation grouped by the key columns plans with no clause, and so does an insert-only statement, `INSERT INTO .. VALUES` included, because the sink answers an insert-only input with an insert-only changelog.
-`ON CONFLICT DO DEDUPLICATE`, or the planner-wide `table.exec.sink.require-on-conflict = false`, plans a refused statement with the materialization Flink 2.2 uses; `DO ERROR` and `DO NOTHING` plan it only when every table the statement scans declares a watermark, while a lookup join's dimension table needs none (measured on 2.3.0).
-Flink 1.20 and 2.2 do not parse the clause, and ignore the setting.
+`ON CONFLICT DO DEDUPLICATE`, or the planner-wide `table.exec.sink.require-on-conflict = false`, plans a refused statement with the materialization Flink 1.20 uses; `DO ERROR` and `DO NOTHING` plan it only when every table the statement scans declares a watermark, while a lookup join's dimension table needs none (measured on 2.3.0).
+Flink 2.4 keeps this check but turns the setting off by default, so it plans a statement with no clause as if it said `ON CONFLICT DO DEDUPLICATE`; set it to `true` to have the statement refused there too.
+Flink 1.20 does not parse the clause, and ignores the setting.
 All of this is streaming behaviour: in batch execution Flink 2.3 plans such a statement with no clause, and accepts an `ON CONFLICT` clause without watermarks but drops it, so the rows reach the sink with no materializer and the clause has no effect (measured on 2.3.0).
 
 ## Lookup behavior
@@ -394,7 +395,7 @@ For an update, the complete new row is copied and each reported old value replac
 A key-only `DELETE` carries `NULL` in every non-key physical column, including one the DDL declares `NOT NULL`, except the coordinate columns described in [a delete's own coordinates](#a-deletes-own-coordinates).
 On Flink 2.x the planner hands such a delete on as it is to a sink that accepts key-only deletes, unless the query needs a `ChangelogNormalize`: reading a metadata column, filtering on a non-key column and aggregating each do.
 That operator, which Flink 1.20 always keeps, completes each delete from the last row it holds for the key and drops the delete of a key the job never saw.
-On Flink 2.2 and 2.3, two Flink bugs fixed in 2.4.0 affect a delete handed on as it is: a projection evaluates its expressions over the null columns, which can fail the job when this table declares one of them `NOT NULL` ([FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528)), and Flink's not-null enforcer fails the job when the sink table declares one of them `NOT NULL` ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477)).
+On Flink 2.3, two Flink bugs fixed in 2.4.0 affect a delete handed on as it is: a projection evaluates its expressions over the null columns, which can fail the job when this table declares one of them `NOT NULL` ([FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528)), and Flink's not-null enforcer fails the job when the sink table declares one of them `NOT NULL` ([FLINK-40477](https://issues.apache.org/jira/browse/FLINK-40477)).
 Declare the non-key columns nullable, in this table and in the sink table; a catalog table keeps Spanner's `NOT NULL`, so read the stream through a hand-written table instead.
 
 {{< sql-snippet file="flink/SpannerTableReference.sql" tag="change-stream" >}}
@@ -521,8 +522,8 @@ On Flink 2.x this rests on one planner behaviour: with the operator dropped, a k
 Flink describes a key-only delete as carrying the key (`ChangelogMode#keyOnlyDeletes`) and says nothing about its other columns, so this is measured rather than promised.
 The connector's tests check it on every Flink version the connector supports, the plan tests for the operator's absence and the emulator test for the values a delete carries, so a Flink release that changed it would fail them.
 
-The columns are filled on every row, so declaring them `NOT NULL` is safe on Flink 2.2 and 2.3: the two Flink bugs [described above](#change-streams-scan-behavior) concern columns a delete leaves `NULL`.
-A catalog table cannot declare them, since its columns are the Spanner table's; read the stream through a hand-written table, which the Flink 2.2 and 2.3 bugs already call for.
+The columns are filled on every row, so declaring them `NOT NULL` is safe on Flink 2.3 too: the two Flink bugs [described above](#change-streams-scan-behavior) concern columns a delete leaves `NULL`.
+A catalog table cannot declare them, since its columns are the Spanner table's; read the stream through a hand-written table, which the Flink 2.3 bugs already call for.
 The [native Change Streams SQL example]({{< relref "docs/examples/bigquery" >}}#native-change-streams-sql) builds a BigQuery change sequence from the three columns.
 
 ## Options

@@ -39,7 +39,7 @@ import org.apache.flink.annotation.Public;
  * boundedness.
  *
  * <p>Lineage extraction reads configuration only: it performs no authentication, client creation,
- * RPC, deserialization or resource discovery. Flink 2.2 and 2.3 extract it into lineage graphs;
+ * RPC, deserialization or resource discovery. Flink 2.3 and 2.4 extract it into lineage graphs;
  * Flink 1.20 supports direct metadata inspection but not automatic FLIP-314 listener delivery.
  *
  * <p>A read through this API is charged for the bytes BigQuery scans to serve it, unlike the sink's

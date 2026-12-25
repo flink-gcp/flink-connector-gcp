@@ -98,6 +98,33 @@ def test_a_newer_ceiling_minor_fails_and_does_not_hide_a_stale_lts(tmp_path):
     assert "Flink 1.20.10 is released" in result.stdout
 
 
+def test_the_new_floor_is_the_newest_patch_of_the_old_ceiling_minor(tmp_path):
+    # A patch of the ceiling's minor never fails the check, so the pin can be
+    # behind it by the time the next minor ships. 2.2.10 sorts before 2.2.9.
+    result = run(tmp_path, "2.2.1", releases=(*RELEASES, "2.2.9", "2.2.10"))
+    assert result.returncode == 1
+    assert "flink.version -> 2.2.10\n" in result.stdout
+    assert "flink.version.floor -> 2.2.10 " in result.stdout
+    assert "FLINK_CEILING -> 2.3.0" in result.stdout
+
+
+def test_the_new_floor_is_the_previous_minor_when_several_shipped(tmp_path):
+    # The range is the current and the previous minor, however old the pin is.
+    result = run(tmp_path, "2.2.1", releases=(*RELEASES, "2.3.4", "2.4.0"))
+    assert result.returncode == 1
+    assert "is now 2.3 and 2.4" in result.stdout
+    assert "flink.version -> 2.3.4\n" in result.stdout
+    assert "FLINK_CEILING -> 2.4.0" in result.stdout
+
+
+def test_a_missing_previous_minor_is_an_error_and_does_not_hide_a_stale_lts(tmp_path):
+    result = run(tmp_path, "2.3.1", "1.20.9", releases=("1.20.9", "1.20.10", "2.4.0"))
+    assert result.returncode == 1
+    assert "Could not read any 2.x release before 2.4.0" in result.stdout
+    assert "flink.version ->" not in result.stdout
+    assert "Flink 1.20.10 is released" in result.stdout
+
+
 def test_an_lts_pin_that_is_not_a_release_fails(tmp_path):
     # A typo ahead of every real patch would otherwise read as current.
     result = run(tmp_path, "2.3.0", "1.20.11")

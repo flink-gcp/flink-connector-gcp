@@ -712,8 +712,8 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   three components.
   Flink splits intervals into year-month and day-time values, and its day-time internal value is
   milliseconds, so neither mapping is lossless; reject the raw-record `ROW` escape hatch too.
-- No `format` option — the DDL schema is the schema (`docs/adr/0031`). Flink 1.20 and 2.2 resolve
-  SQL `TIME(p)` to `TIME(0)`, while 2.3 retains precision through `TIME(3)`; a programmatically
+- No `format` option — the DDL schema is the schema (`docs/adr/0031`). Flink 1.20 resolves
+  SQL `TIME(p)` to `TIME(0)`, while 2.3 and newer retain precision through `TIME(3)`; a programmatically
   constructed catalog type can retain milliseconds through `TIME(3)` on every supported version.
   `TIMESTAMP` → `DATETIME`, `TIMESTAMP_LTZ` → `TIMESTAMP` — both measured. `PARTITIONED BY` is
   rejected, not ignored.

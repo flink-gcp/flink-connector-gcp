@@ -53,7 +53,7 @@ import (
 		metadata: {name: run.id, namespace: "tier3-firestore"}
 		spec: {
 			image:          run.image
-			flinkVersion:   "v2_2"
+			flinkVersion:   "v2_3"
 			serviceAccount: "firestore"
 			mode:           "native"
 			// The interval is the one the application enables, which takes precedence.

@@ -75,40 +75,40 @@ delivery: resources: [string]: {
 			}
 			// Each namespace admits one runtime line set and one parallelism class set.
 			if run.namespace == "tier3-smoke" {
-				flinkVersion: "v2_2"
+				flinkVersion: "v2_3"
 				job: parallelism: >=1 & <=2
 			}
 			if run.namespace == "tier3-pubsub" {
-				flinkVersion:   "v2_2"
+				flinkVersion:   "v2_3"
 				serviceAccount: "pubsub"
 				job: parallelism: 1 | 2
 			}
 			if run.namespace == "tier3-bigquery" {
-				flinkVersion:   "v2_2"
+				flinkVersion:   "v2_3"
 				serviceAccount: "bigquery"
 				image:          =~"^us-central1-docker[.]pkg[.]dev/flink-gcp/flink-tier3/bigquery-recovery@sha256:[0-9a-f]{64}$"
 				job: parallelism: 1 | 2
 			}
 			if run.namespace == "tier3-cloudtasks" {
-				flinkVersion:   "v2_2"
+				flinkVersion:   "v2_3"
 				serviceAccount: "cloudtasks"
 				image:          =~"^us-central1-docker[.]pkg[.]dev/flink-gcp/flink-tier3/cloudtasks-recovery@sha256:[0-9a-f]{64}$"
 				job: parallelism: 1 | 2
 			}
 			if run.namespace == "tier3-bigtable" {
-				flinkVersion:   "v2_2"
+				flinkVersion:   "v2_3"
 				serviceAccount: "bigtable"
 				image:          =~"^us-central1-docker[.]pkg[.]dev/flink-gcp/flink-tier3/bigtable-recovery@sha256:[0-9a-f]{64}$"
 				job: parallelism: 1 | 2
 			}
 			if run.namespace == "tier3-spanner" {
-				flinkVersion:   "v2_2"
+				flinkVersion:   "v2_3"
 				serviceAccount: "spanner"
 				image:          =~"^us-central1-docker[.]pkg[.]dev/flink-gcp/flink-tier3/spanner-recovery@sha256:[0-9a-f]{64}$"
 				job: parallelism: 1 | 2
 			}
 			if run.namespace == "tier3-firestore" {
-				flinkVersion:   "v2_2"
+				flinkVersion:   "v2_3"
 				serviceAccount: "firestore"
 				image:          =~"^us-central1-docker[.]pkg[.]dev/flink-gcp/flink-tier3/firestore-recovery@sha256:[0-9a-f]{64}$"
 				job: parallelism: 1 | 2

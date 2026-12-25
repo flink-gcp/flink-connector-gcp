@@ -42,9 +42,9 @@ permissions:
 env:
   # The newest supported Flink minor. Bumped when Flink releases a new minor,
   # together with flink.version in the pom; new_release_check fails until it is.
-  FLINK_CEILING: '2.3.0'
+  FLINK_CEILING: '2.4.0'
   # Upstream early warning: the next Flink that does not exist yet.
-  FLINK_NEXT_SNAPSHOT: '2.4-SNAPSHOT'
+  FLINK_NEXT_SNAPSHOT: '2.5-SNAPSHOT'
   # The 1.x LTS, built from this same source (#32): the lts row compiles and
   # tests the whole suite against it, selecting the flink1 compat source root
   # (the one-interface seam described at the flink.compat property in pom.xml).

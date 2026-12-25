@@ -47,7 +47,7 @@ import (
 		metadata: {name: run.id, namespace: "tier3-cloudtasks"}
 		spec: {
 			image:          run.image
-			flinkVersion:   "v2_2"
+			flinkVersion:   "v2_3"
 			serviceAccount: "cloudtasks"
 			mode:           "native"
 			// The interval is the one the application enables, which takes precedence.

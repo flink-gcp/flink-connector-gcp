@@ -43,7 +43,7 @@ default remains accepted and is incorporated here by reference.
 The Bigtable table sink advertises upsert by default for every requested changelog, including one
 containing inserts alone. It continues to construct that answer through
 `CrossVersionChangelogMode.upsert(keyOnlyDeletesAreSafe)`, preserving the source-level Flink 1.20
-compatibility seam and the one-artifact Flink 2.2/2.3 contract.
+compatibility seam and the one-artifact Flink 2.x contract.
 
 The table-owned option `sink.insert-only-input-mode` has two values:
 
@@ -84,7 +84,7 @@ connector and remains useful for a whole session. It is too broad as the sole an
 needs portable SQL and other sinks should retain Flink's conflict check.
 
 **Select a different implementation by Flink minor.** The project deliberately ships one binary
-artifact for 2.2 and 2.3. The existing compatibility roots address cross-major Java API differences;
+artifact for every supported 2.x minor. The existing compatibility roots address cross-major Java API differences;
 they cannot make the older parsers accept new SQL syntax and must not split that artifact by minor.
 
 ## Consequences
@@ -93,3 +93,10 @@ Upgrading to this behavior can make a Flink 2.3 plain insert fail planning under
 The diagnostic and documentation direct a portable statement to the table-local `insert-only`
 mode, or to the planner-wide configuration when that scope is intended. Flink 1.20 and 2.2 behavior
 is unchanged unless a user inspects the connector's declared changelog mode directly.
+
+Flink 2.4.0 keeps the check but changes the default of `table.exec.sink.require-on-conflict` from
+`true` to `false`, so by default only Flink 2.3 refuses the clause-less plain insert; 2.4 treats the
+missing clause as `ON CONFLICT DO DEDUPLICATE`. With the check off, the materializer that 2.3.0 added
+to a clause-less plain insert is gone from 2.3.1 on. Both were measured on the plans of 2.3.0, 2.3.1
+and 2.4.0 (2026-12-23).
+The `insert-only` mode stays: 2.3 is supported, and a session can turn the check on.

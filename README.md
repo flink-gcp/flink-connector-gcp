@@ -42,7 +42,7 @@ documentation site.
 
 | | Supported |
 |---|---|
-| Apache Flink | 2.2, 2.3, and 1.20 (LTS) |
+| Apache Flink | 2.3, 2.4, and 1.20 (LTS) |
 | Java | 17, 21 |
 
 The Flink range mirrors Flink's own support policy — the current and the previous minor

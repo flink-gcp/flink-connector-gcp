@@ -205,7 +205,7 @@ The workload identity and bucket that #1723 kept for the recovery trial, `cloudt
 
 ### BigQuery trial foundation
 
-[Issue #1312](https://github.com/flink-gcp/flink-connector-gcp/issues/1312) uses the existing Flink 2.2.1 and Operator 1.15.0 baseline.
+[Issue #1312](https://github.com/flink-gcp/flink-connector-gcp/issues/1312) was set up on the Flink 2.2.1 and Operator 1.15.0 baseline.
 Its [GCP foundation](flink-gcp/tier3-bigquery.tf) creates the persistent `flink_gcp_tier3_bigquery` dataset and `flink-gcp-tier3-bigquery` state bucket in `us-central1`, plus the `tier3-bigquery` workload account.
 The dataset is empty between trials and has a 24-hour default table expiration.
 The supervisor's cleanup deletes each trial's tables and verifies their absence.

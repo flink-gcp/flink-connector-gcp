@@ -46,7 +46,7 @@ Standalone dead-letter publishers and service-configured dead-letter policies ar
 
 Metadata resources are immutable, deterministically ordered, and deduplicated.
 The source builder still rejects repeated subscription configuration; metadata ordering does not reorder source assignment.
-Flink 2.2 and 2.3 extract this metadata natively, while Flink 1.20 supports direct interface inspection without automatic FLIP-314 listener delivery.
+Flink 2.3 and 2.4 extract this metadata natively, while Flink 1.20 supports direct interface inspection without automatic FLIP-314 listener delivery.
 Dynamic resource discovery and manual lineage declarations are not supported.
 
 ## Credential file deployment

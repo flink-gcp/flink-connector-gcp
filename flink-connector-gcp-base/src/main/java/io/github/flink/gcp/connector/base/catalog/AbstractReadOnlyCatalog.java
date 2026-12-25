@@ -21,9 +21,12 @@ import org.apache.flink.table.catalog.Catalog;
 import org.apache.flink.table.catalog.CatalogBaseTable;
 import org.apache.flink.table.catalog.CatalogDatabase;
 import org.apache.flink.table.catalog.CatalogFunction;
+import org.apache.flink.table.catalog.CatalogMaterializedTable;
 import org.apache.flink.table.catalog.CatalogPartition;
 import org.apache.flink.table.catalog.CatalogPartitionSpec;
+import org.apache.flink.table.catalog.CatalogTable;
 import org.apache.flink.table.catalog.ObjectPath;
+import org.apache.flink.table.catalog.TableChange;
 import org.apache.flink.table.catalog.exceptions.CatalogException;
 import org.apache.flink.table.catalog.exceptions.DatabaseNotExistException;
 import org.apache.flink.table.catalog.exceptions.FunctionNotExistException;
@@ -344,6 +347,34 @@ public abstract class AbstractReadOnlyCatalog<C> implements Catalog {
     @Override
     public final void alterTable(
             ObjectPath tablePath, CatalogBaseTable newTable, boolean ignoreIfNotExists) {
+        throw readOnly();
+    }
+
+    /**
+     * Throws; Flink 2.4 declares this, and earlier versions have no such method, hence no
+     * {@code @Override}. Flink's default throws a {@link CatalogException} instead.
+     *
+     * @param tablePath the table
+     * @param originalTable ignored
+     * @param materializedTable ignored
+     * @param tableChanges ignored
+     */
+    public final void convertTableToMaterializedTable(
+            ObjectPath tablePath,
+            CatalogTable originalTable,
+            CatalogMaterializedTable materializedTable,
+            List<TableChange> tableChanges) {
+        throw readOnly();
+    }
+
+    /**
+     * Throws; Flink 2.4 declares this, and earlier versions have no such method, hence no
+     * {@code @Override}.
+     *
+     * @param connectionPath the connection
+     * @param ignoreIfNotExists ignored
+     */
+    public final void dropConnection(ObjectPath connectionPath, boolean ignoreIfNotExists) {
         throw readOnly();
     }
 

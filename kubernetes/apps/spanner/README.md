@@ -1,6 +1,6 @@
 # Spanner Tier-3 recovery application
 
-This internal Flink 2.2.1 / Java 17 application is the workload of the Spanner recovery trials of [issue #1360](https://github.com/flink-gcp/flink-connector-gcp/issues/1360) and its Change Streams sub-issue [#1872](https://github.com/flink-gcp/flink-connector-gcp/issues/1872), as their [scope](https://github.com/flink-gcp/flink-connector-gcp/issues/1360#issuecomment-6270858712) decided.
+This internal Flink 2.3.1 / Java 17 application is the workload of the Spanner recovery trials of [issue #1360](https://github.com/flink-gcp/flink-connector-gcp/issues/1360) and its Change Streams sub-issue [#1872](https://github.com/flink-gcp/flink-connector-gcp/issues/1872), as their [scope](https://github.com/flink-gcp/flink-connector-gcp/issues/1360#issuecomment-6270858712) decided.
 One job graph carries all three components the trials recover.
 A finite, checkpointed input reaches the production `SpannerSink`, the production `SpannerChangeStreamSource` relays what the sink wrote, and the production `SpannerSource` copies a seeded table.
 Every connector uses the workload's application default credentials; no emulator endpoint can be configured from the arguments.
@@ -15,7 +15,7 @@ The opt-in `tier3-spanner` Maven profile keeps the application outside published
 The build produces `target/spanner-recovery.jar` and copies runtime dependencies into `target/image-lib/`.
 The Dockerfile adds these files to `/opt/flink/usrlib/` over the reviewed Flink image and enables its bundled GCS filesystem plugin.
 The entry point is `io.github.flink.gcp.connector.tier3.spanner.SpannerRecoveryJob`.
-The [image publication workflow](../../../.github/workflows/tier3-images.yaml) packages it as `spanner-recovery` on the fixed Flink 2.2.1 / Java 17 AMD64 base, and the application CI lane builds the Dockerfile without publishing.
+The [image publication workflow](../../../.github/workflows/tier3-images.yaml) packages it as `spanner-recovery` on the fixed Flink 2.3.1 / Java 17 AMD64 base, and the application CI lane builds the Dockerfile without publishing.
 
 Unit tests cover argument and input bounds, the input row, the relay's deserializer and row, the seed copy's row, the delivery names, and refusal of state from another trial.
 A MiniCluster test runs the production graph against the Spanner emulator through savepoint upgrades at parallelism 2→2, 2→1 and 1→2.
@@ -103,7 +103,7 @@ The check runs only while the input is active: once the input has finished, Flin
 
 ## Deployment definition
 
-[`pkg/spanner.#Application`](../../pkg/spanner/application.cue) defines the job on Flink 2.2.1 / Java 17, and the [`spanner-recovery`](../../lifecycle/spanner.cue) lifecycle scenario renders its initial and upgrade phases from one input identity.
+[`pkg/spanner.#Application`](../../pkg/spanner/application.cue) defines the job on Flink 2.3.1 / Java 17, and the [`spanner-recovery`](../../lifecycle/spanner.cue) lifecycle scenario renders its initial and upgrade phases from one input identity.
 The delivery supplies the run ID, image digest, phase, parallelism and change-stream end, and optionally the record count and rate, unless given the fault sequence's 3,600 records at 10 per second, and the seed pace, unless given the sequence's 5 rows per second per reading subtask; the package refuses more than 30 minutes of input.
 It names the instance `sp1360-<run-id>`, which a run ID of the full 40 characters keeps at 47 of Spanner's 64, and passes no emulator endpoint or credentials file.
 

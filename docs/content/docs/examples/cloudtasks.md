@@ -169,12 +169,12 @@ to the selected Flink format.
 
 Use the matching format reference for the Flink version deployed with the job:
 
-| Format | Flink 1.20 | Flink 2.2 | Flink 2.3 |
+| Format | Flink 1.20 | Flink 2.3 | Flink 2.4 |
 |---|---|---|---|
-| JSON | [JSON format](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/table/formats/json/) | [JSON format](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/connectors/table/formats/json/) | [JSON format](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/formats/json/) |
-| CSV | [CSV format](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/table/formats/csv/) | [CSV format](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/connectors/table/formats/csv/) | [CSV format](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/formats/csv/) |
-| raw | [raw format](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/table/formats/raw/) | [raw format](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/connectors/table/formats/raw/) | [raw format](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/formats/raw/) |
-| Avro | [Avro format](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/table/formats/avro/) | [Avro format](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/connectors/table/formats/avro/) | [Avro format](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/formats/avro/) |
+| JSON | [JSON format](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/table/formats/json/) | [JSON format](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/formats/json/) | [JSON format](https://nightlies.apache.org/flink/flink-docs-release-2.4/docs/connectors/table/formats/json/) |
+| CSV | [CSV format](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/table/formats/csv/) | [CSV format](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/formats/csv/) | [CSV format](https://nightlies.apache.org/flink/flink-docs-release-2.4/docs/connectors/table/formats/csv/) |
+| raw | [raw format](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/table/formats/raw/) | [raw format](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/formats/raw/) | [raw format](https://nightlies.apache.org/flink/flink-docs-release-2.4/docs/connectors/table/formats/raw/) |
+| Avro | [Avro format](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/table/formats/avro/) | [Avro format](https://nightlies.apache.org/flink/flink-docs-release-2.3/docs/connectors/table/formats/avro/) | [Avro format](https://nightlies.apache.org/flink/flink-docs-release-2.4/docs/connectors/table/formats/avro/) |
 
 The following sibling sections keep each format visible in the page outline and name only the
 options that determine its body.

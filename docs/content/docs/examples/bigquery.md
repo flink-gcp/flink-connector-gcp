@@ -403,8 +403,8 @@ Flink checkpoint restoration takes precedence over the configured initial offset
 job resumes the Kafka positions stored in its checkpoint.
 Add a Kafka connector release compatible with the application's Flink version and
 `flink-avro-confluent-registry` to the job artifact.
-The compiled example uses Kafka connector `3.4.0-1.20` with Flink 1.20 and `5.0.0-2.2` with Flink
-2.2 and 2.3; this repository does not ship either dependency in its connector artifacts.
+The compiled example uses Kafka connector `3.4.0-1.20` with Flink 1.20 and `5.1.0-2.3` with Flink
+2.3 and 2.4; this repository does not ship either dependency in its connector artifacts.
 
 #### DataStream API
 
@@ -551,8 +551,8 @@ The DataStream example keeps the complete envelope by reading each message as te
 
 Add a Kafka connector release compatible with the application's Flink version to the job artifact;
 this repository does not ship one.
-The compiled example uses Kafka connector `3.4.0-1.20` with Flink 1.20 and `5.0.0-2.2` with Flink
-2.2 and 2.3.
+The compiled example uses Kafka connector `3.4.0-1.20` with Flink 1.20 and `5.1.0-2.3` with Flink
+2.3 and 2.4.
 
 #### TiCDC DataStream API
 

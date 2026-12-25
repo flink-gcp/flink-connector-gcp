@@ -15,4 +15,4 @@
 **
 !Dockerfile
 !target/smoke.jar
-!target/image-lib/flink-connector-datagen-2.2.1.jar
+!target/image-lib/flink-connector-datagen-2.3.1.jar

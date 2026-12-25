@@ -439,7 +439,7 @@ public class PubSubSourceBuilder<T> {
      * or infer them from subscription-creation settings. Inspection performs no authentication,
      * client creation, RPC, or deserialization.
      *
-     * <p>Flink 2.2 and 2.3 extract this metadata natively. Flink 1.20 supports direct inspection
+     * <p>Flink 2.3 and 2.4 extract this metadata natively. Flink 1.20 supports direct inspection
      * through the interface, without automatic FLIP-314 listener delivery.
      *
      * @return the source

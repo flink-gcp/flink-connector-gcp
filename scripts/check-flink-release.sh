@@ -88,17 +88,27 @@ else
         echo "Supported range is current."
     else
         status=1
-        cat <<MSG
+        # The new floor is the newest patch of the minor released before the
+        # latest one. That is not the ceiling pin: a patch never fails here, so
+        # the pin can be behind, and more than one minor can have shipped since.
+        floor=$(releases "${major}\.[0-9]+" |
+            { grep -vE "^${major}\.${latest_minor}\." || true; } | tail -1)
+        if [ -z "$floor" ]; then
+            echo "::error::Could not read any ${major}.x release before $latest from $METADATA_URL"
+        else
+            floor_minor=$(echo "$floor" | cut -d. -f2)
+            cat <<MSG
 Flink $latest is released, so the supported range — the current and the
-previous minor — is now ${major}.${ceiling_minor} and ${major}.${latest_minor},
+previous minor — is now ${major}.${floor_minor} and ${major}.${latest_minor},
 and this repository still claims otherwise.
 
 Moving the range means editing, in this order:
-  1. pom.xml                         flink.version -> $ceiling
-                                     flink.version.floor -> $ceiling (kept equal;
+  1. pom.xml                         flink.version -> $floor
+                                     flink.version.floor -> $floor (kept equal;
                                      the central-release enforcer compares them)
-                                     the old ceiling becomes the new floor, and
-                                     this one edit moves ci.yaml, the floor row
+                                     the previous minor becomes the new floor,
+                                     at its newest patch, and this one
+                                     edit moves ci.yaml, the floor row
                                      of the weekly matrix and binary_compat's
                                      base along with it
   2. .github/workflows/weekly.yaml   FLINK_CEILING -> $latest
@@ -108,12 +118,23 @@ Moving the range means editing, in this order:
   4. README.md                       the supported-range claim under Supported versions
   5. .agents/references/repository-guide.md
                                      the Version policy section
+  6. kubernetes/                     the Tier-3 applications' flink.version, image
+                                     digests and flinkVersion, with the digests in
+                                     verify.yaml and tier3-images.yaml; the images
+                                     are published again after the merge
+  7. flink-connector-gcp-docs-validation/pom.xml
+                                     flink.kafka.connector.version
+  8. statements of current coverage  git grep -n for the minor that leaves the
+                                     range — change a sentence that says what is
+                                     supported now, and keep one that records a
+                                     measurement
 
 Then re-run the binary-compatibility measurement against the new ceiling before
 claiming the range — the old measurement says nothing about the new pair:
 
   just binary-compat $latest
 MSG
+        fi
     fi
 fi
 

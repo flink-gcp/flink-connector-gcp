@@ -40,7 +40,7 @@ with its default.
 
 | | Supported |
 |---|---|
-| Apache Flink | 2.2, 2.3, and 1.20 (LTS) |
+| Apache Flink | 2.3, 2.4, and 1.20 (LTS) |
 | Java | 17, 21 |
 
 The Flink range mirrors [Flink's own support policy](https://flink.apache.org/downloads/): the

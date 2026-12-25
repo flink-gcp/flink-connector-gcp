@@ -14,7 +14,7 @@
 
 ARG FLINK_IMAGE
 FROM ${FLINK_IMAGE}
-ARG FLINK_VERSION=2.2.1
+ARG FLINK_VERSION=2.3.1
 RUN test -f "/opt/flink/opt/flink-gs-fs-hadoop-${FLINK_VERSION}.jar"
 ENV ENABLE_BUILT_IN_PLUGINS=flink-gs-fs-hadoop-${FLINK_VERSION}.jar
 COPY --chown=flink:flink target/pubsub-recovery.jar /opt/flink/usrlib/pubsub-recovery.jar

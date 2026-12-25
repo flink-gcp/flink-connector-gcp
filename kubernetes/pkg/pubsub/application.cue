@@ -41,7 +41,7 @@ import flink "github.com/flink-gcp/flink-connector-gcp/kubernetes/pkg/flink"
 		metadata: {name: run.id, namespace: "tier3-pubsub"}
 		spec: {
 			image:          run.image
-			flinkVersion:   "v2_2"
+			flinkVersion:   "v2_3"
 			serviceAccount: "pubsub"
 			mode:           "native"
 			flinkConfiguration: {
