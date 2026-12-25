@@ -261,7 +261,7 @@ This example reuses the `profiles` table above and adds a generated facts table 
 {{< sql-snippet file="flink/BigtableExamples.sql" tag="lookup-join" >}}
 
 The equality condition must cover the single Bigtable row-key column.
-Bigtable has one atomic row key, so the connector rejects composite lookup keys and nested family fields as lookup keys.
+An additional equality may compare a whole column-family `ROW` with NONE or PARTIAL caching; the connector rejects nested family fields as lookup keys.
 The default is a synchronous point read without a cache.
 
 ### Enriching Pub/Sub events before creating tasks
@@ -283,7 +283,7 @@ The lookup choices change this pipeline at distinct boundaries:
 | `lookup.async = true` | Point reads may overlap; FULL caching rejects this setting because a FULL lookup is synchronous |
 | `lookup.cache = NONE` | Every event performs a point read |
 | `lookup.cache = PARTIAL` | Entries are loaded on demand and retained under at least one configured cache bound |
-| `lookup.cache = FULL` | Each lookup task loads all projected rows in the configured key bounds and refreshes them periodically or at a configured time |
+| `lookup.cache = FULL` | Each TaskManager loads all projected rows in the configured key bounds into one copy per lookup join and refreshes them periodically or at a configured time |
 | `scan.row-prefix` or `scan.row-ranges` | The same bounds restrict point reads and the rows loaded by FULL caching |
 
 The [Table connector lookup section]({{< relref "docs/connectors/table/bigtable" >}}#lookup-joins) owns the complete cache and retry behavior.
