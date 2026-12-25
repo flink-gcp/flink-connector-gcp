@@ -136,32 +136,33 @@ public class PubSubRecordEmitter<T> implements RecordEmitter<PubsubMessage, T, S
             if (emittedCount == 0) {
                 metrics.recordSkipped();
             }
+        } catch (CollectError e) {
+            ackTracker.nackPendingImmediately(split.splitId(), message.getMessageId());
+            throw e.getCause();
         } catch (Exception e) {
-            CollectFailure collectFailure = findCollectFailure(e);
-            if (collectFailure == null) {
+            if (!causedByOutput(e)) {
                 handleDeserializationFailure(message, split, e);
                 return;
             }
             ackTracker.nackPendingImmediately(split.splitId(), message.getMessageId());
             // Unwrap only our own marker; a schema that caught and re-wrapped it added context
             // worth keeping.
-            throw e == collectFailure ? collectFailure.getCause() : e;
+            throw e instanceof CollectFailure ? ((CollectFailure) e).getCause() : e;
         }
         ackTracker.stagePendingAck(split.splitId(), message.getMessageId());
     }
 
-    /** Finds a downstream-output marker in the exception chain. */
-    @Nullable
-    private static CollectFailure findCollectFailure(Throwable failure) {
+    /** Whether the exception chain holds a failure of the source output. */
+    private static boolean causedByOutput(Throwable failure) {
         for (Throwable current = failure; current != null; current = current.getCause()) {
-            if (current instanceof CollectFailure) {
-                return (CollectFailure) current;
+            if (current instanceof CollectFailure || current instanceof CollectError) {
+                return true;
             }
             if (current.getCause() == current) {
                 break;
             }
         }
-        return null;
+        return false;
     }
 
     private void handleDeserializationFailure(
@@ -231,6 +232,8 @@ public class PubSubRecordEmitter<T> implements RecordEmitter<PubsubMessage, T, S
             output.accept(record);
         } catch (Exception failure) {
             throw new CollectFailure(failure);
+        } catch (Error failure) {
+            throw new CollectError(failure);
         }
     }
 
@@ -250,6 +253,24 @@ public class PubSubRecordEmitter<T> implements RecordEmitter<PubsubMessage, T, S
         @Override
         public synchronized Exception getCause() {
             return (Exception) super.getCause();
+        }
+    }
+
+    /**
+     * Marks an error thrown by the source output. It is an error itself, so a schema that catches
+     * {@link Exception} does not catch it.
+     */
+    private static final class CollectError extends Error {
+
+        private static final long serialVersionUID = 1L;
+
+        private CollectError(Error cause) {
+            super(cause);
+        }
+
+        @Override
+        public synchronized Error getCause() {
+            return (Error) super.getCause();
         }
     }
 }
