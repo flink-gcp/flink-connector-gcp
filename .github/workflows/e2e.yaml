@@ -102,7 +102,7 @@ jobs:
       # The gate list comes from the same locked Java parser as the class
       # inventory, so a new gate gets a job here without a workflow edit, and a
       # gate that selects no class fails before any billed job starts.
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: uv
 
@@ -149,7 +149,7 @@ jobs:
       # here. The action would infer the same value from the service-account
       # email, but an inference is not something to build a credential path on.
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: projects/639248282241/locations/global/workloadIdentityPools/github/providers/github-actions
           service_account: github-actions-e2e@flink-gcp.iam.gserviceaccount.com
@@ -167,13 +167,13 @@ jobs:
 
       # The E2E class inventory uses the same locked Java parser as the
       # per-pull-request gated-tag audit.
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: uv
 
       # Unpinned, and install-action rather than mise: see the note on the same
       # step in verify.yaml.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: just
 
@@ -234,7 +234,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: uv
 

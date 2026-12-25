@@ -133,11 +133,11 @@ jobs:
           name: docs-plan
           path: ${{ runner.temp }}
       # Use each source tree's toolchain; the controller only assembles metadata.
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           working_directory: source
           install_args: hugo-extended go java uv
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: just
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -191,7 +191,7 @@ jobs:
         run: python3 scripts/docs-site.py assemble "$RUNNER_TEMP/docs-plan.json" "$RUNNER_TEMP/lines" "$RUNNER_TEMP/site"
       # PRs package the same combined artifact as publication, including all
       # retained releases, navigation, redirects and the generated API reference.
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ runner.temp }}/site
 

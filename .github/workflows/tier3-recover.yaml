@@ -32,10 +32,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: cue kubectl uv opentofu helm
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: projects/639248282241/locations/global/workloadIdentityPools/github/providers/github-actions
           service_account: tier3-runner@flink-gcp.iam.gserviceaccount.com
@@ -57,7 +57,7 @@ jobs:
       - name: Authenticate for read-only infrastructure verification
         if: ${{ !cancelled() && steps.lifecycle.outputs.idle == 'true' && steps.lifecycle.outputs.infrastructure == 'true' }}
         id: plan-auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: projects/639248282241/locations/global/workloadIdentityPools/github/providers/github-actions
           service_account: opentofu-plan@flink-gcp.iam.gserviceaccount.com
@@ -70,7 +70,7 @@ jobs:
       - name: Authenticate to write the final evidence receipt
         if: ${{ !cancelled() && steps.lifecycle.outputs.idle == 'true' && (steps.lifecycle.outputs.infrastructure != 'true' || steps.plans.outcome == 'success') }}
         id: receipt-auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: projects/639248282241/locations/global/workloadIdentityPools/github/providers/github-actions
           service_account: tier3-runner@flink-gcp.iam.gserviceaccount.com
