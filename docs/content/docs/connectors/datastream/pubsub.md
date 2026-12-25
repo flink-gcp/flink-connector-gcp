@@ -1,5 +1,7 @@
 ---
-title: Cloud Pub/Sub
+title: Flink Cloud Pub/Sub Connector for the DataStream API
+linkTitle: Cloud Pub/Sub
+description: "Read Google Cloud Pub/Sub subscriptions into Apache Flink and publish to topics chosen per record with the DataStream API."
 type: docs
 weight: 20
 ---

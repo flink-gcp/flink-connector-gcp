@@ -407,6 +407,12 @@ without mise activated. Add a command here rather than to a workflow `run:` bloc
   correction beside it
 - Pages are plain markdown with front matter (`title`, `type: docs`, `weight` — spaced by 10 so a
   new connector slots in without renumbering) and the plain Apache-2.0 header as an HTML comment.
+  A product's connector, quickstart, examples or reference page also carries `linkTitle`: `title` is what a
+  search result shows, so it names Flink, the product and what the page is, while `linkTitle` is
+  the short menu and site-search label. `docs/layouts/_partials/docs/html-head-title.html`
+  overrides Hugo Book's partial to make that split; recheck it when the theme moves. The home page
+  and each product's connector pages carry a `description`, without which the theme cuts one from
+  the opening text.
   **No Flink shortcodes and no vendored Flink layout code** — `artifact`/`tabs`/`hint` do not
   exist here, and staying clear of them is why `NOTICE` needs no entry. Hugo's own built-ins
   (`relref`, `param`) are fine; prefer `{{< param BookRepo >}}` over hardcoding the repository URL

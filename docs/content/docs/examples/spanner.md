@@ -1,5 +1,6 @@
 ---
-title: Spanner
+title: Flink Spanner Connector Examples
+linkTitle: Spanner
 type: docs
 weight: 50
 ---

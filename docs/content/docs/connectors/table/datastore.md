@@ -1,5 +1,7 @@
 ---
-title: Firestore in Datastore mode
+title: Flink Datastore Connector for the Table API and SQL
+linkTitle: Firestore in Datastore mode
+description: "Read and write the entities of a Google Cloud Firestore database in Datastore mode from Flink SQL: snapshot scans, lookup joins, and entity writes."
 type: docs
 weight: 61
 ---

@@ -25,9 +25,10 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
+CANONICAL = re.compile(r"<link\b[^>]*\brel=[\"']?canonical\b[^>]*>", re.IGNORECASE)
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 LEGACY_PUBLICATION_TEXT = (
     "It is generated from `main`, so it describes the current source rather than any release. References\n"
@@ -308,6 +309,20 @@ def navigation(manifest, version, relative, inventories):
     )
 
 
+def prefer_current(text, manifest, version, relative, inventories):
+    """Name the current series' copy of a retained older page as canonical."""
+    current = manifest["current"]
+    if (
+        version["id"] in {current, "development"}
+        or relative not in inventories[current]
+    ):
+        return text
+    url = page_url(f"{manifest['base_url']}{current}/", relative)
+    link = f'<link rel="canonical" href="{html.escape(url, quote=True)}">'
+    head, end, body = re.split(r"(</head>)", text, maxsplit=1, flags=re.IGNORECASE)
+    return CANONICAL.sub("", head) + link + end + body
+
+
 def decorate(text, manifest, version, relative, inventories):
     base = site_base(manifest["base_url"])
     extra = f'<link rel="stylesheet" href="{base}docs-version.css">'
@@ -319,6 +334,7 @@ def decorate(text, manifest, version, relative, inventories):
     )
     if count != 1:
         raise ValueError(f"{version['id']}/{relative}: missing HTML head")
+    text = prefer_current(text, manifest, version, relative, inventories)
     nav = navigation(manifest, version, relative, inventories)
     # Each tag renders its own theme before this shared control is attached
     # after the sidebar menu; on mobile the same sidebar is the menu drawer.
@@ -344,14 +360,15 @@ def decorate(text, manifest, version, relative, inventories):
     return text
 
 
-def redirect(target):
+def redirect(target, base_url):
+    canonical = html.escape(urljoin(base_url, target), quote=True)
     escaped = html.escape(target, quote=True)
     # A relative same-origin target comes only from the selected output tree.
     script_target = json.dumps(target).replace("<", "\\u003c")
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         f'<meta http-equiv="refresh" content="0;url={escaped}">'
-        f'<link rel="canonical" href="{escaped}"><title>Documentation moved</title>'
+        f'<link rel="canonical" href="{canonical}"><title>Documentation moved</title>'
         f"<script>location.replace({script_target}+location.search+location.hash)</script>"
         f'</head><body><a href="{escaped}">Continue to the latest release documentation</a></body></html>'
     )
@@ -398,7 +415,8 @@ def assemble(manifest, inputs, destination):
             page.parent.mkdir(parents=True, exist_ok=True)
             page.write_text(
                 redirect(
-                    page_url(site_base(manifest["base_url"]) + current + "/", relative)
+                    page_url(site_base(manifest["base_url"]) + current + "/", relative),
+                    manifest["base_url"],
                 )
             )
         for name in ("docs-version.css", "docs-version.js"):
@@ -419,11 +437,8 @@ def assemble(manifest, inputs, destination):
         (staged / "robots.txt").write_text(
             f"User-agent: *\nAllow: /\nSitemap: {manifest['base_url']}sitemap.xml\n"
         )
-        maps = "".join(
-            f"<sitemap><loc>{html.escape(manifest['base_url'] + v['id'] + '/sitemap.xml')}</loc></sitemap>"
-            for v in manifest["versions"]
-            if v["id"] != "development"
-        )
+        sitemap = html.escape(f"{manifest['base_url']}{current}/sitemap.xml")
+        maps = f"<sitemap><loc>{sitemap}</loc></sitemap>"
         (staged / "sitemap.xml").write_text(
             '<?xml version="1.0" encoding="UTF-8"?>'
             f'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{maps}</sitemapindex>'

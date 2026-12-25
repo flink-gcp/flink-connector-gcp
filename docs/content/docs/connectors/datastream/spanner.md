@@ -1,5 +1,7 @@
 ---
-title: Spanner
+title: Flink Spanner Connector for the DataStream API
+linkTitle: Spanner
+description: "Read snapshots and change streams of Google Cloud Spanner tables into Apache Flink and write mutations with the DataStream API."
 type: docs
 weight: 50
 ---

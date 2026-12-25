@@ -1,5 +1,7 @@
 ---
-title: Cloud Pub/Sub
+title: Flink Cloud Pub/Sub Connector for the Table API and SQL
+linkTitle: Cloud Pub/Sub
+description: "Read Google Cloud Pub/Sub subscriptions and publish to topics from Flink SQL."
 type: docs
 weight: 20
 ---

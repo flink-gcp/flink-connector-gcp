@@ -1,5 +1,6 @@
 ---
-title: BigQuery
+title: Flink BigQuery Connector Examples
+linkTitle: BigQuery
 type: docs
 weight: 10
 ---

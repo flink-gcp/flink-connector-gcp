@@ -1,5 +1,6 @@
 ---
-title: Firestore
+title: Flink Firestore Connector Examples
+linkTitle: Firestore
 type: docs
 weight: 60
 ---

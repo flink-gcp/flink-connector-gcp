@@ -1,5 +1,7 @@
 ---
-title: Bigtable
+title: Flink Bigtable Connector for the Table API and SQL
+linkTitle: Bigtable
+description: "Read and write Cloud Bigtable tables from Flink SQL: bounded scans, lookup joins, change streams, and a catalog."
 type: docs
 weight: 40
 ---

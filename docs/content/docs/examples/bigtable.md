@@ -1,5 +1,6 @@
 ---
-title: Bigtable
+title: Flink Bigtable Connector Examples
+linkTitle: Bigtable
 type: docs
 weight: 40
 ---

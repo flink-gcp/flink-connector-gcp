@@ -1,5 +1,7 @@
 ---
-title: Firestore
+title: Flink Firestore Connector for the DataStream API
+linkTitle: Firestore
+description: "Read and write Google Cloud Firestore from Apache Flink with the DataStream API, in Native mode and in Datastore mode."
 type: docs
 weight: 60
 ---

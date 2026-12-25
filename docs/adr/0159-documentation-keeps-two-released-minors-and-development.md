@@ -17,8 +17,8 @@ limitations under the License.
 # ADR-0159: Documentation keeps two released minors and Development
 
 - Status: Accepted
-- Date: 2026-09-06; revised by [#2331](https://github.com/flink-gcp/flink-connector-gcp/issues/2331) (2026-11-25: released lines skip the Maven enforcer) and [#2340](https://github.com/flink-gcp/flink-connector-gcp/issues/2340) (2026-11-25: Development's enforcer no longer requests the unpublished POM)
-- Issues: [#731](https://github.com/flink-gcp/flink-connector-gcp/issues/731), [#2331](https://github.com/flink-gcp/flink-connector-gcp/issues/2331), [#2340](https://github.com/flink-gcp/flink-connector-gcp/issues/2340)
+- Date: 2026-09-06; revised by [#2331](https://github.com/flink-gcp/flink-connector-gcp/issues/2331) (2026-11-25: released lines skip the Maven enforcer) and [#2340](https://github.com/flink-gcp/flink-connector-gcp/issues/2340) (2026-11-25: Development's enforcer no longer requests the unpublished POM); revised by [#2586](https://github.com/flink-gcp/flink-connector-gcp/issues/2586) (2026-12-25: the current series is canonical)
+- Issues: [#731](https://github.com/flink-gcp/flink-connector-gcp/issues/731), [#2331](https://github.com/flink-gcp/flink-connector-gcp/issues/2331), [#2340](https://github.com/flink-gcp/flink-connector-gcp/issues/2340), [#2586](https://github.com/flink-gcp/flink-connector-gcp/issues/2586)
 - Modules: docs, CI
 - Current behavior: [Documentation versions](../content/docs/versions.md)
 - Supersedes: ADR-0056's single unversioned publication; its API filtering and validation decisions continue below
@@ -54,6 +54,10 @@ On narrow screens, these controls stay in the menu drawer.
 Javadoc displays the selected version in its header and links back to that series' documentation; version switching belongs to the documentation menu.
 Without JavaScript, ordinary version links remain available.
 Development is labeled separately from released versions and excluded from search-engine indexing.
+The current series is the canonical one for search engines ([#2586](https://github.com/flink-gcp/flink-connector-gcp/issues/2586)).
+Assembly points a previous-series page, Javadoc included, at its current copy when one exists, and the sitemap index lists only the current series.
+Where no current copy exists, assembly neither changes nor adds a canonical link.
+Before this, both released series named themselves, which offered two near-identical copies of most pages as separate originals.
 A root 404 page routes retired or missing URLs to the current documentation, Development and release archives.
 
 The publication workflow is serialized from discovery through deployment and resolves the latest main after acquiring its concurrency slot.

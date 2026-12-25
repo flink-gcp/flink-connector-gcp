@@ -1,5 +1,7 @@
 ---
-title: Bigtable
+title: Flink Bigtable Connector for the DataStream API
+linkTitle: Bigtable
+description: "Write Apache Flink streams to Cloud Bigtable, scan its tables, and read its change streams with the DataStream API."
 type: docs
 weight: 40
 ---

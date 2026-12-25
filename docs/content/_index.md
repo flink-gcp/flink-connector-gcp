@@ -1,4 +1,5 @@
 ---
+description: "Apache Flink connectors for Google Cloud: BigQuery, Pub/Sub, Cloud Tasks, Bigtable, Spanner, and Firestore, for the DataStream API, the Table API, and SQL."
 type: docs
 bookToc: false
 ---

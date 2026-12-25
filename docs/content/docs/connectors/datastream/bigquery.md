@@ -1,5 +1,7 @@
 ---
-title: BigQuery
+title: Flink BigQuery Connector for the DataStream API
+linkTitle: BigQuery
+description: "Read BigQuery into Apache Flink and write streams back with the DataStream API, through the Storage Write API or batch load jobs, which are free on the shared slot pool."
 type: docs
 weight: 10
 ---
