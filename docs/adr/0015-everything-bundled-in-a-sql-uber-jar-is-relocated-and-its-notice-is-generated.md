@@ -119,11 +119,11 @@ them empty and the shade plugin carrying nothing but its own relocations.
 - **`<relocations>`.** A relocation rewrites *references* as well as bundled classes, so a pattern
   wider than the module's own tree renames names nothing can then supply — the `org.apache.commons`
   case is ADR-0035's. A union of the two modules' lists would be that same defect, and it is
-  measured rather than argued: the Pub/Sub bundle carries **five references to
-  `com.github.luben.zstd` from four classes** of grpc-netty-shaded's optional Zstd codec, an
-  artifact absent from that tree — and BigQuery relocates `com.github.luben.zstd`, because
-  FILE_LOADS puts it in *its* tree. Under a shared list those become a name private to the Pub/Sub
-  jar, so supplying zstd-jni in `lib/` would stop working, exactly as it does for commons-logging.
+  measured rather than argued: the Pub/Sub bundle carries **references to
+  `com.github.luben.zstd`** from the classes of grpc-netty-shaded's optional Zstd codec, an
+  artifact absent from that tree. A shared list carrying a pattern for it, as BigQuery's did until
+  ADR-0035's zstd-jni exception, would turn those into a name private to the Pub/Sub jar, so
+  supplying zstd-jni in `lib/` would stop working, exactly as it does for commons-logging.
   Five string constants naming `io.netty` are in the same position, one of them inside
   `NativeLibraryLoader`, whose mangled prefix the netty rename dance above already depends on.
   Each list stays derived from its own module's `runtime-classpath.txt`.

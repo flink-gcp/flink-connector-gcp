@@ -17,8 +17,8 @@ limitations under the License.
 # ADR-0035: What the BigQuery uber-jar does differently from the shared shading record
 
 - Status: Accepted
-- Date: 2026-08-07, revised by [#346] (2026-08-09)
-- Issues: [#290] (under [#57]), [#346]; the inherited general record is ADR-0015
+- Date: 2026-08-07, revised by [#346] (2026-08-09) and [#2596] (2026-12-26)
+- Issues: [#290] (under [#57]), [#346], [#2596]; the inherited general record is ADR-0015
 - Modules: flink-sql-connector-gcp-bigquery
 - Current behavior: `docs/content/docs/connectors/table/bigquery.md`; the module README
 
@@ -52,6 +52,17 @@ own:
   the jar, which no user can then satisfy by putting commons-logging in `lib/`. Two named
   patterns instead. `com.google` is the standing exception, wholesale in every SQL module, and
   it pays the same cost for `com.google.appengine` — an optional dependency already absent.
+- **`com.github.luben.zstd` is not relocated**, because it cannot work under another package.
+  zstd-jni's library exports `Java_com_github_luben_zstd_*`, and the JVM derives the symbol it looks
+  up from the class's package, so a relocated class loads the library and then fails with
+  `UnsatisfiedLinkError` on its first native call.
+  Avro is built against zstd-jni by that name too, so the codec has no other way in.
+  Every release from 1.0.0 through 1.6.0 relocated it, and FILE_LOADS with its default compression
+  failed on the first staged block (measured on 1.6.0; the packaging test had asserted the relocation
+  without compressing anything, [#2596]).
+  The cost is that another jar in `lib/` bundling an unrelocated zstd-jni shares the package:
+  each class comes from the first jar that has it, so the two versions have to be compatible.
+  The packaging test now writes and reads a zstandard Avro file from the jar alone.
 - **`org.apache.avro` is relocated, which makes the uber-jar's `AvroRecordSerializationSchema` unusable
   from a DataStream job** — its signature there takes a relocated `IndexedRecord`. Accepted
   rather than exempted: the same trade the Pub/Sub jar makes with `PubsubMessage`, and leaving
@@ -83,3 +94,4 @@ own:
 [#346]: https://github.com/flink-gcp/flink-connector-gcp/issues/346
 [#64]: https://github.com/flink-gcp/flink-connector-gcp/issues/64
 [#290]: https://github.com/flink-gcp/flink-connector-gcp/issues/290
+[#2596]: https://github.com/flink-gcp/flink-connector-gcp/issues/2596

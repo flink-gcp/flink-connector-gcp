@@ -59,7 +59,7 @@ serializer.
 
 ### Relocation and shared APIs
 
-Every bundled *third-party* package moves under `io.github.flink.gcp.connector.bigquery.shaded.`,
+Bundled *third-party* packages move under `io.github.flink.gcp.connector.bigquery.shaded.`,
 so the versions of gRPC, protobuf, Guava, Jackson and Avro this connector needs cannot collide with
 the ones a job, another connector, or Flink itself brings. That is the point of the artifact:
 without it, a BigQuery job that also touches any other Google Cloud library becomes a
@@ -67,7 +67,11 @@ version-alignment exercise. The connector's own `io.github.flink.gcp.connector.b
 where it is — it is this jar's public surface, and it is what the DDL's `connector` option resolves
 through.
 
-Six third-party packages are deliberately *not* relocated, and none of them can collide in a way
+`com.github.luben.zstd`, the compression library `file-loads` staging uses by default, is *not*
+relocated, because its native library works only under its original package name.
+If another jar on the same classpath bundles it too, both use whichever classes are found first, so the two versions have to be compatible.
+
+Six more third-party packages are deliberately *not* relocated, and none of them can collide in a way
 that matters: `org.conscrypt`, which gRPC picks up reflectively as an optional TLS provider and
 does without when it is unusable; and the annotation-only `javax.annotation`, `org.jspecify`,
 `org.checkerframework`, `org.codehaus.mojo.animal_sniffer` and `android.annotation`, where a
@@ -1350,7 +1354,8 @@ The uber-jar is covered separately, in `flink-sql-connector-gcp-bigquery`.
   connector through, that every artifact on the runtime classpath contributed its classes, that no
   class outside the shaded prefix is missing from a short documented allow-list — and that no entry
   on that allow-list is dead, since an exemption matching nothing silently covers whatever arrives
-  under it later — that the netty native libraries were renamed to match their relocated package,
+  under it later — that the bundled Avro writes and reads a file with the bundled zstandard codec,
+  that the netty native libraries were renamed to match their relocated package,
   that the relocated gRPC service file names the relocated provider, that no service file hands a
   relocated implementation to an interface this jar does not own — bar one documented exemption,
   netty's BlockHound integration, which is inert unless that test-time agent is present — that
@@ -1359,7 +1364,7 @@ The uber-jar is covered separately, in `flink-sql-connector-gcp-bigquery`.
   **through the shaded classes** — the module's surefire configuration drops the connector artifact from the test
   classpath and adds the uber-jar, and the test asserts the factory really did load from there,
   because a regression in that setup would leave every other assertion about the wrong code. This
-  is the only test that exercises relocation at runtime, and it lets the sink create its own table,
+  is the only test that runs the connector through the relocated classes, and it lets the sink create its own table,
   so both transports are driven: the relocated REST client for the metadata half and the relocated
   gRPC one for the rows. The harness drives the emulator with the *stock*, unrelocated BigQuery
   client, so the two coexisting on one classpath is itself part of what is asserted.

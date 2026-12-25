@@ -464,11 +464,9 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   matched or beat each on CPU and bytes, and snappy needs native libraries in the uber-jar.
   `CodecFactory.zstandardCodec()` has no no-arg overload. The
   library is `com.github.luben:zstd-jni`, which Avro declares `optional` — hence the explicit
-  runtime-scope declaration — and the uber-jar relocates its classes while **leaving its native
-  libraries unrelocated at the jar root**, which is safe only because `Native.resourceName()`
-  builds their path from `os.name`/`os.arch`/version and never from the package (the opposite of
-  grpc-netty-shaded, whose loader derives its library name from its own package — that argument lives in `.agents/references/modules/flink-connector-gcp-pubsub.md`). A packaging IT computes that path the same way and fails on
-  whichever platform it runs on.
+  runtime-scope declaration. **Do not relocate it in the uber-jar**: its JNI symbols name the
+  package, so a relocated class cannot call its native methods (`docs/adr/0035`). A packaging IT
+  compresses with the jar's own Avro and zstd-jni.
 - **Jackson is managed by the root `jackson-bom` import, paired with `avro-parent`'s pin like
   zstd-jni** (`docs/adr/0150`): the five artifacts the bundle ships and the set the Avro tests run
   on come from it, never from a version in this pom.
