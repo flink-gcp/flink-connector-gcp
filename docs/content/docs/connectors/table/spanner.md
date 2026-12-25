@@ -1,5 +1,7 @@
 ---
-title: Spanner
+title: Flink Spanner Connector for the Table API and SQL
+linkTitle: Spanner
+description: "Read and write Google Cloud Spanner tables from Flink SQL: snapshot scans, change streams, lookup joins, and a catalog."
 type: docs
 weight: 50
 ---

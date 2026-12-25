@@ -1,5 +1,7 @@
 ---
-title: Firestore
+title: Flink Firestore Connector for the Table API and SQL
+linkTitle: Firestore
+description: "Read and write Google Cloud Firestore collections in Native mode from Flink SQL: snapshot scans, lookup joins, and document writes."
 type: docs
 weight: 60
 ---

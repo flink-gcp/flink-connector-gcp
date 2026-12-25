@@ -1,5 +1,6 @@
 ---
-title: Cloud Tasks
+title: Flink Cloud Tasks Connector Quickstart
+linkTitle: Cloud Tasks
 type: docs
 weight: 30
 ---

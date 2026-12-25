@@ -1,5 +1,7 @@
 ---
-title: BigQuery
+title: Flink BigQuery Connector for the Table API and SQL
+linkTitle: BigQuery
+description: "Query and write BigQuery tables from Flink SQL: scans, lookup joins, a catalog, CDC upserts, exactly-once writes, and batch load jobs."
 type: docs
 weight: 10
 ---

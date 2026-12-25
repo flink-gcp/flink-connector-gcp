@@ -1,5 +1,7 @@
 ---
-title: Cloud Tasks
+title: Flink Cloud Tasks Connector for the Table API and SQL
+linkTitle: Cloud Tasks
+description: "Turn Flink SQL rows into Google Cloud Tasks HTTP or App Engine requests."
 type: docs
 weight: 30
 ---

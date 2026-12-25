@@ -47,15 +47,18 @@ def test_build_scopes_the_real_theme_search_to_its_version(tmp_path, monkeypatch
     source = tmp_path / "source"
     docs = source / "docs"
     (docs / "content/docs").mkdir(parents=True)
-    (docs / "content/_index.md").write_text("---\ntitle: Home\n---\nHome\n")
+    (docs / "content/_index.md").write_text("---\ntype: docs\n---\nHome\n")
+    partial = Path("layouts/_partials/docs/html-head-title.html")
+    (docs / partial).parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "docs" / partial, docs / partial)
     (docs / "content/docs/page.md").write_text(
-        f"---\ntitle: Version {line}\n---\nSearch content for {line}.\n"
+        f"---\ntitle: Version {line}\nlinkTitle: Short label\n---\nSearch content for {line}.\n"
         "[API]({{< param ApiDocsURL >}})\n"
     )
     for name in ("go.mod", "go.sum"):
         shutil.copyfile(ROOT / "docs" / name, docs / name)
     (docs / "hugo.toml").write_text(
-        'baseURL = "https://example.org/unused/"\n'
+        'baseURL = "https://example.org/unused/"\ntitle = "Site"\n'
         'disableKinds = ["taxonomy", "term"]\n'
         '[params]\nBookRepo = "https://github.com/example/connector"\n'
         'BookEditLink = "https://github.com/example/connector/edit/main/docs/{{ .Path }}"\n'
@@ -97,6 +100,11 @@ def test_build_scopes_the_real_theme_search_to_its_version(tmp_path, monkeypatch
     text = (public / "docs/page/index.html").read_text()
     assert "/edit/main/" not in text
     assert prefix + "api/java/" in text
+    # The document title is the page's title; the theme's menu and search show linkTitle.
+    assert f"<title>Version {line} • Site</title>" in text
+    assert "class=active>Short label</a>" in text
+    # The home page has no title of its own, so it shows the site title alone.
+    assert "<title>Site</title>" in (public / "index.html").read_text()
     scripts = [url for url in ScriptLinks(text).sources if ".search." in url]
     assert len(scripts) == 1 and scripts[0].startswith(prefix)
     search = (public / scripts[0].removeprefix(prefix)).read_text()
@@ -107,6 +115,7 @@ def test_build_scopes_the_real_theme_search_to_its_version(tmp_path, monkeypatch
     assert records and all(record["href"].startswith(prefix) for record in records)
     assert any(
         record["href"] == prefix + "docs/page/"
+        and record["title"] == "Short label"
         and f"content for {line}" in record["content"]
         for record in records
     )
@@ -171,7 +180,9 @@ def test_legacy_redirect_forwards_query_and_fragment():
     )
     helper = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(helper)
-    page = helper.redirect("/project/1.0/api/java/Type.html")
+    page = helper.redirect(
+        "/project/1.0/api/java/Type.html", "https://example.org/project/"
+    )
     script = page.split("<script>", 1)[1].split("</script>", 1)[0]
     # The query and the fragment (an API member anchor) are appended unchanged,
     # so an encoded query such as ?q=A%26B reaches the target as it was.

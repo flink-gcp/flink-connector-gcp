@@ -1,5 +1,7 @@
 ---
-title: Bigtable async SQL functions
+title: Flink Bigtable Connector Async SQL Functions
+linkTitle: Bigtable async SQL functions
+description: "Call Cloud Bigtable conditional mutations and read-modify-write operations from Flink SQL and use their results in the query."
 type: docs
 weight: 41
 ---

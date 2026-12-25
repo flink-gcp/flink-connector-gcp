@@ -15,6 +15,7 @@
 
 import json
 import os
+import re
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
@@ -144,6 +145,7 @@ class Links(HTMLParser):
         self.links = []
         self.options = []
         self.meta = []
+        self.canonical = []
         self.feed(text)
 
     def handle_starttag(self, tag, attrs):
@@ -153,6 +155,8 @@ class Links(HTMLParser):
             self.options.append(dict(attrs))
         if tag == "meta":
             self.meta.append(dict(attrs))
+        if tag == "link" and dict(attrs).get("rel") == "canonical":
+            self.canonical.append(dict(attrs)["href"])
 
 
 def html_page(body="<p>Example</p>"):
@@ -227,7 +231,10 @@ def test_assembly_contains_exact_lines_sources_and_searches(
         assert f"<strong>{version['label']}</strong>" in api
         assert not Links(api).options
         assert "<select" not in api
-    assert "development" not in (site / "sitemap.xml").read_text()
+    sitemap = (site / "sitemap.xml").read_text()
+    assert re.findall(r"<loc>(.*?)</loc>", sitemap) == [
+        "https://example.org/project/1.2/sitemap.xml"
+    ]
     robots = RobotFileParser()
     robots.parse((site / "robots.txt").read_text().splitlines())
     assert robots.can_fetch(
@@ -266,6 +273,7 @@ def test_legacy_html_urls_redirect_to_current_including_javadoc(
     for path, target in expected.items():
         text = (site / path).read_text()
         assert Links(text).links[0]["href"] == target
+        assert Links(text).canonical == ["https://example.org" + target]
         assert "+location.search+location.hash" in text
     missing = (site / "404.html").read_text()
     assert "no longer hosted" in missing
@@ -303,6 +311,49 @@ def test_assembly_refuses_to_overwrite_an_existing_site(
     with pytest.raises(ValueError, match="must not exist"):
         helper.assemble(manifest, lines, site)
     assert (site / "sentinel").read_text() == "previous publication"
+
+
+@pytest.mark.parametrize("quote", ["", '"'])
+def test_previous_series_names_the_current_copy_as_canonical(
+    helper, manifest, lines, tmp_path, quote
+):
+    base = manifest["base_url"]
+    shared = Path("docs/shared/index.html")
+    retired = Path("docs/retired/index.html")
+    (lines / "1.1" / retired).parent.mkdir(parents=True)
+    body = "<p><link rel=canonical href=body></p>"
+    for version in manifest["versions"]:
+        for page in (shared, retired):
+            path = lines / version["id"] / page
+            if page == shared or version["id"] == "1.1":
+                url = helper.page_url(f"{base}{version['id']}/", page)
+                link = f"<link rel={quote}canonical{quote} href={quote}{url}{quote}>"
+                # The minified theme writes the whole head on one line.
+                head = (
+                    f"<link rel=icon href=icon>{link}<link rel=stylesheet href=theme>"
+                )
+                path.write_text(html_page(body).replace("</head>", head + "</head>"))
+    site = tmp_path / "site"
+    helper.assemble(manifest, lines, site)
+
+    def canonical(version, page):
+        return Links((site / version / page).read_text()).canonical
+
+    rewritten = (site / "1.1" / shared).read_text()
+    for kept in ("rel=icon href=icon", "rel=stylesheet href=theme", "docs-version.css"):
+        assert kept in rewritten
+    # The link in the body is content, which assembly must leave alone.
+    assert canonical("1.2", shared) == [f"{base}1.2/docs/shared/", "body"]
+    assert canonical("1.1", shared) == [f"{base}1.2/docs/shared/", "body"]
+    assert canonical("development", shared) == [
+        f"{base}development/docs/shared/",
+        "body",
+    ]
+    assert canonical("1.1", retired) == [f"{base}1.1/docs/retired/", "body"]
+    # Javadoc carries no canonical link of its own.
+    api = "api/java/example/Type.html"
+    assert canonical("1.1", api) == [base + "1.2/" + api]
+    assert canonical("1.2", api) == []
 
 
 def test_index_suffix_is_not_a_directory_index(helper):

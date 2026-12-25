@@ -37,6 +37,7 @@ On a narrow screen, open the menu to reach it.
 The API reference (Javadoc) link above the dropdown opens the Java API reference for the selected series.
 Javadoc displays that version and links back to its documentation homepage, where the dropdown can switch the whole documentation site to another series.
 Search also belongs to the selected series.
+A page of the previous series that also exists in the latest one names that copy as its canonical URL, which asks search engines to list the latest one.
 
 Development follows `main` and includes changes that have not been released.
 Use a released series when looking up the behavior of a deployed connector.

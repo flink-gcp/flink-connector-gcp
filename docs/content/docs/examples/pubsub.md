@@ -1,5 +1,6 @@
 ---
-title: Cloud Pub/Sub
+title: Flink Cloud Pub/Sub Connector Examples
+linkTitle: Cloud Pub/Sub
 type: docs
 weight: 20
 ---

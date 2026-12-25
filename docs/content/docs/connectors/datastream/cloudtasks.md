@@ -1,5 +1,7 @@
 ---
-title: Cloud Tasks
+title: Flink Cloud Tasks Connector for the DataStream API
+linkTitle: Cloud Tasks
+description: "Dispatch Apache Flink records as Google Cloud Tasks HTTP or App Engine tasks with the DataStream API."
 type: docs
 weight: 30
 ---
