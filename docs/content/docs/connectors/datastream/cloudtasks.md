@@ -247,8 +247,8 @@ underlying field is a `oneof`.
 **Queue-level routing can silently override the task's URL.** A queue may
 carry an `httpTarget.uriOverride` whose `uriOverrideEnforceMode` defaults to `ALWAYS`, documented
 as "queue-level configuration overrides all task-level configuration". A pipeline resolving URLs
-per record against such a queue will see every task go to the queue's URL instead, with no error
-anywhere.
+per record against such a queue will see the queue's scheme, host, port, path or query, whichever
+the override sets, replace that part of every task's URL, with no error from the sink.
 
 `httpTarget` is a field of the REST `Queue` resource and of both the v2 and `v2beta3` protos, so
 the override can be inspected on the queue itself.
@@ -1117,8 +1117,7 @@ Limits of the existing eager-mode coverage:
 - The deduplication tests assert `ALREADY_EXISTS` using separate flush cycles and a queue per
   test. They do not establish the service's task-name reservation window.
 - The emulator does not implement `UpdateQueue`, so queue-level `httpTarget` routing — the override that can
-  silently redirect per-record URLs — is not testable there. (Nor is it reachable through the v2
-  client at all, as the targets section explains.)
+  silently redirect per-record URLs — is not testable there.
 - App Engine request protobufs, validation and routing precedence are covered by deterministic
   tests. The gated real-GCP suite establishes queue-level override and handler behavior; local
   emulator dispatch cannot establish the service's routing or authentication behavior.

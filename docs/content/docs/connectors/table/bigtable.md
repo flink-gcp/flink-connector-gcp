@@ -1013,11 +1013,12 @@ or asynchronous function. Configure at least one of `lookup.partial-cache.max-ro
 `lookup.partial-cache.expire-after-access` or `lookup.partial-cache.expire-after-write` with it.
 The cache stores the filtered result under the complete tuple of row-key and family equality
 values; a failed equality follows the configured missing-key cache policy.
-`lookup.cache = FULL` loads the projected table through a bounded scan into each lookup task; choose
+`lookup.cache = FULL` loads the projected table through a bounded scan; choose
 `PERIODIC` with `lookup.full-cache.periodic-reload.interval`, or `TIMED` with
 `lookup.full-cache.timed-reload.iso-time`. FULL is synchronous by definition, so combining it with
 `lookup.async = true` is rejected. Its scan may use a Data Boost profile. Scan prefix and range
 bounds apply consistently to point reads and FULL-cache contents.
+Each TaskManager loads and holds one copy of the projected table per lookup join, shared by that join's subtasks and by any other lookup join with the same table options, projection, filter and key; while a reload builds its new copy, the old copy keeps serving lookups, so a reload briefly needs memory for both.
 
 Point reads retry only `DEADLINE_EXCEEDED`, `UNAVAILABLE` and `ABORTED`, which are the statuses the
 Bigtable client itself retries a point read on, so `lookup.max-retries` buys more attempts rather
