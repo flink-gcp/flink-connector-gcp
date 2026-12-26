@@ -302,8 +302,9 @@ class DatastoreTableFilterPushDownPlanTest {
     @Test
     void aNotNullFieldIsPushedOnlyWhereNoNullableRowLiesAboveIt() {
         // Flink 1.20.5 drops a ROW field's NOT NULL from DDL, so the table is built from data
-        // types, which every supported version keeps. Flink takes loose.a to be never NULL,
-        // although a NULL loose makes it so; held.a is never NULL in Flink or in the entity.
+        // types, which every supported version keeps. Flink before 2.4 takes loose.a to
+        // be never NULL, although a NULL loose makes it so; held.a is never NULL in Flink or in
+        // the entity.
         table.createTemporaryTable(
                 "nested",
                 TableDescriptor.forConnector("datastore")

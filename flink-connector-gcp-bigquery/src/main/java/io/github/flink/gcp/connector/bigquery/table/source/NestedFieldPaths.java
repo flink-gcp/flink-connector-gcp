@@ -69,8 +69,8 @@ final class NestedFieldPaths {
     /**
      * Whether a ROW reachable through ROW fields alone holds a NOT NULL field below a nullable one.
      *
-     * <p>Flink's nested projection types a projected field as it is declared, so such a field would
-     * be produced NOT NULL although its ROW may be NULL (#2050).
+     * <p>Before Flink 2.4, nested projection types a projected field as it is declared, so such a
+     * field would be produced NOT NULL although its ROW may be NULL (#2050).
      *
      * @param type the type to inspect
      * @return whether nested projection must not be advertised for it
@@ -160,9 +160,9 @@ final class NestedFieldPaths {
      * Resolves a nested field reference for a row restriction.
      *
      * <p>A path translates only through ROWs that can be descended into, and only where no NOT NULL
-     * field follows a nullable one: Flink treats such a field as never NULL, while BigQuery yields
-     * NULL for it under a NULL parent, so the two would disagree on {@code IS NULL}, {@code IS NOT
-     * NULL} and every comparison's NULL outcome.
+     * field follows a nullable one: Flink before 2.4 treats such a field as never NULL, while
+     * BigQuery yields NULL for it under a NULL parent, so the two would disagree on {@code IS
+     * NULL}, {@code IS NOT NULL} and every comparison's NULL outcome.
      *
      * @param physicalRowType the physical row type
      * @param fieldNames the referenced path, outermost first
