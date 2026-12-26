@@ -234,7 +234,7 @@ On the TaskManager, each Storage Write API writer calls it once as it starts, an
 On the JobManager, the query source calls it when its split enumerator makes its first REST call, and keeps the client built from the instance for as long as the JobManager keeps the source object.
 Under the default scheduler, an enumerator rebuilt after a failover reuses that client and does not call the supplier again; the adaptive scheduler deserializes a new source object at every restart, as a new JobManager does, and its enumerator calls the supplier again if it has to plan again, as does the next call after one that the supplier failed.
 The source's readers do not call it.
-The connector never closes the instance, so the supplier must return one that outlives the writer, committer or enumerator, such as one held in a static field; the [Pub/Sub page]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) describes what such an SDK needs on a session cluster.
+The connector never closes the instance, so the supplier must return one that outlives the writer, committer or enumerator, such as one held in a static field; the [tracing page]({{< relref "docs/connectors/tracing" >}}#an-instance-the-job-supplies) describes what such an SDK needs on a session cluster.
 
 An instance with a no-op tracer provider is refused with a message naming the cause: a writer or committer that receives one fails to start, and a query source's enumerator fails its planning, which fails the job.
 That is what the global instance is when no agent is attached and nothing registered one, and tracing that was asked for and then records nothing would otherwise go unnoticed.

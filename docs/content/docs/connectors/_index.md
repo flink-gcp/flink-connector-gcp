@@ -46,6 +46,9 @@ use.
 See [Lineage]({{< relref "docs/connectors/lineage" >}}) for configured physical-resource metadata,
 SQL catalog identities, listener deployment and Flink-version limits.
 
+See [OpenTelemetry Tracing]({{< relref "docs/connectors/tracing" >}}) for which connector can trace which
+calls, and what a job needs before it turns tracing on.
+
 The connector types named on these pages are documented in the
 [Java API reference]({{< api-docs-url >}}).
 

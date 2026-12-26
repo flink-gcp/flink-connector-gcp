@@ -957,7 +957,7 @@ Left unset, the client records no spans.
 Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
 An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Cloud Tasks sink starts.
 `enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead; `OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`.
-The Pub/Sub page describes [what either choice requires]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) of the job, which is the same for every connector: the class loader a global must be registered in, and why a supplied SDK must outlive the components that call it.
+The tracing page describes [what either choice requires]({{< relref "docs/connectors/tracing" >}}#where-the-instance-comes-from) of the job, which is the same for every connector: the class loader a global must be registered in, and why a supplied SDK must outlive the components that call it.
 
 The component that owns the client calls the supplier once, on the TaskManager, as it starts: the at-least-once writer, or the committer under `EXACTLY_ONCE`, which uses the instance for its queue-retention check as well as for its creation client.
 The `EXACTLY_ONCE` writer opens no client and never calls it.
