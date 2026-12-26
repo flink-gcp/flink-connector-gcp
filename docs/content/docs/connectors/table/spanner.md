@@ -312,6 +312,7 @@ A null lookup key, an absent Spanner row, or a failed additional equality produc
 In streaming mode, Flink offers a condition on the looked-up table that holds before the join, such as one in the `ON` clause, to the source as it does for a scan, and exact pushed primary-key predicates then gate synchronous and asynchronous lookups before an RPC, while Flink evaluates any residual predicate normally.
 A condition that holds only after the join, such as `o.customer IS NULL` in the `WHERE` clause of a left join, which a padded row satisfies, is evaluated after the join in either mode.
 In batch mode the planner keeps a condition that holds before the join on the join as well, so only the lookup keys narrow a point read (measured on Flink 2.2.1 and 1.20.5).
+A lookup join on a Flink view that filters the table with a `WHERE` fails to plan, with an error that does not name the view as the cause ([FLINK-21478](https://issues.apache.org/jira/browse/FLINK-21478)); join the table itself and write the condition in the join's `ON` clause.
 `scan.index` does not change lookup keys or lookup access paths.
 The following example uses an `order_events` input with `event_id`, `order_id`, and processing-time `proc_time` columns, and the `orders` table declared above.
 

@@ -971,6 +971,9 @@ option, so its sink always fails the job on a routed failure.
 The table supports processing-time temporal joins by equality on its row-key column. The lookup
 key is interpreted after projection, so the row key may appear anywhere in the DDL and the query
 may reorder the lookup table's output. A join without row-key equality is rejected during planning.
+A lookup join on a Flink view that filters the table with a `WHERE` fails to plan, with an error that
+does not name the view as the cause ([FLINK-21478](https://issues.apache.org/jira/browse/FLINK-21478));
+join the table itself and write the condition in the join's `ON` clause.
 
 {{< sql-snippet file="flink/BigtableTableReference.sql" tag="lookup-join" >}}
 
