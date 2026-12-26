@@ -612,7 +612,7 @@ public final class BigQueryDynamicSource
         }
 
         /**
-         * Sets the location the query job runs in, or {@code null} to let BigQuery infer it.
+         * Sets the location the query job runs in, or {@code null} for a source that runs none.
          *
          * @param queryLocation the location, or {@code null}
          * @return this builder

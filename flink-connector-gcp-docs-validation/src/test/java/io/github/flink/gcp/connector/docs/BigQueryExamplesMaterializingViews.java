@@ -31,6 +31,7 @@ final class BigQueryExamplesMaterializingViews {
         BigQuerySource.<GenericRecord>builder()
                 .table(TableDestination.of("my-project", "my_dataset", "active_accounts"))
                 .materializeViews()
+                .queryLocation("US")
                 .selectedFields("id", "region")
                 .deserializer(BigQueryRowDeserializationSchema.genericRecord(readerSchema))
                 .build();

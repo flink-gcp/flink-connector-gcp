@@ -99,9 +99,11 @@ class BigQueryTableLineageTest {
             options.remove("dataset");
             options.remove("table");
             options.put("scan.query", "SELECT 1 AS id");
+            options.put("scan.query-location", "US");
             options.put("scan.query-result-dataset", "scratch");
         } else if (mode.equals("view")) {
             options.put("scan.materialize-views", "true");
+            options.put("scan.query-location", "US");
         }
         DynamicTableSource source = FactoryMocks.createTableSource(SCHEMA, options);
         for (DynamicTableSource configured : List.of(source, source.copy())) {

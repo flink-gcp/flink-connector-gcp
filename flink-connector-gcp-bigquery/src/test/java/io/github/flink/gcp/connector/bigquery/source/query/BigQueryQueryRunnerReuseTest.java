@@ -64,7 +64,7 @@ class BigQueryQueryRunnerReuseTest {
 
     /** A specification carrying the identity, exactly as the enumerator builds one. */
     private static QuerySpec reusableSpec(String resultDataset) {
-        QuerySpec spec = new QuerySpec(SQL, "p", null, resultDataset);
+        QuerySpec spec = new QuerySpec(SQL, "p", "US", resultDataset);
         return spec.withJobIdentity(
                 QueryJobIdentity.of("pipeline", spec, WINDOW, System.currentTimeMillis()));
     }

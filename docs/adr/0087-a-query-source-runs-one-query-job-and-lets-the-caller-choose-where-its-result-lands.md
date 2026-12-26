@@ -17,8 +17,8 @@ limitations under the License.
 # ADR-0087: A query source runs one query job, and the caller chooses where its result lands
 
 - Status: Accepted
-- Date: 2026-08-10 (BigQuery measured the same day)
-- Issues: [#392], [#64]
+- Date: 2026-08-10 (BigQuery measured the same day); revised by [#2571] (2026-12-20)
+- Issues: [#392], [#64], [#2571]
 - Modules: bigquery (`source`, `source.query`, `source.enumerator`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § Source
 
@@ -233,6 +233,68 @@ cancel it in BigQuery; and since the reuse window counts from submission, the qu
 ADR-0089's 24-hour cap on the window is unchanged; a batch query that waits past it is the cost the
 docs state, not a reason to raise it here.
 
+## Revision: the query location is required (2026-12-20)
+
+[#2571] makes `queryLocation(...)` required beside `query(...)` and `materializeViews()`, and
+`scan.query-location` required beside `scan.query` and `scan.materialize-views`.
+The location had been optional since the source shipped, with BigQuery inferring it from the tables
+a query names, but no record decided that; the Javadoc said "Optional" and nothing more.
+
+The source looks its own job up by id in two places, and neither works without the location.
+The runner names every job it submits, so google-cloud-bigquery treats the id as user-supplied.
+When the response to the insert is lost, the library retries it, BigQuery answers 409 "Already
+Exists: Job", and `BigQueryImpl.create` fetches the existing job under the id the runner passed.
+That fetch names a location only when the id carries one, and a `jobs.get` without one finds a job
+only in the `US` or `EU` multi-region (checked against the service on 2026-12-20: a job in either
+was found, one in `us-central1` was not), so for a job in a single region it returns `null`, which
+the library then dereferences.
+The `NullPointerException` fails the planning, and the restart runs the query again under a new
+random id (measured against `us-central1` with google-cloud-bigquery 2.79.0 during the independent
+review of [#2558]).
+ADR-0089 had already met the same scoping in its reuse look-up and required the location for that
+knob alone.
+
+Three alternatives were weighed and declined.
+
+- **Reporting the null dereference upstream and documenting the failure**: a null check in the
+  library would turn the `NullPointerException` into the 409, and the runner's own conflict handling
+  looks the job up under the same location-less id, so the submission would still fail.
+  No library fix makes the job findable without its location.
+  With the location required, the connector no longer reaches the dereference, so nothing was
+  reported.
+- **A dry run that resolves the location before submitting**: a dry-run job's response names the
+  location BigQuery would run the query in (checked against the service on 2026-12-20: a query
+  over a `us-central1` dataset answered `us-central1`, `SELECT 1` answered `US`).
+  It would keep the location optional at the cost of one more REST call on every planning, and
+  this record already declines a dry run for a query source; requiring the location costs nothing
+  at run time.
+- **Leaving the location optional for the random-id path only**: the lost-response retry is the
+  path that fails, and it takes the random id, so this would leave the defect in place.
+- **Requiring the location only outside the multi-regions**: a source whose query runs in `US` or
+  `EU` would recover without it, but the connector cannot tell where a location-less query will
+  run without asking BigQuery, which is the dry run above, and one rule for every query source is
+  easier to state than one that depends on where the data is.
+
+The builder refuses a query or materializing source without a location, after the refusals of
+options that do not apply, and the table factory refuses one under the option key.
+`QuerySpec` takes the location as non-null, so every job id the runner submits carries one.
+The BigQuery catalog resolves a view with `scan.query-location` set to the location of the view's
+dataset, since a query over a view runs where the view's dataset is.
+It reads the location with the metadata-only dataset look-up `databaseExists` makes, one more call
+when the resolved table is a view, and a dataset that reports no location fails the resolution with
+a `CatalogException` naming the view.
+A view read through the catalog therefore keeps working without the user writing the option.
+
+`BigQuerySourceBuilder` is `@Public`, and this is an incompatible change to it: a job that built a
+query source without a location fails at `build()`.
+ADR-0199 admits it at a minor release, with a release-notes entry, and it is the kind of change a
+`@Public` type admits, since a location-less query source could not do what the source promises
+for its own job once a submission response was lost.
+The refusal names the method and the reason, so the repair is one setter or one option.
+
+ADR-0089's digest encodes the location field unchanged, so a reuse-enabled job, which already
+named its location, keeps its id.
+
 [#57]: https://github.com/flink-gcp/flink-connector-gcp/issues/57
 [#64]: https://github.com/flink-gcp/flink-connector-gcp/issues/64
 [#390]: https://github.com/flink-gcp/flink-connector-gcp/issues/390
@@ -240,3 +302,5 @@ docs state, not a reason to raise it here.
 [#477]: https://github.com/flink-gcp/flink-connector-gcp/issues/477
 [#1555]: https://github.com/flink-gcp/flink-connector-gcp/issues/1555
 [#2014]: https://github.com/flink-gcp/flink-connector-gcp/issues/2014
+[#2558]: https://github.com/flink-gcp/flink-connector-gcp/issues/2558
+[#2571]: https://github.com/flink-gcp/flink-connector-gcp/issues/2571

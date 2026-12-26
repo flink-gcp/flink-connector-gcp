@@ -56,7 +56,7 @@ class BigQueryQueryRunnerTest {
                 QueryJobConfiguration.newBuilder(SQL).setDestinationTable(ANONYMOUS).build();
 
         QueryResult result =
-                new BigQueryQueryRunner(client).run(new QuerySpec(SQL, "p", null, null));
+                new BigQueryQueryRunner(client).run(new QuerySpec(SQL, "p", "US", null));
         TableDestination landed = result.getTable();
 
         assertThat(landed).isEqualTo(TableDestination.of("p", "_anon1", "anon1"));
@@ -80,7 +80,7 @@ class BigQueryQueryRunnerTest {
 
         TableDestination landed =
                 new BigQueryQueryRunner(client)
-                        .run(new QuerySpec(SQL, "p", null, "scratch"))
+                        .run(new QuerySpec(SQL, "p", "US", "scratch"))
                         .getTable();
 
         QueryJobConfiguration sent =
@@ -100,21 +100,21 @@ class BigQueryQueryRunnerTest {
 
         assertThat(
                         BigQueryQueryRunner.configuration(
-                                        new QuerySpec(SQL, "p", null, "scratch")
+                                        new QuerySpec(SQL, "p", "US", "scratch")
                                                 .withResultKmsKeyName(key),
                                         "job")
                                 .getDestinationEncryptionConfiguration())
                 .isEqualTo(BigQueryTableAdmin.encryptionConfiguration(key));
         assertThat(
                         BigQueryQueryRunner.configuration(
-                                        new QuerySpec(SQL, "p", null, null)
+                                        new QuerySpec(SQL, "p", "US", null)
                                                 .withResultKmsKeyName(key),
                                         "job")
                                 .getDestinationEncryptionConfiguration())
                 .isEqualTo(BigQueryTableAdmin.encryptionConfiguration(key));
         assertThat(
                         BigQueryQueryRunner.configuration(
-                                        new QuerySpec(SQL, "p", null, null), "job")
+                                        new QuerySpec(SQL, "p", "US", null), "job")
                                 .getDestinationEncryptionConfiguration())
                 .isNull();
     }
@@ -123,14 +123,14 @@ class BigQueryQueryRunnerTest {
     void submitsTheJobAtTheConfiguredPriorityAndStatesTheDefaultToo() throws Exception {
         StubBigQuery batch = landingAnonymously();
         new BigQueryQueryRunner(batch)
-                .run(new QuerySpec(SQL, "p", null, null).withPriority(QueryPriority.BATCH));
+                .run(new QuerySpec(SQL, "p", "US", null).withPriority(QueryPriority.BATCH));
         assertThat(((QueryJobConfiguration) batch.created.get(0).getConfiguration()).getPriority())
                 .isEqualTo(QueryJobConfiguration.Priority.BATCH);
 
         // Stated rather than left to BigQuery's default, so the job's own configuration says
         // what it ran at.
         StubBigQuery interactive = landingAnonymously();
-        new BigQueryQueryRunner(interactive).run(new QuerySpec(SQL, "p", null, null));
+        new BigQueryQueryRunner(interactive).run(new QuerySpec(SQL, "p", "US", null));
         assertThat(
                         ((QueryJobConfiguration) interactive.created.get(0).getConfiguration())
                                 .getPriority())
@@ -141,7 +141,7 @@ class BigQueryQueryRunnerTest {
     void givesTheJobAndTheTableItWroteTheSameName() throws Exception {
         StubBigQuery client = new StubBigQuery();
 
-        new BigQueryQueryRunner(client).run(new QuerySpec(SQL, "p", null, "scratch"));
+        new BigQueryQueryRunner(client).run(new QuerySpec(SQL, "p", "US", "scratch"));
 
         QueryJobConfiguration sent =
                 (QueryJobConfiguration) client.created.get(0).getConfiguration();
@@ -152,14 +152,10 @@ class BigQueryQueryRunnerTest {
     }
 
     @Test
-    void passesTheLocationOnWhenOneIsConfiguredAndLeavesItToBigQueryOtherwise() throws Exception {
+    void submitsTheJobUnderAnIdThatNamesTheLocation() throws Exception {
         StubBigQuery pinned = landingAnonymously();
         new BigQueryQueryRunner(pinned).run(new QuerySpec(SQL, "p", "asia-northeast1", null));
         assertThat(pinned.created.get(0).getJobId().getLocation()).isEqualTo("asia-northeast1");
-
-        StubBigQuery inferred = landingAnonymously();
-        new BigQueryQueryRunner(inferred).run(new QuerySpec(SQL, "p", null, null));
-        assertThat(inferred.created.get(0).getJobId().getLocation()).isNull();
     }
 
     @Test
@@ -170,7 +166,7 @@ class BigQueryQueryRunnerTest {
                 StubBigQuery.JobAnswer.withStatus(TestJobs.status(JobStatus.State.RUNNING)),
                 StubBigQuery.JobAnswer.withStatus(TestJobs.status(JobStatus.State.DONE)));
 
-        new BigQueryQueryRunner(client).run(new QuerySpec(SQL, "p", null, "scratch"));
+        new BigQueryQueryRunner(client).run(new QuerySpec(SQL, "p", "US", "scratch"));
 
         assertThat(client.getJobCalls).hasSize(2);
     }
@@ -187,7 +183,7 @@ class BigQueryQueryRunnerTest {
         assertThatThrownBy(
                         () ->
                                 new BigQueryQueryRunner(client)
-                                        .run(new QuerySpec(SQL, "p", null, null)))
+                                        .run(new QuerySpec(SQL, "p", "US", null)))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("Syntax error")
                 // Without the query in it, a failed job leaves the reader with a job id and
@@ -205,7 +201,7 @@ class BigQueryQueryRunnerTest {
         assertThatThrownBy(
                         () ->
                                 new BigQueryQueryRunner(client)
-                                        .run(new QuerySpec(SQL, "p", null, null)))
+                                        .run(new QuerySpec(SQL, "p", "US", null)))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("reported no result table");
     }
@@ -255,7 +251,7 @@ class BigQueryQueryRunnerTest {
         client.tablesAnswering(TableAnswer.existing());
         long before = System.currentTimeMillis();
 
-        new BigQueryQueryRunner(client).run(new QuerySpec(SQL, "p", null, "scratch"));
+        new BigQueryQueryRunner(client).run(new QuerySpec(SQL, "p", "US", "scratch"));
 
         // The backstop pushes the expiration out to a day from now — it never removes one, and it
         // never leaves the table permanent in the user's own dataset. The update must also aim at
@@ -287,7 +283,7 @@ class BigQueryQueryRunnerTest {
 
         TableDestination landed =
                 new BigQueryQueryRunner(client)
-                        .run(new QuerySpec(SQL, "p", null, "scratch"))
+                        .run(new QuerySpec(SQL, "p", "US", "scratch"))
                         .getTable();
 
         // The table exists and is readable; failing the job here would turn a missing cleanup
@@ -319,7 +315,7 @@ class BigQueryQueryRunnerTest {
         assertThatThrownBy(
                         () ->
                                 new BigQueryQueryRunner(client)
-                                        .run(new QuerySpec(SQL, "p", null, null)))
+                                        .run(new QuerySpec(SQL, "p", "US", null)))
                 .isInstanceOf(java.io.IOException.class)
                 .hasMessageContaining("disappeared");
     }

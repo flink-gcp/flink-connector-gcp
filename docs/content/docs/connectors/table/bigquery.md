@@ -325,6 +325,7 @@ On Flink 1.20, `DESCRIBE` shows `TIME(3)` while queries treat the column as `TIM
 A logical or materialized view is listed by `SHOW TABLES` and resolves as a table, never as a Flink view: its definition is GoogleSQL, which Flink cannot expand.
 `SHOW VIEWS` therefore lists nothing.
 The view resolves with `scan.materialize-views` set, so a read runs a billed BigQuery query job and reads its result.
+It also resolves with `scan.query-location`, which that job requires, set to the location of the view's dataset; the catalog reads it from the dataset when it resolves the view.
 `scan.reuse-query-result-within` in a hint can adopt an earlier job's result instead; its conditions, and the stale result a redeploy under the same job name can read, are under [reusing the query job across a failover]({{< relref "docs/connectors/datastream/bigquery" >}}#reusing-the-query-job-across-a-failover).
 Naming the view in a statement is the opt-in that the option otherwise asks for.
 `INSERT INTO` a view plans like any table and then fails when BigQuery refuses the write.
@@ -336,7 +337,7 @@ Time and range partitioning and clustering do not become Flink partition keys, f
 Table statistics are unknown to the planner: BigQuery's row count omits rows still in the streaming buffer, and the planner would ask for it again on every lookup.
 
 `CREATE CATALOG` and `USE CATALOG` make no request and need no credentials.
-A statement that names a catalog table asks BigQuery whether its dataset exists and fetches the table's metadata, and the planner may look one table up more than once.
+A statement that names a catalog table asks BigQuery whether its dataset exists and fetches the table's metadata, and for a view fetches the dataset again for its location; the planner may look one table up more than once.
 The dataset is read through its metadata view, which needs `bigquery.datasets.get` and, unlike the default view, no `bigquery.datasets.getIamPolicy` where the project enforces fine-grained dataset access controls.
 
 ### Catalog options
@@ -367,7 +368,9 @@ A statement whose jobs ran in another project, such as one whose hint sets its o
 
 The source is bounded and insert-only. A direct source names `project`, `dataset`, and `table`.
 `scan.query` switches to the query-result path, where either `project` or
-`scan.parent-project` is required. Projection
+`scan.parent-project` is required, and so is `scan.query-location`, as it is with
+`scan.materialize-views`: the source looks its query job up by id, and a look-up that names no
+location finds a job only in the `US` or `EU` multi-region. Projection
 pushdown sends the planner's retained columns to the Storage Read session. It prunes
 the direct table read and the generated SQL used to materialize a named view. A user-supplied query
 is left unchanged, so projection prunes only its result-table read and does not reduce what the
@@ -988,11 +991,11 @@ or SDK already uses. The full list of defaults is in the
 | `scan.parent-project` | String | `parentProject(...)`; the project that owns and is billed for the Storage Read session. *Unset ⇒ `project`*. Set it independently when the table belongs to another project, such as a public dataset |
 | `scan.query` | String | `query(...)`; reads the query's result instead of the configured table |
 | `scan.materialize-views` | Boolean | `materializeViews()`; checks a configured table name and materializes it when it is a logical or materialized view. Cannot be combined with `scan.query` |
-| `scan.query-location` | String | `queryLocation(...)`; query or view materialization only |
+| `scan.query-location` | String | `queryLocation(...)`; required with `scan.query` or `scan.materialize-views`, and refused on a direct table read |
 | `scan.query-result-dataset` | String | `queryResultDataset(...)`; query or view materialization only. Absent uses BigQuery's anonymous dataset |
 | `scan.query-result-kms-key-name` | String | `queryResultKmsKeyName(...)`; query or view materialization only. The Cloud KMS key that encrypts the result, in the result dataset or the anonymous one |
 | `scan.query-priority` | Enum | `queryPriority(...)` — `interactive` (default) or `batch`; query or view materialization only |
-| `scan.reuse-query-result-within` | Duration | `reuseQueryResultWithin(...)`; requires `scan.query-location` |
+| `scan.reuse-query-result-within` | Duration | `reuseQueryResultWithin(...)`; query or view materialization only |
 | `scan.query-opentelemetry-tracing.enabled` | Boolean | `enableQueryOpenTelemetryTracing()`: the client library records [OpenTelemetry spans]({{< relref "docs/connectors/datastream/bigquery" >}}#opentelemetry-tracing) for the REST calls that run `scan.query` or `scan.materialize-views` into the JobManager's global instance, which an OpenTelemetry Java agent attached to the JobManager provides. *Unset ⇒ no spans*. `true` is refused on a direct table read, which makes no REST call, and in `flink-sql-connector-gcp-bigquery`, which relocates the OpenTelemetry API so that no agent can reach the instance its client would record into |
 | `scan.row-restriction` | String | `rowRestriction(...)`; a BigQuery filter expression without the `WHERE` keyword. Combined with a translated SQL predicate using parenthesized `AND` |
 | `scan.snapshot-time` | String | `snapshotTime(...)`; an ISO-8601 instant for a direct table read, incompatible with query or view materialization |

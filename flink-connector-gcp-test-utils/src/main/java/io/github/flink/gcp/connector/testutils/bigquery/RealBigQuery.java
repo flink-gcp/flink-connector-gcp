@@ -83,9 +83,9 @@ public final class RealBigQuery {
     }
 
     /**
-     * The gated dataset's location, which a reuse-enabled query source must name: BigQuery scopes a
-     * job to (project, location, id), and a location-less {@code jobs.get} sees only the US
-     * multi-region — measured 2026-08-10 against this suite's regional dataset.
+     * The gated dataset's location, which a query source must name: BigQuery scopes a job to
+     * (project, location, id), and a location-less {@code jobs.get} does not find a job in a single
+     * region — measured 2026-08-10 against this suite's regional dataset.
      */
     public static String datasetLocation() {
         return client().getDataset(dataset()).getLocation();
@@ -292,6 +292,16 @@ public final class RealBigQuery {
         com.google.cloud.bigquery.JobStatistics.QueryStatistics statistics = job.getStatistics();
         assertThat(statistics).as("query job %s has query statistics", jobId).isNotNull();
         return statistics.getTotalBytesProcessed();
+    }
+
+    /** Returns whether a job of this id exists in the gated dataset's location. */
+    public static boolean jobExists(String jobId) {
+        return client().getJob(
+                                com.google.cloud.bigquery.JobId.newBuilder()
+                                        .setJob(jobId)
+                                        .setLocation(datasetLocation())
+                                        .build())
+                != null;
     }
 
     private static Table tableInfo(String table) {

@@ -238,12 +238,43 @@ class BigQueryCatalogTest {
                                 .build(),
                         null,
                         null));
+        bigquery.locatedDataset(DatasetId.of(PROJECT, "analytics"), "asia-northeast1");
         BigQueryCatalog catalog = catalog();
 
+        // The query job that materializes the view requires a location, and the view's dataset
+        // is where a query over it runs.
         assertThat(catalog.getTable(EVENTS).getOptions())
-                .containsEntry("scan.materialize-views", "true");
+                .containsEntry("scan.materialize-views", "true")
+                .containsEntry("scan.query-location", "asia-northeast1");
         assertThat(catalog.getTable(EVENTS).getOptions())
-                .containsEntry("scan.materialize-views", "true");
+                .containsEntry("scan.materialize-views", "true")
+                .containsEntry("scan.query-location", "asia-northeast1");
+    }
+
+    @Test
+    void aViewWhoseDatasetIsMissingOrReportsNoLocationIsACatalogExceptionNamingTheView()
+            throws Exception {
+        ViewDefinition view =
+                ViewDefinition.newBuilder("SELECT day FROM t")
+                        .setSchema(
+                                com.google.cloud.bigquery.Schema.of(
+                                        Field.of("day", StandardSQLTypeName.DATE)))
+                        .build();
+        bigquery.tablesAnswering(
+                TableAnswer.described(view, null, null), TableAnswer.described(view, null, null));
+        BigQueryCatalog catalog = catalog();
+
+        // Deleted between the table's look-up and the dataset's.
+        assertThatThrownBy(() -> catalog.getTable(EVENTS))
+                .isInstanceOf(CatalogException.class)
+                .hasMessageContaining("'stub-project.analytics.events'")
+                .hasMessageContaining("was not found");
+
+        bigquery.unlocatedDataset(DatasetId.of(PROJECT, "analytics"));
+        assertThatThrownBy(() -> catalog.getTable(EVENTS))
+                .isInstanceOf(CatalogException.class)
+                .hasMessageContaining("'stub-project.analytics.events'")
+                .hasMessageContaining("reports no location");
     }
 
     @Test
@@ -257,7 +288,9 @@ class BigQueryCatalogTest {
                         null));
 
         assertThat(catalog().getTable(EVENTS).getOptions())
-                .doesNotContainKey("scan.materialize-views");
+                .doesNotContainKey("scan.materialize-views")
+                .doesNotContainKey("scan.query-location");
+        assertThat(bigquery.getDatasetCalls).isEmpty();
     }
 
     @Test

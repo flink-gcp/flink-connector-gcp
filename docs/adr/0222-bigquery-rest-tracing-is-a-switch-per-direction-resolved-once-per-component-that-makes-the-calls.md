@@ -125,7 +125,7 @@ Tracing it would mean starting a connector-made span or depending on the library
   The connector does not work around the library; the DataStream page documents the restart, and `BigQueryLoadJobRunnerTracingTest` fails when a release stops dereferencing the status, which is when that passage goes.
 - A traced query job submission that finds its job already there fails for the same reason.
   The source's planning fails, and with it the job: with a random id the restarted attempt runs the query again under a new id, as any re-plan does, leaving a first job's result table in a named result dataset without the connector's expiration, and under `reuseQueryResultWithin` it looks for the job and judges it as any re-plan does ([ADR-0089]).
-  An untraced submission attaches only where the library's look-up finds the job, which without `queryLocation` misses a job in a single region ([ADR-0089]'s `us-central1` measurement); there it fails traced or not.
+  An untraced submission attaches, since the source requires `queryLocation` and the library's look-up therefore names the job's location (ADR-0087's 2026-12-20 revision).
   The connector does not work around this either; the DataStream page documents it, and `BigQueryQueryRunnerTracingTest` fails on both paths when a release stops dereferencing the status.
 - The query source's spans are recorded on the JobManager, and a job restored from a checkpoint that recorded the plan records none, since it runs no query.
 - `BigQueryTableTracingITCase` shows that the emulator accepts the extra headers, so table-creation spans are covered offline; load-job spans are covered over a scripted transport, since `FILE_LOADS` has no emulator path.

@@ -35,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class QueryJobIdentityTest {
 
     private static final Duration DAY = Duration.ofHours(24);
-    private static final QuerySpec SPEC = new QuerySpec("SELECT 1", "p", null, null);
+    private static final QuerySpec SPEC = new QuerySpec("SELECT 1", "p", "US", null);
 
     /** Some instant well inside a bucket, so a small time step stays in the same bucket. */
     private static final long NOW = DAY.toMillis() * 20_000 + DAY.toMillis() / 2;
@@ -45,7 +45,7 @@ class QueryJobIdentityTest {
         // Pinned from the digest that covered no key, so a job an earlier connector version
         // submitted is still found and reused after an upgrade.
         assertThat(QueryJobIdentity.of("pipeline", SPEC, DAY, NOW).getCurrentJobId())
-                .isEqualTo("flink_bigquery_source_pipeline_1573c3801f74c33d_20000");
+                .isEqualTo("flink_bigquery_source_pipeline_94180536ba548cb6_20000");
     }
 
     @Test
@@ -59,7 +59,7 @@ class QueryJobIdentityTest {
                                         DAY,
                                         NOW)
                                 .getCurrentJobId())
-                .isEqualTo("flink_bigquery_source_pipeline_1573c3801f74c33d_20000");
+                .isEqualTo("flink_bigquery_source_pipeline_94180536ba548cb6_20000");
     }
 
     @Test
@@ -107,7 +107,7 @@ class QueryJobIdentityTest {
         assertThat(
                         QueryJobIdentity.of(
                                         "pipeline",
-                                        new QuerySpec("SELECT 2", "p", null, null),
+                                        new QuerySpec("SELECT 2", "p", "US", null),
                                         DAY,
                                         NOW)
                                 .getCurrentJobId())
@@ -116,7 +116,7 @@ class QueryJobIdentityTest {
         assertThat(
                         QueryJobIdentity.of(
                                         "pipeline",
-                                        new QuerySpec("SELECT 1", "p2", null, null),
+                                        new QuerySpec("SELECT 1", "p2", "US", null),
                                         DAY,
                                         NOW)
                                 .getCurrentJobId())
@@ -134,7 +134,7 @@ class QueryJobIdentityTest {
         assertThat(
                         QueryJobIdentity.of(
                                         "pipeline",
-                                        new QuerySpec("SELECT 1", "p", null, "scratch"),
+                                        new QuerySpec("SELECT 1", "p", "US", "scratch"),
                                         DAY,
                                         NOW)
                                 .getCurrentJobId())

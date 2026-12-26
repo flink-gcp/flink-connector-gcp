@@ -249,12 +249,17 @@ public final class BigQueryConnectorOptions {
                             "Whether a configured table that is a logical or materialized view is"
                                     + " materialized through a query before it is read.");
 
-    /** The location in which a source query job runs. */
+    /**
+     * The location in which a source query job runs. Required with scan.query or
+     * scan.materialize-views.
+     */
     public static final ConfigOption<String> SCAN_QUERY_LOCATION =
             ConfigOptions.key("scan.query-location")
                     .stringType()
                     .noDefaultValue()
-                    .withDescription("The location in which a source query job runs.");
+                    .withDescription(
+                            "The location in which a source query job runs. Required with"
+                                    + " scan.query or scan.materialize-views.");
 
     /** The dataset receiving a source query's temporary result table. */
     public static final ConfigOption<String> SCAN_QUERY_RESULT_DATASET =
@@ -292,17 +297,13 @@ public final class BigQueryConnectorOptions {
                                     + " an interactive one, up to the project's batch queue"
                                     + " timeout.");
 
-    /**
-     * How long a re-planned source may reattach to the same query job. Requires
-     * scan.query-location.
-     */
+    /** How long a re-planned source may reattach to the same query job. */
     public static final ConfigOption<Duration> SCAN_REUSE_QUERY_RESULT_WITHIN =
             ConfigOptions.key("scan.reuse-query-result-within")
                     .durationType()
                     .noDefaultValue()
                     .withDescription(
-                            "How long a re-planned source may reattach to the same query job."
-                                    + " Requires scan.query-location.");
+                            "How long a re-planned source may reattach to the same query job.");
 
     /**
      * Whether the BigQuery client library records OpenTelemetry spans for the REST calls that run

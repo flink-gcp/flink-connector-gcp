@@ -95,6 +95,7 @@ class BigQueryDynamicSourceNestedProjectionTest {
                         .physicalDataType(PHYSICAL)
                         .query("SELECT * FROM `p.d.t`")
                         .parentProject("p")
+                        .queryLocation("US")
                         .emulatorEndpoint("localhost:9060")
                         .emulatorRestEndpoint("localhost:9050")
                         .build();

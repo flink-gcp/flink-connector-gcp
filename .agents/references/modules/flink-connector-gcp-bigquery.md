@@ -894,6 +894,16 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   generated `SELECT` folds `selectedFields` and **not** `rowRestriction`: the rule is **fold into
   SQL the connector wrote, never into SQL the user wrote**, which is also why `query(...)` is
   passed through untouched. `snapshotTime` is rejected beside it.
+- **`queryLocation(...)` is required beside `query(...)` and `materializeViews()`**, and
+  `scan.query-location` beside `scan.query` and `scan.materialize-views` (`docs/adr/0087`'s
+  2026-12-20 revision, #2571). The runner names every job, so a lost submission response sends the
+  client library's 409 absorber to `getJob` under the runner's id, and a `jobs.get` without a
+  location finds a job only in the `US` or `EU` multi-region; the library then dereferences the
+  `null`.
+  Do not make the location optional again, and do not replace the requirement with a dry run or a
+  catch of that exception: neither the absorber nor the runner's own conflict branch can find a job
+  without its location. The catalog sets the view's dataset location on a resolved view, so
+  catalog view reads need no option.
 - **Where a query's result lands is the caller's choice, and neither path deletes anything at
   teardown** (`docs/adr/0087`). Unset is BigQuery's anonymous dataset — nothing created, no storage
   charged, a re-plan after the first query completed possibly a free cache hit onto the same table

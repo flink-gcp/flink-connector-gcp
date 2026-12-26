@@ -71,7 +71,7 @@ class QuerySpecTest {
     void refusesTheKeyOrThePriorityOnceTheIdentityIsSet() {
         // The identity's digest covers both, so either set after it would reuse a job submitted
         // under another setting.
-        QuerySpec spec = new QuerySpec("SELECT 1", "p", null, null);
+        QuerySpec spec = new QuerySpec("SELECT 1", "p", "US", null);
         QuerySpec identified =
                 spec.withJobIdentity(
                         QueryJobIdentity.of("pipeline", spec, Duration.ofHours(1), 0L));
@@ -96,6 +96,6 @@ class QuerySpecTest {
     }
 
     private static QuerySpec spec(java.util.List<String> selectedFields) {
-        return QuerySpec.forView(VIEW, selectedFields, "my-project", null, null);
+        return QuerySpec.forView(VIEW, selectedFields, "my-project", "US", null);
     }
 }

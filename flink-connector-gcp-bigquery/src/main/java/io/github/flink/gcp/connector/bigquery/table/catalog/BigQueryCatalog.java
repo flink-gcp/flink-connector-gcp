@@ -27,6 +27,7 @@ import org.apache.flink.table.catalog.exceptions.CatalogException;
 import org.apache.flink.table.catalog.exceptions.DatabaseNotExistException;
 import org.apache.flink.table.catalog.exceptions.TableNotExistException;
 import org.apache.flink.table.factories.Factory;
+import org.apache.flink.util.StringUtils;
 
 import com.google.cloud.bigquery.BigQuery;
 import com.google.cloud.bigquery.BigQueryException;
@@ -64,8 +65,10 @@ import java.util.regex.Pattern;
  *   <li>{@link #getTable(ObjectPath)} returns a {@link CatalogTable} whose options select the
  *       {@code bigquery} connector and name the table, plus the catalog's credential and emulator
  *       options. A logical or materialized view also carries {@code scan.materialize-views}, so
- *       reading it runs a query job: naming the view is the opt-in. {@link #listTables(String)}
- *       names both tables and views.
+ *       reading it runs a query job: naming the view is the opt-in. It carries {@code
+ *       scan.query-location} too, which that query job requires, set to the location of the view's
+ *       dataset, where a query over the view runs. {@link #listTables(String)} names both tables
+ *       and views.
  *   <li>Statistics are {@code UNKNOWN}. The planner reads only a row count, asks on every lookup,
  *       and BigQuery's count excludes the streaming buffer.
  *   <li>Every mutating method throws {@link UnsupportedOperationException}; tables are created by
@@ -290,7 +293,10 @@ final class BigQueryCatalog extends AbstractReadOnlyCatalog<BigQuery> {
         return CatalogTable.newBuilder()
                 .schema(flinkSchema)
                 .comment(table.getDescription())
-                .options(tableOptions(tablePath, isView(definition)))
+                .options(
+                        isView(definition)
+                                ? viewOptions(tablePath, viewLocation(tablePath))
+                                : tableOptions(tablePath))
                 .build();
     }
 
@@ -328,16 +334,47 @@ final class BigQueryCatalog extends AbstractReadOnlyCatalog<BigQuery> {
                 || definition.getType() == TableDefinition.Type.MATERIALIZED_VIEW;
     }
 
-    private Map<String, String> tableOptions(ObjectPath tablePath, boolean view) {
+    /**
+     * Returns the location a query over the view runs in: its dataset's, which is where every table
+     * a view names has to be.
+     */
+    private String viewLocation(ObjectPath tablePath) {
+        Dataset dataset = dataset(tablePath.getDatabaseName());
+        if (dataset == null) {
+            throw new CatalogException(
+                    "The dataset of BigQuery view '" + qualified(tablePath) + "' was not found.");
+        }
+        // Blank as well as null: the client library's dataset builder stores a null location as
+        // google-http-client's null sentinel, which is an empty string.
+        if (StringUtils.isNullOrWhitespaceOnly(dataset.getLocation())) {
+            throw new CatalogException(
+                    "The dataset of BigQuery view '"
+                            + qualified(tablePath)
+                            + "' reports no location, which the query job that materializes the"
+                            + " view needs.");
+        }
+        return dataset.getLocation();
+    }
+
+    /** Returns the options of a resolved table that is not a view. */
+    private Map<String, String> tableOptions(ObjectPath tablePath) {
         Map<String, String> options = new LinkedHashMap<>();
         options.put("connector", BigQueryDynamicTableFactory.IDENTIFIER);
         options.put(BigQueryConnectorOptions.PROJECT.key(), project);
         options.put(BigQueryConnectorOptions.DATASET.key(), tablePath.getDatabaseName());
         options.put(BigQueryConnectorOptions.TABLE.key(), tablePath.getObjectName());
         options.putAll(carriedOptions);
-        if (view) {
-            options.put(BigQueryConnectorOptions.SCAN_MATERIALIZE_VIEWS.key(), "true");
-        }
+        return options;
+    }
+
+    /**
+     * Returns the options of a resolved view: a table's, plus the materialization a read of it runs
+     * and the location that query job runs in.
+     */
+    private Map<String, String> viewOptions(ObjectPath tablePath, String location) {
+        Map<String, String> options = tableOptions(tablePath);
+        options.put(BigQueryConnectorOptions.SCAN_MATERIALIZE_VIEWS.key(), "true");
+        options.put(BigQueryConnectorOptions.SCAN_QUERY_LOCATION.key(), location);
         return options;
     }
 

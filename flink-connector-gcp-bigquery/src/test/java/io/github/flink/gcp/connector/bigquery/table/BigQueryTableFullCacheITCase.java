@@ -300,6 +300,7 @@ class BigQueryTableFullCacheITCase extends AbstractBigQuerySourceEmulatorITCase 
                         + " 'scan.parent-project' = '"
                         + PROJECT
                         + "', 'scan.query' = 'SELECT 1 AS id, \"x\" AS name',"
+                        + " 'scan.query-location' = 'US',"
                         + " 'emulator-endpoint' = '"
                         + grpcEndpoint()
                         + "', 'emulator-rest-endpoint' = '"

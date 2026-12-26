@@ -65,10 +65,21 @@ class BigQueryCatalogITCase extends AbstractBigQuerySourceEmulatorITCase {
     private static final String OTHER_DATASET = "catalog_other";
     private static final String RESULT_DATASET = "catalog_results";
 
+    /**
+     * Holds the view: the emulator reports no location for the dataset it is started with, and the
+     * catalog sets a view's query location from its dataset's, as every dataset reports one on the
+     * service.
+     */
+    private static final String VIEW_DATASET = "catalog_views";
+
     @BeforeAll
     static void seed() throws Exception {
         restClient.create(DatasetInfo.of(DatasetId.of(PROJECT, OTHER_DATASET)));
         restClient.create(DatasetInfo.of(DatasetId.of(PROJECT, RESULT_DATASET)));
+        restClient.create(
+                DatasetInfo.newBuilder(DatasetId.of(PROJECT, VIEW_DATASET))
+                        .setLocation("US")
+                        .build());
         createTable(
                 PEOPLE,
                 Field.newBuilder("id", StandardSQLTypeName.INT64)
@@ -381,7 +392,7 @@ class BigQueryCatalogITCase extends AbstractBigQuerySourceEmulatorITCase {
         String view = "catalog_people_view";
         restClient.create(
                 TableInfo.of(
-                        TableId.of(PROJECT, DATASET, view),
+                        TableId.of(PROJECT, VIEW_DATASET, view),
                         ViewDefinition.of(
                                 "SELECT name FROM `"
                                         + PROJECT
@@ -393,8 +404,8 @@ class BigQueryCatalogITCase extends AbstractBigQuerySourceEmulatorITCase {
         TableEnvironment table = batch();
         table.executeSql("USE CATALOG bq");
 
-        assertThat(firstColumn(table, "SHOW TABLES")).contains(view);
-        assertThat(firstColumn(table, "SHOW VIEWS")).doesNotContain(view);
+        assertThat(firstColumn(table, "SHOW TABLES FROM " + VIEW_DATASET)).contains(view);
+        assertThat(firstColumn(table, "SHOW VIEWS FROM " + VIEW_DATASET)).doesNotContain(view);
         // The emulator's Storage Read serves a view directly, so the rows alone would pass
         // without materialization; the query job's result table in the named dataset is what
         // shows the read went through it.
@@ -403,6 +414,8 @@ class BigQueryCatalogITCase extends AbstractBigQuerySourceEmulatorITCase {
                         firstColumn(
                                 table,
                                 "SELECT name FROM "
+                                        + VIEW_DATASET
+                                        + "."
                                         + view
                                         + " /*+ OPTIONS('scan.query-result-dataset' = '"
                                         + RESULT_DATASET

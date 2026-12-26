@@ -46,9 +46,11 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -148,6 +150,7 @@ class BigQueryQuerySourceRealGcpITCase {
                                 BigQuerySource.<GenericRecord>builder()
                                         .table(RealTables.destination(VIEW))
                                         .materializeViews()
+                                        .queryLocation(RealBigQuery.datasetLocation())
                                         .selectedFields("id")
                                         .deserializer(
                                                 BigQueryRowDeserializationSchema.genericRecord(
@@ -175,6 +178,7 @@ class BigQueryQuerySourceRealGcpITCase {
                                 BigQuerySource.<GenericRecord>builder()
                                         .table(RealTables.destination(TABLE))
                                         .materializeViews()
+                                        .queryLocation(RealBigQuery.datasetLocation())
                                         .deserializer(
                                                 BigQueryRowDeserializationSchema.genericRecord(
                                                         READER_SCHEMA))
@@ -233,10 +237,11 @@ class BigQueryQuerySourceRealGcpITCase {
                 new QuerySpec(
                         "SELECT id FROM " + RealBigQuery.tablePath(TABLE) + " WHERE id < 3",
                         RealBigQuery.project(),
-                        // The location is load-bearing, not configuration hygiene: without it the
-                        // second attempt's jobs.get sees only the US multi-region and this
-                        // dataset is regional — the measurement that made queryLocation(...) a
-                        // requirement of the reuse knob.
+                        // Required, and load-bearing here: without it the second attempt's
+                        // jobs.get does not find a job in a single region, and this dataset is one
+                        // —
+                        // the measurement that made queryLocation(...) a requirement of the reuse
+                        // knob, and later of every query source.
                         RealBigQuery.datasetLocation(),
                         null);
         QuerySpec reusable =
@@ -299,19 +304,46 @@ class BigQueryQuerySourceRealGcpITCase {
     @Test
     void readsAViewThroughAQueryWithTheReuseKnobOn() throws Exception {
         // The production path end to end: the enumerator derives the id from the real job's
-        // name — whatever the local environment called it, read out of the metric variables —
-        // and BigQuery accepts the sanitised form. The rows prove the session read the landed
-        // table; the id acceptance is the half no unit test can claim.
-        assertThat(
-                        read(
-                                builder ->
-                                        builder.queryLocation(RealBigQuery.datasetLocation())
-                                                .reuseQueryResultWithin(Duration.ofHours(1))))
+        // name, read out of the metric variables, and BigQuery accepts the sanitised form. The
+        // rows prove the session read the landed table, but they would be the same under the
+        // random id the enumerator falls back to when it finds no job name; the job under the
+        // derived id is what shows the name was read and the id accepted, the half no unit test
+        // can claim. A unique name keeps earlier runs' jobs out of it.
+        String jobName = "query-source-reuse-it-" + UUID.randomUUID();
+        Duration window = Duration.ofHours(1);
+        QuerySpec spec =
+                new QuerySpec(
+                        "SELECT id FROM " + RealBigQuery.tablePath(VIEW),
+                        RealBigQuery.project(),
+                        RealBigQuery.datasetLocation(),
+                        null);
+        long before = System.currentTimeMillis();
+
+        assertThat(read(jobName, builder -> builder.reuseQueryResultWithin(window)))
                 .containsExactlyInAnyOrderElementsOf(expected());
+
+        // The enumerator derived its id at some instant in between, so in one of two windows.
+        long after = System.currentTimeMillis();
+        assertThat(
+                        Stream.of(before, after)
+                                .map(
+                                        now ->
+                                                QueryJobIdentity.of(jobName, spec, window, now)
+                                                        .getCurrentJobId())
+                                .distinct())
+                .as("a job under the id derived from the job name %s", jobName)
+                .anyMatch(RealBigQuery::jobExists);
     }
 
     /** Runs a job reading the view through a query, with the given knobs applied. */
     private static List<Long> read(UnaryOperator<BigQuerySourceBuilder<GenericRecord>> customizer)
+            throws Exception {
+        return read("bigquery-query-source-it", customizer);
+    }
+
+    /** Runs a job of the given name reading the view through a query, with the knobs applied. */
+    private static List<Long> read(
+            String jobName, UnaryOperator<BigQuerySourceBuilder<GenericRecord>> customizer)
             throws Exception {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.setParallelism(2);
@@ -319,6 +351,7 @@ class BigQueryQuerySourceRealGcpITCase {
                 BigQuerySource.<GenericRecord>builder()
                         .query("SELECT id FROM " + RealBigQuery.tablePath(VIEW))
                         .parentProject(RealBigQuery.project())
+                        .queryLocation(RealBigQuery.datasetLocation())
                         .deserializer(
                                 BigQueryRowDeserializationSchema.genericRecord(READER_SCHEMA));
 
@@ -328,7 +361,7 @@ class BigQueryQuerySourceRealGcpITCase {
                                 customizer.apply(builder).build(),
                                 WatermarkStrategy.noWatermarks(),
                                 "bigquery")
-                        .executeAndCollect()) {
+                        .executeAndCollect(jobName)) {
             records.forEachRemaining(row -> ids.add((Long) row.get("id")));
         }
         return ids;

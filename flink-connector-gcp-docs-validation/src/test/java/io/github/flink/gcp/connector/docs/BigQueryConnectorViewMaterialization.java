@@ -31,6 +31,7 @@ final class BigQueryConnectorViewMaterialization {
         BigQuerySource.<GenericRecord>builder()
                 .table(TableDestination.of("my-project", "my_dataset", "active_accounts"))
                 .materializeViews()
+                .queryLocation("US")
                 .deserializer(BigQueryRowDeserializationSchema.genericRecord(schema))
                 .build();
         // end::bigquery-connector-view-materialization[]
