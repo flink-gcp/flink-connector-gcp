@@ -31,7 +31,9 @@ import io.github.flink.gcp.connector.bigquery.sink.storage.DefaultStreamOptions;
  * and never returns for a row that lands behind it. It does not decide the value a CDC table
  * settles on: every CDC row carries a {@code _CHANGE_SEQUENCE_NUMBER}, and BigQuery applies one
  * primary key's mutations by it (ADR-0193), except where two of a key's mutations carry equal
- * sequences, which BigQuery resolves by ingestion time.
+ * sequences, which BigQuery resolves by ingestion time, and except that an Iceberg managed table
+ * keeps no delete retention window, so a delete that arrives before its row is discarded there
+ * (ADR-0202).
  *
  * <p>BigQuery's CDC documentation states no order among the rows of one append request, and,
  * measured without a sequence, the first of a key's changes in one request won. Equal sequences

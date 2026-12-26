@@ -557,8 +557,8 @@ The writer keeps several append requests in flight, and when one fails it re-sen
 The failure has to be one the writer repairs, such as a transient error or a row-level rejection whose surviving rows it re-sends.
 The job keeps running, and the re-send shows only in the writer's metrics, such as `appendRetries`, and its log.
 
-The order matters to a reader that observes commits, and to a [CDC](#change-data-capture) table only where two changes of one key carry equal [sequences](#what-the-sequence-value-looks-like).
-BigQuery applies one primary key's changes by their sequence, whatever order they commit in, and falls back to ingestion time for equal ones.
+The order matters to a reader that observes commits, and to a [CDC](#change-data-capture) table only where two changes of one key carry equal [sequences](#what-the-sequence-value-looks-like) or, in an Iceberg managed table, where a key's `DELETE` commits before its row.
+BigQuery applies one primary key's changes by their sequence, whatever order they commit in, and falls back to ingestion time for equal ones; an [Iceberg managed table]({{< relref "docs/connectors/datastream/bigquery" >}}#iceberg-managed-tables) keeps no delete retention window, so a `DELETE` that arrives before its row is discarded there.
 A reader can still depend on the commit order of any table: a query over `APPENDS` that keeps the row with the latest `_CHANGE_TIMESTAMP` per key, or a reader that resumes after the highest value it has seen and never returns for a row that lands behind it.
 
 `'sink.ordering-mode' = 'per-table'` makes each sink subtask commit a table's append requests in the order it sent them, so no row commits ahead of a row the subtask received earlier and sent in an earlier request.
@@ -576,7 +576,7 @@ A `STRING` key column the table declares with a collation makes every row its ow
 A `DECIMAL` key with a larger scale than an existing table's parameterized `NUMERIC` or `BIGNUMERIC` key column, such as `DECIMAL(6, 3)` into `NUMERIC(6, 2)`, is rounded by BigQuery, so a row whose value has more fractional digits than the column keeps goes in a request of its own; a table the sink creates takes the Flink type's scale and never meets this.
 The writer keeps the key it read for as long as the table stays open, and a table the sink creates again after it was dropped gets the DDL's `PRIMARY KEY`, which is the one the writer holds.
 A key changed on the BigQuery table while the job runs can go unseen until the job restarts, and requests are split by the old key until then; [Change data capture](#change-data-capture) says how to change one.
-An attempt that timed out on the client can still be committed by the service after a later request, and a restart re-sends the rows written since the last completed checkpoint after the ones that had already landed, in the order the replay delivers them; in a CDC table, BigQuery applies a key's change with the larger sequence, and keeps a delete for two days to resolve one that arrives out of order.
+An attempt that timed out on the client can still be committed by the service after a later request, and a restart re-sends the rows written since the last completed checkpoint after the ones that had already landed, in the order the replay delivers them; in a CDC table, BigQuery applies a key's change with the larger sequence, and keeps a delete for two days to resolve one that arrives out of order, except in an [Iceberg managed table]({{< relref "docs/connectors/datastream/bigquery" >}}#iceberg-managed-tables), which keeps none.
 
 The option belongs to `storage-api-at-least-once` and is rejected with the other two write methods.
 `storage-api-exactly-once` appends with offsets, so a failed append cannot be overtaken by a later one, and `file-loads` makes rows visible one checkpoint commit at a time, the finest order it offers.
