@@ -44,6 +44,7 @@ import io.github.flink.gcp.connector.spanner.source.changestream.debezium.Debezi
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -364,15 +365,6 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
                 .hasMessageContaining("a required row value is absent")
                 .hasMessageContaining("modIndex=1")
                 .hasMessageNotContaining("private");
-        assertThatThrownBy(
-                        () ->
-                                adapter.flatMap(
-                                        input.toBuilder()
-                                                .valueCaptureType(ValueCaptureType.NEW_ROW)
-                                                .build(),
-                                        collector(output)))
-                .hasNoCause()
-                .hasMessageContaining("Debezium envelopes require NEW_ROW_AND_OLD_VALUES");
         List<DataChangeRecord.ColumnType> columns = new ArrayList<>(COMPOSITE);
         columns.set(1, column("op", "{\"code\":\"STRING\"}", false, 2));
         assertThatThrownBy(
@@ -901,6 +893,57 @@ class SpannerChangeStreamRowDataDeserializationSchemaTest {
                                                         null)),
                                         collector(rows)))
                 .isInstanceOf(IOException.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ValueCaptureType.class)
+    void fullModeConvertsOnlyNewRowAndOldValuesCapture(ValueCaptureType capture) throws Exception {
+        assertCaptureCheck(
+                new ChangeStreamRowLayout.Full(),
+                capture,
+                capture == ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                "full changelog mode requires NEW_ROW_AND_OLD_VALUES value capture");
+    }
+
+    @ParameterizedTest
+    @EnumSource(ValueCaptureType.class)
+    void upsertModeConvertsOnlyNewRowCaptures(ValueCaptureType capture) throws Exception {
+        assertCaptureCheck(
+                new ChangeStreamRowLayout.Upsert(null),
+                capture,
+                capture == ValueCaptureType.NEW_ROW
+                        || capture == ValueCaptureType.NEW_ROW_AND_OLD_VALUES,
+                "upsert changelog mode requires NEW_ROW or NEW_ROW_AND_OLD_VALUES value capture");
+    }
+
+    /**
+     * Converts an insert that lists every declared column and sends every value, so the capture
+     * type is the only thing that can refuse it.
+     */
+    private static void assertCaptureCheck(
+            ChangeStreamRowLayout layout,
+            ValueCaptureType capture,
+            boolean accepted,
+            String refusal)
+            throws Exception {
+        SpannerChangeStreamRowDataDeserializationSchema deserializer =
+                deserializer(layout, table(null, "people"));
+        DataChangeRecord change =
+                record(
+                        "people",
+                        ModType.INSERT,
+                        capture,
+                        new Mod("{\"id\":\"1\"}", "{\"name\":\"Ada\"}", "{}"));
+        List<RowData> rows = new ArrayList<>();
+        if (accepted) {
+            deserializer.deserialize(change, collector(rows));
+            assertThat(rows).singleElement().satisfies(row -> assertRow(row, 1L, "Ada"));
+        } else {
+            assertThatThrownBy(() -> deserializer.deserialize(change, collector(rows)))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining(refusal);
+            assertThat(rows).isEmpty();
+        }
     }
 
     @Test

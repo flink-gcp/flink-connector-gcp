@@ -1042,7 +1042,7 @@ class SpannerDynamicTableFactoryTest {
 
     @Test
     void plansAnInsertOnlyEnvelopeWithImageMarkersAndReadableMetadata() {
-        Map<String, String> options = changeStreamOptions("envelope");
+        Map<String, String> options = changeStreamOptions("debezium");
         options.put("json-field-paths", "name");
         options.put("generated-columns", "id");
         var dynamic =
@@ -1075,8 +1075,8 @@ class SpannerDynamicTableFactoryTest {
     }
 
     @Test
-    void refusesInvalidEnvelopeLayoutsAndIncompatibleOptions() {
-        Map<String, String> options = changeStreamOptions("envelope");
+    void refusesInvalidDebeziumLayoutsAndIncompatibleOptions() {
+        Map<String, String> options = changeStreamOptions("debezium");
         Column before = Column.physical("before", IMAGE);
         Column after = Column.physical("after", IMAGE);
         Column op = Column.physical("op", DataTypes.STRING());
@@ -1134,27 +1134,27 @@ class SpannerDynamicTableFactoryTest {
                     .hasStackTraceContaining(entry.getValue());
         }
         assertThatThrownBy(() -> source(withPrimaryKey(), options))
-                .hasStackTraceContaining("envelope does not allow a PRIMARY KEY")
+                .hasStackTraceContaining("debezium does not allow a PRIMARY KEY")
                 .hasStackTraceContaining("Write a CREATE TABLE statement")
                 .hasStackTraceContaining("OPTIONS hint on a catalog table");
         for (String coordinate : List.of("sequence", "commit-timestamp", "mod-number")) {
             String key = "scan.change-stream." + coordinate + "-column";
-            Map<String, String> invalid = changeStreamOptions("envelope");
+            Map<String, String> invalid = changeStreamOptions("debezium");
             invalid.put(key, "id");
             assertThatThrownBy(() -> source(envelope(), invalid))
                     .hasStackTraceContaining(
                             key
-                                    + " is incompatible with scan.change-stream.changelog-mode=envelope");
+                                    + " is incompatible with scan.change-stream.changelog-mode=debezium");
         }
-        Map<String, String> json = changeStreamOptions("envelope");
+        Map<String, String> json = changeStreamOptions("debezium");
         json.put("json-field-paths", "name");
         assertThatThrownBy(
                         () ->
                                 source(
                                         envelope(Column.physical("key_name", DataTypes.STRING())),
                                         json))
-                .hasStackTraceContaining("Envelope key copy 'key_name' maps to JSON");
-        Map<String, String> generated = changeStreamOptions("envelope");
+                .hasStackTraceContaining("Debezium key copy 'key_name' maps to JSON");
+        Map<String, String> generated = changeStreamOptions("debezium");
         generated.put("generated-columns", "id");
         assertThatThrownBy(() -> source(envelope(), generated))
                 .hasStackTraceContaining("Declare key_<column> copies")
@@ -1165,7 +1165,46 @@ class SpannerDynamicTableFactoryTest {
     }
 
     @Test
-    void namesTheEnvelopeOptionAndExplainsHowToReferToImageFields() {
+    void refusesANotNullImageFieldOutsideTheKeyCopies() {
+        DataType image =
+                DataTypes.ROW(
+                        DataTypes.FIELD("id", DataTypes.BIGINT().notNull()),
+                        DataTypes.FIELD("name", DataTypes.STRING().notNull()));
+        Map<String, String> options = changeStreamOptions("debezium");
+        List<Column> columns =
+                List.of(
+                        Column.physical("before", image),
+                        Column.physical("after", image),
+                        Column.physical("op", DataTypes.STRING()),
+                        Column.physical("key_id", DataTypes.BIGINT().notNull()));
+        assertThatThrownBy(() -> source(ResolvedSchema.of(columns), options))
+                .hasStackTraceContaining(
+                        "scan.change-stream.changelog-mode=debezium: image field 'name' is NOT NULL")
+                .hasStackTraceContaining("whenever a change does not send its value")
+                .hasStackTraceContaining("Declare it nullable");
+        // The same field without a key_ copy is not known to be a key, so it is refused too.
+        assertThatThrownBy(() -> source(ResolvedSchema.of(columns.subList(0, 3)), options))
+                .hasStackTraceContaining("image field 'id' is NOT NULL")
+                .hasStackTraceContaining(
+                        "if it is a primary-key column, copy every primary-key column as key_<column>")
+                .hasStackTraceContaining("checked only against records");
+        DataType nullableName =
+                DataTypes.ROW(
+                        DataTypes.FIELD("id", DataTypes.BIGINT().notNull()),
+                        DataTypes.FIELD("name", DataTypes.STRING()));
+        assertThat(
+                        source(
+                                ResolvedSchema.of(
+                                        Column.physical("before", nullableName),
+                                        Column.physical("after", nullableName),
+                                        Column.physical("op", DataTypes.STRING()),
+                                        Column.physical("key_id", DataTypes.BIGINT().notNull())),
+                                options))
+                .isInstanceOf(SpannerChangeStreamDynamicSource.class);
+    }
+
+    @Test
+    void namesTheDebeziumOptionAndExplainsHowToReferToImageFields() {
         for (String option :
                 List.of(
                         "json-field-paths",
@@ -1173,7 +1212,7 @@ class SpannerDynamicTableFactoryTest {
                         "proto-type-names",
                         "enum-type-names",
                         "generated-columns")) {
-            Map<String, String> options = changeStreamOptions("envelope");
+            Map<String, String> options = changeStreamOptions("debezium");
             options.put(
                     option,
                     option.endsWith("-type-names") ? "before.name:example.Name" : "before.name");
@@ -1189,7 +1228,7 @@ class SpannerDynamicTableFactoryTest {
                 (ScanTableSource)
                         source(
                                 envelope(Column.physical("key_name", DataTypes.STRING())),
-                                changeStreamOptions("envelope"));
+                                changeStreamOptions("debezium"));
         var provider =
                 (SourceProvider)
                         dynamic.getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE);

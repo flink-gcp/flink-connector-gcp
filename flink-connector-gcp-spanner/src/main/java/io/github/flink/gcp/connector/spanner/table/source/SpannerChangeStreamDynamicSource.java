@@ -220,7 +220,7 @@ public final class SpannerChangeStreamDynamicSource
     public ChangelogMode getChangelogMode() {
         return switch (layout.mode()) {
             case UPSERT -> CrossVersionChangelogMode.upsert();
-            case ENVELOPE -> ChangelogMode.insertOnly();
+            case DEBEZIUM -> ChangelogMode.insertOnly();
             case FULL ->
                     ChangelogMode.newBuilder()
                             .addContainedKind(RowKind.INSERT)

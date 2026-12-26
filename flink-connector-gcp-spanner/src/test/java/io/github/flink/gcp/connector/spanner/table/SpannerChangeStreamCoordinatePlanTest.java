@@ -77,7 +77,7 @@ class SpannerChangeStreamCoordinatePlanTest {
                     + ")";
 
     @Test
-    void plansEnvelopeWithCommitMetadataAndSourceWatermark() {
+    void plansTheDebeziumModeWithCommitMetadataAndSourceWatermark() {
         TableEnvironment env = TableEnvironment.create(EnvironmentSettings.inStreamingMode());
         env.executeSql(
                 """
@@ -90,7 +90,7 @@ class SpannerChangeStreamCoordinatePlanTest {
                     'connector' = 'spanner', 'project' = 'p', 'instance' = 'i', 'database' = 'd',
                     'table' = 'Orders', 'scan.mode' = 'change-stream',
                     'scan.change-stream.name' = 'changes',
-                    'scan.change-stream.changelog-mode' = 'envelope'
+                    'scan.change-stream.changelog-mode' = 'debezium'
                 )
                 """);
         assertThat(

@@ -208,7 +208,7 @@ Use one [adapter per watched table]({{< relref "docs/connectors/datastream/spann
 | `changeStreamName` | **required** | The stream name written to the envelope |
 | `table` | **required** | Native API table name, including its schema where applicable |
 | `dialect` | `GOOGLE_STANDARD_SQL` | Table matching and type mapping |
-| `imageType` | **required** | Watched columns as a Flink `RowType` |
+| `imageType` | **required** | Watched columns as a Flink `RowType`. Fields outside `primaryKey` become nullable |
 | `primaryKey` | **required** | All primary-key column names in serialization order |
 | `jsonFieldPaths` / `uuidFieldPaths` | Empty lists | STRING image paths carrying JSON or JSONB, or UUID respectively |
 | `protoTypeNames` / `enumTypeNames` | Empty maps | Image paths to fully qualified PROTO or ENUM type names |

@@ -38,7 +38,7 @@ class ConnectorEnumOptionSpellingTest {
 
         assertThat(ChangeStreamChangelogMode.FULL).hasToString("full");
         assertThat(ChangeStreamChangelogMode.UPSERT).hasToString("upsert");
-        assertThat(ChangeStreamChangelogMode.ENVELOPE).hasToString("envelope");
+        assertThat(ChangeStreamChangelogMode.DEBEZIUM).hasToString("debezium");
 
         assertThat(ChangeStreamStartMode.EARLIEST).hasToString("earliest");
         assertThat(ChangeStreamStartMode.LATEST).hasToString("latest");

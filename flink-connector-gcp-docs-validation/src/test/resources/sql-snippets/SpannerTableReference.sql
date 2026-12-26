@@ -128,7 +128,7 @@ WITH (
 )
 -- end::schema-markers[]
 
--- tag::change-stream-envelope[]
+-- tag::change-stream-debezium[]
 CREATE TABLE order_envelopes (
   key_order_id BIGINT,
   `before` ROW<order_id BIGINT, status STRING>,
@@ -144,7 +144,7 @@ CREATE TABLE order_envelopes (
   'table' = 'orders',
   'scan.mode' = 'change-stream',
   'scan.change-stream.name' = 'sales_changes',
-  'scan.change-stream.changelog-mode' = 'envelope'
+  'scan.change-stream.changelog-mode' = 'debezium'
 );
 
 CREATE TABLE order_topic (
@@ -166,4 +166,4 @@ CREATE TABLE order_topic (
 );
 
 INSERT INTO order_topic SELECT * FROM order_envelopes;
--- end::change-stream-envelope[]
+-- end::change-stream-debezium[]

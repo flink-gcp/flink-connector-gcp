@@ -254,12 +254,12 @@ public final class SpannerDynamicTableFactory
                             }
                             yield new ChangeStreamRowLayout.Upsert(coordinateColumns);
                         }
-                        case ENVELOPE -> {
+                        case DEBEZIUM -> {
                             rejectCoordinates(
-                                    context, "scan.change-stream.changelog-mode=envelope");
+                                    context, "scan.change-stream.changelog-mode=debezium");
                             if (key.length != 0) {
                                 throw new ValidationException(
-                                        "scan.change-stream.changelog-mode=envelope does not allow a PRIMARY KEY. Write a CREATE TABLE statement with before and after rows and optional key_<column> copies. An OPTIONS hint on a catalog table retains its PRIMARY KEY.");
+                                        "scan.change-stream.changelog-mode=debezium does not allow a PRIMARY KEY. Write a CREATE TABLE statement with before and after rows and optional key_<column> copies. An OPTIONS hint on a catalog table retains its PRIMARY KEY.");
                             }
                             DebeziumEnvelopeLayout envelope =
                                     new DebeziumEnvelopeLayout(
@@ -271,6 +271,7 @@ public final class SpannerDynamicTableFactory
                                             stream);
                             row = envelope.getImageType();
                             key = envelope.getKeyIndexes();
+                            rejectNotNullImageFieldsOutsideKeyCopies(row, key);
                             yield envelope;
                         }
                     };
@@ -281,7 +282,7 @@ public final class SpannerDynamicTableFactory
                         row,
                         key,
                         layout instanceof DebeziumEnvelopeLayout
-                                ? SpannerTableSchemaConverter.Declaration.ENVELOPE
+                                ? SpannerTableSchemaConverter.Declaration.KEY_COPIES
                                 : SpannerTableSchemaConverter.Declaration.TABLE);
         validateSourceMode(context.getCatalogTable().getOptions(), config, schema);
         checkOpenTelemetryTracing(config);
@@ -430,7 +431,7 @@ public final class SpannerDynamicTableFactory
                     switch (config.get(SpannerConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE)) {
                         case FULL, UPSERT ->
                                 ", which are outside the declared PRIMARY KEY. Declare the table's Spanner primary key";
-                        case ENVELOPE ->
+                        case DEBEZIUM ->
                                 ", which have no key_<column> copies. Declare key_<column> copies for the entire Spanner primary key";
                     };
             throw new ValidationException(
@@ -496,6 +497,30 @@ public final class SpannerDynamicTableFactory
                 SpannerConnectorOptions.SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN,
                 SpannerConnectorOptions.SCAN_CHANGE_STREAM_SEQUENCE_COLUMN,
                 SpannerConnectorOptions.SCAN_CHANGE_STREAM_MOD_NUMBER_COLUMN);
+    }
+
+    /**
+     * Refuses a NOT NULL image field without a {@code key_} copy, because such a field is null
+     * whenever a change does not send its value. The DataStream adapter makes those fields nullable
+     * itself, so only a SQL table can declare one.
+     */
+    private static void rejectNotNullImageFieldsOutsideKeyCopies(RowType image, int[] keyCopies) {
+        Set<Integer> copied = new HashSet<>();
+        for (int index : keyCopies) {
+            copied.add(index);
+        }
+        for (int i = 0; i < image.getFieldCount(); i++) {
+            if (!copied.contains(i) && !image.getTypeAt(i).isNullable()) {
+                throw new ValidationException(
+                        "scan.change-stream.changelog-mode=debezium: image field '"
+                                + image.getFieldNames().get(i)
+                                + "' is NOT NULL, but an image field without a key_<column> copy"
+                                + " is null whenever a change does not send its value. Declare it"
+                                + " nullable or, if it is a primary-key column, copy every"
+                                + " primary-key column as key_<column>; the copies must cover the"
+                                + " whole primary key, which is checked only against records.");
+            }
+        }
     }
 
     /**

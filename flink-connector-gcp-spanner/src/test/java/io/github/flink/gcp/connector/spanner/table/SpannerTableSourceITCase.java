@@ -268,7 +268,7 @@ class SpannerTableSourceITCase extends AbstractSpannerEmulatorITCase {
                     `source` ROW<mod_number INT, `table` STRING>,
                     n INT METADATA FROM 'mod-number' VIRTUAL
                 """
-                        + ddl.substring(ddl.indexOf(") WITH")).replace("'full'", "'envelope'"));
+                        + ddl.substring(ddl.indexOf(") WITH")).replace("'full'", "'debezium'"));
         assertThat(
                         firstRows(
                                 table,

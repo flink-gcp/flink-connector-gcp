@@ -37,6 +37,7 @@ import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 import io.github.flink.gcp.connector.spanner.table.source.DebeziumEnvelopeLayout;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -45,8 +46,11 @@ import java.util.Map;
  * Emits one Debezium-shaped insert per modification of a single watched table. Apply one adapter
  * per table to a stream from {@link SpannerChangeStreamDeserializationSchema#identity()}.
  *
- * <p>Matching records must use {@link ValueCaptureType#NEW_ROW_AND_OLD_VALUES} and carry the
- * configured primary key. Updates include complete images. The source timestamps record commit
+ * <p>Matching records may use any {@link ValueCaptureType} and must carry the configured primary
+ * key. The images hold the key and the values the record sends, so what an update or delete carries
+ * depends on the capture type; under {@link ValueCaptureType#NEW_ROW_AND_OLD_VALUES} an update's
+ * images are complete. A null field outside the key can mean that the record did not send the
+ * value, so the adapter makes those image fields nullable. The source timestamps record commit
  * time, while the outer timestamps record processing time and may change on replay.
  */
 @PublicEvolving
@@ -60,12 +64,11 @@ public final class DebeziumEnvelopeFunction
     private final SpannerChangeStreamDeserializationSchema<RowData> deserializer;
 
     private DebeziumEnvelopeFunction(Builder builder) {
-        imageType = builder.imageType;
         int[] keys =
                 builder.primaryKey.stream()
                         .mapToInt(
                                 name -> {
-                                    int index = imageType.getFieldIndex(name);
+                                    int index = builder.imageType.getFieldIndex(name);
                                     Preconditions.checkArgument(
                                             index >= 0,
                                             "primaryKey(...) names unknown imageType field '%s'.",
@@ -73,6 +76,7 @@ public final class DebeziumEnvelopeFunction
                                     return index;
                                 })
                         .toArray();
+        imageType = nullableOutsideKey(builder.imageType, keys);
         SpannerTableSchemaConverter schema =
                 SpannerTableSchemaConverter.of(
                         imageType,
@@ -97,6 +101,26 @@ public final class DebeziumEnvelopeFunction
                                 schema,
                                 SpannerTableName.ofApiName(builder.table, builder.dialect),
                                 InternalTypeInfo.of(valueType));
+    }
+
+    // A null non-key field means the change did not send that value, so it must be nullable.
+    private static RowType nullableOutsideKey(RowType image, int[] keys) {
+        boolean[] key = new boolean[image.getFieldCount()];
+        for (int index : keys) {
+            key[index] = true;
+        }
+        List<RowType.RowField> fields = new ArrayList<>(image.getFieldCount());
+        for (int i = 0; i < image.getFieldCount(); i++) {
+            RowType.RowField field = image.getFields().get(i);
+            fields.add(
+                    key[i]
+                            ? field
+                            : new RowType.RowField(
+                                    field.getName(),
+                                    field.getType().copy(true),
+                                    field.getDescription().orElse(null)));
+        }
+        return new RowType(image.isNullable(), fields);
     }
 
     /** Starts the configuration for one watched table and its key. */
@@ -179,7 +203,8 @@ public final class DebeziumEnvelopeFunction
         }
 
         /**
-         * Sets the watched columns. Both image rows are made nullable, retaining field nullability.
+         * Sets the watched columns. Both image rows are made nullable, and so is every field
+         * outside {@link #primaryKey(String...)}; key fields keep their nullability.
          */
         public Builder imageType(RowType imageType) {
             this.imageType =

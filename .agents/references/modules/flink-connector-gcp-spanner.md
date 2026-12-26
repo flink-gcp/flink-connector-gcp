@@ -575,13 +575,20 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   copying the complete new row and overlaying the reported old values. Upsert mode accepts
   `NEW_ROW` and `NEW_ROW_AND_OLD_VALUES`, requires the DDL and record primary keys to match, and
   emits key-only deletes.
-- Keep changelog-mode branches exhaustive. In `envelope` mode require
-  `NEW_ROW_AND_OLD_VALUES`, construct complete images once with full mode, and emit one outer
-  insert per mod. Never pair emitted changelog rows. Keep the whole record staged.
+- Keep changelog-mode branches exhaustive. In `debezium` mode accept every value capture type and
+  emit one outer insert per mod (`docs/adr/0221`, owner decisions under
+  [#2567](https://github.com/flink-gcp/flink-connector-gcp/issues/2567)). Build each image
+  from the keys plus the values the record sends, as Debezium does; only an update under
+  `NEW_ROW_AND_OLD_VALUES` lays the old values over the complete new row for its before image.
+  Never pair emitted changelog rows. Keep the whole record staged. Do not reintroduce a capture
+  type restriction for this mode without the owner; the `full` and `upsert` checks are separate.
 - Validate the named envelope layout before building the watched schema from its nullable,
   identical images. Apply type markers to image fields. Refuse SQL primary keys and the three
   upsert coordinate options. Check any `key_` copies as a complete set against record metadata,
   taking their values from the after image or the before image for deletes.
+- A null non-key image field means "not sent", so non-key image fields are always nullable: the SQL
+  layout refuses an image field without a `key_` copy declared NOT NULL and names it, and
+  `DebeziumEnvelopeFunction` widens the fields outside `primaryKey(...)` itself.
 - Keep the source catalogue in `DebeziumEnvelopeLayout` separate from the readable metadata inventory.
   Preserve Spanner's sequence, the original mod number and checked commit epoch units. Sample the
   outer processing timestamps once per record. Never use them for change ordering.
@@ -589,12 +596,19 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   converter as SQL, keep table runtime provided, and confine Kafka, registry and format examples
   and their interoperability tests to docs-validation. Forward key serializer initialization and
   reject null bytes from a wrapped Flink serializer.
-- Validate every declared watched column (image fields in envelope mode) against the
+- Validate every declared watched column (image fields in `debezium` mode) against the
   record's recursive type descriptor. Ignore
   extra watched columns, but fail on missing declared columns, incompatible native types, named
-  type FQNs, capture modes, or absent values needed for a complete row.
-- Keep absent JSON members distinct from explicit JSON null. A missing complete-row value is not a
-  nullable value and must never become SQL null.
+  type FQNs, capture modes, or absent values needed for a complete row. In `debezium` mode every
+  capture type is accepted, and a declared non-key column or value is treated as not sent (null)
+  only where Spanner sends part of a row: a column that an update under `OLD_AND_NEW_VALUES` or
+  `NEW_VALUES` does not list (it lists only the key and changed columns), and before values under
+  a capture type without old values. A column such an update lists must still have its new value and, under
+  `OLD_AND_NEW_VALUES`, its old value, as measured. Every other record lists every watched column,
+  so an absent declared column or value still fails it (owner, #2567); declared key columns must
+  always be present and every listed column keeps its type check.
+- Keep absent JSON members distinct from explicit JSON null. In `full` and `upsert` modes a missing
+  complete-row value is not a nullable value and must never become SQL null.
 - Stage every row from one `DataChangeRecord` before collecting any of them. A malformed later mod
   must not partially emit the record. Failures name sanitized record identity, the mod index and,
   when the converter's own validation refused the record, that check's constant reason

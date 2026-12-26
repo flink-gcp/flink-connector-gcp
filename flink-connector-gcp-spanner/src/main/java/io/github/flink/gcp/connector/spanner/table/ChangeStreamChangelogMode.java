@@ -29,7 +29,7 @@ public enum ChangeStreamChangelogMode {
     UPSERT("upsert"),
 
     /** Emit one insert-only Debezium-shaped envelope per modification. */
-    ENVELOPE("envelope");
+    DEBEZIUM("debezium");
 
     private final String value;
 
