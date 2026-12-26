@@ -25,13 +25,18 @@ import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.ClientMetricsProbe;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.sink.serializer.SpannerMutationSerializationSchema;
 import io.github.flink.gcp.connector.spanner.sink.writer.DefaultSpannerDatabaseAccessFactory;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.context.propagation.ContextPropagators;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -40,6 +45,52 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SpannerSinkBuilderTest {
 
     private static final DatabaseDestination DATABASE = DatabaseDestination.of("p", "i", "d");
+
+    @Test
+    void theResolvedInstanceReachesTheWritersDatabaseAccess() {
+        OpenTelemetry sdk = OpenTelemetry.propagating(ContextPropagators.noop());
+        SpannerSinkConfig<String> config =
+                ((SpannerMutationsSink<String>)
+                                SpannerSink.<String>builder()
+                                        .database(DATABASE)
+                                        .serializer(serializer())
+                                        .build())
+                        .getConfig();
+
+        assertThat(SpannerMutationsSink.databaseAccessFactory(config, null, null, sdk))
+                .extracting("openTelemetry")
+                .isSameAs(sdk);
+    }
+
+    @Test
+    void carriesTheTracingSupplierThroughJobSubmissionAndRejectsANullOne() throws Exception {
+        assertThat(tracing(builder -> builder)).isNull();
+        // The no-argument form's supplier is the global one's enum constant, so it is the same
+        // object after the round trip.
+        assertThat(tracing(SpannerSinkBuilder::enableOpenTelemetryTracing))
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(
+                        tracing(builder -> builder.enableOpenTelemetryTracing(OpenTelemetry::noop))
+                                .get())
+                .isSameAs(OpenTelemetry.noop());
+        assertThatThrownBy(() -> SpannerSink.builder().enableOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("openTelemetrySupplier must not be null");
+    }
+
+    private static OpenTelemetrySupplier tracing(
+            UnaryOperator<SpannerSinkBuilder<String>> customizer) throws Exception {
+        return ((SpannerMutationsSink<String>)
+                        InstantiationUtil.clone(
+                                customizer
+                                        .apply(
+                                                SpannerSink.<String>builder()
+                                                        .database(DATABASE)
+                                                        .serializer(serializer()))
+                                        .build()))
+                .getConfig()
+                .getOpenTelemetrySupplier();
+    }
 
     @Test
     void buildsASinkFromTheTwoRequiredOptions() {
@@ -93,7 +144,7 @@ class SpannerSinkBuilderTest {
                                 "spanner.us-central1.rep.googleapis.com", "endpoint"));
 
         assertThat(config.getEndpoint()).isEqualTo(endpoint);
-        assertThat(SpannerMutationsSink.databaseAccessFactory(config, null, null))
+        assertThat(SpannerMutationsSink.databaseAccessFactory(config, null, null, null))
                 .usingRecursiveComparison()
                 .isEqualTo(
                         new DefaultSpannerDatabaseAccessFactory(
@@ -102,6 +153,7 @@ class SpannerSinkBuilderTest {
                                 endpoint,
                                 null,
                                 true,
+                                null,
                                 null));
     }
 
@@ -281,7 +333,7 @@ class SpannerSinkBuilderTest {
         ClientMetrics metrics = ClientMetricsProbe.create();
 
         assertThat(config.isExportClientMetricsToFlink()).isTrue();
-        assertThat(SpannerMutationsSink.databaseAccessFactory(config, null, metrics))
+        assertThat(SpannerMutationsSink.databaseAccessFactory(config, null, metrics, null))
                 .usingRecursiveComparison()
                 .isEqualTo(
                         new DefaultSpannerDatabaseAccessFactory(
@@ -290,6 +342,7 @@ class SpannerSinkBuilderTest {
                                 config.getEndpoint(),
                                 null,
                                 false,
-                                metrics));
+                                metrics,
+                                null));
     }
 }

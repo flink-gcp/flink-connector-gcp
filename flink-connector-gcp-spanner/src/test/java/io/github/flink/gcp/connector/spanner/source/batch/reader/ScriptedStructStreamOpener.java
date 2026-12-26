@@ -23,6 +23,7 @@ import com.google.cloud.spanner.Struct;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.source.TestStructs;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -110,6 +111,11 @@ public final class ScriptedStructStreamOpener implements StructStreamOpener {
     public void useClientMetrics(@Nullable ClientMetrics clientMetrics) {}
 
     @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        state().tracingInstances.add(openTelemetry);
+    }
+
+    @Override
     public StructStream open(BatchTransactionId batchTransactionId, Partition partition) {
         State state = state();
         state.scopes.add("open stream in scope: " + GrpcEventLoops.inInterruptibleReleases());
@@ -146,6 +152,11 @@ public final class ScriptedStructStreamOpener implements StructStreamOpener {
     /** Returns the partition tokens this opener was asked for, in the order it was asked. */
     public List<String> openedTokens() {
         return new ArrayList<>(state().openedTokens);
+    }
+
+    /** Returns every tracing instance this opener was handed, {@code null} included. */
+    public List<OpenTelemetry> tracingInstances() {
+        return new ArrayList<>(state().tracingInstances);
     }
 
     /** Returns how many times {@link #close()} was called. */
@@ -219,6 +230,7 @@ public final class ScriptedStructStreamOpener implements StructStreamOpener {
         private final Map<String, List<Struct>> rowsByToken;
         private final List<String> openedTokens = new CopyOnWriteArrayList<>();
         private final List<String> scopes = new CopyOnWriteArrayList<>();
+        private final List<OpenTelemetry> tracingInstances = new CopyOnWriteArrayList<>();
         private final AtomicInteger closes = new AtomicInteger();
         private final AtomicInteger streamCloses = new AtomicInteger();
         private final CountDownLatch released = new CountDownLatch(1);

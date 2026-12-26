@@ -52,6 +52,7 @@ import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.table.FullCacheLookupKeys;
 import io.github.flink.gcp.connector.base.table.LookupKeyFilter;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
@@ -106,6 +107,7 @@ public final class SpannerDynamicSource
     @Nullable private final Integer parallelism;
     private final SpannerLookupConfig lookupConfig;
     private final SpannerClientMetricsConfig clientMetrics;
+    private final boolean openTelemetryTracing;
     @Nullable private final SpannerTableLineage lineage;
     private DataType producedDataType;
     @Nullable private int[] projectedFields;
@@ -153,6 +155,8 @@ public final class SpannerDynamicSource
                 config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null),
                 SpannerLookupConfig.from(config),
                 SpannerClientMetricsConfig.from(config),
+                config.getOptional(SpannerConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
+                        .orElse(false),
                 lineage);
     }
 
@@ -190,6 +194,7 @@ public final class SpannerDynamicSource
             @Nullable Integer parallelism,
             SpannerLookupConfig lookupConfig,
             SpannerClientMetricsConfig clientMetrics,
+            boolean openTelemetryTracing,
             @Nullable SpannerTableLineage lineage) {
         this.schema = schema;
         this.database = database;
@@ -211,6 +216,7 @@ public final class SpannerDynamicSource
         this.parallelism = parallelism;
         this.lookupConfig = lookupConfig;
         this.clientMetrics = clientMetrics;
+        this.openTelemetryTracing = openTelemetryTracing;
         this.lineage = lineage;
     }
 
@@ -325,6 +331,9 @@ public final class SpannerDynamicSource
         }
         clientMetrics.applyTo(
                 builder::exportClientMetricsToFlink, builder::exportClientMetricsToCloudMonitoring);
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         return builder;
     }
 
@@ -426,6 +435,7 @@ public final class SpannerDynamicSource
                                     serviceAccountKeyFile,
                                     clientMetrics,
                                     directedReadOptions,
+                                    openTelemetryTracing ? OpenTelemetrySupplier.global() : null,
                                     lookupConfig.getMaxRetries(),
                                     filterState.runtime()));
             return lookupConfig.getCacheType() == LookupCacheType.PARTIAL
@@ -447,6 +457,7 @@ public final class SpannerDynamicSource
                                 serviceAccountKeyFile,
                                 clientMetrics,
                                 directedReadOptions,
+                                openTelemetryTracing ? OpenTelemetrySupplier.global() : null,
                                 lookupConfig.getMaxRetries(),
                                 filterState.runtime()));
         return lookupConfig.getCacheType() == LookupCacheType.PARTIAL
@@ -534,6 +545,7 @@ public final class SpannerDynamicSource
                         parallelism,
                         lookupConfig,
                         clientMetrics,
+                        openTelemetryTracing,
                         lineage);
         copy.projectedFields = projectedFields == null ? null : projectedFields.clone();
         copy.filterState = filterState;
@@ -575,6 +587,7 @@ public final class SpannerDynamicSource
                 && Objects.equals(parallelism, that.parallelism)
                 && lookupConfig.equals(that.lookupConfig)
                 && clientMetrics.equals(that.clientMetrics)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Arrays.equals(projectedFields, that.projectedFields)
                 && filterState.equals(that.filterState);
     }
@@ -603,6 +616,7 @@ public final class SpannerDynamicSource
                 lineage,
                 lookupConfig,
                 clientMetrics,
+                openTelemetryTracing,
                 filterState,
                 Arrays.hashCode(projectedFields));
     }

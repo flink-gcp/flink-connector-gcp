@@ -16,9 +16,12 @@
 
 package io.github.flink.gcp.connector.spanner.source;
 
+import org.apache.flink.api.common.serialization.DeserializationSchema;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.connector.source.Boundedness;
 import org.apache.flink.api.connector.source.SplitEnumerator;
+import org.apache.flink.metrics.testutils.MetricListener;
+import org.apache.flink.runtime.metrics.groups.InternalSourceReaderMetricGroup;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.InstantiationUtil;
 
@@ -29,8 +32,10 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
+import io.github.flink.gcp.connector.spanner.TracingFramework;
 import io.github.flink.gcp.connector.spanner.source.changestream.ChangeStreamPartitionSplit;
 import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecord;
 import io.github.flink.gcp.connector.spanner.source.changestream.Mod;
@@ -41,15 +46,22 @@ import io.github.flink.gcp.connector.spanner.source.changestream.enumerator.Defa
 import io.github.flink.gcp.connector.spanner.source.changestream.enumerator.SpannerChangeStreamCoordinatorClient;
 import io.github.flink.gcp.connector.spanner.source.changestream.reader.DefaultSpannerChangeStreamQueryClientFactory;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerChangeStreamDeserializationSchema;
+import io.github.flink.gcp.connector.testutils.FakeSourceReaderContext;
 import io.github.flink.gcp.connector.testutils.FakeSplitEnumeratorContext;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -58,6 +70,86 @@ class SpannerChangeStreamSourceBuilderTest {
 
     private static final DatabaseDestination DATABASE =
             DatabaseDestination.of("project", "instance", "database");
+
+    /**
+     * The query client factory stops the reader once it has the instance, so no client is needed.
+     */
+    @Test
+    void theReaderResolvesTheTracingSupplierOnceAndCreatingTheEnumeratorDoesNot() {
+        TracingFramework.reset();
+        OpenTelemetry sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build();
+        AtomicInteger calls = new AtomicInteger();
+        List<OpenTelemetry> handedOver = new ArrayList<>();
+        SpannerChangeStreamSourceBuilder<Long> builder =
+                builder()
+                        .queryClientFactory(
+                                (clientMetrics, openTelemetry) -> {
+                                    handedOver.add(openTelemetry);
+                                    throw new IOException("stop here");
+                                });
+        SpannerChangeStreamSource<Long> untraced = builder.build();
+        SpannerChangeStreamSource<Long> traced =
+                builder.enableOpenTelemetryTracing(
+                                () -> {
+                                    calls.incrementAndGet();
+                                    return sdk;
+                                })
+                        .build();
+
+        traced.createEnumerator(new FakeSplitEnumeratorContext<>(1));
+        assertThat(calls).hasValue(0);
+        assertThatThrownBy(() -> traced.createReader(readerContext())).hasMessage("stop here");
+        assertThat(calls).hasValue(1);
+        assertThatThrownBy(() -> untraced.createReader(readerContext())).hasMessage("stop here");
+        assertThat(handedOver).containsExactly(sdk, null);
+    }
+
+    /** A deserializer may build SpannerOptions of its own, which would choose OpenCensus. */
+    @Test
+    void aRefusedTracingInstanceFailsTheReaderBeforeItsDeserializerOpens() {
+        TracingFramework.reset();
+        SpannerChangeStreamSource<Long> source =
+                builder()
+                        .deserializer(new FailsToOpen())
+                        .enableOpenTelemetryTracing(OpenTelemetry::noop)
+                        .build();
+
+        assertThatThrownBy(() -> source.createReader(readerContext()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
+    }
+
+    private static FakeSourceReaderContext readerContext() {
+        return new FakeSourceReaderContext(
+                InternalSourceReaderMetricGroup.mock(new MetricListener().getMetricGroup()));
+    }
+
+    @Test
+    void carriesTheTracingSupplierThroughJobSubmissionAndRejectsANullOne() throws Exception {
+        assertThat(tracing(builder -> builder)).isNull();
+        // The no-argument form's supplier is the global one's enum constant, so it is the same
+        // object after the round trip.
+        assertThat(tracing(SpannerChangeStreamSourceBuilder::enableOpenTelemetryTracing))
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(
+                        tracing(builder -> builder.enableOpenTelemetryTracing(OpenTelemetry::noop))
+                                .get())
+                .isSameAs(OpenTelemetry.noop());
+        assertThatThrownBy(
+                        () -> SpannerChangeStreamSource.builder().enableOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("openTelemetrySupplier must not be null");
+    }
+
+    private static OpenTelemetrySupplier tracing(
+            UnaryOperator<SpannerChangeStreamSourceBuilder<Long>> customizer) throws Exception {
+        return InstantiationUtil.clone(customizer.apply(builder()).build())
+                .getConfig()
+                .getOpenTelemetrySupplier();
+    }
 
     @Test
     void defaultsAndEveryOptionReachTheConfiguration() {
@@ -369,7 +461,17 @@ class SpannerChangeStreamSourceBuilderTest {
                 .build();
     }
 
-    private static final class CommitSecondDeserializer
+    private static final class FailsToOpen extends CommitSecondDeserializer {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public void open(DeserializationSchema.InitializationContext context) {
+            throw new AssertionError("The deserializer was opened first.");
+        }
+    }
+
+    private static class CommitSecondDeserializer
             implements SpannerChangeStreamDeserializationSchema<Long> {
 
         private static final long serialVersionUID = 1L;

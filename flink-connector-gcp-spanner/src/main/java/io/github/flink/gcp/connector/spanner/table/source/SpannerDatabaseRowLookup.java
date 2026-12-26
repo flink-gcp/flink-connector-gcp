@@ -36,14 +36,17 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClientMetrics;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
 import io.github.flink.gcp.connector.spanner.table.SpannerConnectorOptions;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -71,6 +74,9 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
     /** The replicas or regions the lookup's reads go to, or null to leave them to Spanner. */
     @Nullable private final DirectedReadOptions directedReadOptions;
 
+    /** Supplies the instance the lookup's client records its spans into, or null for no spans. */
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
+
     private transient boolean keyColumnDescending;
     @Nullable private transient GrpcEventLoops.LeasedClient<Spanner> spanner;
     @Nullable private transient ClientMetrics clientMetrics;
@@ -91,7 +97,8 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
             SpannerClientMetricsConfig clientMetricsConfig,
             @Nullable SpannerTableName keyOrderTable,
             @Nullable String keyOrderColumn,
-            @Nullable DirectedReadOptions directedReadOptions) {
+            @Nullable DirectedReadOptions directedReadOptions,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.database = database;
         this.table = table;
         this.columns = columns;
@@ -102,6 +109,7 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
         this.keyOrderTable = keyOrderTable;
         this.keyOrderColumn = keyOrderColumn;
         this.directedReadOptions = directedReadOptions;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /**
@@ -118,7 +126,8 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
             SpannerClientMetricsConfig clientMetrics,
-            @Nullable DirectedReadOptions directedReadOptions) {
+            @Nullable DirectedReadOptions directedReadOptions,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         @Nullable String coarseColumn = SpannerLookupKeyEncoder.coarseColumn(schema);
         return new SpannerDatabaseRowLookup(
                 database,
@@ -130,7 +139,8 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
                 clientMetrics,
                 coarseColumn == null ? null : table,
                 coarseColumn,
-                directedReadOptions);
+                directedReadOptions,
+                openTelemetrySupplier);
     }
 
     /** Returns the exact table passed to the Spanner point- and range-read APIs. */
@@ -148,6 +158,9 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
 
     @Override
     public void open(MetricGroup metricGroup) throws Exception {
+        // Resolved once per lookup function, on the TaskManager, before anything opens: a supplier
+        // that fails or returns a no-op instance fails the function with nothing held.
+        OpenTelemetry openTelemetry = SpannerTracing.resolve(openTelemetrySupplier);
         // Before the client exists. A lookup's client creates a session for its database handle
         // and reads each key with a streaming read, synchronous or not; resolving a key column's
         // order adds one query.
@@ -164,7 +177,7 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
                                     SpannerClientMetrics.STREAMING_READ,
                                     SpannerClientMetrics.EXECUTE_STREAMING_SQL);
         }
-        spanner = SpannerClients.open(database, settings());
+        spanner = SpannerClients.open(database, settings(openTelemetry));
         client =
                 spanner.client()
                         .getDatabaseClient(
@@ -179,15 +192,20 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
         }
     }
 
+    /** Resolves tracing as {@link #open(MetricGroup)} does, to inspect what it would build with. */
+    @VisibleForTesting
+    SpannerOptions settings() throws Exception {
+        return settings(SpannerTracing.resolve(openTelemetrySupplier));
+    }
+
     /**
      * Builds the settings the one client is opened on.
      *
-     * <p>Reads the key here rather than caching it, because {@link #open()} is this method's only
-     * production caller and is where this lookup's runtime component starts: the load already
-     * happens exactly once. Tests call it directly to inspect what a component would be built with.
+     * <p>Reads the key here rather than caching it, because {@link #open(MetricGroup)} is this
+     * method's only production caller and is where this lookup's runtime component starts: the load
+     * already happens exactly once.
      */
-    @VisibleForTesting
-    SpannerOptions settings() throws Exception {
+    private SpannerOptions settings(@Nullable OpenTelemetry openTelemetry) throws Exception {
         // The table factory refused the pair before parsing either value under its key. A lookup
         // built here another way parses both first, and ClientEndpoint.of then refuses the pair.
         ClientEndpoint clientEndpoint =
@@ -207,7 +225,8 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
                 SpannerCredentials.load(serviceAccountKeyFile),
                 clientMetrics,
                 clientMetricsConfig.exportToCloudMonitoring(),
-                directedReadOptions);
+                directedReadOptions,
+                openTelemetry);
     }
 
     @Override

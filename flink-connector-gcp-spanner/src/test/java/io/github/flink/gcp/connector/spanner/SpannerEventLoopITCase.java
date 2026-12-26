@@ -255,7 +255,7 @@ class SpannerEventLoopITCase extends AbstractSpannerEmulatorITCase {
                                 null,
                                 true,
                                 null)
-                        .create(null)) {
+                        .create(null, null)) {
             assertThat(readerStarts.anyStarted())
                     .as("a group event loop started while the reader's client is open")
                     .isTrue();

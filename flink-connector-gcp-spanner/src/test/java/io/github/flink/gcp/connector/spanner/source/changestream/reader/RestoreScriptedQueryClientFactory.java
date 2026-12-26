@@ -21,6 +21,7 @@ import io.github.flink.gcp.connector.spanner.source.changestream.ChangeStreamPar
 import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecord;
 import io.github.flink.gcp.connector.spanner.source.changestream.ModType;
 import io.github.flink.gcp.connector.spanner.source.changestream.ValueCaptureType;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -66,7 +67,8 @@ public final class RestoreScriptedQueryClientFactory
     }
 
     @Override
-    public SpannerChangeStreamQueryClient create(@Nullable ClientMetrics clientMetrics) {
+    public SpannerChangeStreamQueryClient create(
+            @Nullable ClientMetrics clientMetrics, @Nullable OpenTelemetry openTelemetry) {
         return new Client(RUNS.get(run));
     }
 

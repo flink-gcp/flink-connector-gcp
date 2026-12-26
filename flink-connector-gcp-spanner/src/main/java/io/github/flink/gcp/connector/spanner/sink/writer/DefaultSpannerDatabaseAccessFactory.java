@@ -33,7 +33,9 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.sink.SpannerWriterOptions;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -67,6 +69,12 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
     @Nullable private final transient ClientMetrics clientMetrics;
 
     /**
+     * The instance the client records its spans into, or {@code null} for no spans. Transient, as
+     * the client metrics are: the writer resolves it.
+     */
+    @Nullable private final transient OpenTelemetry openTelemetry;
+
+    /**
      * Creates the factory.
      *
      * @param database the database to write to
@@ -93,11 +101,12 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
                 endpoint,
                 credentialsOverride,
                 SpannerClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_CLOUD_MONITORING,
+                null,
                 null);
     }
 
     /**
-     * Creates the factory with the client-metrics choices.
+     * Creates the factory with the client-metrics choices and the tracing instance.
      *
      * @param database the database to write to
      * @param writerOptions the writer tuning options
@@ -108,6 +117,8 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
      *     Monitoring export
      * @param clientMetrics the client metrics the client records into, which the database access
      *     closes, or {@code null} to export nothing to Flink
+     * @param openTelemetry the instance the client records its spans into, or {@code null} for no
+     *     spans
      */
     public DefaultSpannerDatabaseAccessFactory(
             DatabaseDestination database,
@@ -115,13 +126,15 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
             ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride,
             boolean exportClientMetricsToCloudMonitoring,
-            @Nullable ClientMetrics clientMetrics) {
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry) {
         this.database = database;
         this.writerOptions = writerOptions;
         this.endpoint = endpoint;
         this.credentialsOverride = credentialsOverride;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.clientMetrics = clientMetrics;
+        this.openTelemetry = openTelemetry;
     }
 
     @Override
@@ -138,7 +151,8 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
                         endpoint,
                         credentialsOverride,
                         clientMetrics,
-                        exportClientMetricsToCloudMonitoring);
+                        exportClientMetricsToCloudMonitoring,
+                        openTelemetry);
         // Re-check at the TaskManager boundary: a Java-serialized options instance can bypass the
         // public builder, and a positive sub-millisecond value becomes the SDK's zero sentinel.
         settings.getSpannerStubSettingsBuilder()
@@ -162,7 +176,7 @@ public final class DefaultSpannerDatabaseAccessFactory implements SpannerDatabas
             TransactionOption[] transactionOptions = transactionOptions(writerOptions);
             return new SpannerServiceAdapter(
                     database.toString(),
-                    client::getDialect,
+                    () -> SpannerTracing.dialect(client),
                     statement -> client.singleUse().executeQuery(statement),
                     groups -> client.batchWriteAtLeastOnce(groups, transactionOptions),
                     () -> SpannerClients.close(spanner, clientMetrics));

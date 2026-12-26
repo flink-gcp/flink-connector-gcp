@@ -36,6 +36,9 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.context.Scope;
 
 import javax.annotation.Nullable;
 
@@ -87,6 +90,9 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
      */
     @Nullable private transient volatile ClientMetrics clientMetrics;
 
+    /** The instance the client records its spans into, or {@code null} for no spans. */
+    @Nullable private transient volatile OpenTelemetry openTelemetry;
+
     private transient volatile boolean closed;
 
     /**
@@ -124,8 +130,10 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
                                         database.getProject(),
                                         database.getInstance(),
                                         database.getDatabase()));
-        BatchReadOnlyTransaction transaction =
-                batchClient.batchReadOnlyTransaction(batchTransactionId);
+        BatchReadOnlyTransaction transaction;
+        try (Scope ignored = SpannerTracing.leaveCallersSpan()) {
+            transaction = batchClient.batchReadOnlyTransaction(batchTransactionId);
+        }
         try {
             return new ResultSetStructStream(transaction, transaction.execute(partition));
         } catch (Throwable e) {
@@ -196,9 +204,14 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
         this.clientMetrics = clientMetrics;
     }
 
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        this.openTelemetry = openTelemetry;
+    }
+
     /**
      * Builds settings exposed for verifying that the reader injects its runtime credentials,
-     * client-metrics choices and directed-read options.
+     * client-metrics choices, directed-read options and tracing instance.
      */
     @VisibleForTesting
     SpannerOptions settings() throws IOException {
@@ -208,7 +221,8 @@ public final class BatchClientStructStreamOpener implements StructStreamOpener {
                 credentials,
                 clientMetrics,
                 exportClientMetricsToCloudMonitoring,
-                directedReadOptions);
+                directedReadOptions,
+                openTelemetry);
     }
 
     /**

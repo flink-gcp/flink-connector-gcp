@@ -35,6 +35,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.table.sink.SpannerDynamicSink;
 import io.github.flink.gcp.connector.spanner.table.sink.WriterOptionsMapper;
 import io.github.flink.gcp.connector.spanner.table.source.ChangeStreamCoordinateColumns;
@@ -94,6 +95,7 @@ public final class SpannerDynamicTableFactory
                         SpannerConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         SpannerConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK,
                         SpannerConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING,
+                        SpannerConnectorOptions.OPENTELEMETRY_TRACING_ENABLED,
                         SpannerConnectorOptions.DIRECTED_READ,
                         SpannerConnectorOptions.DIALECT,
                         SpannerConnectorOptions.NAMED_SCHEMA,
@@ -165,6 +167,7 @@ public final class SpannerDynamicTableFactory
         ReadableConfig config = helper.getOptions();
         validateCredentialsMode(config);
         rejectChangeStreamOptions(context.getCatalogTable().getOptions(), "a sink");
+        checkOpenTelemetryTracing(config);
         // After the check that refuses an option outright; see validateEndpoints.
         validateEndpoints(config);
         DataType physicalType = context.getPhysicalRowDataType();
@@ -188,6 +191,9 @@ public final class SpannerDynamicTableFactory
                                 .orElse(null))
                 .parallelism(config.getOptional(FactoryUtil.SINK_PARALLELISM).orElse(null))
                 .clientMetrics(SpannerClientMetricsConfig.from(config))
+                .openTelemetryTracing(
+                        config.getOptional(SpannerConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
+                                .orElse(false))
                 .build(
                         SpannerTableLineage.from(
                                 context.getObjectIdentifier().asSummaryString(), config));
@@ -278,6 +284,7 @@ public final class SpannerDynamicTableFactory
                                 ? SpannerTableSchemaConverter.Declaration.ENVELOPE
                                 : SpannerTableSchemaConverter.Declaration.TABLE);
         validateSourceMode(context.getCatalogTable().getOptions(), config, schema);
+        checkOpenTelemetryTracing(config);
         // After the check that refuses an option outright; see validateEndpoints.
         validateEndpoints(config);
         // Before anything else parses the name, so a malformed one is reported under the key the
@@ -303,6 +310,18 @@ public final class SpannerDynamicTableFactory
                 physicalType,
                 config,
                 SpannerTableLineage.from(context.getObjectIdentifier().asSummaryString(), config));
+    }
+
+    /** Refuses tracing in the SQL connector jar, before the job is submitted. */
+    private static void checkOpenTelemetryTracing(ReadableConfig config) {
+        String refusal =
+                SpannerTracing.optionRefusal(
+                        config.getOptional(SpannerConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
+                                .orElse(false),
+                        SpannerConnectorOptions.OPENTELEMETRY_TRACING_ENABLED);
+        if (refusal != null) {
+            throw new ValidationException(refusal);
+        }
     }
 
     /**

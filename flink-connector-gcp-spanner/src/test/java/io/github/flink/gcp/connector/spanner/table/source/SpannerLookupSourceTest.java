@@ -69,15 +69,20 @@ import com.google.cloud.spanner.Value;
 import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.ClosedEmulator;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.TestDirectedReads;
+import io.github.flink.gcp.connector.spanner.TracingFramework;
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceConfig;
 import io.github.flink.gcp.connector.spanner.source.batch.reader.BatchClientStructStreamOpener;
 import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
 import io.github.flink.gcp.connector.spanner.table.SpannerLookupConfig;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -103,6 +108,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -256,6 +262,7 @@ class SpannerLookupSourceTest {
                         SpannerClientMetricsConfig.unset(),
                         null,
                         null,
+                        null,
                         null);
 
         assertThatThrownBy(() -> lookup.open(new UnregisteredMetricsGroup()))
@@ -279,6 +286,7 @@ class SpannerLookupSourceTest {
                         "localhost",
                         null,
                         SpannerClientMetricsConfig.unset(),
+                        null,
                         null,
                         null,
                         null);
@@ -518,6 +526,7 @@ class SpannerLookupSourceTest {
                         SpannerClientMetricsConfig.unset(),
                         null,
                         null,
+                        null,
                         null);
         MetricListener listener = new MetricListener();
 
@@ -533,6 +542,48 @@ class SpannerLookupSourceTest {
     }
 
     @Test
+    void theLookupHandsTheResolvedInstanceToItsClientSettings() throws Exception {
+        TracingFramework.reset();
+        OpenTelemetry sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build();
+
+        assertThat(lookup(() -> sdk).settings().getOpenTelemetry()).isSameAs(sdk);
+        assertThat(lookup(null).settings().getOpenTelemetry()).isSameAs(OpenTelemetry.noop());
+        MetricListener listener = new MetricListener();
+        AtomicInteger calls = new AtomicInteger();
+        SpannerDatabaseRowLookup opened =
+                lookup(
+                        () -> {
+                            calls.incrementAndGet();
+                            return sdk;
+                        });
+        assertThatThrownBy(() -> opened.open(listener.getMetricGroup()))
+                .isInstanceOf(java.io.IOException.class);
+        opened.close();
+        assertThat(calls).as("calls of the supplier by one open").hasValue(1);
+        assertThatThrownBy(() -> lookup(OpenTelemetry::noop).open(listener.getMetricGroup()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
+    }
+
+    private static SpannerDatabaseRowLookup lookup(@Nullable OpenTelemetrySupplier supplier) {
+        return new SpannerDatabaseRowLookup(
+                DatabaseDestination.of("p", "i", "d"),
+                "people",
+                Collections.singletonList("id"),
+                null,
+                ClosedEmulator.target(),
+                null,
+                SpannerClientMetricsConfig.unset(),
+                null,
+                null,
+                null,
+                supplier);
+    }
+
+    @Test
     void lookupInjectsRuntimeCredentialsIntoClientSettings() throws Exception {
         SpannerDatabaseRowLookup lookup =
                 new SpannerDatabaseRowLookup(
@@ -543,6 +594,7 @@ class SpannerLookupSourceTest {
                         null,
                         ServiceAccountKeyFiles.create(tempDir).toString(),
                         SpannerClientMetricsConfig.unset(),
+                        null,
                         null,
                         null,
                         null);

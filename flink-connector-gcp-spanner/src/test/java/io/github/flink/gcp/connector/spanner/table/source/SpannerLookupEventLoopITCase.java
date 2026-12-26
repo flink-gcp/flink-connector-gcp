@@ -77,6 +77,7 @@ class SpannerLookupEventLoopITCase extends AbstractSpannerEmulatorITCase {
                         SpannerClientMetricsConfig.unset(),
                         null,
                         null,
+                        null,
                         null);
         try {
             lookup.open(new UnregisteredMetricsGroup());

@@ -41,9 +41,12 @@ import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.source.SpannerReadOperation;
 import io.github.flink.gcp.connector.spanner.source.SpannerReadOperationResolution;
 import io.grpc.Context;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.context.Scope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -147,6 +150,9 @@ public final class BatchClientPartitionPlanner implements PartitionPlanner {
      */
     @Nullable private volatile ClientMetrics clientMetrics;
 
+    /** The instance the client records its spans into, or {@code null} for no spans. */
+    @Nullable private volatile OpenTelemetry openTelemetry;
+
     @GuardedBy("this")
     private boolean closed;
 
@@ -236,7 +242,10 @@ public final class BatchClientPartitionPlanner implements PartitionPlanner {
                         database.getProject(), database.getInstance(), database.getDatabase());
         BatchClient batchClient = opened.client().getBatchClient(databaseId);
         // The handle is closed with the call; cleanup() is not called (see the class javadoc).
-        try (BatchReadOnlyTransaction txn = batchClient.batchReadOnlyTransaction(bound)) {
+        // The scope covers the partitioning calls too, whose RPCs write their request ids and
+        // latencies on the current span.
+        try (Scope ignored = SpannerTracing.leaveCallersSpan();
+                BatchReadOnlyTransaction txn = batchClient.batchReadOnlyTransaction(bound)) {
             // Only a deferred operation needs the database client, whose creation starts a
             // multiplexed session of its own that the handle's close would then wait for.
             SpannerReadOperation resolved =
@@ -403,9 +412,14 @@ public final class BatchClientPartitionPlanner implements PartitionPlanner {
         this.clientMetrics = clientMetrics;
     }
 
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        this.openTelemetry = openTelemetry;
+    }
+
     /**
      * Builds settings exposed for verifying that the enumerator injects its runtime credentials,
-     * client-metrics choices and directed-read options.
+     * client-metrics choices, directed-read options and tracing instance.
      */
     @VisibleForTesting
     SpannerOptions settings() throws IOException {
@@ -415,7 +429,8 @@ public final class BatchClientPartitionPlanner implements PartitionPlanner {
                 credentials,
                 clientMetrics,
                 exportClientMetricsToCloudMonitoring,
-                directedReadOptions);
+                directedReadOptions,
+                openTelemetry);
     }
 
     @GuardedBy("this")

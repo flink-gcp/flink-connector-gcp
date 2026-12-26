@@ -45,6 +45,7 @@ import io.github.flink.gcp.connector.spanner.source.changestream.SpannerChangeSt
 import io.github.flink.gcp.connector.spanner.source.changestream.SpannerChangeStreamRecordFilter;
 import io.github.flink.gcp.connector.spanner.source.changestream.SpannerChangeStreamWatermarkEvent;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerChangeStreamDeserializationSchema;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -224,8 +225,19 @@ public final class SpannerChangeStreamReader<T>
 
     private volatile boolean closed;
 
+    /**
+     * Creates the reader and its client.
+     *
+     * @param context the reader context
+     * @param config the source's configuration
+     * @param openTelemetry the instance the client records spans into, or {@code null} when tracing
+     *     is off
+     * @throws Exception if the client cannot be created
+     */
     public SpannerChangeStreamReader(
-            SourceReaderContext context, SpannerChangeStreamSourceConfig<T> config)
+            SourceReaderContext context,
+            SpannerChangeStreamSourceConfig<T> config,
+            @Nullable OpenTelemetry openTelemetry)
             throws Exception {
         this(
                 context,
@@ -233,7 +245,8 @@ public final class SpannerChangeStreamReader<T>
                 config.getDeserializer(),
                 config.getRecordFilter(),
                 config.getMaxConcurrentQueriesPerSubtask(),
-                config.getQueryClientFactory().create(clientMetrics(context, config)));
+                config.getQueryClientFactory()
+                        .create(clientMetrics(context, config), openTelemetry));
     }
 
     /**

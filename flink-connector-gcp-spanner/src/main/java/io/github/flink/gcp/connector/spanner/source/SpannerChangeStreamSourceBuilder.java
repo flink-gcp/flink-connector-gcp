@@ -28,10 +28,12 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
 import io.github.flink.gcp.connector.base.source.StartPositionResolver;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.DirectedReadOptionsChecks;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.source.changestream.SpannerChangeStreamRecordFilter;
 import io.github.flink.gcp.connector.spanner.source.changestream.enumerator.DefaultSpannerChangeStreamCoordinatorClientFactory;
 import io.github.flink.gcp.connector.spanner.source.changestream.enumerator.SpannerChangeStreamCoordinatorClientFactory;
@@ -113,6 +115,7 @@ public final class SpannerChangeStreamSourceBuilder<T> {
             SpannerClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_FLINK;
     private boolean exportClientMetricsToCloudMonitoring =
             SpannerClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_CLOUD_MONITORING;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
 
     SpannerChangeStreamSourceBuilder() {}
 
@@ -599,12 +602,51 @@ public final class SpannerChangeStreamSourceBuilder<T> {
     }
 
     /**
+     * Enables OpenTelemetry tracing of the Spanner client's calls, recording into the global
+     * OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public SpannerChangeStreamSourceBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the Spanner client's calls, recording into the instance the
+     * supplier returns. Optional; when unset the connector hands its client the no-op instance, so
+     * the client records into no OpenTelemetry instance of the application and does not read the
+     * global one.
+     *
+     * <p>Each reader calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider. The coordinator on the JobManager is not
+     * traced and never calls it.
+     *
+     * <p>The client library sends its spans to OpenCensus or to OpenTelemetry, a choice it makes
+     * once per class loader. The connector chooses OpenTelemetry before it builds a client, but
+     * cannot undo a choice of OpenCensus, which other code makes by building {@code SpannerOptions}
+     * first. Each reader then fails to start without calling the supplier; have that code call
+     * {@code SpannerOptions.enableOpenTelemetryTraces()} first.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public SpannerChangeStreamSourceBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Builds the source.
      *
      * @return the source
      * @throws IllegalStateException if a required option was not set, if both sides of a mutually
      *     exclusive filter pair were set, or if a service-account key file or an endpoint was
-     *     combined with an emulator endpoint
+     *     combined with an emulator endpoint, or if tracing is enabled in the {@code
+     *     flink-sql-connector-gcp-spanner} jar
      */
     public SpannerChangeStreamSource<T> build() {
         Preconditions.checkState(database != null, "A database is required: set database(...).");
@@ -629,6 +671,7 @@ public final class SpannerChangeStreamSourceBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        SpannerTracing.checkAvailable(openTelemetrySupplier);
         ClientEndpoint clientEndpoint = ClientEndpoint.of(endpoint, emulatorEndpoint);
         SpannerChangeStreamCoordinatorClientFactory coordinatorFactory =
                 coordinatorClientFactory != null
@@ -676,7 +719,8 @@ public final class SpannerChangeStreamSourceBuilder<T> {
                         boundedTimestamp,
                         coordinatorFactory,
                         readerFactory,
-                        exportClientMetricsToFlink));
+                        exportClientMetricsToFlink,
+                        openTelemetrySupplier));
     }
 
     private static List<Pattern> compilePatterns(Collection<String> patterns, String option) {

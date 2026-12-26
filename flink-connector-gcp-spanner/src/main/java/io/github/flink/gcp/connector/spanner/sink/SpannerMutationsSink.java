@@ -31,6 +31,7 @@ import io.github.flink.gcp.connector.base.lineage.internal.Lineage;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.spanner.SpannerClientMetrics;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.sink.serializer.SingleTableSerializationSchema;
 import io.github.flink.gcp.connector.spanner.sink.writer.CellWeights;
 import io.github.flink.gcp.connector.spanner.sink.writer.DefaultSpannerDatabaseAccessFactory;
@@ -38,6 +39,7 @@ import io.github.flink.gcp.connector.spanner.sink.writer.PrimaryKeys;
 import io.github.flink.gcp.connector.spanner.sink.writer.SpannerDatabaseAccess;
 import io.github.flink.gcp.connector.spanner.sink.writer.SpannerDatabaseAccessFactory;
 import io.github.flink.gcp.connector.spanner.sink.writer.SpannerWriter;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -79,6 +81,9 @@ public class SpannerMutationsSink<T> implements CrossVersionSink<T>, LineageVert
     @Override
     public SinkWriter<T> createWriter(WriterInitContext context) throws IOException {
         GoogleCredentials credentials = SpannerCredentials.load(config.getServiceAccountKeyFile());
+        // Before anything opens: a supplier that fails or returns a no-op instance fails the writer
+        // with nothing to release.
+        OpenTelemetry openTelemetry = SpannerTracing.resolve(config.getOpenTelemetrySupplier());
         // Registered here, as the writer opens and before its client exists. The factory hands the
         // client metrics to the database access it creates, which closes them after its client,
         // and a failed creation closes them. Closing only stops the recording, so a failure before
@@ -91,12 +96,13 @@ public class SpannerMutationsSink<T> implements CrossVersionSink<T>, LineageVert
                                 SpannerClientMetrics.EXECUTE_STREAMING_SQL,
                                 SpannerClientMetrics.BATCH_WRITE)
                         : null;
-        return createWriter(context, databaseAccessFactory(config, credentials, clientMetrics));
+        return createWriter(
+                context, databaseAccessFactory(config, credentials, clientMetrics, openTelemetry));
     }
 
     /**
      * Builds the production database access factory from the sink configuration. Separate so that a
-     * test can see each client-metrics choice reach the client's settings.
+     * test can see each client choice reach the client's settings.
      *
      * <p>The writer's client calls three RPCs: {@code CreateSession} for the database handle's
      * multiplexed session, {@code ExecuteStreamingSql} for the dialect and the schema the cell
@@ -106,14 +112,16 @@ public class SpannerMutationsSink<T> implements CrossVersionSink<T>, LineageVert
     static DefaultSpannerDatabaseAccessFactory databaseAccessFactory(
             SpannerSinkConfig<?> config,
             @Nullable GoogleCredentials credentials,
-            @Nullable ClientMetrics clientMetrics) {
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry) {
         return new DefaultSpannerDatabaseAccessFactory(
                 config.getDatabase(),
                 config.getWriterOptions(),
                 config.getEndpoint(),
                 credentials,
                 config.isExportClientMetricsToCloudMonitoring(),
-                clientMetrics);
+                clientMetrics,
+                openTelemetry);
     }
 
     /**

@@ -51,6 +51,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final Integer parallelism;
     private final SpannerClientMetricsConfig clientMetrics;
+    private final boolean openTelemetryTracing;
 
     private SpannerDynamicSink(Builder builder, @Nullable SpannerTableLineage lineage) {
         this.lineage = lineage;
@@ -65,6 +66,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
         this.parallelism = builder.parallelism;
         this.clientMetrics =
                 Preconditions.checkNotNull(builder.clientMetrics, "clientMetrics must not be null");
+        this.openTelemetryTracing = builder.openTelemetryTracing;
     }
 
     public static Builder builder() {
@@ -97,6 +99,9 @@ public final class SpannerDynamicSink implements DynamicTableSink {
         }
         clientMetrics.applyTo(
                 builder::exportClientMetricsToFlink, builder::exportClientMetricsToCloudMonitoring);
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         Sink<RowData> sink = builder.build();
         return SinkV2Provider.of(lineage == null ? sink : lineage.sink(sink), parallelism);
     }
@@ -113,6 +118,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
                 .serviceAccountKeyFile(serviceAccountKeyFile)
                 .parallelism(parallelism)
                 .clientMetrics(clientMetrics)
+                .openTelemetryTracing(openTelemetryTracing)
                 .build(lineage);
     }
 
@@ -139,7 +145,8 @@ public final class SpannerDynamicSink implements DynamicTableSink {
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(parallelism, that.parallelism)
-                && clientMetrics.equals(that.clientMetrics);
+                && clientMetrics.equals(that.clientMetrics)
+                && openTelemetryTracing == that.openTelemetryTracing;
     }
 
     @Override
@@ -154,6 +161,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
                 serviceAccountKeyFile,
                 parallelism,
                 clientMetrics,
+                openTelemetryTracing,
                 lineage);
     }
 
@@ -168,6 +176,7 @@ public final class SpannerDynamicSink implements DynamicTableSink {
         @Nullable private String serviceAccountKeyFile;
         @Nullable private Integer parallelism;
         private SpannerClientMetricsConfig clientMetrics = SpannerClientMetricsConfig.unset();
+        private boolean openTelemetryTracing;
 
         private Builder() {}
 
@@ -213,6 +222,11 @@ public final class SpannerDynamicSink implements DynamicTableSink {
 
         public Builder clientMetrics(SpannerClientMetricsConfig clientMetrics) {
             this.clientMetrics = clientMetrics;
+            return this;
+        }
+
+        public Builder openTelemetryTracing(boolean openTelemetryTracing) {
+            this.openTelemetryTracing = openTelemetryTracing;
             return this;
         }
 

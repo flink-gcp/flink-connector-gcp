@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.spanner.table.source;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.io.GenericInputFormat;
+import org.apache.flink.configuration.Configuration;
 import org.apache.flink.core.io.GenericInputSplit;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.util.Collector;
@@ -30,11 +31,13 @@ import com.google.cloud.spanner.Struct;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceConfig;
 import io.github.flink.gcp.connector.spanner.source.batch.enumerator.PartitionPlan;
 import io.github.flink.gcp.connector.spanner.source.batch.enumerator.PartitionPlanner;
 import io.github.flink.gcp.connector.spanner.source.batch.reader.StructStream;
 import io.github.flink.gcp.connector.spanner.source.batch.reader.StructStreamOpener;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -80,6 +83,11 @@ final class SpannerFullCacheInputFormat extends GenericInputFormat<RowData> {
 
     private final SpannerSourceConfig<RowData> config;
 
+    /** The instance this object's planner and opener record into; never serialized. */
+    @Nullable private transient OpenTelemetry openTelemetry;
+
+    private transient boolean openTelemetryResolved;
+
     @Nullable private transient PartitionPlanner planner;
     @Nullable private transient StructStreamOpener opener;
     @Nullable private transient PartitionPlan plan;
@@ -114,6 +122,30 @@ final class SpannerFullCacheInputFormat extends GenericInputFormat<RowData> {
         }
     }
 
+    /**
+     * Resolves the tracing supplier for this object. Flink configures the format when the lookup's
+     * full cache opens, before it schedules the first load, and again on each copy it deserializes
+     * to read a load. So a no-op instance fails the lookup function's open, rather than the first
+     * load, whose failure Flink records only after lookups may already have read the empty cache
+     * (#2225), and the copy a load reads from resolves its own instance, which the serialized form
+     * cannot carry.
+     */
+    @Override
+    public void configure(Configuration parameters) {
+        super.configure(parameters);
+        resolveOpenTelemetry();
+    }
+
+    /** The instance {@link #configure(Configuration)} resolved, resolving it if it was skipped. */
+    @Nullable
+    private OpenTelemetry resolveOpenTelemetry() {
+        if (!openTelemetryResolved) {
+            openTelemetry = SpannerTracing.resolve(config.getOpenTelemetrySupplier());
+            openTelemetryResolved = true;
+        }
+        return openTelemetry;
+    }
+
     private void openLoad(GenericInputSplit split) throws IOException {
         super.open(split);
         pending = new ArrayDeque<>();
@@ -121,12 +153,15 @@ final class SpannerFullCacheInputFormat extends GenericInputFormat<RowData> {
         try {
             GoogleCredentials credentials =
                     SpannerCredentials.load(config.getServiceAccountKeyFile());
+            OpenTelemetry tracing = resolveOpenTelemetry();
             planner = config.getPlannerFactory().create();
             planner.useCredentials(credentials);
             planner.useClientMetrics(null);
+            planner.useOpenTelemetry(tracing);
             opener = config.getOpener();
             opener.useCredentials(credentials);
             opener.useClientMetrics(null);
+            opener.useOpenTelemetry(tracing);
             plan =
                     planner.plan(
                             config.getReadOperation(),

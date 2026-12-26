@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.spanner.source.changestream.reader;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -39,8 +40,12 @@ public interface SpannerChangeStreamQueryClientFactory extends Serializable {
      *
      * @param clientMetrics the client metrics the owning reader registered, or {@code null} to
      *     export nothing to Flink
+     * @param openTelemetry the instance the owning reader resolved for the client's spans, or
+     *     {@code null} when tracing is off
      * @return the client, owned by the caller
      * @throws Exception if the client cannot be opened
      */
-    SpannerChangeStreamQueryClient create(@Nullable ClientMetrics clientMetrics) throws Exception;
+    SpannerChangeStreamQueryClient create(
+            @Nullable ClientMetrics clientMetrics, @Nullable OpenTelemetry openTelemetry)
+            throws Exception;
 }

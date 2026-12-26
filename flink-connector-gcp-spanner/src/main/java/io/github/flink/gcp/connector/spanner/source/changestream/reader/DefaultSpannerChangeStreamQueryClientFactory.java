@@ -42,7 +42,9 @@ import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.source.changestream.ChangeStreamPartitionSplit;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -99,10 +101,12 @@ public final class DefaultSpannerChangeStreamQueryClientFactory
     }
 
     @Override
-    public SpannerChangeStreamQueryClient create(@Nullable ClientMetrics clientMetrics)
+    public SpannerChangeStreamQueryClient create(
+            @Nullable ClientMetrics clientMetrics, @Nullable OpenTelemetry openTelemetry)
             throws Exception {
         GrpcEventLoops.LeasedClient<Spanner> spanner =
-                SpannerClients.open(database, settings(clientMetrics), clientMetrics);
+                SpannerClients.open(
+                        database, settings(clientMetrics, openTelemetry), clientMetrics);
         try {
             DatabaseClient client =
                     spanner.client()
@@ -114,7 +118,7 @@ public final class DefaultSpannerChangeStreamQueryClientFactory
             return new DefaultClient(
                     spanner,
                     client,
-                    client.getDialect(),
+                    SpannerTracing.dialect(client),
                     changeStreamName,
                     rpcPriority,
                     maxConcurrentQueries,
@@ -127,14 +131,17 @@ public final class DefaultSpannerChangeStreamQueryClientFactory
 
     /** Builds the reader's client settings, exposed for verifying its runtime choices. */
     @VisibleForTesting
-    SpannerOptions settings(@Nullable ClientMetrics clientMetrics) throws IOException {
+    SpannerOptions settings(
+            @Nullable ClientMetrics clientMetrics, @Nullable OpenTelemetry openTelemetry)
+            throws IOException {
         return SpannerClients.settings(
                 database,
                 endpoint,
                 SpannerCredentials.load(serviceAccountKeyFile),
                 clientMetrics,
                 exportClientMetricsToCloudMonitoring,
-                directedReadOptions);
+                directedReadOptions,
+                openTelemetry);
     }
 
     private static final class DefaultClient implements SpannerChangeStreamQueryClient {
