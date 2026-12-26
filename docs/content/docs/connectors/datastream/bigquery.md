@@ -614,6 +614,18 @@ one is probed past to the next retry id. `queryJobsReattached` reports each reus
 refuses as this attempt submits it fails the attempt with BigQuery's error, and the retry probes
 past it.
 
+Another attempt can also submit the same id between this attempt's look-up and its submission. The
+client library usually returns that attempt's job as if this submission had created it, and it
+returns this attempt's own job the same way when the response to the submission was lost and its
+retry found the job. To tell the two apart, each job submitted under the deterministic id carries
+the job label `flink_gcp_submission`, with a value drawn for that submission alone. Under that id, a
+job reporting another value, or none, is another attempt's: it is judged as one the look-up found,
+and a result read from it counts in `queryJobsReattached`. A job reporting this submission's value
+is its own: it is never probed past, and a result read from it counts in `queryJobsSubmitted`. A job
+that falls back to a random id, for want of a job name, carries no label and is always this
+attempt's own. The label is visible on the job and in `INFORMATION_SCHEMA.JOBS` (both measured). It does not
+stop BigQuery from answering the query from its cache (measured).
+
 Its contract is worth stating precisely: **attempts of the same Flink job name and the same query
 configuration inside one window share one query job.** That covers the failover above, and it
 equally covers an intentional redeploy under the same name inside the window — the connector
@@ -4023,8 +4035,8 @@ that loses and regains leadership, starts the counters again from zero.
 | `splitsAssigned` | counter | read streams handed to a reader, on the enumerator |
 | `splitsReturned` | counter | read streams a failed reader gave back, on the enumerator |
 | `readSessionsCreated` | counter | read sessions created, on the enumerator |
-| `queryJobsSubmitted` | counter | query jobs this source submitted, on the enumerator. Registered by every source, so a `0` says this one named a table rather than that nothing registered it |
-| `queryJobsReattached` | counter | re-plans that reused a previous attempt's query job under [`reuseQueryResultWithin`]({{< relref "docs/reference/bigquery" >}}) instead of submitting a new one — each is a query that was not billed again |
+| `queryJobsSubmitted` | counter | query jobs this source's planning created and read, on the enumerator, including one whose submission response was lost and that the client library's retry found. Registered by every source, so, once the source has planned, a `0` beside a `0` of `queryJobsReattached` says this one named a table rather than that nothing registered it |
+| `queryJobsReattached` | counter | re-plans that reused a previous attempt's query job under [`reuseQueryResultWithin`]({{< relref "docs/reference/bigquery" >}}) instead of running the query itself, including one another attempt submitted between this one's look-up and its submission — each is a query that did not run again |
 | `unassignedSplits` | gauge (Flink standard) | read streams not currently held by a reader |
 
 **`readSessionsCreated` is the one to alert on.** It rises by one each time an enumerator's
@@ -4034,7 +4046,7 @@ completed with no restart in between, a further rise means the restore guard fai
 reading a second snapshot of the table; in a run started from a savepoint or a checkpoint that
 recorded the session, any rise does. A rise in `queryJobsSubmitted` at that point is the same failure
 seen from the other side, and on a [query source](#reading-a-query-or-a-view) it also means the query
-has been billed again. Read `queryJobsSubmitted` only beside a `readSessionsCreated` rise: it counts
+has run again, which on-demand pricing bills unless BigQuery answered it from its cache. Read `queryJobsSubmitted` only beside a `readSessionsCreated` rise: it counts
 a query when its result returns, inside the planning call and before the read session is created, so
 a planning call cut short by a restart may count in `queryJobsSubmitted` alone, or, while its query
 was still running, in neither, even where BigQuery had already accepted, and bills, that query.

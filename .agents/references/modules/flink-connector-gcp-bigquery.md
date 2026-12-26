@@ -923,6 +923,15 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   anonymous cache table dropped inside its nominal day — is probed past like a failed link and
   the query runs fresh. Do not remove the check as redundant with the window arithmetic: the
   arithmetic bounds only the tables that expire on schedule.
+- **Whose job a deterministic-id submission met is read from its `flink_gcp_submission` label,
+  never from how `create` answered** (`docs/adr/0089`, revision for #2572). The client library
+  returns a racing attempt's job and this attempt's own lost-response retry alike as created, and a
+  local clock behind the service's lets either through as a 409. A matching value is the
+  submission's own (a failure fails the attempt, #2181); another value or none is another
+  submission's and goes through `adopt`; no configuration counts as own. Look a statusless job up
+  in full before judging it, and keep that look-up outside the `create` handler. Do not drop the
+  label for a creation-time comparison: overlapping inserts defeat it. The label leaves the query
+  cache alone (measured 2026-12-20).
 - **No recovery test against the emulator**, which ignores `ReadRowsRequest.offset` and answers from
   row zero; a green test there proves the opposite. The read-path deviations are pinned by
   `BigQueryEmulatorReadDeviationITCase`, each with a `@Disabled` twin carrying the correct

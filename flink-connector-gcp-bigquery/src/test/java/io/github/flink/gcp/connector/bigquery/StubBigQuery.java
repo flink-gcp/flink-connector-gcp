@@ -109,6 +109,19 @@ public final class StubBigQuery implements BigQuery {
     /** Thrown by the next {@code create} call when set, and consumed by it: later calls succeed. */
     @Nullable public BigQueryException createFailure;
 
+    /**
+     * Whether the job {@link #createFailure} refuses was nonetheless created as submitted, consumed
+     * with it — this submission's own insert, whose response was lost and whose retry met the job —
+     * rather than by another submission, whose job the stub knows nothing about.
+     */
+    public boolean createFailureCreatesJob;
+
+    /**
+     * The labels a job reports in place of the labels it was submitted with, by job name; another
+     * submission's job under that name is modelled this way, as is one carrying none.
+     */
+    public final Map<String, Map<String, String>> reportedLabels = new HashMap<>();
+
     /** Every {@link TableInfo} {@code create(TableInfo)} was called with, in order. */
     public final List<TableInfo> createdTables = new ArrayList<>();
 
@@ -434,6 +447,11 @@ public final class StubBigQuery implements BigQuery {
         if (createFailure != null) {
             BigQueryException failure = createFailure;
             createFailure = null;
+            if (createFailureCreatesJob) {
+                createFailureCreatesJob = false;
+                submittedConfigurations.put(
+                        jobInfo.getJobId().getJob(), jobInfo.getConfiguration());
+            }
             throw failure;
         }
         submittedConfigurations.put(jobInfo.getJobId().getJob(), jobInfo.getConfiguration());
@@ -444,12 +462,32 @@ public final class StubBigQuery implements BigQuery {
     /**
      * What a job under this id reports as its configuration, or {@code null} for the placeholder a
      * caller that never reads one back gets — which is every caller but the query runner.
+     *
+     * <p>A query job keeps its labels through {@link #completedConfiguration}, as a job keeps its
+     * labels when the service fills its destination in: the labels it was submitted with, or its
+     * {@link #reportedLabels} entry in their place.
      */
     @Nullable
     private JobConfiguration configurationOf(JobId jobId) {
-        return completedConfiguration != null
-                ? completedConfiguration
-                : submittedConfigurations.get(jobId.getJob());
+        JobConfiguration submitted = submittedConfigurations.get(jobId.getJob());
+        JobConfiguration reported =
+                completedConfiguration != null ? completedConfiguration : submitted;
+        if (!(reported instanceof QueryJobConfiguration)) {
+            return reported;
+        }
+        if (completedConfiguration instanceof QueryJobConfiguration
+                && ((QueryJobConfiguration) completedConfiguration).getLabels() != null) {
+            throw new IllegalStateException(
+                    "completedConfiguration carries labels, which the stub would replace; script"
+                            + " them through reportedLabels instead.");
+        }
+        Map<String, String> labels =
+                reportedLabels.containsKey(jobId.getJob())
+                        ? reportedLabels.get(jobId.getJob())
+                        : submitted instanceof QueryJobConfiguration
+                                ? ((QueryJobConfiguration) submitted).getLabels()
+                                : null;
+        return ((QueryJobConfiguration) reported).toBuilder().setLabels(labels).build();
     }
 
     @Override

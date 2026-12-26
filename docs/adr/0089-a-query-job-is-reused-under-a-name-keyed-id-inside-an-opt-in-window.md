@@ -18,8 +18,9 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-08-10 (the Flink measurements ran the same day); retry ids uncapped by [#2181]
-  (2026-11-19); the window cap's rationale restated by [#2014] (2026-12-10)
-- Issues: [#477], [#392], [#2181], [#2014]
+  (2026-11-19); the window cap's rationale restated by [#2014] (2026-12-10); whose job a
+  submission met read from a label by [#2572] (2026-12-20)
+- Issues: [#477], [#392], [#2181], [#2014], [#2572]
 - Modules: bigquery (`source`, `source.query`), test-utils
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § Source
 
@@ -114,10 +115,10 @@ table its metadata names — the metadata answers whether or not the table still
 vanished one is probed past exactly like a failed job ([#485]) — then adopts the table, with the
 expiration backstop applied again to a table in a named result dataset. `DONE` with error is
 probed past to `_rN` — underscore, not the load runner's hyphen, because the id doubles as the
-result table's name and a hyphen is illegal there. A create that loses a race answers HTTP 409, and the
-winner's job is adopted as a reuse.
+result table's name and a hyphen is illegal there. A create that loses a race meets the winner's job,
+which is adopted as a reuse; how the runner tells that job from its own is the 2026-12-20 revision's.
 `queryJobsReattached` counts every reuse, separately from `queryJobsSubmitted`, so the latter
-keeps meaning "the query was billed".
+keeps meaning "the query ran here".
 
 ## Consequences
 
@@ -164,7 +165,7 @@ unused id ends it, and the Flink restart strategy decides how often a failing re
 A query that this attempt's own `jobs.insert` returns already failed now fails the attempt with
 BigQuery's error instead of being probed past, since the next id would be refused the same way
 and, without a cap, the walk would submit refused jobs for as long as the attempt lasted.
-A failed job behind a conflict is still probed past within the attempt.
+A failed job another submission left behind a conflict is still probed past within the attempt; how the runner tells whose job it is, the 2026-12-20 revision records.
 
 ## Revision: the cap matches the result table's nominal retention (2026-12-10)
 
@@ -181,8 +182,44 @@ land.
 It matches that figure and guarantees nothing about any one table's lifetime; adopting a finished
 job checks that its table still exists ([#485]).
 
+## Revision: whose job a submission met is read from a label (2026-12-20)
+
+The Decision assumed that a create losing a race answers HTTP 409.
+In google-cloud-bigquery it usually does not reach the runner ([#2572]).
+For a job id the caller names, `BigQueryImpl.create` answers "Already Exists: Job" by fetching the job with only its statistics selected and returning it as if it had been created, when the job's creation time lies between a day ago and the local clock's now.
+It answers this attempt's own retried insert, after a lost response, the same way.
+Under reuse a racing attempt's job is therefore counted as a submission, and if that job had already failed, its missing status sends it to the poll, which fails the attempt instead of probing past it.
+The runner's own 409 branch is not dead either, since a local clock behind the service's lets the conflict through, and a conflict there is just as ambiguous.
+
+No property of the job tells the two submissions apart without help.
+They share the id, the creator and the configuration, a creation time cannot order two inserts that overlap, and request-level fields such as headers are not kept on the job.
+A **submission label** does: each deterministic-id submission carries `flink_gcp_submission` with a value drawn once per `submit` call, which the library's retries of that insert send unchanged.
+Two measurements on 2026-12-20 back it.
+A partial `jobs.get` with the library's field selection returns `configuration`, and with it the labels, but no `status`, because the library always adds `jobReference` and `configuration` to a selection.
+And a query that differs from a cached one only in its labels is still answered from the cache (`cacheHit=true`, no bytes billed, the same anonymous table).
+
+The owner accepted the visible label on the reuse path's jobs, and the measurement, on 2026-12-20, after Codex and Fable 5.2 had each recommended it independently.
+The label is visible on the job and in `INFORMATION_SCHEMA.JOBS` (measured the same day), and it is set only under `reuseQueryResultWithin(...)`, where the alternatives below were worse.
+A creation-time comparison was declined because it misclassifies overlapping inserts even with synchronized clocks.
+Declaring the case undecidable and documenting the miscount was declined because it would also leave the spurious restart in place.
+Retrying the insert only once, so that any absorbed job is another's, was declined because a lost response would then fail planning on a job this attempt created and is billed for.
+
+The following implementation decisions are this change's own, not the owner's.
+A job reporting the submission's value is its own: a failure fails the attempt, as the 2026-11-19 revision requires, through the poll's report, which names the query and holds for a job that failed while running as well as for one refused at submission; a success counts in `queryJobsSubmitted`.
+A job whose configuration reports another value, or no label, is another submission's, including one an older connector version created, and goes through the same adoption judgments as a job the look-up found.
+A job reporting no query configuration, which neither the service nor the library's field selection produces, decides nothing and is taken as the submission's own, because a failure of its own must stop the uncapped walk while another's would merely be probed past.
+A job returned without a status is looked up in full before anything judges it, and a failure of that look-up is never handled as a conflict; a job the look-up finds done needs no poll, and a running one is polled as before.
+Whose job it is stays a label comparison even for a job an ordinary insert returned, which carries the labels too (measured 2026-12-20): treating any job returned with a status as the submission's own would count another attempt's job as its own again if the library's absorber ever fetched the status.
+The random-id path sets no label, since a random id is no other submission's.
+None of this works around [googleapis/google-cloud-java#15650]: traced, the library's absorber still fails before the runner sees the job.
+
+The same review found that `queryJobsSubmitted` was described as "the query was billed".
+A submitted query that BigQuery answers from its cache is not billed, nor is any query under capacity-based pricing, so the descriptions now say the query ran, which on-demand pricing bills unless the cache answered it.
+
 [#392]: https://github.com/flink-gcp/flink-connector-gcp/issues/392
 [#477]: https://github.com/flink-gcp/flink-connector-gcp/issues/477
 [#485]: https://github.com/flink-gcp/flink-connector-gcp/issues/485
 [#2014]: https://github.com/flink-gcp/flink-connector-gcp/issues/2014
 [#2181]: https://github.com/flink-gcp/flink-connector-gcp/issues/2181
+[#2572]: https://github.com/flink-gcp/flink-connector-gcp/issues/2572
+[googleapis/google-cloud-java#15650]: https://github.com/googleapis/google-cloud-java/issues/15650

@@ -22,12 +22,12 @@ import org.apache.flink.util.Preconditions;
 import io.github.flink.gcp.connector.bigquery.sink.TableDestination;
 
 /**
- * What running the query produced: the table the result landed in, and whether it came from a
- * previous attempt's job rather than a fresh submission.
+ * What running the query produced: the table the result landed in, and whether it came from a job
+ * another submission created rather than this attempt's own.
  *
  * <p>The second half exists for the metrics: {@code queryJobsSubmitted} must not count a reuse, or
- * the counter whose value above one is the signal "the query has been billed more than once" would
- * say so exactly when the reuse prevented it.
+ * the counter whose value above one is the signal "the query has run more than once" would say so
+ * exactly when the reuse prevented it.
  */
 @Internal
 public final class QueryResult {
@@ -39,7 +39,8 @@ public final class QueryResult {
      * Creates the result.
      *
      * @param table the table the query's result landed in
-     * @param reattached whether a previous attempt's job was reused instead of submitting a new one
+     * @param reattached whether a job another submission created was reused instead of running the
+     *     query here
      */
     public QueryResult(TableDestination table, boolean reattached) {
         this.table = Preconditions.checkNotNull(table, "table must not be null");
@@ -51,7 +52,7 @@ public final class QueryResult {
         return table;
     }
 
-    /** Returns whether a previous attempt's job was reused instead of submitting a new one. */
+    /** Returns whether a job another submission created was reused instead of running the query. */
     public boolean isReattached() {
         return reattached;
     }

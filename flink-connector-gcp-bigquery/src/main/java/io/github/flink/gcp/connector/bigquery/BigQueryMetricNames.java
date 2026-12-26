@@ -96,13 +96,16 @@ public final class BigQueryMetricNames {
     // query, so a zero reads as "this source named a table" rather than "nothing registered it".
     // A rise after a checkpoint that recorded the session means what such a rise of
     // readSessionsCreated means — the guard that plans once did not hold — and here that also means
-    // the query has been billed again.
+    // the query has run again, which on-demand pricing bills unless BigQuery answered it from its
+    // cache. A job this
+    // planning created counts here even when, after a lost response, the client library's retry met
+    // it as a job that already existed.
     public static final String QUERY_JOBS_SUBMITTED = "queryJobsSubmitted";
 
-    // A re-plan that found a previous attempt's query job under the deterministic reuse id and
-    // adopted it instead of submitting a new one. Counted apart from queryJobsSubmitted so that
-    // counter keeps meaning "the query was billed": a reuse is precisely a billing that did not
-    // happen.
+    // A re-plan that adopted a query job another submission created under the deterministic reuse
+    // id, whether its look-up found the job or its own submission met it, instead of running the
+    // query itself. Counted apart from queryJobsSubmitted so that counter keeps meaning "the query
+    // ran here": a reuse is precisely a run that did not happen.
     public static final String QUERY_JOBS_REATTACHED = "queryJobsReattached";
 
     private BigQueryMetricNames() {}

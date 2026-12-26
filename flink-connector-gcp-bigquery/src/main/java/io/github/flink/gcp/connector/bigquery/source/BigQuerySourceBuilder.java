@@ -306,6 +306,12 @@ public class BigQuerySourceBuilder<T> {
      * successfully has its result table checked, and is read only if that table still exists.
      * {@code queryJobsReattached} reports each reuse.
      *
+     * <p>Each job submitted under its deterministic id carries the job label {@code
+     * flink_gcp_submission}, with a value drawn for that one submission. The label is how the
+     * source tells a job another attempt created under the same id from its own, which the client
+     * library returns the same way. It is visible on the job and in {@code
+     * INFORMATION_SCHEMA.JOBS}, and BigQuery still answers the query from its cache when it can.
+     *
      * <p><b>What it treats as "the same job" is the Flink job name</b>, because the name is the
      * identifier the user controls: rename the job and nothing is reused. The rest of the id is
      * derived — a digest over the query, project, location, result dataset, result key, priority
