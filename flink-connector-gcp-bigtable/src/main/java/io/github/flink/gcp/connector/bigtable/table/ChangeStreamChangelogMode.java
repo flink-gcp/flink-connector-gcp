@@ -26,7 +26,13 @@ public enum ChangeStreamChangelogMode {
     ENVELOPE("envelope"),
 
     /** Decode a complete logical row from one selected cell and emit keyed upserts. */
-    SELECTED_CELL("selected-cell");
+    SELECTED_CELL("selected-cell"),
+
+    /**
+     * Emit insert-only Debezium-compatible records built from the input that {@link
+     * ChangeStreamDebeziumInputMode} selects.
+     */
+    DEBEZIUM("debezium");
 
     private final String value;
 

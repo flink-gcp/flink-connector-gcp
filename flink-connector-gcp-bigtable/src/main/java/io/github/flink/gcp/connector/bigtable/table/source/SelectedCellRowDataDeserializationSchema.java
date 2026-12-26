@@ -21,17 +21,13 @@ import org.apache.flink.api.common.serialization.DeserializationSchema;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
-import org.apache.flink.table.data.utils.JoinedRowData;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.types.RowKind;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.Preconditions;
 
-import io.github.flink.gcp.connector.base.source.SynchronousDeserializationCollector;
-import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
 import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableChangeStreamDeserializationSchema;
-import io.github.flink.gcp.connector.bigtable.table.CellValueCodec;
 import io.github.flink.gcp.connector.bigtable.table.SelectedCellTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
 
@@ -44,9 +40,8 @@ final class SelectedCellRowDataDeserializationSchema
 
     private static final long serialVersionUID = 1L;
 
-    private final DeserializationSchema<RowData> payloadDeserializer;
+    private final SelectedCellDecoder decoder;
     private final SelectedCellMutationClassifier classifier;
-    private final CellValueCodec.FieldDecoder primaryKeyDecoder;
     private final int primaryKeyIndex;
     private final int physicalFieldCount;
     private final int[] payloadPhysicalIndexes;
@@ -63,18 +58,23 @@ final class SelectedCellRowDataDeserializationSchema
             TrailingBytes trailingBytes,
             ChangeStreamReadableMetadata[] metadata,
             TypeInformation<RowData> producedType) {
-        this.payloadDeserializer =
-                Preconditions.checkNotNull(
-                        payloadDeserializer, "payloadDeserializer must not be null");
+        RowType payloadType = (RowType) schema.getPayloadDataType().getLogicalType();
+        this.decoder =
+                new SelectedCellDecoder(
+                        payloadDeserializer,
+                        schema.getPrimaryKeyType(),
+                        trailingBytes,
+                        "primary-key column",
+                        "'decode.trailing-bytes' = '" + trailingBytes + "'",
+                        payloadType.getFieldCount(),
+                        "'value.format' must decode exactly those fields.");
         this.classifier = Preconditions.checkNotNull(classifier, "classifier must not be null");
-        this.primaryKeyDecoder = CellValueCodec.decoder(schema.getPrimaryKeyType(), trailingBytes);
         this.primaryKeyIndex = schema.getPrimaryKeyIndex();
         this.physicalFieldCount =
                 ((RowType) schema.getPhysicalDataType().getLogicalType()).getFieldCount();
         this.payloadPhysicalIndexes = schema.getPayloadPhysicalIndexes();
         this.commitTimestampIndex = schema.getCommitTimestampIndex();
         this.tieBreakerIndex = schema.getTieBreakerIndex();
-        RowType payloadType = (RowType) schema.getPayloadDataType().getLogicalType();
         this.payloadGetters = new RowData.FieldGetter[payloadType.getFieldCount()];
         for (int index = 0; index < payloadGetters.length; index++) {
             payloadGetters[index] = RowData.createFieldGetter(payloadType.getTypeAt(index), index);
@@ -86,7 +86,7 @@ final class SelectedCellRowDataDeserializationSchema
 
     @Override
     public void open(DeserializationSchema.InitializationContext context) throws Exception {
-        payloadDeserializer.open(context);
+        decoder.open(context);
     }
 
     @Override
@@ -102,54 +102,17 @@ final class SelectedCellRowDataDeserializationSchema
                         ? RowKind.UPDATE_AFTER
                         : RowKind.DELETE;
         GenericRowData physical = new GenericRowData(rowKind, physicalFieldCount);
-        byte[] key = mutation.getRowKey().toByteArray();
-        try {
-            physical.setField(primaryKeyIndex, primaryKeyDecoder.decode(key));
-        } catch (RuntimeException e) {
-            // The guard RowToRowDataConverter's row-key decode carries, for the same reason: a row
-            // key is as externally written as a cell, and a fixed-width decoder reading a shorter
-            // key otherwise throws a bare ArrayIndexOutOfBoundsException naming nothing. The key is
-            // escaped rather than decoded as UTF-8, since the question the message asks is whether
-            // the row was written under a different encoding.
-            throw new IOException(
-                    String.format(
-                            "The row key of the row '%s' holds %d byte(s), which the declared"
-                                    + " primary-key column type cannot decode. Was the row written"
-                                    + " under a different encoding?",
-                            RowRanges.format(mutation.getRowKey()), key.length),
-                    e);
-        }
+        physical.setField(primaryKeyIndex, decoder.decodeKey(mutation.getRowKey()));
         if (result.getKind() == SelectedCellMutationClassifier.Kind.UPSERT) {
-            RowData[] payload = new RowData[1];
-            long emittedCount =
-                    SynchronousDeserializationCollector.<RowData, IOException>deserialize(
-                            row -> payload[0] = row,
-                            collector ->
-                                    payloadDeserializer.deserialize(
-                                            Preconditions.checkNotNull(
-                                                            result.getValue(),
-                                                            "an upsert must carry a selected-cell"
-                                                                    + " value")
-                                                    .toByteArray(),
-                                            collector));
-            if (emittedCount != 1) {
-                throw new IOException(
-                        "The selected-cell value format must emit exactly one non-null row, but"
-                                + " emitted "
-                                + emittedCount
-                                + " rows.");
-            }
-            if (payload[0].getRowKind() != RowKind.INSERT) {
-                throw new IOException(
-                        "The selected-cell value format declared an insert-only changelog but"
-                                + " emitted row kind "
-                                + payload[0].getRowKind()
-                                + ".");
-            }
+            RowData payload =
+                    decoder.decodePayload(
+                            Preconditions.checkNotNull(
+                                    result.getValue(),
+                                    "an upsert must carry a selected-cell value"));
             for (int payloadIndex = 0; payloadIndex < payloadGetters.length; payloadIndex++) {
                 physical.setField(
                         payloadPhysicalIndexes[payloadIndex],
-                        payloadGetters[payloadIndex].getFieldOrNull(payload[0]));
+                        payloadGetters[payloadIndex].getFieldOrNull(payload));
             }
         }
         // Filled on a delete as on an upsert: these are the delete's own coordinates, which is
@@ -166,15 +129,7 @@ final class SelectedCellRowDataDeserializationSchema
                     tieBreakerIndex, ChangeStreamReadableMetadata.TIE_BREAKER.read(mutation));
         }
 
-        if (metadata.length == 0) {
-            out.collect(physical);
-            return;
-        }
-        GenericRowData metadataRow = new GenericRowData(metadata.length);
-        for (int index = 0; index < metadata.length; index++) {
-            metadataRow.setField(index, metadata[index].read(mutation));
-        }
-        out.collect(new JoinedRowData(rowKind, physical, metadataRow));
+        out.collect(ChangeStreamReadableMetadata.appendTo(physical, metadata, mutation));
     }
 
     @Override

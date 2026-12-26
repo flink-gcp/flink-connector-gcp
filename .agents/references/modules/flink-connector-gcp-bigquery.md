@@ -50,8 +50,15 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   columns of one row may share a commit timestamp and encode to one sequence; that residual tie is
   documented, and `server_transaction_id` cannot break it because it is a distinguisher, not an
   order.
+- Bigtable ordering (`docs/adr/0226`) reads `ts_ns` and `tie_breaker` from this repository's
+  Debezium-compatible Bigtable records (`connector=bigtable`) and encodes four sections: minutes
+  since the epoch, second within the minute, nanosecond within the second, and tie breaker plus
+  2^31. They must stay byte-identical to the native selected-cell SQL in
+  `BigtableExamples.sql`; `BigtableDebeziumSequenceSqlTest` (docs-validation) evaluates that
+  expression from the resource and compares, signed tie-breaker extremes included. Change the two
+  together or not at all, and do not add a `ts_ms` fallback.
 - **The whole CDC public surface is `@Experimental` while #706 stays open** (`docs/adr/0141`):
-  the upstream resolution shapes what the sequence-number providers receive, so the 12 CDC types
+  the upstream resolution shapes what the sequence-number providers receive, so the 13 CDC types
   sit below `@Public`. The four `BigQuerySinkBuilder` CDC setters are recorded closure
   stops (`docs/adr/0124`).
   The CDC table-provisioning calls `TableInfo.getLabels`/`setLabels` and

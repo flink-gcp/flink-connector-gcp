@@ -18,9 +18,7 @@ package io.github.flink.gcp.connector.bigtable.table.source;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
-import org.apache.flink.table.data.GenericRowData;
 import org.apache.flink.table.data.RowData;
-import org.apache.flink.table.data.utils.JoinedRowData;
 import org.apache.flink.util.Collector;
 import org.apache.flink.util.Preconditions;
 
@@ -56,16 +54,9 @@ final class BigtableChangeStreamMutationRowDataDeserializationSchema
     @Override
     public void deserialize(BigtableChangeStreamMutation mutation, Collector<RowData> out)
             throws IOException {
-        RowData physical = converter.convert(mutation);
-        if (metadata.length == 0) {
-            out.collect(physical);
-            return;
-        }
-        GenericRowData metadataRow = new GenericRowData(metadata.length);
-        for (int index = 0; index < metadata.length; index++) {
-            metadataRow.setField(index, metadata[index].read(mutation));
-        }
-        out.collect(new JoinedRowData(physical.getRowKind(), physical, metadataRow));
+        out.collect(
+                ChangeStreamReadableMetadata.appendTo(
+                        converter.convert(mutation), metadata, mutation));
     }
 
     @Override

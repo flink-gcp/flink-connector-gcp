@@ -65,6 +65,7 @@ import io.github.flink.gcp.connector.bigtable.table.source.BigtableChangeStreamD
 import io.github.flink.gcp.connector.bigtable.table.source.BigtableChangeStreamEnvelopeSchema;
 import io.github.flink.gcp.connector.bigtable.table.source.BigtableDynamicSource;
 import io.github.flink.gcp.connector.bigtable.table.source.ChangeStreamStartPositionMapper;
+import io.github.flink.gcp.connector.bigtable.table.source.DebeziumRowLayout;
 
 import javax.annotation.Nullable;
 
@@ -150,9 +151,12 @@ public class BigtableDynamicTableFactory
                         BigtableConnectorOptions.SCAN_ROW_RANGE_END_OPEN,
                         BigtableConnectorOptions.SCAN_ROW_RANGES,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE,
+                        BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_FAMILY,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_QUALIFIER_BASE64,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_SOURCE_CLUSTER_ID,
+                        BigtableConnectorOptions
+                                .SCAN_CHANGE_STREAM_SELECTED_CELL_GARBAGE_COLLECTION,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_TIE_BREAKER_COLUMN,
                         BigtableConnectorOptions.VALUE_FORMAT,
@@ -411,99 +415,176 @@ public class BigtableDynamicTableFactory
                 config.getOptional(BigtableConnectorOptions.SCAN_CHANGE_STREAM_PARTITION_HANDOFF)
                         .orElse(null);
 
-        if (changelogMode == ChangeStreamChangelogMode.ENVELOPE) {
-            BigtableChangeStreamEnvelopeSchema.validate(physicalDataType);
-            if (context.getPrimaryKeyIndexes().length > 0) {
-                throw new ValidationException(
-                        "A 'bigtable' Change Streams envelope is an insert-only mutation log and"
-                                + " must not declare a primary key.");
-            }
-            checkEnvelopeDecodesNoCell(context);
-            return BigtableChangeStreamDynamicSource.builder()
-                    .lineageTableName(context.getObjectIdentifier().asSummaryString())
-                    .destination(destination)
-                    .appProfileId(appProfileId)
-                    .serviceAccountKeyFile(serviceAccountKeyFile)
-                    .endpoint(config.getOptional(BigtableConnectorOptions.ENDPOINT).orElse(null))
-                    .adminEndpoint(
-                            config.getOptional(BigtableConnectorOptions.ADMIN_ENDPOINT)
-                                    .orElse(null))
-                    .exportClientMetricsToFlink(
-                            config.getOptional(
-                                            BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK)
-                                    .orElse(null))
-                    .exportClientMetricsToCloudMonitoring(
-                            config.getOptional(
-                                            BigtableConnectorOptions
-                                                    .CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING)
-                                    .orElse(null))
-                    .startPosition(startPosition)
-                    .resumeFallback(resumeFallback)
-                    .boundedTimestamp(boundedTimestamp)
-                    .maxConcurrentStreamsPerSubtask(maxConcurrentStreams)
-                    .firstCheckpointTimeout(firstCheckpointTimeout)
-                    .partitionHandoff(partitionHandoff)
-                    .parallelism(parallelism)
-                    .physicalDataType(physicalDataType)
-                    .build();
-        }
+        BigtableChangeStreamDynamicSource.Builder source =
+                BigtableChangeStreamDynamicSource.builder()
+                        .lineageTableName(context.getObjectIdentifier().asSummaryString())
+                        .destination(destination)
+                        .appProfileId(appProfileId)
+                        .serviceAccountKeyFile(serviceAccountKeyFile)
+                        .endpoint(
+                                config.getOptional(BigtableConnectorOptions.ENDPOINT).orElse(null))
+                        .adminEndpoint(
+                                config.getOptional(BigtableConnectorOptions.ADMIN_ENDPOINT)
+                                        .orElse(null))
+                        .exportClientMetricsToFlink(
+                                config.getOptional(
+                                                BigtableConnectorOptions
+                                                        .CLIENT_METRICS_EXPORT_TO_FLINK)
+                                        .orElse(null))
+                        .exportClientMetricsToCloudMonitoring(
+                                config.getOptional(
+                                                BigtableConnectorOptions
+                                                        .CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING)
+                                        .orElse(null))
+                        .startPosition(startPosition)
+                        .resumeFallback(resumeFallback)
+                        .boundedTimestamp(boundedTimestamp)
+                        .maxConcurrentStreamsPerSubtask(maxConcurrentStreams)
+                        .firstCheckpointTimeout(firstCheckpointTimeout)
+                        .partitionHandoff(partitionHandoff)
+                        .parallelism(parallelism);
 
+        switch (changelogMode) {
+            case ENVELOPE:
+                BigtableChangeStreamEnvelopeSchema.validate(physicalDataType);
+                if (context.getPrimaryKeyIndexes().length > 0) {
+                    throw new ValidationException(
+                            "A 'bigtable' Change Streams envelope is an insert-only mutation log"
+                                    + " and must not declare a primary key.");
+                }
+                checkEnvelopeDecodesNoCell(context);
+                return source.physicalDataType(physicalDataType).build();
+            case SELECTED_CELL:
+                checkInsertOnlyFormat(config, decodingFormat, SelectedCellInput.KEYED);
+                SelectedCellTableSchema schema =
+                        SelectedCellTableSchema.of(
+                                physicalDataType,
+                                context.getPrimaryKeyIndexes(),
+                                optionalNonBlank(
+                                        config,
+                                        BigtableConnectorOptions
+                                                .SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN),
+                                optionalNonBlank(
+                                        config,
+                                        BigtableConnectorOptions
+                                                .SCAN_CHANGE_STREAM_TIE_BREAKER_COLUMN));
+                return selectedCell(
+                                source.selectedCellSchema(schema),
+                                config,
+                                decodingFormat,
+                                SelectedCellInput.KEYED)
+                        .build();
+            case DEBEZIUM:
+                ChangeStreamDebeziumInputMode input =
+                        config.getOptional(
+                                        BigtableConnectorOptions
+                                                .SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE)
+                                .orElseThrow(
+                                        () ->
+                                                new ValidationException(
+                                                        String.format(
+                                                                "Option '%s' is required when"
+                                                                        + " '%s' = '%s'. Set it to"
+                                                                        + " 'envelope' or"
+                                                                        + " 'selected-cell'.",
+                                                                BigtableConnectorOptions
+                                                                        .SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE
+                                                                        .key(),
+                                                                BigtableConnectorOptions
+                                                                        .SCAN_CHANGE_STREAM_CHANGELOG_MODE
+                                                                        .key(),
+                                                                ChangeStreamChangelogMode
+                                                                        .DEBEZIUM)));
+                if (context.getPrimaryKeyIndexes().length > 0) {
+                    throw new ValidationException(
+                            String.format(
+                                    "A 'bigtable' Change Streams table with '%s' = '%s' is an"
+                                            + " insert-only log of Debezium records and must not"
+                                            + " declare a primary key.",
+                                    BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE
+                                            .key(),
+                                    ChangeStreamChangelogMode.DEBEZIUM));
+                }
+                checkDebeziumInputOptions(context, input);
+                DebeziumRowLayout layout =
+                        DebeziumRowLayout.of(
+                                input,
+                                (RowType) physicalDataType.getLogicalType(),
+                                destination,
+                                appProfileId);
+                source.physicalDataType(physicalDataType).debeziumLayout(layout);
+                if (input == ChangeStreamDebeziumInputMode.ENVELOPE) {
+                    return source.build();
+                }
+                checkInsertOnlyFormat(config, decodingFormat, SelectedCellInput.DEBEZIUM);
+                return selectedCell(source, config, decodingFormat, SelectedCellInput.DEBEZIUM)
+                        .build();
+            default:
+                throw new IllegalStateException("Unknown changelog mode " + changelogMode);
+        }
+    }
+
+    /**
+     * The two configurations that read the selected-cell protocol, each named in a refusal the way
+     * the user selected it.
+     */
+    private enum SelectedCellInput {
+        KEYED("in Bigtable selected-cell mode", "UPDATE_AFTER and DELETE"),
+        DEBEZIUM(
+                String.format(
+                        "when '%s' = '%s' with '%s' = '%s'",
+                        BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE.key(),
+                        ChangeStreamChangelogMode.DEBEZIUM,
+                        BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE.key(),
+                        ChangeStreamDebeziumInputMode.SELECTED_CELL),
+                "the 'u' and 'd' records");
+
+        private final String configuration;
+        private final String derived;
+
+        SelectedCellInput(String configuration, String derived) {
+            this.configuration = configuration;
+            this.derived = derived;
+        }
+    }
+
+    private static void checkInsertOnlyFormat(
+            ReadableConfig config,
+            DecodingFormat<DeserializationSchema<RowData>> decodingFormat,
+            SelectedCellInput input) {
         if (!decodingFormat.getChangelogMode().equals(ChangelogMode.insertOnly())) {
             throw new ValidationException(
                     String.format(
-                            "Format '%s' must be insert-only in Bigtable selected-cell mode; the"
-                                    + " connector derives UPDATE_AFTER and DELETE from the atomic"
-                                    + " mutation protocol.",
-                            config.get(BigtableConnectorOptions.VALUE_FORMAT)));
+                            "Format '%s' must be insert-only %s; the connector derives %s from the"
+                                    + " atomic mutation protocol.",
+                            config.get(BigtableConnectorOptions.VALUE_FORMAT),
+                            input.configuration,
+                            input.derived));
         }
-        SelectedCellTableSchema schema =
-                SelectedCellTableSchema.of(
-                        physicalDataType,
-                        context.getPrimaryKeyIndexes(),
-                        optionalNonBlank(
-                                config,
-                                BigtableConnectorOptions
-                                        .SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN),
-                        optionalNonBlank(
-                                config,
-                                BigtableConnectorOptions.SCAN_CHANGE_STREAM_TIE_BREAKER_COLUMN));
+    }
+
+    /** Applies the selected-cell group both the keyed changelog and its Debezium output read. */
+    private static BigtableChangeStreamDynamicSource.Builder selectedCell(
+            BigtableChangeStreamDynamicSource.Builder source,
+            ReadableConfig config,
+            DecodingFormat<DeserializationSchema<RowData>> decodingFormat,
+            SelectedCellInput input) {
         String family =
                 requireNonBlank(
-                        config, BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_FAMILY);
+                        config,
+                        BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_FAMILY,
+                        input);
         String qualifier =
                 requireConfigured(
                         config,
-                        BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_QUALIFIER_BASE64);
+                        BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_QUALIFIER_BASE64,
+                        input);
         String sourceClusterId =
                 requireNonBlank(
                         config,
-                        BigtableConnectorOptions
-                                .SCAN_CHANGE_STREAM_SELECTED_CELL_SOURCE_CLUSTER_ID);
-        return BigtableChangeStreamDynamicSource.builder()
-                .lineageTableName(context.getObjectIdentifier().asSummaryString())
-                .destination(destination)
-                .appProfileId(appProfileId)
-                .serviceAccountKeyFile(serviceAccountKeyFile)
-                .endpoint(config.getOptional(BigtableConnectorOptions.ENDPOINT).orElse(null))
-                .adminEndpoint(
-                        config.getOptional(BigtableConnectorOptions.ADMIN_ENDPOINT).orElse(null))
-                .exportClientMetricsToFlink(
-                        config.getOptional(BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK)
-                                .orElse(null))
-                .exportClientMetricsToCloudMonitoring(
-                        config.getOptional(
-                                        BigtableConnectorOptions
-                                                .CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING)
-                                .orElse(null))
-                .startPosition(startPosition)
-                .resumeFallback(resumeFallback)
-                .boundedTimestamp(boundedTimestamp)
-                .maxConcurrentStreamsPerSubtask(maxConcurrentStreams)
-                .firstCheckpointTimeout(firstCheckpointTimeout)
-                .partitionHandoff(partitionHandoff)
-                .parallelism(parallelism)
-                .selectedCellSchema(schema)
-                .decodingFormat(decodingFormat)
+                        BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_SOURCE_CLUSTER_ID,
+                        input);
+        return source.decodingFormat(decodingFormat)
                 .selectedCellFamily(family)
                 .selectedCellQualifier(
                         RowKeyDecoder.decodeBase64(
@@ -511,8 +592,54 @@ public class BigtableDynamicTableFactory
                                         .SCAN_CHANGE_STREAM_SELECTED_CELL_QUALIFIER_BASE64,
                                 qualifier))
                 .selectedCellSourceClusterId(sourceClusterId)
-                .trailingBytes(config.get(BigtableConnectorOptions.DECODE_TRAILING_BYTES))
-                .build();
+                .selectedCellGarbageCollection(
+                        config.get(
+                                BigtableConnectorOptions
+                                        .SCAN_CHANGE_STREAM_SELECTED_CELL_GARBAGE_COLLECTION))
+                .trailingBytes(config.get(BigtableConnectorOptions.DECODE_TRAILING_BYTES));
+    }
+
+    /**
+     * Refuses the options a Debezium input does not read. The envelope input decodes no cell, so
+     * the selected-cell group, {@code value.format} and {@code decode.trailing-bytes} would
+     * configure nothing. Both inputs carry the commit coordinates in {@code source.ts_ns} and
+     * {@code source.tie_breaker} when the {@code source} column declares them, so the coordinate
+     * columns are refused under either.
+     */
+    private static void checkDebeziumInputOptions(
+            Context context, ChangeStreamDebeziumInputMode input) {
+        List<String> coordinates =
+                presentOptionKeys(
+                        context,
+                        Arrays.asList(
+                                BigtableConnectorOptions.SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN,
+                                BigtableConnectorOptions.SCAN_CHANGE_STREAM_TIE_BREAKER_COLUMN));
+        if (!coordinates.isEmpty()) {
+            throw new ValidationException(
+                    String.format(
+                            "Options %s are not valid when '%s' = '%s'. Remove them, and"
+                                    + " declare 'ts_ns' and 'tie_breaker' in the 'source' column"
+                                    + " to read the commit timestamp and tie breaker as"
+                                    + " 'source.ts_ns' and 'source.tie_breaker'.",
+                            String.join(", ", coordinates),
+                            BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE.key(),
+                            ChangeStreamChangelogMode.DEBEZIUM));
+        }
+        if (input == ChangeStreamDebeziumInputMode.SELECTED_CELL) {
+            return;
+        }
+        List<ConfigOption<?>> cellOptions = new ArrayList<>(selectedCellOptions());
+        cellOptions.add(BigtableConnectorOptions.DECODE_TRAILING_BYTES);
+        List<String> present = presentOptionKeys(context, cellOptions);
+        if (!present.isEmpty()) {
+            throw new ValidationException(
+                    String.format(
+                            "Options %s are not valid when '%s' = '%s': the envelope input"
+                                    + " decodes no cell. Remove them.",
+                            String.join(", ", present),
+                            BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE.key(),
+                            ChangeStreamDebeziumInputMode.ENVELOPE));
+        }
     }
 
     /**
@@ -555,17 +682,53 @@ public class BigtableDynamicTableFactory
 
     private static void validateChangeStreamChangelogOptions(
             Context context, ChangeStreamChangelogMode changelogMode) {
-        if (changelogMode == ChangeStreamChangelogMode.SELECTED_CELL) {
+        if (changelogMode != ChangeStreamChangelogMode.DEBEZIUM) {
+            List<String> input =
+                    presentOptionKeys(
+                            context,
+                            Collections.singletonList(
+                                    BigtableConnectorOptions
+                                            .SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE));
+            if (!input.isEmpty()) {
+                throw new ValidationException(
+                        String.format(
+                                "Option %s is valid only when '%s' = '%s'.",
+                                input.get(0),
+                                BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE.key(),
+                                ChangeStreamChangelogMode.DEBEZIUM));
+            }
+        }
+        // The Debezium inputs settle the selected-cell group themselves, once the input is known.
+        if (changelogMode != ChangeStreamChangelogMode.ENVELOPE) {
             return;
+        }
+        List<String> coordinates =
+                presentOptionKeys(
+                        context,
+                        Arrays.asList(
+                                BigtableConnectorOptions.SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN,
+                                BigtableConnectorOptions.SCAN_CHANGE_STREAM_TIE_BREAKER_COLUMN));
+        if (!coordinates.isEmpty()) {
+            throw new ValidationException(
+                    String.format(
+                            "Options %s are valid only when '%s' = '%s'.",
+                            String.join(", ", coordinates),
+                            BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE.key(),
+                            ChangeStreamChangelogMode.SELECTED_CELL));
         }
         List<String> present = presentOptionKeys(context, selectedCellOptions());
         if (!present.isEmpty()) {
             throw new ValidationException(
                     String.format(
-                            "Options %s are valid only when '%s' = '%s'.",
+                            "Options %s are valid only when '%s' = '%s', or when '%s' = '%s' and"
+                                    + " '%s' = '%s'.",
                             String.join(", ", present),
                             BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE.key(),
-                            ChangeStreamChangelogMode.SELECTED_CELL));
+                            ChangeStreamChangelogMode.SELECTED_CELL,
+                            BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE.key(),
+                            ChangeStreamChangelogMode.DEBEZIUM,
+                            BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE.key(),
+                            ChangeStreamDebeziumInputMode.SELECTED_CELL));
         }
     }
 
@@ -590,20 +753,21 @@ public class BigtableDynamicTableFactory
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_FAMILY,
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_QUALIFIER_BASE64,
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_SOURCE_CLUSTER_ID,
+                BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_GARBAGE_COLLECTION,
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN,
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_TIE_BREAKER_COLUMN,
                 BigtableConnectorOptions.VALUE_FORMAT);
     }
 
-    private static String requireConfigured(ReadableConfig config, ConfigOption<String> option) {
+    private static String requireConfigured(
+            ReadableConfig config, ConfigOption<String> option, SelectedCellInput input) {
         return config.getOptional(option)
                 .orElseThrow(
                         () ->
                                 new ValidationException(
                                         String.format(
-                                                "Option '%s' is required in Bigtable"
-                                                        + " selected-cell mode.",
-                                                option.key())));
+                                                "Option '%s' is required %s.",
+                                                option.key(), input.configuration)));
     }
 
     /**
@@ -626,8 +790,9 @@ public class BigtableDynamicTableFactory
         return value;
     }
 
-    private static String requireNonBlank(ReadableConfig config, ConfigOption<String> option) {
-        String value = requireConfigured(config, option);
+    private static String requireNonBlank(
+            ReadableConfig config, ConfigOption<String> option, SelectedCellInput input) {
+        String value = requireConfigured(config, option, input);
         checkNotBlank(value, option);
         return value;
     }
@@ -723,6 +888,7 @@ public class BigtableDynamicTableFactory
     private static List<ConfigOption<?>> changeStreamSourceOptions() {
         List<ConfigOption<?>> options = new ArrayList<>();
         options.add(BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE);
+        options.add(BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE);
         options.addAll(selectedCellOptions());
         options.addAll(
                 Arrays.asList(
@@ -780,7 +946,13 @@ public class BigtableDynamicTableFactory
                         .orElse(null);
         DecodingFormat<DeserializationSchema<RowData>> decodingFormat = null;
         if (scanMode == ScanMode.CHANGE_STREAM
-                && changelogMode == ChangeStreamChangelogMode.SELECTED_CELL) {
+                && (changelogMode == ChangeStreamChangelogMode.SELECTED_CELL
+                        || (changelogMode == ChangeStreamChangelogMode.DEBEZIUM
+                                && config.getOptional(
+                                                        BigtableConnectorOptions
+                                                                .SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE)
+                                                .orElse(null)
+                                        == ChangeStreamDebeziumInputMode.SELECTED_CELL))) {
             decodingFormat =
                     helper.discoverDecodingFormat(
                             DeserializationFormatFactory.class,

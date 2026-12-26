@@ -269,6 +269,123 @@ CREATE TABLE profile_changes (
 );
 -- end::selected-cell-commit-columns[]
 
+-- tag::change-stream-debezium-envelope[]
+CREATE TABLE profile_mutation_records (
+  `before` ROW<
+    row_key BYTES,
+    entries ARRAY<ROW<
+      entry_index INT,
+      kind STRING,
+      family STRING,
+      qualifier ROW<value_type STRING, bytes_value BYTES, long_value BIGINT>,
+      `timestamp` ROW<value_type STRING, bytes_value BYTES, long_value BIGINT>,
+      `value` ROW<value_type STRING, bytes_value BYTES, long_value BIGINT>,
+      delete_range ROW<
+        start_bound STRING,
+        start_micros BIGINT,
+        end_bound STRING,
+        end_micros BIGINT
+      >
+    >>
+  >,
+  `after` ROW<
+    row_key BYTES,
+    entries ARRAY<ROW<
+      entry_index INT,
+      kind STRING,
+      family STRING,
+      qualifier ROW<value_type STRING, bytes_value BYTES, long_value BIGINT>,
+      `timestamp` ROW<value_type STRING, bytes_value BYTES, long_value BIGINT>,
+      `value` ROW<value_type STRING, bytes_value BYTES, long_value BIGINT>,
+      delete_range ROW<
+        start_bound STRING,
+        start_micros BIGINT,
+        end_bound STRING,
+        end_micros BIGINT
+      >
+    >>
+  >,
+  op STRING,
+  `source` ROW<connector STRING, ts_ns BIGINT, tie_breaker INT, mutation_type STRING>,
+  ts_ms BIGINT
+) WITH (
+  'connector' = 'bigtable',
+  'project' = 'my-project',
+  'instance' = 'my-instance',
+  'table' = 'profiles',
+  'scan.mode' = 'change-stream',
+  'scan.app-profile-id' = 'single-cluster-profile',
+  'scan.change-stream.changelog-mode' = 'debezium',
+  'scan.change-stream.debezium.input-mode' = 'envelope'
+);
+
+-- No message key: a row-key key would let compaction discard earlier mutations.
+CREATE TABLE profile_mutation_topic WITH (
+  'connector' = 'kafka',
+  'topic' = 'profile-mutations',
+  'properties.bootstrap.servers' = 'kafka:9092',
+  'value.format' = 'json'
+) LIKE profile_mutation_records (EXCLUDING ALL);
+
+INSERT INTO profile_mutation_topic SELECT * FROM profile_mutation_records;
+-- end::change-stream-debezium-envelope[]
+
+-- tag::change-stream-debezium-selected-cell[]
+CREATE TABLE profile_records (
+  key_profile_id STRING,
+  `before` ROW<profile_id STRING, name STRING, tier STRING>,
+  `after` ROW<profile_id STRING, name STRING, tier STRING>,
+  op STRING,
+  `source` ROW<
+    connector STRING,
+    ts_ns BIGINT,
+    tie_breaker INT,
+    mutation_type STRING,
+    selected_cell_family STRING
+  >,
+  ts_ms BIGINT
+) WITH (
+  'connector' = 'bigtable',
+  'project' = 'my-project',
+  'instance' = 'my-instance',
+  'table' = 'profiles',
+  'scan.mode' = 'change-stream',
+  'scan.app-profile-id' = 'single-cluster-profile',
+  'scan.change-stream.changelog-mode' = 'debezium',
+  'scan.change-stream.debezium.input-mode' = 'selected-cell',
+  'scan.change-stream.selected-cell.family' = 'state',
+  'scan.change-stream.selected-cell.qualifier-base64' = 'Y3VycmVudA==',
+  'scan.change-stream.selected-cell.source-cluster-id' = 'cluster-a',
+  'value.format' = 'json'
+);
+
+CREATE TABLE profile_topic (
+  key_profile_id STRING,
+  `before` ROW<profile_id STRING, name STRING, tier STRING>,
+  `after` ROW<profile_id STRING, name STRING, tier STRING>,
+  op STRING,
+  `source` ROW<
+    connector STRING,
+    ts_ns BIGINT,
+    tie_breaker INT,
+    mutation_type STRING,
+    selected_cell_family STRING
+  >,
+  ts_ms BIGINT
+) WITH (
+  'connector' = 'kafka',
+  'topic' = 'profiles',
+  'properties.bootstrap.servers' = 'kafka:9092',
+  'key.format' = 'json',
+  'key.fields' = 'key_profile_id',
+  'key.fields-prefix' = 'key_',
+  'value.format' = 'json',
+  'value.fields-include' = 'EXCEPT_KEY'
+);
+
+INSERT INTO profile_topic SELECT * FROM profile_records;
+-- end::change-stream-debezium-selected-cell[]
+
 -- tag::application-watermark[]
 commit_timestamp TIMESTAMP_LTZ(3) NOT NULL
   METADATA FROM 'commit-timestamp' VIRTUAL,

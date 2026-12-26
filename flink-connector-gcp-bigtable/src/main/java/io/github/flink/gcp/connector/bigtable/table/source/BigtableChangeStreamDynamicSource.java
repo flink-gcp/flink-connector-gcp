@@ -38,6 +38,8 @@ import io.github.flink.gcp.connector.bigtable.source.BigtableChangeStreamSourceB
 import io.github.flink.gcp.connector.bigtable.source.PartitionHandoff;
 import io.github.flink.gcp.connector.bigtable.table.BigtableConnectorOptions;
 import io.github.flink.gcp.connector.bigtable.table.ChangeStreamChangelogMode;
+import io.github.flink.gcp.connector.bigtable.table.ChangeStreamDebeziumInputMode;
+import io.github.flink.gcp.connector.bigtable.table.SelectedCellGarbageCollection;
 import io.github.flink.gcp.connector.bigtable.table.SelectedCellTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
 
@@ -63,8 +65,9 @@ import java.util.Objects;
  * {@code selectedCellSourceClusterId} two apart — so transposing any two of them compiled.
  *
  * <p>The changelog mode is derived rather than passed: setting {@code selectedCellSchema} selects
- * it, and the builder then requires the rest of the selected-cell group and rejects a {@code
- * physicalDataType} the schema already supplies.
+ * selected-cell, and the builder then requires the rest of the selected-cell group and rejects a
+ * {@code physicalDataType} the schema already supplies; setting {@code debeziumLayout} selects
+ * Debezium, whose selected-cell input requires the same group without the schema.
  */
 @Internal
 public final class BigtableChangeStreamDynamicSource
@@ -99,6 +102,8 @@ public final class BigtableChangeStreamDynamicSource
     @Nullable private final ByteString selectedCellQualifier;
     @Nullable private final String selectedCellSourceClusterId;
     @Nullable private final TrailingBytes trailingBytes;
+    @Nullable private final SelectedCellGarbageCollection selectedCellGarbageCollection;
+    @Nullable private final DebeziumRowLayout debeziumLayout;
 
     /** Metadata keys selected by the planner, in the order appended to produced rows. */
     private List<String> metadataKeys;
@@ -124,31 +129,46 @@ public final class BigtableChangeStreamDynamicSource
         this.firstCheckpointTimeout = builder.firstCheckpointTimeout;
         this.partitionHandoff = builder.partitionHandoff;
         this.parallelism = builder.parallelism;
-        this.changelogMode =
-                builder.selectedCellSchema == null
-                        ? ChangeStreamChangelogMode.ENVELOPE
-                        : ChangeStreamChangelogMode.SELECTED_CELL;
-        if (changelogMode == ChangeStreamChangelogMode.ENVELOPE) {
-            checkEnvelopeCarriesNoSelectedCell(builder);
-            this.physicalDataType =
-                    Preconditions.checkNotNull(
-                            builder.physicalDataType, "physicalDataType must not be null");
-            this.decodingFormat = null;
-            this.selectedCellSchema = null;
-            this.selectedCellFamily = null;
-            this.selectedCellQualifier = null;
-            this.selectedCellSourceClusterId = null;
-            this.trailingBytes = null;
+        Preconditions.checkArgument(
+                builder.selectedCellSchema == null || builder.debeziumLayout == null,
+                "selectedCellSchema and debeziumLayout select different changelog modes.");
+        this.debeziumLayout = builder.debeziumLayout;
+        if (builder.selectedCellSchema != null) {
+            this.changelogMode = ChangeStreamChangelogMode.SELECTED_CELL;
+        } else if (builder.debeziumLayout != null) {
+            this.changelogMode = ChangeStreamChangelogMode.DEBEZIUM;
         } else {
+            this.changelogMode = ChangeStreamChangelogMode.ENVELOPE;
+        }
+        boolean decodesCell =
+                changelogMode == ChangeStreamChangelogMode.SELECTED_CELL
+                        || (changelogMode == ChangeStreamChangelogMode.DEBEZIUM
+                                && builder.debeziumLayout.getInput()
+                                        == ChangeStreamDebeziumInputMode.SELECTED_CELL);
+        if (changelogMode == ChangeStreamChangelogMode.SELECTED_CELL) {
             Preconditions.checkArgument(
                     builder.physicalDataType == null,
                     "physicalDataType must not be set beside selectedCellSchema: the selected-cell"
                             + " physical type is the schema's.");
             this.physicalDataType = builder.selectedCellSchema.getPhysicalDataType();
+        } else {
+            this.physicalDataType =
+                    Preconditions.checkNotNull(
+                            builder.physicalDataType, "physicalDataType must not be null");
+        }
+        this.selectedCellSchema = builder.selectedCellSchema;
+        if (!decodesCell) {
+            checkCarriesNoSelectedCell(builder);
+            this.decodingFormat = null;
+            this.selectedCellFamily = null;
+            this.selectedCellQualifier = null;
+            this.selectedCellSourceClusterId = null;
+            this.trailingBytes = null;
+            this.selectedCellGarbageCollection = null;
+        } else {
             this.decodingFormat =
                     Preconditions.checkNotNull(
                             builder.decodingFormat, "decodingFormat must not be null");
-            this.selectedCellSchema = builder.selectedCellSchema;
             this.selectedCellFamily =
                     Preconditions.checkNotNull(
                             builder.selectedCellFamily, "selectedCellFamily must not be null");
@@ -163,6 +183,10 @@ public final class BigtableChangeStreamDynamicSource
             this.trailingBytes =
                     Preconditions.checkNotNull(
                             builder.trailingBytes, "trailingBytes must not be null");
+            this.selectedCellGarbageCollection =
+                    Preconditions.checkNotNull(
+                            builder.selectedCellGarbageCollection,
+                            "selectedCellGarbageCollection must not be null");
         }
         this.metadataKeys = Collections.emptyList();
         this.producedDataType = physicalDataType;
@@ -178,23 +202,27 @@ public final class BigtableChangeStreamDynamicSource
     }
 
     /**
-     * Rejects a selected-cell value left on an envelope source.
+     * Rejects a selected-cell value left on a source that decodes no cell: the envelope, or the
+     * Debezium output of the envelope.
      *
      * <p>Two positional constructors could not express this, which is exactly why it has to be
      * checked now: with one builder, a caller that sets {@code selectedCellFamily} and forgets
      * {@code selectedCellSchema} would otherwise build an envelope source carrying selected-cell
      * configuration that nothing reads.
      */
-    private static void checkEnvelopeCarriesNoSelectedCell(Builder builder) {
+    private static void checkCarriesNoSelectedCell(Builder builder) {
         Preconditions.checkArgument(
                 builder.decodingFormat == null
                         && builder.selectedCellFamily == null
                         && builder.selectedCellQualifier == null
                         && builder.selectedCellSourceClusterId == null
-                        && builder.trailingBytes == null,
+                        && builder.trailingBytes == null
+                        && builder.selectedCellGarbageCollection == null,
                 "decodingFormat, selectedCellFamily, selectedCellQualifier,"
-                        + " selectedCellSourceClusterId and trailingBytes belong to the"
-                        + " selected-cell mode and must not be set without selectedCellSchema.");
+                        + " selectedCellSourceClusterId, trailingBytes and"
+                        + " selectedCellGarbageCollection belong to the"
+                        + " selected-cell protocol and must not be set without selectedCellSchema"
+                        + " or a selected-cell debeziumLayout.");
     }
 
     @Override
@@ -214,9 +242,15 @@ public final class BigtableChangeStreamDynamicSource
 
     @Override
     public ChangelogMode getChangelogMode() {
-        return changelogMode == ChangeStreamChangelogMode.ENVELOPE
-                ? ChangelogMode.insertOnly()
-                : ChangelogMode.upsert();
+        switch (changelogMode) {
+            case ENVELOPE:
+            case DEBEZIUM:
+                return ChangelogMode.insertOnly();
+            case SELECTED_CELL:
+                return ChangelogMode.upsert();
+            default:
+                throw new IllegalStateException("Unknown changelog mode " + changelogMode);
+        }
     }
 
     @Override
@@ -234,6 +268,23 @@ public final class BigtableChangeStreamDynamicSource
             builder.deserializer(
                     new BigtableChangeStreamMutationRowDataDeserializationSchema(
                             selectedMetadata, typeInformation));
+        } else if (changelogMode == ChangeStreamChangelogMode.DEBEZIUM) {
+            if (debeziumLayout.getInput() == ChangeStreamDebeziumInputMode.ENVELOPE) {
+                builder.deserializer(
+                        debeziumLayout.envelopeDeserializer(selectedMetadata, typeInformation));
+            } else {
+                builder.deserializer(
+                        debeziumLayout.selectedCellDeserializer(
+                                decodingFormat.createRuntimeDecoder(
+                                        context, debeziumLayout.payloadDataType(physicalDataType)),
+                                selectedCellFamily,
+                                selectedCellQualifier,
+                                selectedCellSourceClusterId,
+                                selectedCellGarbageCollection,
+                                trailingBytes,
+                                selectedMetadata,
+                                typeInformation));
+            }
         } else {
             DeserializationSchema<RowData> payloadDeserializer =
                     decodingFormat.createRuntimeDecoder(
@@ -244,7 +295,8 @@ public final class BigtableChangeStreamDynamicSource
                             new SelectedCellMutationClassifier(
                                     selectedCellFamily,
                                     selectedCellQualifier,
-                                    selectedCellSourceClusterId),
+                                    selectedCellSourceClusterId,
+                                    selectedCellGarbageCollection),
                             selectedCellSchema,
                             trailingBytes,
                             selectedMetadata,
@@ -314,18 +366,21 @@ public final class BigtableChangeStreamDynamicSource
                         .firstCheckpointTimeout(firstCheckpointTimeout)
                         .partitionHandoff(partitionHandoff)
                         .parallelism(parallelism);
-        // One branch, over the two fields that decide the mode rather than over two argument
-        // lists: everything above is shared, and the constructor re-derives the mode from what
-        // this sets.
-        if (changelogMode == ChangeStreamChangelogMode.ENVELOPE) {
-            builder.physicalDataType(physicalDataType);
+        // Branches over the fields that decide the mode and over the selected-cell group rather
+        // than over one argument list per mode: everything above is shared, and the constructor
+        // re-derives the mode from what this sets.
+        if (changelogMode != ChangeStreamChangelogMode.SELECTED_CELL) {
+            builder.physicalDataType(physicalDataType).debeziumLayout(debeziumLayout);
         } else {
-            builder.selectedCellSchema(selectedCellSchema)
-                    .decodingFormat(decodingFormat)
+            builder.selectedCellSchema(selectedCellSchema);
+        }
+        if (decodingFormat != null) {
+            builder.decodingFormat(decodingFormat)
                     .selectedCellFamily(selectedCellFamily)
                     .selectedCellQualifier(selectedCellQualifier)
                     .selectedCellSourceClusterId(selectedCellSourceClusterId)
-                    .trailingBytes(trailingBytes);
+                    .trailingBytes(trailingBytes)
+                    .selectedCellGarbageCollection(selectedCellGarbageCollection);
         }
         BigtableChangeStreamDynamicSource copy = builder.build();
         copy.applyReadableMetadata(metadataKeys, producedDataType);
@@ -372,6 +427,8 @@ public final class BigtableChangeStreamDynamicSource
                 && Objects.equals(selectedCellQualifier, that.selectedCellQualifier)
                 && Objects.equals(selectedCellSourceClusterId, that.selectedCellSourceClusterId)
                 && trailingBytes == that.trailingBytes
+                && selectedCellGarbageCollection == that.selectedCellGarbageCollection
+                && Objects.equals(debeziumLayout, that.debeziumLayout)
                 && metadataKeys.equals(that.metadataKeys)
                 && producedDataType.equals(that.producedDataType);
     }
@@ -402,6 +459,8 @@ public final class BigtableChangeStreamDynamicSource
                 selectedCellQualifier,
                 selectedCellSourceClusterId,
                 trailingBytes,
+                selectedCellGarbageCollection,
+                debeziumLayout,
                 metadataKeys,
                 producedDataType);
     }
@@ -436,6 +495,8 @@ public final class BigtableChangeStreamDynamicSource
         @Nullable private ByteString selectedCellQualifier;
         @Nullable private String selectedCellSourceClusterId;
         @Nullable private TrailingBytes trailingBytes;
+        @Nullable private SelectedCellGarbageCollection selectedCellGarbageCollection;
+        @Nullable private DebeziumRowLayout debeziumLayout;
 
         @Nullable private String lineageTableName;
 
@@ -684,6 +745,32 @@ public final class BigtableChangeStreamDynamicSource
          */
         public Builder trailingBytes(TrailingBytes trailingBytes) {
             this.trailingBytes = trailingBytes;
+            return this;
+        }
+
+        /**
+         * Sets what a garbage-collection mutation that deletes the selected column or family emits.
+         * Required wherever the selected-cell protocol is read.
+         *
+         * @param selectedCellGarbageCollection the garbage-collection policy
+         * @return this builder
+         */
+        public Builder selectedCellGarbageCollection(
+                SelectedCellGarbageCollection selectedCellGarbageCollection) {
+            this.selectedCellGarbageCollection = selectedCellGarbageCollection;
+            return this;
+        }
+
+        /**
+         * Sets the validated Debezium value layout, which selects the Debezium changelog mode. Its
+         * selected-cell input requires the selected-cell group except {@link
+         * #selectedCellSchema(SelectedCellTableSchema)}; its envelope input refuses that group.
+         *
+         * @param debeziumLayout the layout, or {@code null} for another mode
+         * @return this builder
+         */
+        public Builder debeziumLayout(@Nullable DebeziumRowLayout debeziumLayout) {
+            this.debeziumLayout = debeziumLayout;
             return this;
         }
 

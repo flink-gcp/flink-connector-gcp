@@ -1100,12 +1100,14 @@ the configured failure handler.
 The providers receive the original element, so this API also works with dynamic destinations and
 with serializers that derive different descriptors per destination.
 
-Four built-in providers derive that sequence from a change event's own source metadata, given a
+Five built-in providers derive that sequence from a change event's own source metadata, given a
 `Map<String, String>` of its source properties: `DebeziumPostgreSqlCdcSequenceNumberProvider` reads
 the replication-slot LSNs, `DebeziumMySqlCdcSequenceNumberProvider` reads GTID coordinates against
 a configured source-UUID epoch list, `TiCdcSequenceNumberProvider` reads TiCDC's `commit_ts`
-against a configured TiCDC cluster ID, and `DebeziumSpannerCdcSequenceNumberProvider` reads
-Spanner's commit timestamp, record sequence, and mod number.
+against a configured TiCDC cluster ID, `DebeziumSpannerCdcSequenceNumberProvider` reads
+Spanner's commit timestamp, record sequence, and mod number, and
+`DebeziumBigtableCdcSequenceNumberProvider` reads the commit timestamp and tie breaker of this
+repository's [Debezium-compatible Bigtable records]({{< relref "docs/connectors/datastream/bigtable" >}}#debezium-records).
 An application reading the native Spanner Change Streams source already holds those three
 coordinates as typed values and passes them to `SpannerCdcSequenceNumber.of(...)`, which returns the
 same sequence the Debezium route returns for the same change.

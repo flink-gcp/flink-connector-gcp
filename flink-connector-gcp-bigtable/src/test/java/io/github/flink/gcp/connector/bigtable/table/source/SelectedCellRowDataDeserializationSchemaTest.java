@@ -36,6 +36,7 @@ import com.google.cloud.bigtable.data.v2.models.Range;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
 import io.github.flink.gcp.connector.bigtable.source.changestream.reader.TestBigtableChangeStreamMutations;
+import io.github.flink.gcp.connector.bigtable.table.SelectedCellGarbageCollection;
 import io.github.flink.gcp.connector.bigtable.table.SelectedCellTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
 import org.junit.jupiter.api.Test;
@@ -115,6 +116,32 @@ class SelectedCellRowDataDeserializationSchemaTest {
         assertThat(row.isNullAt(0)).isTrue();
         assertThat(row.getString(1).toString()).isEqualTo("row-1");
         assertThat(row.isNullAt(2)).isTrue();
+    }
+
+    @Test
+    void aRowDeleteOfOneDeleteFamilyPerFamilyIsAKeyOnlyDelete() throws Exception {
+        // The shape a real row deletion arrived in (#2557): one DeleteFamily per family.
+        SelectedCellRowDataDeserializationSchema schema =
+                schema(
+                        (bytes, out) -> {
+                            throw new AssertionError("delete must not invoke the value format");
+                        },
+                        new ChangeStreamReadableMetadata[0]);
+        List<RowData> output = new ArrayList<>();
+
+        schema.deserialize(
+                mutation(
+                        builder -> {
+                            builder.deleteFamily("audit");
+                            builder.deleteFamily(FAMILY);
+                            builder.deleteFamily("meta");
+                        }),
+                collectingInto(output));
+
+        assertThat(output).hasSize(1);
+        RowData row = output.get(0);
+        assertThat(row.getRowKind()).isEqualTo(RowKind.DELETE);
+        assertThat(row.getString(1).toString()).isEqualTo("row-1");
     }
 
     @Test
@@ -200,7 +227,11 @@ class SelectedCellRowDataDeserializationSchemaTest {
                                     throw new AssertionError(
                                             "delete must not invoke the value format");
                                 }),
-                        new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-1"),
+                        new SelectedCellMutationClassifier(
+                                FAMILY,
+                                QUALIFIER,
+                                "cluster-1",
+                                SelectedCellGarbageCollection.DELETE),
                         SelectedCellTableSchema.of(type, new int[] {0}, null, null),
                         TrailingBytes.IGNORE,
                         new ChangeStreamReadableMetadata[0],
@@ -237,7 +268,11 @@ class SelectedCellRowDataDeserializationSchemaTest {
                                     throw new AssertionError(
                                             "delete must not invoke the value format");
                                 }),
-                        new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-1"),
+                        new SelectedCellMutationClassifier(
+                                FAMILY,
+                                QUALIFIER,
+                                "cluster-1",
+                                SelectedCellGarbageCollection.DELETE),
                         SelectedCellTableSchema.of(type, new int[] {0}, null, null),
                         TrailingBytes.IGNORE,
                         new ChangeStreamReadableMetadata[0],
@@ -278,7 +313,11 @@ class SelectedCellRowDataDeserializationSchemaTest {
                                     throw new AssertionError(
                                             "delete must not invoke the value format");
                                 }),
-                        new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-1"),
+                        new SelectedCellMutationClassifier(
+                                FAMILY,
+                                QUALIFIER,
+                                "cluster-1",
+                                SelectedCellGarbageCollection.DELETE),
                         SelectedCellTableSchema.of(type, new int[] {0}, null, null),
                         TrailingBytes.REJECT,
                         new ChangeStreamReadableMetadata[0],
@@ -293,8 +332,66 @@ class SelectedCellRowDataDeserializationSchemaTest {
         assertThatThrownBy(() -> schema.deserialize(delete, collectingInto(new ArrayList<>())))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("holds 9 byte(s)")
-                .hasMessageContaining("primary-key column type cannot decode")
+                .hasMessageContaining(
+                        "primary-key column type cannot decode under"
+                                + " 'decode.trailing-bytes' = 'reject'.")
                 .hasCauseInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void underDeleteAGarbageCollectionOfTheSelectedCellIsAKeyOnlyDelete() throws Exception {
+        // A released behaviour change (#2557): the job used to fail on this mutation.
+        SelectedCellRowDataDeserializationSchema schema =
+                schema(
+                        payload(
+                                (bytes, out) -> {
+                                    throw new AssertionError(
+                                            "delete must not invoke the value format");
+                                }),
+                        new ChangeStreamReadableMetadata[0],
+                        SelectedCellGarbageCollection.DELETE);
+        List<RowData> output = new ArrayList<>();
+
+        schema.deserialize(selectedCellCollection(), collectingInto(output));
+
+        assertThat(output).hasSize(1);
+        RowData row = output.get(0);
+        assertThat(row.getRowKind()).isEqualTo(RowKind.DELETE);
+        assertThat(row.getString(1).toString()).isEqualTo("row-1");
+        assertThat(row.isNullAt(0)).isTrue();
+        assertThat(row.isNullAt(2)).isTrue();
+    }
+
+    @Test
+    void underIgnoreAGarbageCollectionOfTheSelectedCellEmitsNothing() throws Exception {
+        // A released behaviour change (#2557): the job used to fail on this mutation.
+        SelectedCellRowDataDeserializationSchema schema =
+                schema(
+                        payload(
+                                (bytes, out) -> {
+                                    throw new AssertionError(
+                                            "a collection must not invoke the value format");
+                                }),
+                        new ChangeStreamReadableMetadata[0],
+                        SelectedCellGarbageCollection.IGNORE);
+        List<RowData> output = new ArrayList<>();
+
+        schema.deserialize(selectedCellCollection(), collectingInto(output));
+
+        assertThat(output).isEmpty();
+    }
+
+    /** A collection of the selected cell in the shape a measured one took (#2557). */
+    private static BigtableChangeStreamMutation selectedCellCollection() {
+        ChangeStreamRecordBuilder<ChangeStreamRecord> builder =
+                new DefaultChangeStreamRecordAdapter().createChangeStreamRecordBuilder();
+        builder.startGcMutation(
+                ByteString.copyFromUtf8("row-1"), Instant.parse("2026-08-13T00:00:00Z"), 0);
+        builder.deleteCells(FAMILY, QUALIFIER, Range.TimestampRange.create(0L, 2L));
+        return TestBigtableChangeStreamMutations.convert(
+                (ChangeStreamMutation)
+                        builder.finishChangeStreamMutation(
+                                "token", Instant.parse("2026-08-12T23:59:00Z")));
     }
 
     @Test
@@ -351,11 +448,19 @@ class SelectedCellRowDataDeserializationSchemaTest {
 
     private static SelectedCellRowDataDeserializationSchema schema(
             DeserializationSchema<RowData> payload, ChangeStreamReadableMetadata[] metadata) {
+        return schema(payload, metadata, SelectedCellGarbageCollection.DELETE);
+    }
+
+    private static SelectedCellRowDataDeserializationSchema schema(
+            DeserializationSchema<RowData> payload,
+            ChangeStreamReadableMetadata[] metadata,
+            SelectedCellGarbageCollection garbageCollection) {
         TypeInformation<RowData> producedType =
                 InternalTypeInfo.of((RowType) PHYSICAL_TYPE.getLogicalType());
         return new SelectedCellRowDataDeserializationSchema(
                 payload,
-                new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-1"),
+                new SelectedCellMutationClassifier(
+                        FAMILY, QUALIFIER, "cluster-1", garbageCollection),
                 TABLE_SCHEMA,
                 TrailingBytes.IGNORE,
                 metadata,
@@ -380,7 +485,8 @@ class SelectedCellRowDataDeserializationSchemaTest {
         assertThat(tableSchema.getPayloadDataType()).isEqualTo(TABLE_SCHEMA.getPayloadDataType());
         return new SelectedCellRowDataDeserializationSchema(
                 payload,
-                new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-1"),
+                new SelectedCellMutationClassifier(
+                        FAMILY, QUALIFIER, "cluster-1", SelectedCellGarbageCollection.DELETE),
                 tableSchema,
                 TrailingBytes.IGNORE,
                 new ChangeStreamReadableMetadata[0],

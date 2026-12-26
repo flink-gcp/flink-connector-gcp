@@ -346,3 +346,24 @@ There is no emulator option because the Bigtable emulator implements neither cha
 
 There is no heartbeat-interval option either, because the five-second service heartbeat is also what
 paces the reader's rotation of queued partitions.
+
+## `DebeziumSelectedCellDeserializationSchema.builder()`
+
+`@PublicEvolving`, like the rest of the change-stream API.
+Emits Debezium-compatible update and delete records from one selected cell; the source refuses
+family and qualifier filters beside it.
+The builder takes no table or application profile: `BigtableChangeStreamSourceBuilder#build()`
+binds the source's own into the schema, as it does for `DebeziumMutationDeserializationSchema`,
+which has no options and is created with its constructor; see
+[Debezium records]({{< relref "docs/connectors/datastream/bigtable" >}}#debezium-records).
+
+| Option | Default | What it does |
+|---|---|---|
+| `imageType` | **required** | The fields of `before` and `after` as a Flink `RowType`, with at least one field besides `rowKeyField`. Every field except `rowKeyField` is made nullable |
+| `rowKeyField` | **required** | The image field that receives the row key, decoded with the cell encoding the Table API uses |
+| `family` | **required** | The family holding the selected cell |
+| `qualifier` | **required** | The selected cell's qualifier bytes; an empty qualifier is valid |
+| `sourceClusterId` | **required** | The only cluster whose user mutations may change the selected cell. A garbage-collection mutation has no cluster and is not compared |
+| `valueDeserializer` | **required** | Decodes the selected cell into exactly one insert row of `getPayloadType()`: the image fields other than `rowKeyField`, in image order, each nullable. Opened with the schema. A deserializer whose `InternalTypeInfo` declares another row is refused; with other type information, a row of another arity fails the job when it is read |
+| `garbageCollection` | `IGNORE` | What a garbage-collection mutation that deletes the selected column or family emits. `IGNORE` emits nothing, so a row whose selected cell garbage collection removed stays downstream; `DELETE` emits a delete record, including for a collection that removes an older version below a version that stays. See [garbage collection of the selected cell]({{< relref "docs/connectors/table/bigtable" >}}#garbage-collection-of-the-selected-cell) |
+| `trailingBytes` | `REJECT` | What the row-key decode does with a row key longer than a fixed-width field's layout. `REJECT` fails the job (the task fails and restarts); `IGNORE` decodes the declared width, as SQL's `decode.trailing-bytes` default does, so two row keys sharing those bytes produce one key |

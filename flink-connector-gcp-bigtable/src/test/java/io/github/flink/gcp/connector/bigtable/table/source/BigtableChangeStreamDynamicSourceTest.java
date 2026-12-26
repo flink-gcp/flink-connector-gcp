@@ -16,11 +16,17 @@
 
 package io.github.flink.gcp.connector.bigtable.table.source;
 
+import org.apache.flink.api.common.serialization.DeserializationSchema;
 import org.apache.flink.table.api.DataTypes;
+import org.apache.flink.table.connector.ChangelogMode;
+import org.apache.flink.table.connector.format.DecodingFormat;
+import org.apache.flink.table.connector.source.DynamicTableSource;
 import org.apache.flink.table.connector.source.SourceProvider;
+import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContext;
 import org.apache.flink.table.types.DataType;
 
+import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -29,6 +35,7 @@ import io.github.flink.gcp.connector.bigtable.source.BigtableChangeStreamSourceC
 import io.github.flink.gcp.connector.bigtable.source.PartitionHandoff;
 import io.github.flink.gcp.connector.bigtable.source.changestream.enumerator.DefaultChangeStreamCoordinatorClient;
 import io.github.flink.gcp.connector.bigtable.source.changestream.reader.DataClientChangeStreamOpener;
+import io.github.flink.gcp.connector.bigtable.table.SelectedCellGarbageCollection;
 import io.github.flink.gcp.connector.bigtable.table.SelectedCellTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
 import org.junit.jupiter.api.Test;
@@ -73,6 +80,45 @@ class BigtableChangeStreamDynamicSourceTest {
         assertThatThrownBy(builder::build)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("selectedCellSchema");
+    }
+
+    @Test
+    void anEnvelopeSourceRejectsAGarbageCollectionPolicyLeftOnTheBuilder() {
+        BigtableChangeStreamDynamicSource.Builder builder =
+                envelope().selectedCellGarbageCollection(SelectedCellGarbageCollection.DELETE);
+
+        assertThatThrownBy(builder::build)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("selectedCellGarbageCollection");
+    }
+
+    @Test
+    void aSelectedCellSourceRequiresAGarbageCollectionPolicy() {
+        assertThatThrownBy(() -> completeSelectedCell(FORMAT).build())
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("selectedCellGarbageCollection must not be null");
+    }
+
+    @Test
+    void theGarbageCollectionPolicyTakesPartInEqualityAndSurvivesCopy() {
+        // One format instance for every source: the format has no equals of its own, so only
+        // sources sharing it can be equal, and the policy is then the only difference.
+        BigtableChangeStreamDynamicSource ignoring =
+                completeSelectedCell(FORMAT)
+                        .selectedCellGarbageCollection(SelectedCellGarbageCollection.IGNORE)
+                        .build();
+        BigtableChangeStreamDynamicSource deleting =
+                completeSelectedCell(FORMAT)
+                        .selectedCellGarbageCollection(SelectedCellGarbageCollection.DELETE)
+                        .build();
+
+        assertThat(ignoring)
+                .isEqualTo(
+                        completeSelectedCell(FORMAT)
+                                .selectedCellGarbageCollection(SelectedCellGarbageCollection.IGNORE)
+                                .build())
+                .isNotEqualTo(deleting);
+        assertThat(deleting.copy()).isEqualTo(deleting).hasSameHashCodeAs(deleting);
     }
 
     @Test
@@ -169,6 +215,30 @@ class BigtableChangeStreamDynamicSourceTest {
                 .destination(DESTINATION)
                 .appProfileId("single-cluster-profile")
                 .physicalDataType(PHYSICAL_DATA_TYPE);
+    }
+
+    private static final DecodingFormat<DeserializationSchema<RowData>> FORMAT =
+            new DecodingFormat<DeserializationSchema<RowData>>() {
+                @Override
+                public DeserializationSchema<RowData> createRuntimeDecoder(
+                        DynamicTableSource.Context context, DataType physicalDataType) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public ChangelogMode getChangelogMode() {
+                    return ChangelogMode.insertOnly();
+                }
+            };
+
+    /** A selected-cell source with every value but the garbage-collection policy. */
+    private static BigtableChangeStreamDynamicSource.Builder completeSelectedCell(
+            DecodingFormat<DeserializationSchema<RowData>> format) {
+        return selectedCell()
+                .decodingFormat(format)
+                .selectedCellFamily("state")
+                .selectedCellQualifier(ByteString.copyFromUtf8("current"))
+                .selectedCellSourceClusterId("cluster-1");
     }
 
     private static BigtableChangeStreamDynamicSource.Builder selectedCell() {

@@ -16,7 +16,10 @@ limitations under the License.
 
 # ADR-0194: Change Streams sources fill physical commit-coordinate columns
 
-- Status: Accepted
+- Status: Accepted; refined by
+  [ADR-0226](0226-bigtable-change-streams-emit-debezium-compatible-records-from-every-mutation-or-one-selected-cell.md)
+  (2026-12-20), which refuses the Bigtable coordinate options under the Debezium mode, whose
+  records carry the values in `source`
 - Date: 2026-10-31 (the planner measured 2026-10-31 on Flink 2.2.1, 2.3.0 and 1.20.4)
 - Issues: [#1960], [#1618], [#1945]
 - Modules: bigtable (`table`, `table.source`), spanner (`table`, `table.source`)

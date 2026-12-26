@@ -267,6 +267,36 @@ class RowDataCdcMetadataTest {
     }
 
     @Test
+    void forwardsDebeziumBigtableSourcePropertiesToTheBigtableEncoder() {
+        assertThat(
+                        debeziumSequence(
+                                properties(
+                                        "connector",
+                                        "bigtable",
+                                        "ts_ns",
+                                        "1797728523123456789",
+                                        "tie_breaker",
+                                        "-4",
+                                        "ts_ms",
+                                        "1797728523123")))
+                .isEqualTo("0000000001C92F9E/0000000000000003/00000000075BCD15/000000007FFFFFFC");
+    }
+
+    @Test
+    void rejectsADebeziumBigtableEnvelopeWithoutItsTieBreaker() {
+        assertThatThrownBy(
+                        () ->
+                                debeziumSequence(
+                                        properties(
+                                                "connector",
+                                                "bigtable",
+                                                "ts_ns",
+                                                "1797728523123456789")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("'tie_breaker'");
+    }
+
+    @Test
     void rejectsADebeziumSpannerEnvelopeWithoutItsOrderingCoordinates() {
         assertThatThrownBy(
                         () ->

@@ -119,6 +119,7 @@ class BigtableDynamicTableFactoryTest {
     private static final List<Map.Entry<String, String>> CHANGE_STREAM_OWNED_OPTIONS =
             Arrays.asList(
                     Map.entry("scan.change-stream.changelog-mode", "envelope"),
+                    Map.entry("scan.change-stream.debezium.input-mode", "envelope"),
                     Map.entry("scan.startup.mode", "latest"),
                     Map.entry("scan.startup.timestamp-millis", "1000"),
                     Map.entry("scan.resume-fallback.mode", "earliest"),
@@ -130,6 +131,7 @@ class BigtableDynamicTableFactoryTest {
                     Map.entry("scan.change-stream.selected-cell.family", "state"),
                     Map.entry("scan.change-stream.selected-cell.qualifier-base64", "cQ=="),
                     Map.entry("scan.change-stream.selected-cell.source-cluster-id", "cluster-1"),
+                    Map.entry("scan.change-stream.selected-cell.garbage-collection", "delete"),
                     Map.entry("scan.change-stream.commit-timestamp-column", "commit_ts"),
                     Map.entry("scan.change-stream.tie-breaker-column", "tie_breaker"),
                     Map.entry("value.format", "json"));
@@ -1323,8 +1325,7 @@ class BigtableDynamicTableFactoryTest {
                         Map.entry("scan.change-stream.selected-cell.qualifier-base64", "cQ=="),
                         Map.entry(
                                 "scan.change-stream.selected-cell.source-cluster-id", "cluster-1"),
-                        Map.entry("scan.change-stream.commit-timestamp-column", "commit_ts"),
-                        Map.entry("scan.change-stream.tie-breaker-column", "tie_breaker"),
+                        Map.entry("scan.change-stream.selected-cell.garbage-collection", "delete"),
                         Map.entry("value.format", "json"))) {
             Map<String, String> envelope = minimalChangeStreamOptions();
             envelope.put(incompatible.getKey(), incompatible.getValue());
@@ -1333,7 +1334,24 @@ class BigtableDynamicTableFactoryTest {
                     .hasStackTraceContaining(
                             "Options '"
                                     + incompatible.getKey()
-                                    + "' are valid only when 'scan.change-stream.changelog-mode' = 'selected-cell'");
+                                    + "' are valid only when 'scan.change-stream.changelog-mode' ="
+                                    + " 'selected-cell', or when 'scan.change-stream.changelog-mode'"
+                                    + " = 'debezium' and 'scan.change-stream.debezium.input-mode' ="
+                                    + " 'selected-cell'");
+        }
+        for (Map.Entry<String, String> coordinate :
+                Arrays.asList(
+                        Map.entry("scan.change-stream.commit-timestamp-column", "commit_ts"),
+                        Map.entry("scan.change-stream.tie-breaker-column", "tie_breaker"))) {
+            Map<String, String> envelope = minimalChangeStreamOptions();
+            envelope.put(coordinate.getKey(), coordinate.getValue());
+            assertThatThrownBy(() -> source(CHANGE_STREAM_SCHEMA, envelope))
+                    .as("with coordinate option '%s'", coordinate.getKey())
+                    .hasStackTraceContaining(
+                            "Options '"
+                                    + coordinate.getKey()
+                                    + "' are valid only when 'scan.change-stream.changelog-mode' ="
+                                    + " 'selected-cell'.");
         }
     }
 
@@ -2014,6 +2032,30 @@ class BigtableDynamicTableFactoryTest {
         // copy() shares the discovered format instance, so equality here discriminates exactly
         // the hand-carried fields — dropping the policy in copy() breaks it.
         assertThat(source.copy()).isEqualTo(source);
+    }
+
+    @Test
+    void theGarbageCollectionPolicyDefaultsToIgnoreAndReachesTheSelectedCellDeserializer() {
+        assertGarbageCollection(minimalSelectedCellOptions(), SelectedCellGarbageCollection.IGNORE);
+
+        Map<String, String> options = minimalSelectedCellOptions();
+        options.put("scan.change-stream.selected-cell.garbage-collection", "delete");
+        assertGarbageCollection(options, SelectedCellGarbageCollection.DELETE);
+        // Two factory-made sources never compare equal, because each holds its own format
+        // instance; BigtableChangeStreamDynamicSourceTest holds the policy's part in equals.
+        DynamicTableSource deleting = source(selectedCellSchema("row_id"), options);
+        assertThat(deleting.copy()).isEqualTo(deleting);
+    }
+
+    private static void assertGarbageCollection(
+            Map<String, String> options, SelectedCellGarbageCollection expected) {
+        SourceProvider provider =
+                (SourceProvider)
+                        ((ScanTableSource) source(selectedCellSchema("row_id"), options))
+                                .getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE);
+        assertThat(provider.createSource())
+                .extracting("config.deserializer.classifier.garbageCollection")
+                .isEqualTo(expected);
     }
 
     @Test

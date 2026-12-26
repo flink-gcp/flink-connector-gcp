@@ -25,11 +25,15 @@ import com.google.cloud.bigtable.data.v2.models.Value;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
 import io.github.flink.gcp.connector.bigtable.source.changestream.reader.TestBigtableChangeStreamMutations;
+import io.github.flink.gcp.connector.bigtable.table.SelectedCellGarbageCollection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -42,22 +46,35 @@ class SelectedCellMutationClassifierTest {
     private static final ByteString QUALIFIER = ByteString.copyFromUtf8("current");
 
     private final SelectedCellMutationClassifier classifier =
-            new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-1");
+            new SelectedCellMutationClassifier(
+                    FAMILY, QUALIFIER, "cluster-1", SelectedCellGarbageCollection.DELETE);
 
     @Test
     void namesTheFieldItRefusesToConstructWithout() {
         // What the house null-check idiom buys is the message. A bare requireNonNull raises an NPE
-        // naming nothing, which is what these three checks did until they were converted, and
-        // nothing else in the module would notice them going back.
-        assertThatThrownBy(() -> new SelectedCellMutationClassifier(null, QUALIFIER, "cluster-1"))
+        // naming nothing, which is what these checks did until they were converted, and nothing
+        // else in the module would notice them going back.
+        SelectedCellGarbageCollection policy = SelectedCellGarbageCollection.IGNORE;
+        assertThatThrownBy(
+                        () ->
+                                new SelectedCellMutationClassifier(
+                                        null, QUALIFIER, "cluster-1", policy))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("family must not be null");
-        assertThatThrownBy(() -> new SelectedCellMutationClassifier(FAMILY, null, "cluster-1"))
+        assertThatThrownBy(
+                        () -> new SelectedCellMutationClassifier(FAMILY, null, "cluster-1", policy))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("qualifier must not be null");
-        assertThatThrownBy(() -> new SelectedCellMutationClassifier(FAMILY, QUALIFIER, null))
+        assertThatThrownBy(
+                        () -> new SelectedCellMutationClassifier(FAMILY, QUALIFIER, null, policy))
                 .isInstanceOf(NullPointerException.class)
                 .hasMessage("sourceClusterId must not be null");
+        assertThatThrownBy(
+                        () ->
+                                new SelectedCellMutationClassifier(
+                                        FAMILY, QUALIFIER, "cluster-1", null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("garbageCollection must not be null");
     }
 
     @Test
@@ -212,7 +229,8 @@ class SelectedCellMutationClassifierTest {
                 "MergeToCell");
 
         SelectedCellMutationClassifier wrongCluster =
-                new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-2");
+                new SelectedCellMutationClassifier(
+                        FAMILY, QUALIFIER, "cluster-2", SelectedCellGarbageCollection.DELETE);
         assertThatThrownBy(
                         () ->
                                 wrongCluster.classify(
@@ -269,28 +287,140 @@ class SelectedCellMutationClassifierTest {
     }
 
     @Test
-    void rejectsGarbageCollectionThatAffectsTheSelectedCell() {
+    void underDeleteReadsAGarbageCollectionOfTheSelectedCellAsADeleteWhateverItsRange()
+            throws Exception {
+        // The classifier is configured for a cluster no mutation names: a collection has no
+        // source cluster, so the configured one is not compared.
+        SelectedCellMutationClassifier otherCluster =
+                new SelectedCellMutationClassifier(
+                        FAMILY, QUALIFIER, "cluster-2", SelectedCellGarbageCollection.DELETE);
+        for (Consumer<ChangeStreamRecordBuilder<ChangeStreamRecord>> entries :
+                selectedCellCollections()) {
+            assertThat(otherCluster.classify(garbageCollection(entries)).getKind())
+                    .isEqualTo(SelectedCellMutationClassifier.Kind.DELETE);
+        }
+    }
+
+    @Test
+    void underIgnoreAGarbageCollectionOfTheSelectedCellIsUnrelated() throws Exception {
+        SelectedCellMutationClassifier ignoring =
+                new SelectedCellMutationClassifier(
+                        FAMILY, QUALIFIER, "cluster-2", SelectedCellGarbageCollection.IGNORE);
+        for (Consumer<ChangeStreamRecordBuilder<ChangeStreamRecord>> entries :
+                selectedCellCollections()) {
+            assertThat(ignoring.classify(garbageCollection(entries)).getKind())
+                    .isEqualTo(SelectedCellMutationClassifier.Kind.UNRELATED);
+        }
+    }
+
+    /**
+     * Collections of the selected cell. The second is the shape a measured collection took (#2557):
+     * one closed-open range from zero to just past the newest collected version, the same whether
+     * that version was the column's only one or an older one below a version that stayed.
+     */
+    private static List<Consumer<ChangeStreamRecordBuilder<ChangeStreamRecord>>>
+            selectedCellCollections() {
+        return Arrays.<Consumer<ChangeStreamRecordBuilder<ChangeStreamRecord>>>asList(
+                builder -> builder.deleteCells(FAMILY, QUALIFIER, Range.TimestampRange.unbounded()),
+                builder ->
+                        builder.deleteCells(FAMILY, QUALIFIER, Range.TimestampRange.create(0L, 2L)),
+                builder -> builder.deleteFamily(FAMILY),
+                builder -> {
+                    builder.deleteCells(FAMILY, QUALIFIER, Range.TimestampRange.create(1L, 2L));
+                    builder.deleteCells(FAMILY, QUALIFIER, Range.TimestampRange.create(3L, 4L));
+                });
+    }
+
+    @Test
+    void ignoresAGarbageCollectionOfOtherCells() throws Exception {
+        assertThat(
+                        classifier
+                                .classify(
+                                        garbageCollection(
+                                                builder -> {
+                                                    builder.deleteCells(
+                                                            FAMILY,
+                                                            ByteString.copyFromUtf8("other"),
+                                                            Range.TimestampRange.unbounded());
+                                                    builder.deleteFamily("other");
+                                                }))
+                                .getKind())
+                .isEqualTo(SelectedCellMutationClassifier.Kind.UNRELATED);
+    }
+
+    @Test
+    void stillRefusesAGarbageCollectionThatWritesTheSelectedCell() {
+        BigtableChangeStreamMutation.RawValue selected =
+                new BigtableChangeStreamMutation.RawValue(QUALIFIER);
+        for (BigtableChangeStreamMutation.Entry entry :
+                Arrays.asList(
+                        new BigtableChangeStreamMutation.SetCellEntry(
+                                FAMILY, QUALIFIER, 1L, ByteString.copyFromUtf8("v")),
+                        new BigtableChangeStreamMutation.AddToCellEntry(
+                                FAMILY,
+                                selected,
+                                new BigtableChangeStreamMutation.RawTimestamp(1L),
+                                new BigtableChangeStreamMutation.Int64Value(1L)),
+                        new BigtableChangeStreamMutation.MergeToCellEntry(
+                                FAMILY,
+                                selected,
+                                new BigtableChangeStreamMutation.RawTimestamp(1L),
+                                new BigtableChangeStreamMutation.BytesValue(
+                                        ByteString.copyFromUtf8("aggregate"))))) {
+            BigtableChangeStreamMutation write =
+                    new BigtableChangeStreamMutation(
+                            ByteString.copyFromUtf8("row-1"),
+                            BigtableChangeStreamMutation.MutationType.GARBAGE_COLLECTION,
+                            "",
+                            Instant.parse("2026-08-13T00:00:00Z"),
+                            0,
+                            "token",
+                            Instant.parse("2026-08-12T23:59:00Z"),
+                            Collections.singletonList(entry));
+
+            assertProtocolFailure(write, "a garbage-collection mutation writes the selected cell");
+        }
+        // A delete of the selected cell earlier in the same collection does not excuse the write.
+        assertProtocolFailure(
+                new BigtableChangeStreamMutation(
+                        ByteString.copyFromUtf8("row-1"),
+                        BigtableChangeStreamMutation.MutationType.GARBAGE_COLLECTION,
+                        "",
+                        Instant.parse("2026-08-13T00:00:00Z"),
+                        0,
+                        "token",
+                        Instant.parse("2026-08-12T23:59:00Z"),
+                        Arrays.asList(
+                                new BigtableChangeStreamMutation.DeleteFamilyEntry(FAMILY),
+                                new BigtableChangeStreamMutation.SetCellEntry(
+                                        FAMILY, QUALIFIER, 3L, ByteString.copyFromUtf8("v")))),
+                "a garbage-collection mutation writes the selected cell");
+    }
+
+    private static BigtableChangeStreamMutation garbageCollection(
+            Consumer<ChangeStreamRecordBuilder<ChangeStreamRecord>> entries) {
         ChangeStreamRecordBuilder<ChangeStreamRecord> builder =
                 new DefaultChangeStreamRecordAdapter().createChangeStreamRecordBuilder();
         builder.startGcMutation(
                 ByteString.copyFromUtf8("row-1"), Instant.parse("2026-08-13T00:00:00Z"), 0);
-        builder.deleteCells(FAMILY, QUALIFIER, Range.TimestampRange.unbounded());
-        BigtableChangeStreamMutation mutation =
-                TestBigtableChangeStreamMutations.convert(
-                        (ChangeStreamMutation)
-                                builder.finishChangeStreamMutation(
-                                        "token", Instant.parse("2026-08-12T23:59:00Z")));
-
-        assertProtocolFailure(mutation, "garbage-collection mutation");
+        entries.accept(builder);
+        return TestBigtableChangeStreamMutations.convert(
+                (ChangeStreamMutation)
+                        builder.finishChangeStreamMutation(
+                                "token", Instant.parse("2026-08-12T23:59:00Z")));
     }
 
+    /** Asserts the refusal under both garbage-collection policies, which must not affect it. */
     private static void assertProtocolFailure(
             BigtableChangeStreamMutation mutation, String detail) {
-        SelectedCellMutationClassifier classifier =
-                new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-1");
-        assertThatThrownBy(() -> classifier.classify(mutation))
-                .hasMessageContaining("Invalid Bigtable selected-cell producer protocol")
-                .hasMessageContaining(detail);
+        for (SelectedCellGarbageCollection policy : SelectedCellGarbageCollection.values()) {
+            SelectedCellMutationClassifier classifier =
+                    new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-1", policy);
+            assertThatThrownBy(() -> classifier.classify(mutation))
+                    .as("under %s", policy)
+                    .hasMessageContaining("Invalid Bigtable selected-cell producer protocol")
+                    .hasMessageContaining(detail);
+        }
     }
 
     private static BigtableChangeStreamMutation mutation(

@@ -57,9 +57,15 @@ limitations under the License.
                  including DefaultLookupCache: measured 2026-08-10 against 2.2.1, the lookup
                  providers, the caches, the source abilities, RowData and SinkV2Provider are all
                  in this artifact, and nothing from flink-table-runtime appears in their public
-                 signatures. So flink-table-runtime stays a test dependency. -->
+                 signatures. -->
             <groupId>org.apache.flink</groupId>
             <artifactId>flink-table-common</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <!-- InternalTypeInfo for the DataStream Debezium value rows. Supplied by Flink. -->
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-table-runtime</artifactId>
             <scope>provided</scope>
         </dependency>
         <dependency>
@@ -204,12 +210,6 @@ limitations under the License.
                  connector parent's enforcer permits. -->
             <groupId>org.apache.flink</groupId>
             <artifactId>flink-table-planner-loader</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <!-- RowData runtime types the planner-generated code needs at test runtime. -->
-            <groupId>org.apache.flink</groupId>
-            <artifactId>flink-table-runtime</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

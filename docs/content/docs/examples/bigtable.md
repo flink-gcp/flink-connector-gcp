@@ -312,7 +312,8 @@ The producer's `state` family has one string qualifier, `current`; the consumer'
 Writing `name` and `tier` as separate qualifiers would require a different row-reconstruction protocol.
 
 Create the ordinary `state` family without a garbage-collection rule and enable Change Streams before writing any example data.
-The selected-cell source rejects GC mutations affecting its cell, and SQL table auto-creation requires a GC rule, so provision this table separately.
+A maximum-age garbage-collection rule on that family would remove profiles from the table while the consumer, which keeps the default `scan.change-stream.selected-cell.garbage-collection` = `ignore`, keeps them, as [Garbage collection of the selected cell]({{< relref "docs/connectors/table/bigtable" >}}#garbage-collection-of-the-selected-cell) describes.
+SQL table auto-creation requires a GC rule, so provision this table separately.
 Supply the Flink JSON format jar as described in [Table setup]({{< relref "docs/connectors/table/bigtable" >}}#getting-the-connector-onto-the-classpath).
 Use the same single-cluster application profile for both jobs, and replace `cluster-a` below with that profile's actual cluster ID.
 

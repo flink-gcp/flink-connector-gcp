@@ -820,12 +820,13 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
 
 - The `table` layer maps onto the DataStream builders, never re-implements: one `ConfigOption` per
   setter, applied through `OptionSetters` (`docs/adr/0133`), no default restated. Table-owned options have no
-  builder setter behind them and form a separate partition in `BigtableOptionParityTest`. The nine
+  builder setter behind them and form a separate partition in `BigtableOptionParityTest`. The ten
   defaulted table-owned options are `scan.mode`, `null-string-literal`, `decode.trailing-bytes`,
-  `scan.row-key-encoding`, `lookup.async`, `sink.cell-timestamp.truncate-to-millis`,
+  `scan.change-stream.selected-cell.garbage-collection`, `scan.row-key-encoding`, `lookup.async`, `sink.cell-timestamp.truncate-to-millis`,
   `sink.insert-only-input-mode`, `sink.map-family.update-mode` and `sink.write-mode`; `sink.aggregate.column-family-types` is required
   in aggregate mode and has no default. `scan.change-stream.changelog-mode` is deliberately required so
-  selecting either Change Streams interpretation remains explicit. A mapped option gaining a
+  selecting a Change Streams interpretation remains explicit, and so is
+  `scan.change-stream.debezium.input-mode` under `debezium`. A mapped option gaining a
   default and a defaulted table-owned option losing its own both fail. "No default restated"
   covers the *description* as well (#1045, `docs/adr/0139`):
   `BigtableConnectorOptionsTest.noDescriptionRestatesADefault` rejects the shared restatement
@@ -833,9 +834,9 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   page's row (table-owned options) is where a default is written. The HBase-provenance sentence
   on `null-string-literal` is deliberately outside the rule: it says whose the default is, not
   what it is.
-- **Change Streams defaults to neither interpretation: its DDL explicitly selects the exact
-  insert-only mutation envelope or the constrained selected-cell upsert contract** (#600, #603,
-  ADR-0106).
+- **Change Streams defaults to no interpretation: its DDL explicitly selects the exact
+  insert-only mutation envelope, the constrained selected-cell upsert contract, or the
+  Debezium-compatible output of either** (#600, #603, ADR-0106, ADR-0226).
   It preserves the row key and ordered `SetCell`, `DeleteCells`, `DeleteFamily`, `AddToCell` and
   `MergeToCell` entries through discriminated raw-value, raw-timestamp, integer and typed-bytes
   fields.
@@ -851,8 +852,16 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   with insert-only `value.format`.
   Accept only one full selected-column or selected-family delete followed by exactly one selected
   `SetCell` for `UPDATE_AFTER`, or that delete alone for a key-only `DELETE`.
-  Ignore unrelated entries and fail on every ambiguous selected-cell mutation, wrong source
-  cluster, selected-cell GC or aggregate mutation, and zero/multiple/null format output.
+  A garbage-collection mutation that deletes the selected column (any range) or family emits
+  nothing under `scan.change-stream.selected-cell.garbage-collection = ignore` (the default) and a
+  key-only `DELETE` under `delete`, with no source-cluster comparison (`docs/adr/0226`, a released
+  behaviour change: it used to fail the job). The mutation cannot tell the column's last version
+  from an older one (measured), so never make `delete` the default or read the range as proof of
+  removal, and do not add a `fail` value (owner). A GC entry that sets or aggregates the selected
+  cell fails under either setting. Build no expiry of your own: the change stream's GC record is the service's deletion,
+  delivered days after max-age, and the docs cite Google for that delay.
+  Ignore unrelated entries and fail on every ambiguous user mutation, wrong source cluster on a
+  user mutation, aggregate mutation, and zero/multiple/null format output.
   Do not add a lookup, snapshot bootstrap, old-value state, or format metadata.
   `scan.change-stream.commit-timestamp-column` and `scan.change-stream.tie-breaker-column` name
   non-key `TIMESTAMP_LTZ(9)` and `INT` columns the source fills from the mutation on every row, a
@@ -860,6 +869,36 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   because reading a metadata column keeps Flink's `ChangelogNormalize`, which completes a delete
   from the held row; `SelectedCellCommitColumnsPlanTest` pins that 2.x drops it for a
   physical-only query and 1.20 does not.
+- **`debezium` mode emits insert-only Debezium-compatible rows from one of two inputs**
+  (`docs/adr/0226`). `scan.change-stream.debezium.input-mode` is required there, has no default,
+  and is refused under the other modes, on bounded scans and on sinks. `envelope` wraps every
+  mutation (GC included) as `op = c` with the envelope image as `after`, refuses the selected-cell
+  options, `value.format` and `decode.trailing-bytes`, and takes no `key_` copy — never give the
+  envelope output a row-key message key. `selected-cell` reuses the classifier and the shared
+  `SelectedCellDecoder`: replacement `u`, delete `d` (selected-cell GC too, only under `delete`), key-only `before`, and
+  exactly one `key_<field>` naming the row-key image field, plus at least one other image field
+  (refused in SQL and in the DataStream builder, as the keyed mode requires a non-key column).
+  `DebeziumSelectedCellDeserializationSchema.Builder#trailingBytes` defaults to `REJECT` while SQL's
+  `decode.trailing-bytes` keeps `ignore`; do not align them. Both refuse a SQL primary key and the
+  coordinate-column options (the values are in `source.ts_ns` / `source.tie_breaker`). Non-key
+  image fields must be nullable (a null means "not sent"); refuse NOT NULL at planning, and the
+  DataStream builder relaxes them itself. The `source` catalogue in `DebeziumRowLayout` is closed;
+  adding a field is an owner decision. `selected_cell_family` / `selected_cell_qualifier` (BYTES;
+  empty stays empty, not null) are filled for the selected-cell input and null for the envelope,
+  which therefore requires them nullable. Both APIs project through `DebeziumRowLayout` and
+  `DebeziumRowDataDeserializationSchema`; keep Bigtable's copy independent of Spanner's. A
+  layout-rule refusal names the SQL options or the builder setters according to the API that
+  configured the layout; check each rule once, in `DebeziumRowLayout`. The DataStream schemas take
+  no table or profile: `BigtableChangeStreamSourceBuilder#build()` calls
+  `BigtableChangeStreamDeserializationSchema#forSource(BigtableChangeStreamSourceDescription)` on
+  every deserializer and never inspects its type (owner: no `instanceof` there). Both schemas
+  return a bound copy; one that never receives the call (e.g. wrapped by a user who did not
+  forward it) fails in `open()`. `DebeziumSelectedCellDeserializationSchema#forSource` refuses a
+  source that filters entries, because a `DeleteFamily` survives qualifier filters and a
+  filtered selected `SetCell` would read as `d`.
+  `DebeziumMutationDeserializationSchema` keeps accepting the filters: `entries` hold the retained
+  entries, and a fully filtered mutation is a `c` with empty `entries` unless
+  `skipMessagesWithoutChange(true)`.
 - **Readable Change Streams metadata is scalar mutation data, not source protocol state** (#601,
   ADR-0106). `mutation-type` is `STRING NOT NULL`; `source-cluster-id` is nullable and maps the GC
   model's empty id to null; `commit-timestamp` and `estimated-low-watermark` are
@@ -1052,9 +1091,12 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   two setters, and every option that feeds something other than one setter is accounted for. Adding
   a setter to `BigtableSinkBuilder` now costs either an option or an exemption carrying its reason;
   `BigtableSourceBuilder` joins when the `scan.*` options do.
-- The module's only new compile-scope dependency is `flink-table-common` at `provided` — measured:
-  the whole surface this layer needs, up to `DefaultLookupCache`, is in it, so `flink-table-runtime`
-  stays test scope and nothing here needs a `flink-api-tiers.toml` entry.
+- The table layer's compile-scope Table API dependency is `flink-table-common` at `provided` —
+  measured: the whole surface this layer needs, up to `DefaultLookupCache`, is in it.
+  `flink-table-runtime` is `provided` too, for `InternalTypeInfo` alone: the DataStream Debezium
+  schemas must type their nested value rows with Flink's RowData serializer (`docs/adr/0226`,
+  Spanner's precedent, the shared `flink-api-tiers.toml` entry). The SQL uber-jar does not bundle
+  it; do not let anything else from it into main code without a tier entry.
 
 - Asynchronous lookup retries use `base.table.AsyncLookupRetries` (ADR-0039); keep the read,
   row conversion and failure classifier here, and the stack-safety and late-callback tests in base.

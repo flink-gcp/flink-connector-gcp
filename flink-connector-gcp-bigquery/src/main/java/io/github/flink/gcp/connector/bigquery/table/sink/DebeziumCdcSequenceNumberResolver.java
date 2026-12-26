@@ -21,6 +21,7 @@ import org.apache.flink.table.data.ArrayData;
 import org.apache.flink.table.data.MapData;
 import org.apache.flink.table.data.StringData;
 
+import io.github.flink.gcp.connector.bigquery.sink.cdc.BigtableCdcSequenceNumberEncoder;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.DebeziumMySqlCdcSequenceNumberEncoder;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.DebeziumPostgreSqlCdcSequenceNumberEncoder;
 import io.github.flink.gcp.connector.bigquery.sink.cdc.SpannerCdcSequenceNumberEncoder;
@@ -48,6 +49,7 @@ final class DebeziumCdcSequenceNumberResolver implements Serializable {
     private static final StringData CLUSTER_ID_KEY = StringData.fromString("cluster_id");
     private static final StringData TIMESTAMP_NS_KEY = StringData.fromString("ts_ns");
     private static final StringData MOD_NUMBER_KEY = StringData.fromString("mod_number");
+    private static final StringData TIE_BREAKER_KEY = StringData.fromString("tie_breaker");
 
     @Nullable private final DebeziumMySqlCdcSequenceNumberEncoder mySqlEncoder;
     @Nullable private final TiCdcSequenceNumberEncoder tiCdcEncoder;
@@ -76,6 +78,7 @@ final class DebeziumCdcSequenceNumberResolver implements Serializable {
         String clusterId = null;
         String timestampNs = null;
         String modNumber = null;
+        String tieBreaker = null;
         for (int i = 0; i < properties.size(); i++) {
             if (keys.isNullAt(i)) {
                 continue;
@@ -103,6 +106,8 @@ final class DebeziumCdcSequenceNumberResolver implements Serializable {
                 timestampNs = stringValue(values, i);
             } else if (MOD_NUMBER_KEY.equals(key)) {
                 modNumber = stringValue(values, i);
+            } else if (TIE_BREAKER_KEY.equals(key)) {
+                tieBreaker = stringValue(values, i);
             }
         }
 
@@ -131,6 +136,9 @@ final class DebeziumCdcSequenceNumberResolver implements Serializable {
             case "spanner":
                 return SpannerCdcSequenceNumberEncoder.debeziumSequenceNumber(
                         connector, timestampNs, sequence, modNumber);
+            case "bigtable":
+                return BigtableCdcSequenceNumberEncoder.debeziumSequenceNumber(
+                        connector, timestampNs, tieBreaker);
             default:
                 throw new IllegalArgumentException(
                         "Debezium connector '"

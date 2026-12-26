@@ -697,7 +697,7 @@ in the sink DDL, and a CDC table without one fails during planning.
 | Metadata key | Data type | Meaning |
 |---|---|---|
 | `change-sequence-number` | `STRING` | An already formatted BigQuery `_CHANGE_SEQUENCE_NUMBER`: one to four slash-separated hexadecimal sections, each at most 16 digits |
-| `debezium-source-properties` | `MAP<STRING, STRING>` | The Debezium format's source metadata map, normally forwarded from a source column declared `METADATA FROM 'value.source.properties' VIRTUAL`; built-in profiles accept `connector=postgresql`, `connector=mysql`, `connector=TiCDC`, and `connector=spanner` |
+| `debezium-source-properties` | `MAP<STRING, STRING>` | The Debezium format's source metadata map, normally forwarded from a source column declared `METADATA FROM 'value.source.properties' VIRTUAL`; built-in profiles accept `connector=postgresql`, `connector=mysql`, `connector=TiCDC`, `connector=spanner`, and `connector=bigtable` |
 | `spanner-change-sequence` | `ROW<commit_timestamp TIMESTAMP_LTZ(9), record_sequence STRING, mod_number INT>` | The typed ordering metadata of one Spanner change-stream mod, normally forwarded from the native Spanner source's `commit-timestamp`, `sequence`, and `mod-number` metadata columns |
 
 Writable metadata is appended to the runtime row by Flink and is not part of the physical
@@ -958,6 +958,37 @@ those two ordered, must supply its own total order through `change-sequence-numb
 
 The `snapshot` property is ignored: the Spanner connector streams a change stream and has no
 snapshot phase whose value could select a different ordering.
+
+### Bigtable commit timestamps and tie breakers
+
+The `bigtable` profile orders the
+[Debezium-compatible records]({{< relref "docs/connectors/table/bigtable" >}}#debezium-records) of
+this repository's Bigtable Change Streams source, whose `source` row carries `connector=bigtable`,
+the commit timestamp as `ts_ns` and the service's tie breaker as `tie_breaker`.
+Debezium itself has no Bigtable connector, so no other producer writes this profile.
+It encodes four fixed-width unsigned 64-bit hexadecimal sections: minutes since the epoch, the
+second within the minute, the nanosecond within the second, and the tie breaker plus 2^31, which
+keeps the signed tie breaker's order in an unsigned section.
+They are the sections the
+[selected-cell replica example]({{< relref "docs/examples/bigtable" >}}#replicating-a-selected-cell-into-bigquery)
+builds in SQL from the native `commit-timestamp` and `tie-breaker` values, so one mutation's
+coordinates produce the same sequence on either route.
+The routes can still differ for a delete on Flink 1.20.
+There the native route's `ChangelogNormalize` gives a key-only delete the sequence of the change it
+deletes, and drops the first delete of a key it holds no row for; this profile reads the delete's
+own `source`.
+A mutation committed at `2026-12-20T01:02:03.123456789Z` with tie breaker `-4` becomes
+`0000000001C92F9E/0000000000000003/00000000075BCD15/000000007FFFFFFC`.
+
+`ts_ns` inside `source` is the commit time; the `ts_ns` beside `source` is processing time and never
+reaches a source-properties map.
+Flink's `debezium-json` format exposes the map as `value.source.properties`; its
+`debezium-avro-confluent` reader does not, so an Avro consumer copies `connector`, `ts_ns` and
+`tie_breaker` from the full record's `source` into a map.
+DataStream applications apply the same encoding with `DebeziumBigtableCdcSequenceNumberProvider`.
+A missing, negative, non-numeric or overflowing `ts_ns`, and a `tie_breaker` outside the 32-bit
+signed range, fail through the configured failure handler.
+The profile needs no configuration, since Bigtable assigns both coordinates.
 
 ## Options
 

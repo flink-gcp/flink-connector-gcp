@@ -58,6 +58,9 @@ class BigtableConnectorOptionsTest {
                     Arrays.asList(
                             BigtableConnectorOptions.NULL_STRING_LITERAL.key(),
                             BigtableConnectorOptions.DECODE_TRAILING_BYTES.key(),
+                            BigtableConnectorOptions
+                                    .SCAN_CHANGE_STREAM_SELECTED_CELL_GARBAGE_COLLECTION
+                                    .key(),
                             BigtableConnectorOptions.SCAN_MODE.key(),
                             BigtableConnectorOptions.SCAN_ROW_KEY_ENCODING.key(),
                             BigtableConnectorOptions.LOOKUP_ASYNC.key(),

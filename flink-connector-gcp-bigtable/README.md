@@ -22,6 +22,7 @@ checkpoints the service's moving partition topology and continuation tokens.
 | Table and column-family auto-creation (`CREATE_IF_NEEDED`) | Implemented ([#233](https://github.com/flink-gcp/flink-connector-gcp/issues/233)) |
 | Per-record table destinations (`destinationResolver`) | Implemented ([#232](https://github.com/flink-gcp/flink-connector-gcp/issues/232)) |
 | Change Streams source | Implemented ([#35](https://github.com/flink-gcp/flink-connector-gcp/issues/35)) |
+| Debezium-compatible Change Streams records, DataStream and Table API | Implemented ([#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557)) |
 
 <!-- readme-example file="BigtableReadmeExamples.java" tag="bigtable-readme-sink" -->
 ```java

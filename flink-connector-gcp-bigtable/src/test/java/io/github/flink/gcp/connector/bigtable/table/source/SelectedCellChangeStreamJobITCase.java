@@ -39,6 +39,7 @@ import com.google.cloud.bigtable.data.v2.models.Range;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
 import io.github.flink.gcp.connector.bigtable.source.changestream.reader.TestBigtableChangeStreamMutations;
+import io.github.flink.gcp.connector.bigtable.table.SelectedCellGarbageCollection;
 import io.github.flink.gcp.connector.bigtable.table.SelectedCellTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
 import org.junit.jupiter.api.Test;
@@ -89,7 +90,11 @@ class SelectedCellChangeStreamJobITCase {
             schema =
                     new SelectedCellRowDataDeserializationSchema(
                             new PayloadDeserializer(tableSchema.getPayloadDataType()),
-                            new SelectedCellMutationClassifier(FAMILY, QUALIFIER, "cluster-1"),
+                            new SelectedCellMutationClassifier(
+                                    FAMILY,
+                                    QUALIFIER,
+                                    "cluster-1",
+                                    SelectedCellGarbageCollection.DELETE),
                             tableSchema,
                             TrailingBytes.IGNORE,
                             new ChangeStreamReadableMetadata[0],
