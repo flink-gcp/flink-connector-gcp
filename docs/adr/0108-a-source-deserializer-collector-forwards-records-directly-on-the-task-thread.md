@@ -17,8 +17,8 @@ limitations under the License.
 # ADR-0108: A source deserializer collector forwards records directly on the task thread
 
 - Status: Accepted
-- Date: 2026-08-13
-- Issues: [#587](https://github.com/flink-gcp/flink-connector-gcp/issues/587)
+- Date: 2026-08-13, revised by [#2597] (2026-12-26)
+- Issues: [#587](https://github.com/flink-gcp/flink-connector-gcp/issues/587), [#2597]
 - Modules: base, bigquery, pubsub, bigtable, spanner
 - Current behavior: each connector's DataStream source reference
 
@@ -78,6 +78,9 @@ capacity, backpressure and checkpoint ownership rather than a lock around this c
 Pub/Sub keeps its existing source-specific marker for an output exception that escapes the
 deserializer.
 Its failure policy continues to apply only when no such marker occurs in the thrown cause chain.
+An `Error` from the output is not wrapped in the marker, because a schema that catches `Exception` would then catch it too.
+It gets a marker that is an `Error` itself.
+A schema can catch `Throwable` and wrap it, as Flink 2.3's JSON format does, and without a marker an error from a chained operator then reads as a bad message ([#2597]).
 The shared helper does not retain a failure that user code catches, so adopting it does not create a
 new acknowledgement, nack or dead-letter path.
 
@@ -91,6 +94,8 @@ new acknowledgement, nack or dead-letter path.
   Bigtable and Spanner progress from advancing.
 - Pub/Sub tests preserve its pre-existing distinction between a schema failure and an output
   failure that escapes through the marker, including a schema that wraps that marker.
+- A Pub/Sub test wraps an `UnsatisfiedLinkError` from the output under every failure policy; before
+  [#2597], `DROP` staged the message for acknowledgement and threw nothing.
 - The implementation shape matches Apache Kafka, Pulsar and Kinesis record emitters: transport
   handover is bounded separately and deserialized records pass directly to `SourceOutput`.
 
@@ -119,3 +124,5 @@ and progress decisions local.
 The collector adds no record buffer and retains no downstream reference after deserialization.
 Thread-safe transport handover remains a reader responsibility, and asynchronous deserialization
 would require a separate SPI and decision record.
+
+[#2597]: https://github.com/flink-gcp/flink-connector-gcp/issues/2597

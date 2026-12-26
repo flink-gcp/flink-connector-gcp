@@ -30,6 +30,8 @@ import io.github.flink.gcp.connector.pubsub.source.serializer.PubSubDeserializat
 import io.github.flink.gcp.connector.pubsub.source.streamingpull.SubscriptionSplit;
 import io.github.flink.gcp.connector.testutils.CollectingSourceOutput;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -414,6 +416,67 @@ class PubSubRecordEmitterTest {
         assertThat(handle.isNacked()).isTrue();
         assertThat(handle.isAcked()).isFalse();
         assertThat(testMetrics.counter("messagesDropped")).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource(DeserializationFailurePolicy.class)
+    void anOutputErrorTheSchemaRewrapsIsStillTreatedAsAnOutputFailure(
+            DeserializationFailurePolicy policy) throws Exception {
+        // Flink 2.3's JSON format catches Throwable around the collect call, so an error from a
+        // chained operator, such as a class that fails to link, comes back as an IOException.
+        RecordingAckHandle handle = receive("m1");
+        UnsatisfiedLinkError outputError = new UnsatisfiedLinkError("downstream cannot link");
+        output.failOnCollect(outputError);
+
+        assertThatThrownBy(
+                        () ->
+                                emitter(new RewrappingSchema(), policy)
+                                        .emitRecord(message("m1", "payload"), output, SPLIT))
+                .isInstanceOf(IOException.class)
+                .hasMessage("Corrupt record")
+                .hasRootCause(outputError);
+
+        assertThat(handle.isNacked()).isTrue();
+        assertThat(testMetrics.counter("messagesNacked")).isEqualTo(1);
+        assertThat(testMetrics.numRecordsInErrors()).isZero();
+        assertThat(testMetrics.counter("messagesDropped")).isZero();
+        ackTracker.addCheckpoint(1L);
+        ackTracker.notifyCheckpointComplete(1L);
+        assertThat(handle.isAcked()).isFalse();
+    }
+
+    @Test
+    void anOutputErrorPassesThroughASchemaThatCatchesExceptions() throws Exception {
+        RecordingAckHandle handle = receive("m1");
+        UnsatisfiedLinkError outputError = new UnsatisfiedLinkError("downstream cannot link");
+        output.failOnCollect(outputError);
+        PubSubDeserializationSchema<String> skipping =
+                new PubSubDeserializationSchema<String>() {
+                    private static final long serialVersionUID = 1L;
+
+                    @Override
+                    public void deserialize(
+                            PubsubMessage message,
+                            SubscriptionDestination subscription,
+                            Collector<String> out) {
+                        try {
+                            out.collect("record");
+                        } catch (Exception e) {
+                            // Skipped, as a schema that ignores parse errors would.
+                        }
+                    }
+
+                    @Override
+                    public TypeInformation<String> getProducedType() {
+                        return Types.STRING;
+                    }
+                };
+
+        assertThatThrownBy(
+                        () -> emitter(skipping).emitRecord(message("m1", "payload"), output, SPLIT))
+                .isSameAs(outputError);
+
+        assertThat(handle.isNacked()).isTrue();
     }
 
     /** A schema that emits and then re-wraps whatever comes back, including an output failure. */
