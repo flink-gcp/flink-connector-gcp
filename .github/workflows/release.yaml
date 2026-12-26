@@ -146,14 +146,14 @@ jobs:
       # uv runs scripts/stage-release-guard.py inside the recipe. Shims stay
       # off the PATH so mise's java can never shadow the setup-java JDK the
       # published bytecode is compiled with (ADR-0057).
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: uv
           add_shims_to_path: false
 
       # Unpinned, and install-action rather than mise: see the note on the
       # same step in verify.yaml.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: just
 
@@ -329,7 +329,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: just
 

@@ -33,6 +33,6 @@ jobs:
 
       - name: List targets
         id: list-targets
-        uses: suzuki-shunsuke/tfaction@7e6ae7e4e2aa17f869f970f7fec8aa4b9de19138 # v2.3.5
+        uses: suzuki-shunsuke/tfaction@81c3735929f035f43afc9b8006183e9f5187aaad # v2.4.0
         with:
           action: list-targets

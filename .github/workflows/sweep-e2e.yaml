@@ -108,7 +108,7 @@ jobs:
       # holds project-wide roles/bigtable.admin, roles/spanner.editor and
       # roles/appengine.serviceAdmin, which let it perform these cleanups.
       - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: projects/639248282241/locations/global/workloadIdentityPools/github/providers/github-actions
           service_account: github-actions-e2e@flink-gcp.iam.gserviceaccount.com
@@ -120,7 +120,7 @@ jobs:
       # the kind of thing an image migration changes.
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: just
 
