@@ -1041,7 +1041,7 @@ An agent's own instrumentation of gRPC channels is outside this setting, and the
 Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
 An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Spanner components start.
 `enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead; `OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`.
-The Pub/Sub page describes [what either choice requires]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) of the job, which is the same for every connector.
+The tracing page describes [what either choice requires]({{< relref "docs/connectors/tracing" >}}#where-the-instance-comes-from) of the job, which is the same for every connector.
 
 Each component that opens a client on the TaskManager calls the supplier once, as it starts, and fails to start if the instance has a no-op tracer provider, which is what the global instance is when no agent is attached and nothing registered one.
 Those components are the sink's writer, the reader of either source and the table's lookup function, and a `FULL` lookup cache, which calls it when the lookup opens and once more for each load.

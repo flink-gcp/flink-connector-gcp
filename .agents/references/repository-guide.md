@@ -347,6 +347,10 @@ without mise activated. Add a command here rather than to a workflow `run:` bloc
   this page in the same change — `just check-option-docs` fails otherwise, in both directions.
   `docs/content/docs/{quickstart,examples}/<connector>.md` (#90) are the other two per-connector
   pages: one runnable job each, and the worked cases the design record describes but does not show
+- `docs/content/docs/connectors/tracing.md` is the cross-connector map of client tracing: which
+  switch each connector has, which calls it traces and in which Flink process, and the requirements
+  every connector shares. A change to what a connector traces updates its tables; the spans stay on
+  the connector's own page. No checker holds the tables.
 - The connector indexes carry navigation-oriented capability maps, not lifecycle status
   inventories. Group comparisons by the connector's service role, and use `Not applicable` when a
   capability does not fit that role; an empty cell must not make a messaging or task-delivery

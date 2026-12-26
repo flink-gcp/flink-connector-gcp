@@ -104,25 +104,15 @@ Left unset, the client records no spans and writes nothing into the messages.
 
 ### Where the instance comes from
 
-Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
-An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs, for example through `env.java.opts.taskmanager`, provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Pub/Sub sources, sinks and dead-letter queues start.
-Such code must run in the class loader the connector loads the OpenTelemetry API from, which is the job's own when the job jar bundles the API, as the plain artifact's dependencies do; a global registered from a `lib/` jar with its own copy of the API is not the one the connector reads.
-A global the job's `main()` registers does not reach a TaskManager in another JVM, because `main()` runs on the client or the JobManager.
+Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, and `enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead.
+The tracing page describes [what either choice requires]({{< relref "docs/connectors/tracing" >}}#where-the-instance-comes-from) of the job, which is the same for every connector.
 
-`enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead.
-`OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`, which the plain artifact depends on.
-The supplier is serialized with the job and called on the TaskManager, once for each sink writer or source reader as it starts, and every publisher or subscriber that writer or reader creates shares the instance, as does the admin client a writer creates a missing topic with.
+The supplier is called on the TaskManager, once for each sink writer or source reader as it starts, and every publisher or subscriber that writer or reader creates shares the instance, as does the admin client a writer creates a missing topic with.
 A [dead-letter queue](#dead-lettering-to-a-pubsub-topic) calls its own supplier once each time a host sink writer opens it.
-It must return an instance that outlives the writer or reader, such as one held in a static field, because the connector never closes it; building a new SDK on each call would leave one exporter running for every writer and reader that ever started.
-A static field in the job jar lives as long as the job's class loader, and on a session cluster that loader is released when the job ends while an export thread the SDK started, such as a batch span processor's, keeps running, so every later run of the job adds another.
-Shut such an SDK down on each TaskManager that created one, when that TaskManager releases the job's class loader, or use an agent, whose SDK belongs to the TaskManager process.
-
 A writer or reader whose instance has a no-op tracer provider fails to start, naming the cause.
-That is what the global instance is when no agent is attached and nothing registered one, and tracing that was asked for and then records nothing would otherwise go unnoticed.
-Reading the global while it is unset also fixes it to the no-op instance for the rest of that class loader's life, so a `GlobalOpenTelemetry.set(...)` that runs afterwards throws; register the global before the job's Pub/Sub sources, sinks and dead-letter queues start.
 
-The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
-The option and the builder methods, the dead-letter queue's included, are refused there when the job is planned; use the plain `flink-connector-gcp-pubsub` artifact with its dependencies for tracing.
+The [SQL connector jar cannot be traced]({{< relref "docs/connectors/tracing" >}}#sql-connector-jars): the option and the builder methods, the dead-letter queue's included, are refused there when the job is planned.
+Use the plain `flink-connector-gcp-pubsub` artifact with its dependencies for tracing.
 
 ### What the client records
 
