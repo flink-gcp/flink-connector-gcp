@@ -499,7 +499,9 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   `null-string-literal` NULL), and the factory admits only `BOOLEAN`, `BIGINT`, `DOUBLE`, character
   and binary strings, with a string or binary row key: any other type would decode a view's
   eight-byte values under another layout without failing (a `TIMESTAMP` output is microseconds).
-  Structured row keys are read as raw bytes and never decoded; the catalog lists no view.
+  Structured row keys are read as raw bytes and never decoded; the catalog lists no view. Add no
+  `PrepareQuery`/`ExecuteQuery` read path before structured row keys are generally available
+  (#2549).
 - **The view's row marker is skipped by the same `null` literal.** Every view row carries one
   `default:` cell with an empty qualifier and value; the converter drops exactly that cell in view
   mode, because a `MAP` over `default` would show a `""` entry or fail a fixed-width decode. A

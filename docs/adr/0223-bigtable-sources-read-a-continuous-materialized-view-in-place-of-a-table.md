@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0223: Bigtable sources read a continuous materialized view in place of a table
 
 - Status: Accepted
-- Date: 2026-12-19
+- Date: 2026-12-19; revised by [#2549](https://github.com/flink-gcp/flink-connector-gcp/issues/2549) (2026-12-26: no read through GoogleSQL while structured row keys are in Preview)
 - Issues: [#1998](https://github.com/flink-gcp/flink-connector-gcp/issues/1998), [#2549](https://github.com/flink-gcp/flink-connector-gcp/issues/2549), [#2551](https://github.com/flink-gcp/flink-connector-gcp/issues/2551)
 - Modules: base (`lineage.internal`), bigtable (`connector.bigtable`, `.source`, `.table`, `.table.source`)
 - Current behavior: `docs/content/docs/connectors/datastream/bigtable.md` § Materialized views, and `docs/content/docs/connectors/table/bigtable.md` § Materialized views
@@ -82,6 +82,7 @@ The writes and the Change Streams source keep addressing a `TableDestination`, w
   - `SampleRowKeys` on the two-row view answered only the empty end-of-view key, so the scan planned it as one split;
   - the create operation completed in about three minutes, and the view was readable as soon as it did; Google documents `FAILED_PRECONDITION` for a read during the initial population, which these runs did not see.
 - IAM, from `gcloud iam roles describe` on 2026-12-19: `roles/bigtable.reader` carries `bigtable.materializedViews.readRows` and `bigtable.materializedViews.sampleRowKeys`.
+- GoogleSQL, checked 2026-12-26 for [#2549](https://github.com/flink-gcp/flink-connector-gcp/issues/2549) from Google's documentation and google-cloud-bigtable 2.92.0's class signatures, with nothing run against the service; the emulator's answer is from `bigtable/bttest/inmem.go` on google-cloud-go's default branch that day: [row key schemas](https://docs.cloud.google.com/bigtable/docs/manage-row-key-schemas) and [queries on structured row keys](https://docs.cloud.google.com/bigtable/docs/structured-row-key-queries) carry the Preview notice, and the key columns are read only through SQL; the [index queries](https://docs.cloud.google.com/bigtable/docs/asynchronous-secondary-index-queries) show lookups by an index's columns; the [query syntax](https://docs.cloud.google.com/bigtable/docs/reference/sql/query-syntax) defines row order only under `ORDER BY`, which takes `_key` alone; and the [views page](https://docs.cloud.google.com/bigtable/docs/continuous-materialized-views) warns that aggregates read during the initial population might reflect only some of the data.
 
 ## Alternatives declined
 
@@ -99,8 +100,19 @@ The writes and the Change Streams source keep addressing a `TableDestination`, w
   The measured create operation returned only after the population, and a `FAILED_PRECONDITION` fails the job loudly, so the connector adds no wait of its own.
 - **Listing views in the catalog.**
   `ListMaterializedViews` returns names and queries only, so the catalog could not give a view table any column but the row key.
-- **Reading a view through GoogleSQL's `ExecuteQuery`.**
-  It returns typed results and decodes structured keys, but it is a different read path, with its own request, result format and resumption, so it is a separate source, [#2549](https://github.com/flink-gcp/flink-connector-gcp/issues/2549).
+- **Reading through GoogleSQL's `PrepareQuery` and `ExecuteQuery`** ([#2549](https://github.com/flink-gcp/flink-connector-gcp/issues/2549)).
+  The connector adds no GoogleSQL source, lookup or catalog metadata path while structured row keys are in Preview; their general availability reopens the question.
+  Typed structured-key columns are the main gain over `ReadRows`.
+  An aggregating view can define a `_key` instead and choose the key bytes a job reads and decodes today.
+  An [asynchronous secondary index](https://docs.cloud.google.com/bigtable/docs/asynchronous-secondary-index), a view ordered by the indexed columns, has no such way out: Google documents that its key columns can be read only through SQL, so until the question reopens a job gets that key as the undecoded bytes `ReadRows` returns.
+  A typed `TIMESTAMP` adds little to the `BIGINT` microseconds a view table already reads, and the `allow_incomplete_view` hint can return aggregates over only part of the data, which a bounded read should not take for a result.
+  The cost is a second read path:
+  - **Splits and recovery**: no documented request partitions a query, and Google leaves the order of its rows undefined without `ORDER BY _key`.
+    The Java client's public `executeQuery` returns a `ResultSet` that exposes no resume token, so a source of arbitrary queries would run as one split and read it again from the start after a failure.
+    A query the connector composes over a `_key` range with `ORDER BY _key` might split and resume as the [scan](0080-the-bigtable-scan-source-splits-by-sampled-row-key-range.md) does; whether the service runs that predicate as a range scan is neither documented on the pages read nor measured, and Google documents that a view answers `_key` only if its defining query selected `_key`, so this could not cover every view.
+  - **Catalog**: `PrepareQuery` describes a query's result columns by name and type, while a table read through `ReadRows` also needs each column's family and qualifier.
+  - **Lookup**: a point read by `_key` is what `ReadRow` already does; a lookup by structured-key columns would be new, and Google documents fast lookups by an asynchronous secondary index's columns through SQL. It is the strongest use case for this path, and it rests on the Preview key columns.
+  - **Tests**: the emulator answers `UNIMPLEMENTED` for both requests, so only billed gated tests could prove the path end to end.
 
 ## Consequences
 
