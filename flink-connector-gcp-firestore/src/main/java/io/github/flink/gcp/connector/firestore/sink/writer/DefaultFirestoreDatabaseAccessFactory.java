@@ -66,6 +66,15 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
      */
     @VisibleForTesting static final int LIBRARY_DEFAULT_MAX_ATTEMPTS = 5;
 
+    /** The ceiling of an unset {@code maxOpsPerSecond}: a pause of up to 59 hours is safe. */
+    static final int DEFAULT_MAX_OPS_PER_SECOND = 10_000;
+
+    /**
+     * The constant rate that stands for disabled throttling: a pause of up to 29 hours is safe, and
+     * a subtask with the most writes in flight reaches it only if Firestore answers within 25 ms.
+     */
+    static final int UNTHROTTLED_OPS_PER_SECOND = 20_000;
+
     private final DatabaseDestination database;
     private final FirestoreWriterOptions writerOptions;
     private final ClientEndpoint endpoint;
@@ -120,27 +129,42 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
     }
 
     /**
-     * Maps the writer options onto the library's, leaving an unset rate to its default.
+     * Maps the writer options onto the library's, leaving an unset starting rate to its default.
+     *
+     * <p>The library always gets a ceiling. Its rate limiter counts tokens in an {@code int}, which
+     * overflows at about {@code rate * (1 + seconds since the last request) = 2^31}, and it then
+     * refuses writes. With no ceiling the ramp-up gets there within about 190 minutes, and with the
+     * library's own throttling disabled it starts there, so disabled throttling is a constant rate
+     * instead. At these default rates only a long pause overflows; the job's checkpoint timeout
+     * ends that stall (docs/adr/0171).
      *
      * <p>The rates are checked again here, because a Java-deserialized options object never passed
-     * through its builder, and at a rate of zero the library would never send a write.
+     * through its builder. At a rate of zero the library would never send.
      */
     @VisibleForTesting
     static BulkWriterOptions bulkWriterOptions(
             FirestoreWriterOptions writerOptions, ScheduledExecutorService executor) {
-        checkRate(writerOptions.getInitialOpsPerSecond(), "initialOpsPerSecond");
-        checkRate(writerOptions.getMaxOpsPerSecond(), "maxOpsPerSecond");
-        BulkWriterOptions.Builder options =
-                BulkWriterOptions.builder()
-                        .setThrottlingEnabled(writerOptions.isThrottlingEnabled())
-                        .setExecutor(executor);
-        if (writerOptions.getInitialOpsPerSecond() != null) {
-            options.setInitialOpsPerSecond(writerOptions.getInitialOpsPerSecond());
+        Integer initial = writerOptions.getInitialOpsPerSecond();
+        Integer max = writerOptions.getMaxOpsPerSecond();
+        checkRate(initial, "initialOpsPerSecond");
+        checkRate(max, "maxOpsPerSecond");
+        BulkWriterOptions.Builder options = BulkWriterOptions.builder().setExecutor(executor);
+        if (!writerOptions.isThrottlingEnabled()) {
+            if (initial != null || max != null) {
+                throw new IllegalArgumentException(
+                        "initialOpsPerSecond and maxOpsPerSecond need throttlingEnabled(true)");
+            }
+            return options.setInitialOpsPerSecond(UNTHROTTLED_OPS_PER_SECOND)
+                    .setMaxOpsPerSecond(UNTHROTTLED_OPS_PER_SECOND)
+                    .build();
         }
-        if (writerOptions.getMaxOpsPerSecond() != null) {
-            options.setMaxOpsPerSecond(writerOptions.getMaxOpsPerSecond());
+        if (initial != null) {
+            options.setInitialOpsPerSecond(initial);
         }
-        return options.build();
+        if (max == null) {
+            max = Math.max(DEFAULT_MAX_OPS_PER_SECOND, initial == null ? 0 : initial);
+        }
+        return options.setMaxOpsPerSecond(max).build();
     }
 
     /**

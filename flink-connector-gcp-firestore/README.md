@@ -50,7 +50,7 @@ The connector documentation — how the source partitions a scan, holds one snap
 split after its last document, why the sink's destination is a database rather than a collection, the
 values a write accepts and why the rest are rejected when it is built, what a replay does to each
 operation, which refusals reach the failure handler and why an invalid write is confirmed alone first, how the client
-library throttles and retries, the client-library defect the sink works around, how the
+library throttles and retries, the client-library defects the sink works around, how the
 Datastore-mode source cuts a query into key ranges and the sink batches, confirms a refused commit
 and paces its ramp-up, and where the
 emulator differs from the service — is in the

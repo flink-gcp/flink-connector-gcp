@@ -175,7 +175,7 @@ public class FirestoreWriter<T> implements SinkWriter<T> {
      * retryTotalTimeout} lengthens the gap, and the warning may then name a write that is still
      * being retried; it is a log line, not a verdict. The writer does not fail a stalled wait: a
      * streaming job's checkpoint timeout ends one, and the library can stall only through a defect
-     * of its own (a wall clock stepping backwards inside its rate limiter).
+     * of its own (its rate limiter, on a wall clock stepping backwards or after a long pause).
      */
     private static final long STALL_WARN_AFTER_NANOS = Duration.ofMinutes(3).toNanos();
 
