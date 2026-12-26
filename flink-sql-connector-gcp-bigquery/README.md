@@ -3,8 +3,9 @@
 The BigQuery connector packaged for SQL users supports bounded table and query reads, all three sink write methods, and experimental CDC upsert/delete ingestion with a declared primary key and a change sequence on the at-least-once default stream.
 It is one jar to drop into Flink's `lib/`, bundling
 `flink-connector-gcp-bigquery` and its whole runtime tree — the BigQuery Storage Read, Storage Write and REST
-clients, the Cloud Storage client, gRPC, protobuf, Avro, Guava and the rest — with every bundled
-package relocated so it cannot collide with anything else on the classpath.
+clients, the Cloud Storage client, gRPC, protobuf, Avro, Guava and the rest — with the bundled
+packages relocated so they cannot collide with anything else on the classpath, apart from the
+[documented exceptions](https://flink-gcp.github.io/flink-connector-gcp/docs/connectors/table/bigquery/#relocation-and-shared-apis).
 
 There are no production Java sources here. The connector, its options and its behaviour are
 documented with the connector itself:
