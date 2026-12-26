@@ -122,7 +122,8 @@ class NestedFieldPathsTest {
         // A NOT NULL ROW whose field is NOT NULL is never NULL to Flink, as a NOT NULL column is.
         assertThat(NestedFieldPaths.restrictableLeaf(TYPE, new String[] {"required", "a"}))
                 .isNotNull();
-        // Flink treats loose.a as never NULL; BigQuery yields NULL for it under a NULL loose.
+        // Flink before 2.4 treats loose.a as never NULL; BigQuery yields NULL for it under a NULL
+        // loose.
         assertThat(NestedFieldPaths.restrictableLeaf(TYPE, new String[] {"loose", "a"})).isNull();
         assertThat(NestedFieldPaths.restrictableLeaf(TYPE, new String[] {"span", "start"}))
                 .isNull();

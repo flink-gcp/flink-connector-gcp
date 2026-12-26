@@ -166,14 +166,15 @@ This applies to a scan of one collection and to a collection-group scan; a looku
 The scan asks for a nested field only as far as the answer reads the same as the whole column would.
 It does not descend into a `ROW` that `geo-point-field-paths` marks, because a geographical point is not a map, and it stops at a `NOT NULL` field: the service returns a nested field only when every field on its path is a map holding the next, so a missing field and a missing parent look alike, and only a nullable field reads the same in both cases.
 Below where the path stops, the scan reads the rest of the path from the value the service returned.
-A table that declares a `NOT NULL` field inside a nullable `ROW` reads whole columns: Flink would declare that field `NOT NULL` in the projected row although its `ROW` can be NULL, and a query such as `COALESCE(r.a, -1)` would then fail Flink's `NOT NULL` enforcer for a document without `r`.
-Whatever the scan reads, Flink 1.20.5 and 2.2.1 evaluate `r.a IS NULL` on such a field as false for a document without `r`, and `WHERE r.a IS NOT NULL` keeps that document; test `r IS NULL` instead, which both versions evaluate correctly.
+A table that declares a `NOT NULL` field inside a nullable `ROW` reads whole columns on every Flink version: before 2.4, Flink would declare that field `NOT NULL` in the projected row although its `ROW` can be NULL, and a query such as `COALESCE(r.a, -1)` would then fail Flink's `NOT NULL` enforcer for a document without `r`.
+Whatever the scan reads, Flink before 2.4 evaluates `r.a IS NULL` on such a field as false for a document without `r`, and `WHERE r.a IS NOT NULL` keeps that document; test `r IS NULL` instead, which every supported version evaluates correctly.
 Flink 1.20 drops a `NOT NULL` that SQL DDL declares on a `ROW`'s field, so there only a table defined through the Table API keeps such a field, and a DDL table projects nested fields as nullable ones.
 An `ARRAY` or `MAP` column is always read whole.
 
 Type checking covers the fields read, as it already covers only the columns read.
-The fields of a `ROW` that a query does not name are not checked, so a value in one of them no longer fails the scan: a mismatched value under `type-mismatch-policy = 'fail'`, and under either policy a missing or mismatched value in a `NOT NULL` field.
-A value of another type at the field a query names is still seen, and follows the policy as it does in the whole column (under `fail` it fails the scan), but a value that is not a map on the way there is not seen: for `SELECT r.a`, a document whose `r` holds the string `"hello"` reads `r.a` as NULL under either policy, as a document without `r` does.
+A column that Flink projects whole is checked whole.
+When Flink projects nested fields, the fields of a `ROW` that a query does not name are not checked, so a value in one of them no longer fails the scan: a mismatched value under `type-mismatch-policy = 'fail'`, and under either policy a missing or mismatched value in a `NOT NULL` field.
+A value of another type at the field a query names is still seen, and follows the policy as it does in the whole column (under `fail` it fails the scan), but a value that is not a map on the way there is not seen where the scan asks the service for the nested field itself: for `SELECT r.a` with a nullable `r` and `a`, a document whose `r` holds the string `"hello"` reads `r.a` as NULL under either policy, as a document without `r` does.
 
 ### Filter pushdown
 
@@ -190,7 +191,7 @@ A `TIMESTAMP_LTZ` below precision 6 reads a stored timestamp truncated to the co
 A range on a string or the document id is pushed only when its literal holds no character from U+D800 up.
 Flink compares two strings it holds as Java strings by UTF-16 code units and the service compares UTF-8 bytes, and the two orders differ only where a supplementary character, such as an emoji, meets a character from U+E000 to U+FFFF; a literal below U+D800 meets neither at the position that decides a comparison.
 
-Everything else is evaluated by Flink alone: a column or field `reference-field-paths` names, a field of a geographical point, a `NOT NULL` field under a nullable `ROW` (Flink takes it to be never NULL), `IS NULL` (the service matches only a stored null, never a missing field), `IS NOT NULL` on an `ARRAY`, `MAP` or `ROW` (whether an empty one matches was not measured), an `OR` across columns or holding anything but equalities, a string or bytes literal over 1,500 bytes (or of 1,500 bytes, for any comparison but `=`), and an `ARRAY`, `MAP` or whole `ROW` value.
+Everything else is evaluated by Flink alone: a column or field `reference-field-paths` names, a field of a geographical point, a `NOT NULL` field under a nullable `ROW` (Flink before 2.4 takes it to be never NULL), `IS NULL` (the service matches only a stored null, never a missing field), `IS NOT NULL` on an `ARRAY`, `MAP` or `ROW` (whether an empty one matches was not measured), an `OR` across columns or holding anything but equalities, a string or bytes literal over 1,500 bytes (or of 1,500 bytes, for any comparison but `=`), and an `ARRAY`, `MAP` or whole `ROW` value.
 `ARRAY_CONTAINS` never reaches the source: no supported Flink version offers it for pushdown.
 
 A pushed filter narrows what is read; it does not replace Flink's evaluation, so every predicate still runs in Flink afterwards.

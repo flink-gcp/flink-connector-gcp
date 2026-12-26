@@ -157,10 +157,11 @@ public final class BigQueryDynamicSource
 
     @Override
     public boolean supportsNestedProjection() {
-        // The planner types a projected nested field as the field is declared, so a NOT NULL
-        // field of a nullable ROW would be produced NOT NULL although its ROW may be NULL, and a
-        // NULL there fails Flink's NOT NULL enforcer, e.g. for COALESCE(r.a, -1) (#2050). Such a
-        // table reads whole columns.
+        // Before Flink 2.4 (FLINK-41766), the planner types a projected nested field as the field
+        // is declared, so a NOT NULL field of a nullable ROW would be produced NOT NULL although
+        // its ROW may be NULL, and a NULL there fails Flink's NOT NULL enforcer, e.g. for
+        // COALESCE(r.a, -1). Such a table reads whole columns until every supported Flink line has
+        // the fix (#2050).
         for (LogicalType field : physicalRowType.getChildren()) {
             if (NestedFieldPaths.hasNotNullFieldUnderNullableRow(field)) {
                 return false;

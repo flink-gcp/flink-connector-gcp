@@ -22,14 +22,16 @@ limitations under the License.
   projection and nested-field restrictions added by
   [#1840](https://github.com/flink-gcp/flink-connector-gcp/issues/1840) (2026-11-07); full-cache
   lookup recorded in ADR-0209 ([#1848](https://github.com/flink-gcp/flink-connector-gcp/issues/1848),
-  2026-11-21)
+  2026-11-21); Flink 2.4.0's fix for the type of a projected `NOT NULL` field noted by
+  [#2050](https://github.com/flink-gcp/flink-connector-gcp/issues/2050) (2026-12-26)
 - Issues: [#542](https://github.com/flink-gcp/flink-connector-gcp/issues/542),
   [#566](https://github.com/flink-gcp/flink-connector-gcp/issues/566),
   [#1047](https://github.com/flink-gcp/flink-connector-gcp/issues/1047),
   [#1233](https://github.com/flink-gcp/flink-connector-gcp/issues/1233),
   [#1234](https://github.com/flink-gcp/flink-connector-gcp/issues/1234),
   [#1252](https://github.com/flink-gcp/flink-connector-gcp/issues/1252),
-  [#1840](https://github.com/flink-gcp/flink-connector-gcp/issues/1840)
+  [#1840](https://github.com/flink-gcp/flink-connector-gcp/issues/1840),
+  [#2050](https://github.com/flink-gcp/flink-connector-gcp/issues/2050)
 - Modules: bigquery
 - Current behavior: `docs/content/docs/connectors/table/bigquery.md`
 
@@ -91,6 +93,8 @@ Flink types a projected nested field as it is declared, so such a field would be
 `NOT NULL` although its row may be `NULL`, and Flink's `NOT NULL` enforcer would then fail the
 query ([#2050](https://github.com/flink-gcp/flink-connector-gcp/issues/2050), the defect the
 Firestore source records under ADR-0179).
+Flink 2.4.0 fixes this ([FLINK-41766](https://issues.apache.org/jira/browse/FLINK-41766)); the rule
+stays while a supported Flink line lacks it.
 
 Flink pushes nested paths only for a query without a `WHERE` clause.
 Every predicate remains a residual (below), so a filtered query keeps a filtering `Calc` above the
@@ -185,8 +189,8 @@ The source renders it as a path of separately quoted identifiers, such as `` `r`
 Storage Read evaluates as a STRUCT field access that is `NULL` under a `NULL` STRUCT.
 Flink evaluates `r.a` the same way, so `IS NULL`, `IS NOT NULL` and the `NULL` outcome of every
 comparison agree when every field on the path is nullable.
-A path where a `NOT NULL` field follows a nullable one stays with Flink, because Flink treats that
-field as never `NULL` while BigQuery reads `NULL` for it under a `NULL` row, and a pushed
+A path where a `NOT NULL` field follows a nullable one stays with Flink, because Flink before 2.4
+treats that field as never `NULL` while BigQuery reads `NULL` for it under a `NULL` row, and a pushed
 `IS NOT NULL` would then exclude rows Flink keeps.
 A path through a ROW that may be a `RANGE` also stays with Flink, because Storage Read rejects a
 restriction that accesses a field of a `RANGE`.

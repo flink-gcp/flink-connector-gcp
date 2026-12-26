@@ -59,8 +59,9 @@ import java.util.Optional;
  * the most disjuncts a query's filter may expand to.
  *
  * <p>A nested path is resolved only where no {@code NOT NULL} field lies below a nullable {@code
- * ROW}: Flink takes such a field to be never {@code NULL}, although it is {@code NULL} under a
- * {@code NULL} parent, so its comparisons can evaluate where the stored document has no value.
+ * ROW}: Flink before 2.4 takes such a field to be never {@code NULL}, although it is {@code NULL}
+ * under a {@code NULL} parent, so its comparisons can evaluate where the stored document has no
+ * value.
  *
  * <p>The modes share this search, {@link Comparison#timestampBounds(int)}, {@link
  * Comparison#hasScalarType()} and {@link OrderedStrings}: what a reference may name, and the form a
