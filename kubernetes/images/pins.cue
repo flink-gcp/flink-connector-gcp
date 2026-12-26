@@ -14,14 +14,13 @@
 
 package images
 
-// The linux/amd64 manifest of the official flink:2.3.1-java17 image. It is published to GAR after
-// https://github.com/flink-gcp/flink-connector-gcp/issues/2534 merges; the smoke pin below is built on 2.2.1
-// until that publication replaces it.
+// The linux/amd64 manifest of the official flink:2.3.1-java17 image, mirrored to GAR by
+// https://github.com/flink-gcp/flink-connector-gcp/actions/runs/51785445313.
 // Recheck availability: every GAR version becomes deletion-eligible after seven days.
 flink: "us-central1-docker.pkg.dev/flink-gcp/flink-tier3/flink@sha256:06883f6efb19bfc4190e22f6836905e3277f631ff4b36e5da91324ce5c26077d"
 
-// Spanner fault sequence publication: https://github.com/flink-gcp/flink-connector-gcp/actions/runs/43908302149.
-lifecycleTools: "us-central1-docker.pkg.dev/flink-gcp/flink-tier3/lifecycle-tools@sha256:0b0bd1495af3b2e9e5000cd09e068215b829cb2e36e78f3db6d714b3a85b1a38"
+// Flink 2.3.1 publication: https://github.com/flink-gcp/flink-connector-gcp/actions/runs/51785445313.
+lifecycleTools: "us-central1-docker.pkg.dev/flink-gcp/flink-tier3/lifecycle-tools@sha256:67706c2bce8a5853e2e9f3a80fbb9818de109855a91ad9d4f32142e7d7ec0e88"
 
-// Firestore recovery publication: https://github.com/flink-gcp/flink-connector-gcp/actions/runs/42484046881.
-smoke: "us-central1-docker.pkg.dev/flink-gcp/flink-tier3/smoke@sha256:f8292e22306331c4c0ac38f44886c8d40690521729a09f2d217d57f853c73ed3"
+// Flink 2.3.1 publication: https://github.com/flink-gcp/flink-connector-gcp/actions/runs/51785445313.
+smoke: "us-central1-docker.pkg.dev/flink-gcp/flink-tier3/smoke@sha256:02a610cabed511dbec837b6bf22751a32f46e1a2c682bbac0c76a1004ff631a9"
