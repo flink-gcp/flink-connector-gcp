@@ -251,6 +251,7 @@ A point lookup also accepts equality keys on other top-level physical scalar col
 Only the entity key addresses the read; the additional keys compare against the converted Flink row before it is returned, with binary values compared by content.
 Nested key paths, metadata columns, and additional `ARRAY` or `ROW` keys are rejected during planning; the table declares no physical `MAP` column ([Keys and type mapping](#keys-and-type-mapping)).
 A NULL lookup key or a failed additional equality joins no row, and a condition that is not an equality, such as `c.tier <> 'gold'`, stays a filter applied after the lookup.
+A lookup join on a Flink view that filters the table with a `WHERE` fails to plan, with an error that does not name the view as the cause ([FLINK-21478](https://issues.apache.org/jira/browse/FLINK-21478)); join the table itself and write the condition in the join's `ON` clause.
 A table without a PRIMARY KEY cannot be looked up by a point read; the [full lookup cache](#full-lookup-cache) can join it.
 
 {{< sql-snippet file="flink/DatastoreTableReference.sql" tag="lookup" >}}

@@ -496,6 +496,7 @@ A read session lives six hours from its creation; a load that outlives its sessi
 In streaming mode, a condition on the looked-up table that is not a lookup key and that holds before the join, such as a `WHERE` or `ON` condition of an inner join, reaches the source as it does for a scan, so a condition the [Source](#source) section translates narrows every load, and Flink still applies it to the cached rows.
 A condition that holds only after the join, such as `d.n IS NULL` in the `WHERE` clause of a left join, which a padded row satisfies, is evaluated after the join and does not narrow the load.
 In batch mode the planner keeps a condition that holds before the join on the join as well, so a load reads the whole table unless `scan.row-restriction` narrows it (both measured on Flink 2.2.1).
+A lookup join on a Flink view that filters the table with a `WHERE` fails to plan, with an error that does not name the view as the cause ([FLINK-21478](https://issues.apache.org/jira/browse/FLINK-21478)); join the table itself and write the condition in the join's `ON` clause.
 A table that requires a partition filter is loaded only under a restriction on its partitioning column, as it is scanned; `scan.row-restriction` supplies one in both modes.
 
 Flink indexes the loaded rows by the join's lookup keys, so the table needs no primary key, and a key that matches several rows joins all of them.
