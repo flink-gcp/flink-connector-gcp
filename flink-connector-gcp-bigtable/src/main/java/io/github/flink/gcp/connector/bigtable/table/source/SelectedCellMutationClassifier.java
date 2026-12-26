@@ -22,13 +22,20 @@ import org.apache.flink.util.Preconditions;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
 import io.github.flink.gcp.connector.bigtable.source.changestream.ChangeStreamMutationDispatcher;
+import io.github.flink.gcp.connector.bigtable.table.SelectedCellGarbageCollection;
 
 import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.io.Serializable;
 
-/** Recognizes the deliberately narrow producer protocol for one selected Bigtable cell. */
+/**
+ * Recognizes the deliberately narrow producer protocol for one selected Bigtable cell.
+ *
+ * <p>A user mutation must come from the configured source cluster and follow the protocol exactly.
+ * A garbage-collection mutation that deletes the selected column or family is a delete or nothing,
+ * as the configured {@link SelectedCellGarbageCollection} says.
+ */
 @Internal
 final class SelectedCellMutationClassifier implements Serializable {
 
@@ -71,20 +78,127 @@ final class SelectedCellMutationClassifier implements Serializable {
     private final String family;
     private final ByteString qualifier;
     private final String sourceClusterId;
+    private final SelectedCellGarbageCollection garbageCollection;
 
-    SelectedCellMutationClassifier(String family, ByteString qualifier, String sourceClusterId) {
+    SelectedCellMutationClassifier(
+            String family,
+            ByteString qualifier,
+            String sourceClusterId,
+            SelectedCellGarbageCollection garbageCollection) {
         this.family = Preconditions.checkNotNull(family, "family must not be null");
         this.qualifier = Preconditions.checkNotNull(qualifier, "qualifier must not be null");
         this.sourceClusterId =
                 Preconditions.checkNotNull(sourceClusterId, "sourceClusterId must not be null");
+        this.garbageCollection =
+                Preconditions.checkNotNull(garbageCollection, "garbageCollection must not be null");
+    }
+
+    /** The family holding the selected cell. */
+    String getFamily() {
+        return family;
+    }
+
+    /** The selected cell's qualifier; an empty qualifier is valid. */
+    ByteString getQualifier() {
+        return qualifier;
     }
 
     Result classify(BigtableChangeStreamMutation mutation) throws IOException {
+        if (mutation.getType() == BigtableChangeStreamMutation.MutationType.GARBAGE_COLLECTION) {
+            return classifyGarbageCollection(mutation);
+        }
         ProtocolFold fold = new ProtocolFold();
         for (BigtableChangeStreamMutation.Entry entry : mutation.getEntries()) {
             ChangeStreamMutationDispatcher.dispatchEntry(entry, fold, mutation);
         }
         return fold.result();
+    }
+
+    /**
+     * Reads a garbage-collection mutation that deletes the selected column, over any timestamp
+     * range, or the selected family as a delete under {@link SelectedCellGarbageCollection#DELETE}
+     * and as nothing under {@link SelectedCellGarbageCollection#IGNORE}.
+     *
+     * <p>The mutation cannot say which it is: a collection deletes each column over the timestamps
+     * up to just past the newest version it collects, whether or not a newer version stays. A
+     * collection has no source cluster, so the configured one is not compared. A collection cannot
+     * set or aggregate a cell; an entry that does so on the selected cell is refused under either
+     * setting rather than read as anything.
+     */
+    private Result classifyGarbageCollection(BigtableChangeStreamMutation mutation)
+            throws IOException {
+        GarbageCollectionFold fold = new GarbageCollectionFold();
+        for (BigtableChangeStreamMutation.Entry entry : mutation.getEntries()) {
+            ChangeStreamMutationDispatcher.dispatchEntry(entry, fold, mutation);
+        }
+        return fold.deleted && garbageCollection == SelectedCellGarbageCollection.DELETE
+                ? Result.DELETE
+                : Result.UNRELATED;
+    }
+
+    /** Records whether a garbage-collection mutation removed the selected cell. */
+    private final class GarbageCollectionFold
+            implements ChangeStreamMutationDispatcher.EntryVisitor<
+                    Void, BigtableChangeStreamMutation> {
+
+        private boolean deleted;
+
+        @Override
+        public Void visit(
+                BigtableChangeStreamMutation.DeleteCellsEntry entry,
+                BigtableChangeStreamMutation mutation) {
+            if (isSelected(entry.getFamilyName(), entry.getQualifier())) {
+                deleted = true;
+            }
+            return null;
+        }
+
+        @Override
+        public Void visit(
+                BigtableChangeStreamMutation.DeleteFamilyEntry entry,
+                BigtableChangeStreamMutation mutation) {
+            if (family.equals(entry.getFamilyName())) {
+                deleted = true;
+            }
+            return null;
+        }
+
+        @Override
+        public Void visit(
+                BigtableChangeStreamMutation.SetCellEntry entry,
+                BigtableChangeStreamMutation mutation)
+                throws IOException {
+            if (isSelected(entry.getFamilyName(), entry.getQualifier())) {
+                throw garbageCollectionWrite();
+            }
+            return null;
+        }
+
+        @Override
+        public Void visit(
+                BigtableChangeStreamMutation.AddToCellEntry entry,
+                BigtableChangeStreamMutation mutation)
+                throws IOException {
+            if (couldSelect(entry.getFamilyName(), entry.getQualifier())) {
+                throw garbageCollectionWrite();
+            }
+            return null;
+        }
+
+        @Override
+        public Void visit(
+                BigtableChangeStreamMutation.MergeToCellEntry entry,
+                BigtableChangeStreamMutation mutation)
+                throws IOException {
+            if (couldSelect(entry.getFamilyName(), entry.getQualifier())) {
+                throw garbageCollectionWrite();
+            }
+            return null;
+        }
+    }
+
+    private static IOException garbageCollectionWrite() {
+        return protocolFailure("a garbage-collection mutation writes the selected cell");
     }
 
     /**
@@ -252,10 +366,6 @@ final class SelectedCellMutationClassifier implements Serializable {
     }
 
     private void validateHeader(BigtableChangeStreamMutation mutation) throws IOException {
-        if (mutation.getType() != BigtableChangeStreamMutation.MutationType.USER) {
-            throw protocolFailure(
-                    "a garbage-collection mutation affects the selected cell or family");
-        }
         if (!sourceClusterId.equals(mutation.getSourceClusterId())) {
             throw protocolFailure(
                     "the mutation came from source cluster '"

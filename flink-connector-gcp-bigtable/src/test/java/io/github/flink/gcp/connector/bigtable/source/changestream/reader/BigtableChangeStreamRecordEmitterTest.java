@@ -19,16 +19,21 @@ package io.github.flink.gcp.connector.bigtable.source.changestream.reader;
 import org.apache.flink.metrics.groups.SourceReaderMetricGroup;
 import org.apache.flink.metrics.testutils.MetricListener;
 import org.apache.flink.runtime.metrics.groups.InternalSourceReaderMetricGroup;
+import org.apache.flink.table.data.ArrayData;
+import org.apache.flink.table.data.RowData;
 import org.apache.flink.util.Collector;
 
 import com.google.cloud.bigtable.data.v2.models.Range.BoundType;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
+import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutationFilter;
 import io.github.flink.gcp.connector.bigtable.source.changestream.ChangeStreamPartitionSplit;
 import io.github.flink.gcp.connector.bigtable.source.changestream.ChangeStreamPartitionSplitState;
 import io.github.flink.gcp.connector.bigtable.source.changestream.PartitionTransitionEvent;
+import io.github.flink.gcp.connector.bigtable.source.changestream.debezium.DebeziumMutationDeserializationSchema;
 import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableChangeStreamDeserializationSchema;
+import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableChangeStreamSourceDescription;
 import io.github.flink.gcp.connector.testutils.CollectingSourceOutput;
 import org.junit.jupiter.api.Test;
 
@@ -272,6 +277,51 @@ class BigtableChangeStreamRecordEmitterTest {
         assertThat(state.toSplit().getContinuationTokens().get(0).getToken())
                 .isEqualTo("skipped-empty");
         assertThat(state.getLowWatermark()).isEqualTo(watermark);
+    }
+
+    @Test
+    void aDebeziumMutationSchemaSeesOnlyTheRetainedEntriesAndAnEmptyMutationUnlessSkipped()
+            throws Exception {
+        TableDestination table = TableDestination.of("my-project", "my-instance", "profiles");
+        DebeziumMutationDeserializationSchema schema =
+                new DebeziumMutationDeserializationSchema()
+                        .forSource(
+                                new BigtableChangeStreamSourceDescription(table, "profile", false));
+        Instant commit = Instant.parse("2026-12-20T04:00:00Z");
+        Instant watermark = Instant.parse("2026-12-20T03:59:00Z");
+
+        CollectingSourceOutput<RowData> partial = new CollectingSourceOutput<>();
+        new BigtableChangeStreamRecordEmitter<>(schema, familyInclude("family-2", false), metrics)
+                .emitRecord(
+                        TestChangeStreamRecords.mutationWithThreeEntries(
+                                commit, watermark, "partial"),
+                        partial,
+                        state());
+        assertThat(partial.records()).hasSize(1);
+        ArrayData entries = partial.records().get(0).getRow(1, 2).getArray(1);
+        assertThat(entries.size()).isEqualTo(1);
+        // The family name is the third field of an entry row.
+        assertThat(entries.getRow(0, 7).getString(2).toString()).isEqualTo("family-2");
+
+        CollectingSourceOutput<RowData> empty = new CollectingSourceOutput<>();
+        new BigtableChangeStreamRecordEmitter<>(schema, familyInclude("absent", false), metrics)
+                .emitRecord(
+                        TestChangeStreamRecords.mutationWithThreeEntries(
+                                commit, watermark, "empty"),
+                        empty,
+                        state());
+        assertThat(empty.records()).hasSize(1);
+        assertThat(empty.records().get(0).getString(2).toString()).isEqualTo("c");
+        assertThat(empty.records().get(0).getRow(1, 2).getArray(1).size()).isZero();
+
+        CollectingSourceOutput<RowData> skipped = new CollectingSourceOutput<>();
+        new BigtableChangeStreamRecordEmitter<>(schema, familyInclude("absent", true), metrics)
+                .emitRecord(
+                        TestChangeStreamRecords.mutationWithThreeEntries(
+                                commit, watermark, "skipped"),
+                        skipped,
+                        state());
+        assertThat(skipped.records()).isEmpty();
     }
 
     @Test

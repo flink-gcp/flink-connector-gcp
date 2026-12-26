@@ -18,8 +18,11 @@ package io.github.flink.gcp.connector.bigtable.table.source;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.table.api.DataTypes;
+import org.apache.flink.table.data.GenericRowData;
+import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.StringData;
 import org.apache.flink.table.data.TimestampData;
+import org.apache.flink.table.data.utils.JoinedRowData;
 import org.apache.flink.table.types.DataType;
 
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
@@ -99,6 +102,28 @@ enum ChangeStreamReadableMetadata {
         }
         throw new IllegalArgumentException(
                 "Unknown Bigtable Change Streams readable metadata key '" + key + "'.");
+    }
+
+    /**
+     * Appends the planner-selected metadata of a mutation after a physical row.
+     *
+     * @param physical the physical row, whose row kind the result keeps
+     * @param metadata the selected metadata fields, in produced-row order
+     * @param mutation the mutation the row was built from
+     * @return the physical row itself when no metadata is selected, otherwise the joined row
+     */
+    static RowData appendTo(
+            RowData physical,
+            ChangeStreamReadableMetadata[] metadata,
+            BigtableChangeStreamMutation mutation) {
+        if (metadata.length == 0) {
+            return physical;
+        }
+        GenericRowData metadataRow = new GenericRowData(metadata.length);
+        for (int index = 0; index < metadata.length; index++) {
+            metadataRow.setField(index, metadata[index].read(mutation));
+        }
+        return new JoinedRowData(physical.getRowKind(), physical, metadataRow);
     }
 
     /** Reads this field from a mutation using Flink's internal data structures. */

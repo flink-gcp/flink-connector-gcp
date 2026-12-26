@@ -67,7 +67,7 @@ final class CdcSequenceNumberSections {
         return true;
     }
 
-    private static boolean isSignedDecimal(String value) {
+    static boolean isSignedDecimal(String value) {
         if (value == null || value.isEmpty()) {
             return false;
         }

@@ -60,6 +60,16 @@ class DocumentedSequenceValuesTest {
     }
 
     @Test
+    void bigtable() {
+        assertThat(
+                        BigtableCdcSequenceNumberEncoder.debeziumSequenceNumber(
+                                "bigtable", "1797728523123456789", "-4"))
+                .isEqualTo("0000000001C92F9E/0000000000000003/00000000075BCD15/000000007FFFFFFC");
+        assertThat(java.time.Instant.parse("2026-12-20T01:02:03.123456789Z").getEpochSecond())
+                .isEqualTo(1797728523L);
+    }
+
+    @Test
     void spanner() {
         assertThat(
                         SpannerCdcSequenceNumberEncoder.debeziumSequenceNumber(

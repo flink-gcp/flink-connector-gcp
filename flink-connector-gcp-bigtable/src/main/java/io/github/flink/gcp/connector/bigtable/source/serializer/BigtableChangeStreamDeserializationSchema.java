@@ -50,6 +50,25 @@ public interface BigtableChangeStreamDeserializationSchema<T>
     default void open(DeserializationSchema.InitializationContext context) throws Exception {}
 
     /**
+     * Returns the deserializer that a source described by {@code source} runs.
+     *
+     * <p>{@link
+     * io.github.flink.gcp.connector.bigtable.source.BigtableChangeStreamSourceBuilder#build()}
+     * calls this once, on the client, with its own configuration. An implementation whose output
+     * reports what the source reads returns a copy that carries it; one that cannot work with the
+     * source throws, which fails the build. A deserializer that wraps another forwards the call to
+     * it.
+     *
+     * @param source what the source reads
+     * @return the deserializer to run; this instance by default
+     * @throws IllegalStateException if this deserializer cannot work with the described source
+     */
+    default BigtableChangeStreamDeserializationSchema<T> forSource(
+            BigtableChangeStreamSourceDescription source) {
+        return this;
+    }
+
+    /**
      * Deserializes one mutation.
      *
      * @param mutation the complete connector-owned mutation from Bigtable

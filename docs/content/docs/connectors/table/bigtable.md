@@ -1146,6 +1146,10 @@ The source recognizes only this atomic producer protocol:
   selected family, followed by exactly one selected `SetCell` in the same mutation.
 - A delete is that full selected-column or selected-family delete without a later selected
   `SetCell` and produces a key-only `DELETE`.
+- A garbage-collection mutation that deletes the selected column, over any timestamp range, or the
+  selected family produces no row by default, and a key-only `DELETE` under
+  `scan.change-stream.selected-cell.garbage-collection` = `delete`, as described
+  [below](#garbage-collection-of-the-selected-cell).
 - Entries for other cells and families produce no row.
 
 A key-only `DELETE` carries `NULL` in every non-key physical column, including one the DDL declares
@@ -1168,10 +1172,10 @@ A downstream keyed table can materialize the first update it observes as the cur
 The source performs no point lookup, stores no previous row image, and does not scan a snapshot
 before its configured Change Streams start position.
 
-The configured source cluster must match every mutation that affects the selected cell.
+The configured source cluster must match every user mutation that affects the selected cell.
 This excludes cross-cluster conflict ordering from the changelog contract.
 The job fails on standalone, repeated, or out-of-order selected `SetCell` entries; partial
-timestamp deletes; garbage-collection or aggregate mutations affecting the selected cell; or a
+timestamp deletes in a user mutation; aggregate mutations affecting the selected cell; or a user
 mutation from another cluster.
 The chosen format must be insert-only and emit exactly one non-null row for every upsert.
 Format metadata is not exposed because a key-only delete has no payload to decode.
@@ -1267,6 +1271,41 @@ or unassigned, so the job must choose how it handles records behind that waterma
 See [ADR-0109]({{< param BookRepo >}}/blob/main/docs/adr/0109-bigtable-change-stream-estimates-do-not-become-native-source-watermarks.md)
 for the decision and the different Spanner heartbeat contract.
 
+#### Garbage collection of the selected cell
+
+Bigtable [captures garbage-collection changes](https://docs.cloud.google.com/bigtable/docs/change-streams-overview)
+in a change stream beside user writes, as mutations whose `mutation-type` is `GARBAGE_COLLECTION`.
+`scan.change-stream.selected-cell.garbage-collection` decides what a garbage-collection mutation that
+deletes the selected column, over any timestamp range, or the selected family emits:
+
+- **`ignore`** (the default): nothing, for a downstream that does not follow garbage collection.
+  A row whose selected cell a garbage-collection rule removed stays downstream until a later write
+  or delete of its key.
+- **`delete`**: a key-only `DELETE`, for a downstream that drops a row once garbage collection
+  removes it.
+
+The mutation does not say whether the selected column still holds a version.
+Garbage collection deletes each collected column over the timestamps up to just past the newest
+version it collects, so removing the column's only version and removing an older version below a
+version that stays produce the same mutation.
+Under `delete`, both become a `DELETE`, and the second deletes downstream a row the table still
+holds until the next write of its key.
+The selected column can hold more than one version when a write outside the producer protocol,
+such as one made before the source started reading, left an older version behind.
+Under either setting, such a mutation has no source cluster, so the configured one is not compared,
+and one that sets or aggregates the selected cell fails the job.
+
+A garbage-collection deletion is not delivered when a family's maximum age passes.
+Bigtable's [garbage collection overview](https://docs.cloud.google.com/bigtable/docs/garbage-collection)
+says that removing expired data "typically takes a few days but might take up to a week", and
+"Until the data is deleted, it appears in read results".
+In one measurement on a single-cluster instance, the collection of cells that were eligible for
+collection as soon as they were written reached the change stream four days and five hours after
+the write.
+Under `delete`, the `DELETE` arrives when the change stream reports the collection.
+The connector does not expire rows itself: the change stream is the service's record of the
+deletion, and only that record says the data is gone.
+
 #### A delete's own commit time
 
 To receive each mutation's commit timestamp and tie breaker as ordinary columns, declare a
@@ -1317,6 +1356,113 @@ delete leaves `NULL`.
 The [BigQuery replica example]({{< relref "docs/examples/bigtable" >}}#replicating-a-selected-cell-into-bigquery)
 builds a BigQuery change sequence from the two columns.
 
+### Debezium records
+
+Set `scan.change-stream.changelog-mode = debezium` to emit Debezium-compatible records: an
+insert-only stream of rows with `before`, `after`, `op` and `source`, which an ordinary JSON or
+registry Avro writer turns into messages that Flink's `debezium-json` and `debezium-avro-confluent`
+readers accept.
+Debezium has no Bigtable connector, and Flink's own Debezium writers emit neither `u` nor a
+`source` row, so the source builds the record itself.
+The required `scan.change-stream.debezium.input-mode` chooses what the records are built from:
+
+- **`envelope`**: one record per mutation, with `op` `c`, a null `before`, and the generic mutation
+  envelope (the `row_key` and `entries` of [Change Streams](#change-streams)) as `after`.
+  Choose it to publish every mutation, garbage collection included.
+- **`selected-cell`**: the [selected-cell producer protocol](#selected-cell-upserts).
+  A replacement becomes `op` `u` with a key-only `before` and the decoded row as `after`; a full
+  delete becomes `op` `d` with a key-only `before` and a null `after`, and so does a
+  [garbage collection](#garbage-collection-of-the-selected-cell) of the selected cell under
+  `scan.change-stream.selected-cell.garbage-collection` = `delete`.
+  Choose it when updates and deletes of one cell are what consumers need.
+
+The source matches columns by name in any order and plans an insert-only source, so Flink adds no
+`ChangelogNormalize`.
+Neither input takes a SQL `PRIMARY KEY`, `scan.change-stream.commit-timestamp-column` or
+`scan.change-stream.tie-breaker-column`.
+A table that needs the commit timestamp and tie breaker declares `ts_ns` and `tie_breaker` in its
+`source` column; BigQuery's `bigtable` profile also needs `connector` there.
+Readable metadata still works as in the other modes.
+
+| Column | Type and meaning |
+| --- | --- |
+| `before`, `after` | Required identical, nullable `ROW` types. Under `envelope`, each is exactly the envelope row of `row_key` and `entries`. Under `selected-cell`, each declares the row-key field and at least one field `value.format` decodes. |
+| `op` | Required `STRING`: `c`, `u` or `d` as above. |
+| `source` | Optional `ROW` with any subset of the fields below, in any order. |
+| `ts_ms`, `ts_us`, `ts_ns` | Independently optional `BIGINT` columns: one processing instant per mutation, in epoch milliseconds, microseconds and nanoseconds. They can change on replay. |
+| `key_<field>` | Under `selected-cell`, required exactly once: a copy of the image field that receives the row key, of the same type and nullability. Kafka's `key.fields` and `key.fields-prefix` make it the message key. Refused under `envelope`. |
+
+{{< sql-snippet file="flink/BigtableTableReference.sql" tag="change-stream-debezium-envelope" >}}
+
+The envelope output has no message key on purpose, and must not be keyed by row key for a compacted
+topic or an upsert sink.
+Two mutations of one row are distinct records, and a key derived from the row key would let
+compaction or the sink keep only the last of them, losing the earlier mutations.
+
+{{< sql-snippet file="flink/BigtableTableReference.sql" tag="change-stream-debezium-selected-cell" >}}
+
+The selected-cell input requires `scan.change-stream.selected-cell.family`,
+`scan.change-stream.selected-cell.qualifier-base64`,
+`scan.change-stream.selected-cell.source-cluster-id` and an insert-only `value.format`, and decodes
+the row key under `decode.trailing-bytes` as the keyed mode does.
+The envelope input decodes no cell, so it refuses those options and `decode.trailing-bytes`.
+
+Set `decode.trailing-bytes = 'reject'` for the selected-cell input when the row-key field has a
+fixed width.
+Under the default `ignore`, two row keys that share the field's leading bytes decode to the same
+key, so a `u` or `d` record names the wrong row downstream.
+The option keeps its released default for the existing modes; the DataStream builder of the same
+output defaults to `REJECT`.
+
+`before` and `after` must declare at least one field besides the row-key field, as the keyed
+`selected-cell` mode requires a non-key physical column.
+An image of the row-key field alone is refused when the table is planned, because a record without
+values most likely comes from a mistyped DDL.
+
+A null non-key field in `before` or `after` means the record does not carry that value, not that it
+is `NULL` in the table: a key-only `before` leaves every non-key field null.
+Under `selected-cell`, a `before` or `after` that declares a non-key field `NOT NULL` is therefore
+refused when the table is planned, naming the field.
+Debezium's own Spanner connector does the same: it makes every non-key column optional in its
+value schema.
+Measured on Flink 2.2.1 and 1.20.6, a reader declaring such a field `NOT NULL` receives the null
+silently through `debezium-json` and fails through `debezium-avro-confluent`.
+
+Flink's Debezium readers decode a `u` record as an `UPDATE_BEFORE` carrying the key and nulls,
+followed by an `UPDATE_AFTER` with the full row, and a `d` record as a `DELETE` carrying the key and
+nulls.
+A key-only `before` cannot retract non-key values downstream: a `GROUP BY` over a non-key field
+keeps counting the value an update replaced.
+Key the downstream computation by the row-key field, or write the topic to a sink keyed by it,
+such as the Debezium JDBC sink with `primary.key.mode=record_key`.
+That sink accepted a key-only `before` for both `u` and `d` when fed hand-written Kafka Connect JSON
+records that carry their schema; records this connector wrote were not measured.
+The sink needs records that carry their schema, for example registry Avro: Flink's `json` format
+writes schemaless JSON.
+
+#### Source fields
+
+| Flink type | Names and values |
+| --- | --- |
+| `STRING` | `connector` is `bigtable` and `snapshot` is the string `false`. |
+| `STRING` | `project_id`, `instance_id`, `table` and `app_profile_id` come from the configuration. |
+| `BIGINT` | `ts_ms`, `ts_us` and `ts_ns` are the mutation's **commit time** in epoch milliseconds, microseconds and nanoseconds. |
+| `STRING` | `mutation_type` is `USER` or `GARBAGE_COLLECTION`. |
+| `STRING` | `source_cluster_id` is the cluster a user mutation was written on, and null for garbage collection, so it must be declared nullable. |
+| `INT` | `tie_breaker` is the service's tie breaker among mutations committed at the same time. |
+| `STRING` | `selected_cell_family` is the configured `scan.change-stream.selected-cell.family` under the `selected-cell` input, on `u` and `d` alike, and null under `envelope`. |
+| `BYTES` | `selected_cell_qualifier` is the decoded `scan.change-stream.selected-cell.qualifier-base64` under the `selected-cell` input and null under `envelope`. An empty qualifier is an empty byte string, not null. |
+
+Under `envelope`, the two `selected_cell_` fields must be declared nullable.
+Apart from `source_cluster_id`, the other fields accept either nullability, since they are filled on every record of the input.
+The row carries no estimated low watermark, continuation token, partition range or row key bytes:
+the first three are source protocol state, and the row key is in the images.
+BigQuery's [`bigtable` profile]({{< relref "docs/connectors/table/bigquery" >}}#bigtable-commit-timestamps-and-tie-breakers)
+orders a CDC table by `ts_ns` and `tie_breaker` from Flink's `debezium-json`
+`value.source.properties` map.
+Flink's `debezium-avro-confluent` reader does not expose `source`; read the full Avro record as a
+`GenericRecord` to reach it.
+
 ## Options
 
 Scan, connection and write options map onto builder setters of the DataStream API, which stays their
@@ -1352,7 +1498,7 @@ DataStream builder.
 | `endpoint` | String | `endpoint(...)` on every builder: a production endpoint for the Data API, which the reads, the lookups, the full cache and the writes reach over TLS with the table's credentials, such as the regional `bigtable.us-central1.rep.googleapis.com`. Written as `host`, `host:port`, `https://host` or `https://host:port`, with 443 when no port is given, and parsed when the statement is planned under this key. A Change Streams source and a sink with `sink.write-mode` `upsert`, `keep-latest` or `aggregate` also require `admin-endpoint`. Rejected beside `emulator-endpoint`, before either value is parsed; see [Regional and private endpoints]({{< relref "docs/connectors/datastream/bigtable" >}}#regional-and-private-endpoints) |
 | `admin-endpoint` | String | `adminEndpoint(...)` on the sink and Change Streams builders: a production endpoint for the Admin API, in the forms `endpoint` takes. The Admin API has no regional endpoint, so beside a regional `endpoint` this is `bigtableadmin.googleapis.com`, written out. Required with `endpoint` by a Change Streams source, which checks its application profile and reads the stream's retention, and by a sink with `sink.write-mode` `upsert`, `keep-latest` or `aggregate`, which may create or check its table; the other reads and writes open no Admin API client and accept it beside `endpoint` without effect. Rejected without `endpoint`, and beside `emulator-endpoint` |
 | `null-string-literal` | String | The cell value that stands for a null in a character-string column; defaults to `null`. It configures the ordinary read codec and the cell serializer used by `upsert`, `keep-latest`, and `insert-if-absent`; those writes encode other null scalars as empty cells. Aggregate mode skips nulls and rejects this option; append and increment also skip nulls |
-| `decode.trailing-bytes` | Enum | What a read does with a fixed-width cell or row key longer than the declared type's layout: `ignore` (default) decodes the declared width and discards the rest, HBase's own rule; `reject` fails the read instead. Not a builder setter, for the same reason as `null-string-literal`. Governs scans, lookups and the selected-cell primary key; refused in the envelope Change Streams mode, which decodes no cell. See [what a read produces](#what-a-read-produces) |
+| `decode.trailing-bytes` | Enum | What a read does with a fixed-width cell or row key longer than the declared type's layout: `ignore` (default) decodes the declared width and discards the rest, HBase's own rule; `reject` fails the read instead. Not a builder setter, for the same reason as `null-string-literal`. Governs scans, lookups and the selected-cell row key, in the keyed mode and the Debezium selected-cell input; refused in the envelope Change Streams mode and the Debezium envelope input, which decode no cell. See [what a read produces](#what-a-read-produces) |
 
 ### Scan
 
@@ -1367,13 +1513,15 @@ DataStream builder.
 | `scan.row-range.start-closed` | String | The inclusive decoded start key of the legacy single `rowRange(...)`. Either bound may be given alone |
 | `scan.row-range.end-open` | String | The exclusive decoded end key of that range |
 | `scan.row-ranges` | String | Additional `[start,end)` ranges separated by unescaped `;`. Either endpoint may be omitted. Backslash escapes grammar characters inside UTF-8 endpoints |
-| `scan.change-stream.changelog-mode` | Enum | Required in Change Streams mode. `envelope` selects the fixed insert-only generic mutation envelope; `selected-cell` emits keyed upserts and deletes under the documented atomic producer protocol |
-| `scan.change-stream.selected-cell.family` | String | Required only in selected-cell mode; family that holds the complete serialized logical value |
-| `scan.change-stream.selected-cell.qualifier-base64` | String | Required only in selected-cell mode; exact qualifier in canonical padded RFC 4648 standard Base64. An empty decoded qualifier is valid |
-| `scan.change-stream.selected-cell.source-cluster-id` | String | Required only in selected-cell mode; the one source cluster accepted for mutations affecting the selected cell |
-| `scan.change-stream.commit-timestamp-column` | String | Selected-cell mode only; a non-key `TIMESTAMP_LTZ(9)` physical column the source fills with the mutation's commit timestamp on every row, a key-only `DELETE` included. See [a delete's own commit time](#a-deletes-own-commit-time) |
-| `scan.change-stream.tie-breaker-column` | String | Selected-cell mode only; a non-key `INT` physical column the source fills with the mutation's tie breaker on every row, a key-only `DELETE` included |
-| `value.format` | String | Required only in selected-cell mode; insert-only Flink format that decodes the selected cell into all non-key physical columns other than the commit-timestamp and tie-breaker columns. Its `value.<format>.*` options configure that format |
+| `scan.change-stream.changelog-mode` | Enum | Required in Change Streams mode. `envelope` selects the fixed insert-only generic mutation envelope; `selected-cell` emits keyed upserts and deletes under the documented atomic producer protocol; `debezium` emits insert-only [Debezium records](#debezium-records) |
+| `scan.change-stream.debezium.input-mode` | Enum | Required with `scan.change-stream.changelog-mode` = `debezium` and refused otherwise; no default. `envelope` builds a create record from every mutation's envelope; `selected-cell` builds update and delete records from the selected-cell producer protocol. See [Debezium records](#debezium-records) |
+| `scan.change-stream.selected-cell.family` | String | Required only in selected-cell mode and the Debezium selected-cell input; family that holds the complete serialized logical value |
+| `scan.change-stream.selected-cell.qualifier-base64` | String | Required only in selected-cell mode and the Debezium selected-cell input; exact qualifier in canonical padded RFC 4648 standard Base64. An empty decoded qualifier is valid |
+| `scan.change-stream.selected-cell.source-cluster-id` | String | Required only in selected-cell mode and the Debezium selected-cell input; the one source cluster accepted for user mutations affecting the selected cell. A garbage-collection mutation has no source cluster and is not compared |
+| `scan.change-stream.selected-cell.garbage-collection` | Enum | Selected-cell mode and the Debezium selected-cell input only; default `ignore`. What a garbage-collection mutation that deletes the selected column or family emits: `ignore` emits nothing, and `delete` emits a key-only `DELETE` (`op` `d` under `debezium`), including for a collection that removes an older version below a version that stays. See [garbage collection of the selected cell](#garbage-collection-of-the-selected-cell) |
+| `scan.change-stream.commit-timestamp-column` | String | Selected-cell mode only; a non-key `TIMESTAMP_LTZ(9)` physical column the source fills with the mutation's commit timestamp on every row, a key-only `DELETE` included. Refused under `debezium`, where the `source` column declares it as `ts_ns`. See [a delete's own commit time](#a-deletes-own-commit-time) |
+| `scan.change-stream.tie-breaker-column` | String | Selected-cell mode only; a non-key `INT` physical column the source fills with the mutation's tie breaker on every row, a key-only `DELETE` included. Refused under `debezium`, where the `source` column declares it as `tie_breaker` |
+| `value.format` | String | Required only in selected-cell mode and the Debezium selected-cell input; insert-only Flink format that decodes the selected cell into all non-key physical columns other than the commit-timestamp and tie-breaker columns, or into the Debezium image fields other than the row-key field. Its `value.<format>.*` options configure that format |
 | `scan.startup.mode` | Enum | `startPosition(...)`: `earliest`, `latest`, or `timestamp`. Unset retains the builder's latest default |
 | `scan.startup.timestamp-millis` | Long | Epoch-millisecond instant paired with startup mode `timestamp` |
 | `scan.resume-fallback.mode` | Enum | `resumeFallback(...)`: explicit fallback for an expired restored continuation; uses the same three modes |

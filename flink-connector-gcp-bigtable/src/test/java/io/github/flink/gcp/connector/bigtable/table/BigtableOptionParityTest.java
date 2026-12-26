@@ -335,7 +335,10 @@ class BigtableOptionParityTest {
                 "selects the bounded or Change Streams source builder");
         map.put(
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE.key(),
-                "selects the envelope or selected-cell planner contract");
+                "selects the envelope, selected-cell or Debezium planner contract");
+        map.put(
+                BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE.key(),
+                "selects what the table layer builds its Debezium-compatible records from");
         map.put(
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_FAMILY.key(),
                 "identifies the complete-value cell interpreted by the table layer");
@@ -345,6 +348,11 @@ class BigtableOptionParityTest {
         map.put(
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_SOURCE_CLUSTER_ID.key(),
                 "bounds the selected-cell mutation protocol to one source cluster");
+        map.put(
+                BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_GARBAGE_COLLECTION.key(),
+                "selects what the table layer emits for a garbage collection of the selected cell;"
+                        + " the DataStream counterpart is the Debezium selected-cell schema's"
+                        + " garbageCollection(...)");
         map.put(
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN.key(),
                 "names the selected-cell physical column the table layer fills with the commit"

@@ -577,6 +577,16 @@ public class DocumentationSqlPlanTest {
                                 "selected-cell-commit-columns",
                                 "SELECT profile_id, commit_ts, tie_breaker FROM profile_changes;")),
                 scenario(
+                        "Bigtable table reference Debezium envelope records to Kafka",
+                        snippet(
+                                "flink/BigtableTableReference.sql",
+                                "change-stream-debezium-envelope")),
+                scenario(
+                        "Bigtable table reference Debezium selected-cell records to Kafka",
+                        snippet(
+                                "flink/BigtableTableReference.sql",
+                                "change-stream-debezium-selected-cell")),
+                scenario(
                         "Bigtable table reference application watermark fragment",
                         fragment(
                                 "flink/BigtableTableReference.sql",

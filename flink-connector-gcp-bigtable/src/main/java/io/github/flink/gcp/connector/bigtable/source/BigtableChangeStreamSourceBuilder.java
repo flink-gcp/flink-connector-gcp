@@ -28,6 +28,8 @@ import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutationFilter;
+import io.github.flink.gcp.connector.bigtable.source.changestream.debezium.DebeziumMutationDeserializationSchema;
+import io.github.flink.gcp.connector.bigtable.source.changestream.debezium.DebeziumSelectedCellDeserializationSchema;
 import io.github.flink.gcp.connector.bigtable.source.changestream.enumerator.ChangeStreamCoordinatorClientFactory;
 import io.github.flink.gcp.connector.bigtable.source.changestream.enumerator.DefaultChangeStreamCoordinatorClientFactory;
 import io.github.flink.gcp.connector.bigtable.source.changestream.reader.ChangeStreamOpener;
@@ -35,6 +37,7 @@ import io.github.flink.gcp.connector.bigtable.source.changestream.reader.ChangeS
 import io.github.flink.gcp.connector.bigtable.source.changestream.reader.DataClientChangeStreamOpener;
 import io.github.flink.gcp.connector.bigtable.source.changestream.reader.DefaultChangeStreamRestoreResolver;
 import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableChangeStreamDeserializationSchema;
+import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableChangeStreamSourceDescription;
 
 import javax.annotation.Nullable;
 
@@ -103,6 +106,14 @@ public final class BigtableChangeStreamSourceBuilder<T> {
 
     /**
      * Sets the deserializer that turns each change-stream mutation into user records. Required.
+     *
+     * <p>{@link #build()} runs the deserializer that {@link
+     * BigtableChangeStreamDeserializationSchema#forSource(BigtableChangeStreamSourceDescription)}
+     * returns for this builder's table, application profile and entry filters. A {@link
+     * DebeziumMutationDeserializationSchema} or {@link DebeziumSelectedCellDeserializationSchema}
+     * returns a copy that reports the table and profile in its {@code source} row, and the
+     * selected-cell one refuses family and qualifier filters. A deserializer that wraps one of them
+     * must forward that call, or the wrapped schema fails when it is opened.
      *
      * @param deserializer the deserializer
      * @return this builder
@@ -467,8 +478,9 @@ public final class BigtableChangeStreamSourceBuilder<T> {
      * Builds the source.
      *
      * @return the source
-     * @throws IllegalStateException if a required option was not set, or if both sides of a
-     *     mutually exclusive filter pair were set
+     * @throws IllegalStateException if a required option was not set, if both sides of a mutually
+     *     exclusive filter pair were set, or if the deserializer refuses this source, as a {@link
+     *     DebeziumSelectedCellDeserializationSchema} refuses entry filters
      */
     public BigtableChangeStreamSource<T> build() {
         Preconditions.checkState(table != null, "A table is required: set table(...).");
@@ -482,6 +494,17 @@ public final class BigtableChangeStreamSourceBuilder<T> {
         Preconditions.checkState(
                 qualifierIncludeList.isEmpty() || qualifierExcludeList.isEmpty(),
                 "qualifierIncludeList(...) and qualifierExcludeList(...) must not both be set.");
+        BigtableChangeStreamDeserializationSchema<T> sourceDeserializer =
+                Preconditions.checkNotNull(
+                        deserializer.forSource(
+                                new BigtableChangeStreamSourceDescription(
+                                        table,
+                                        appProfileId,
+                                        !familyIncludeList.isEmpty()
+                                                || !familyExcludeList.isEmpty()
+                                                || !qualifierIncludeList.isEmpty()
+                                                || !qualifierExcludeList.isEmpty())),
+                        "The deserializer's forSource(...) returned null");
         BigtableEndpoints.checkPaired(
                 "The Change Streams source",
                 "its application profile check and retention read",
@@ -493,7 +516,7 @@ public final class BigtableChangeStreamSourceBuilder<T> {
         return new BigtableChangeStreamSource<>(
                 new BigtableChangeStreamSourceConfig<>(
                         table,
-                        deserializer,
+                        sourceDeserializer,
                         appProfileId,
                         serviceAccountKeyFile,
                         startPosition,

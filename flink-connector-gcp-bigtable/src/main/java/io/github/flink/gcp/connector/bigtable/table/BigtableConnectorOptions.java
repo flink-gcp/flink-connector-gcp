@@ -494,7 +494,9 @@ public final class BigtableConnectorOptions {
     /**
      * The physical changelog representation for Change Streams. 'envelope' emits one insert-only
      * generic mutation envelope per Bigtable mutation. 'selected-cell' decodes a complete logical
-     * row from one configured cell and emits keyed upserts and deletes.
+     * row from one configured cell and emits keyed upserts and deletes. 'debezium' emits
+     * insert-only Debezium-compatible records built from the input
+     * 'scan.change-stream.debezium.input-mode' selects.
      */
     public static final ConfigOption<ChangeStreamChangelogMode> SCAN_CHANGE_STREAM_CHANGELOG_MODE =
             ConfigOptions.key("scan.change-stream.changelog-mode")
@@ -505,7 +507,30 @@ public final class BigtableConnectorOptions {
                                     + " 'envelope' emits one insert-only generic mutation"
                                     + " envelope per Bigtable mutation. 'selected-cell' decodes a"
                                     + " complete logical row from one configured cell and emits"
-                                    + " keyed upserts and deletes.");
+                                    + " keyed upserts and deletes. 'debezium' emits insert-only"
+                                    + " Debezium-compatible records built from the input"
+                                    + " 'scan.change-stream.debezium.input-mode' selects.");
+
+    /**
+     * What the Debezium-compatible records of 'scan.change-stream.changelog-mode' = 'debezium' are
+     * built from. 'envelope' wraps every mutation's generic envelope as a create record.
+     * 'selected-cell' turns the selected-cell producer protocol's replacements and deletes into
+     * update and delete records. Required in that mode and refused in every other.
+     */
+    public static final ConfigOption<ChangeStreamDebeziumInputMode>
+            SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE =
+                    ConfigOptions.key("scan.change-stream.debezium.input-mode")
+                            .enumType(ChangeStreamDebeziumInputMode.class)
+                            .noDefaultValue()
+                            .withDescription(
+                                    "What the Debezium-compatible records of"
+                                            + " 'scan.change-stream.changelog-mode' = 'debezium'"
+                                            + " are built from. 'envelope' wraps every mutation's"
+                                            + " generic envelope as a create record."
+                                            + " 'selected-cell' turns the selected-cell producer"
+                                            + " protocol's replacements and deletes into update"
+                                            + " and delete records. Required in that mode and"
+                                            + " refused in every other.");
 
     /** The column family holding the selected-cell mode's complete serialized logical row. */
     public static final ConfigOption<String> SCAN_CHANGE_STREAM_SELECTED_CELL_FAMILY =
@@ -530,7 +555,8 @@ public final class BigtableConnectorOptions {
 
     /**
      * The only source cluster allowed to mutate the selected cell. A matching record is required so
-     * cross-cluster conflicts cannot reorder the keyed changelog.
+     * cross-cluster conflicts cannot reorder the keyed changelog. Only user mutations are compared:
+     * a garbage-collection mutation has no source cluster and is not compared.
      */
     public static final ConfigOption<String> SCAN_CHANGE_STREAM_SELECTED_CELL_SOURCE_CLUSTER_ID =
             ConfigOptions.key("scan.change-stream.selected-cell.source-cluster-id")
@@ -539,7 +565,32 @@ public final class BigtableConnectorOptions {
                     .withDescription(
                             "The only source cluster allowed to mutate the selected cell. A"
                                     + " matching record is required so cross-cluster conflicts"
-                                    + " cannot reorder the keyed changelog.");
+                                    + " cannot reorder the keyed changelog. Only user mutations"
+                                    + " are compared: a garbage-collection mutation has no"
+                                    + " source cluster and is not compared.");
+
+    /**
+     * What a garbage-collection mutation that deletes the selected column or family emits. IGNORE
+     * emits nothing, so a row whose selected cell garbage collection removed stays downstream until
+     * a later write or delete of its key. DELETE emits a delete for every such collection,
+     * including one that removes an older version below a version that stays, which deletes
+     * downstream a row the table still holds.
+     */
+    public static final ConfigOption<SelectedCellGarbageCollection>
+            SCAN_CHANGE_STREAM_SELECTED_CELL_GARBAGE_COLLECTION =
+                    ConfigOptions.key("scan.change-stream.selected-cell.garbage-collection")
+                            .enumType(SelectedCellGarbageCollection.class)
+                            .defaultValue(SelectedCellGarbageCollection.IGNORE)
+                            .withDescription(
+                                    "What a garbage-collection mutation that deletes the selected"
+                                            + " column or family emits. IGNORE emits nothing, so a"
+                                            + " row whose selected cell garbage collection removed"
+                                            + " stays downstream"
+                                            + " until a later write or delete of its key. DELETE"
+                                            + " emits a delete for every such collection,"
+                                            + " including one that removes an older version below"
+                                            + " a version that stays, which deletes downstream a"
+                                            + " row the table still holds.");
 
     /**
      * The physical TIMESTAMP_LTZ(9) column the selected-cell source fills with the mutation's
@@ -571,9 +622,11 @@ public final class BigtableConnectorOptions {
                                     + " column.");
 
     /**
-     * The Flink decoding format for the selected cell's complete logical row. The mutation row key
-     * supplies the declared primary key, so the format decodes every other physical column except
-     * the commit-timestamp and tie-breaker columns.
+     * The Flink decoding format for the selected cell's complete logical row. In selected-cell
+     * mode, the mutation row key supplies the declared primary key, so the format decodes every
+     * other physical column except the commit-timestamp and tie-breaker columns. Under the Debezium
+     * selected-cell input, the row key fills the row-key image field, and the format decodes the
+     * other image fields.
      */
     public static final ConfigOption<String> VALUE_FORMAT =
             ConfigOptions.key("value.format")
@@ -581,9 +634,12 @@ public final class BigtableConnectorOptions {
                     .noDefaultValue()
                     .withDescription(
                             "The Flink decoding format for the selected cell's complete logical"
-                                    + " row. The mutation row key supplies the declared primary"
-                                    + " key, so the format decodes every other physical column"
-                                    + " except the commit-timestamp and tie-breaker columns.");
+                                    + " row. In selected-cell mode, the mutation row key supplies"
+                                    + " the declared primary key, so the format decodes every"
+                                    + " other physical column except the commit-timestamp and"
+                                    + " tie-breaker columns. Under the Debezium selected-cell"
+                                    + " input, the row key fills the row-key image field, and the"
+                                    + " format decodes the other image fields.");
 
     /** Where a fresh Change Streams source starts. */
     public static final ConfigOption<ChangeStreamStartMode> SCAN_STARTUP_MODE =

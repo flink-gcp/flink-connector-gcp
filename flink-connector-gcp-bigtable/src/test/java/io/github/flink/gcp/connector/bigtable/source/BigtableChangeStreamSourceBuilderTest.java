@@ -16,10 +16,19 @@
 
 package io.github.flink.gcp.connector.bigtable.source;
 
+import org.apache.flink.api.common.functions.util.ListCollector;
+import org.apache.flink.api.common.serialization.DeserializationSchema;
+import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.connector.source.Boundedness;
 import org.apache.flink.api.connector.source.SourceReader;
+import org.apache.flink.formats.common.TimestampFormat;
+import org.apache.flink.formats.json.JsonRowDataDeserializationSchema;
 import org.apache.flink.metrics.testutils.MetricListener;
 import org.apache.flink.runtime.metrics.groups.InternalSourceReaderMetricGroup;
+import org.apache.flink.table.api.DataTypes;
+import org.apache.flink.table.data.RowData;
+import org.apache.flink.table.types.logical.RowType;
+import org.apache.flink.util.Collector;
 import org.apache.flink.util.InstantiationUtil;
 
 import com.google.api.gax.core.CredentialsProvider;
@@ -34,8 +43,12 @@ import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutation;
 import io.github.flink.gcp.connector.bigtable.source.changestream.ChangeStreamPartitionSplit;
 import io.github.flink.gcp.connector.bigtable.source.changestream.TestChangeStreamTokens;
+import io.github.flink.gcp.connector.bigtable.source.changestream.debezium.DebeziumMutationDeserializationSchema;
+import io.github.flink.gcp.connector.bigtable.source.changestream.debezium.DebeziumSelectedCellDeserializationSchema;
 import io.github.flink.gcp.connector.bigtable.source.changestream.reader.ChangeStreamOpener;
+import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableChangeStreamDeserializationSchema;
 import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableChangeStreamMutationDeserializationSchema;
+import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableChangeStreamSourceDescription;
 import io.github.flink.gcp.connector.testutils.CollectingReaderOutput;
 import io.github.flink.gcp.connector.testutils.FakeSourceReaderContext;
 import org.junit.jupiter.api.Test;
@@ -50,6 +63,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -76,6 +90,266 @@ class BigtableChangeStreamSourceBuilderTest {
                                         .table(TableDestination.of("p", "i", "t"))
                                         .build())
                 .hasMessageContaining("deserializer(...)");
+    }
+
+    @Test
+    void buildBindsTheTableAndProfileItReadsIntoADebeziumDeserializer() throws Exception {
+        TableDestination table = TableDestination.of("p", "i", "t");
+        DebeziumMutationDeserializationSchema mutations =
+                new DebeziumMutationDeserializationSchema();
+        BigtableChangeStreamSource<RowData> source =
+                BigtableChangeStreamSource.<RowData>builder()
+                        .table(table)
+                        .appProfileId("profile")
+                        .deserializer(mutations)
+                        .familyIncludeList(Collections.singletonList("state"))
+                        .build();
+
+        BigtableChangeStreamDeserializationSchema<RowData> bound =
+                source.getConfig().getDeserializer();
+        assertThat(bound).isInstanceOf(DebeziumMutationDeserializationSchema.class);
+        bound.open(null);
+        List<RowData> records = new ArrayList<>();
+        bound.deserialize(
+                new BigtableChangeStreamMutation(
+                        ByteString.copyFromUtf8("row-1"),
+                        BigtableChangeStreamMutation.MutationType.USER,
+                        "cluster-a",
+                        Instant.parse("2026-12-20T00:00:00Z"),
+                        0,
+                        "token",
+                        Instant.parse("2026-12-20T00:00:00Z"),
+                        Collections.emptyList()),
+                new ListCollector<>(records));
+        RowData sourceRow = records.get(0).getRow(3, 14);
+        assertThat(sourceRow.getString(5).toString()).isEqualTo("p");
+        assertThat(sourceRow.getString(6).toString()).isEqualTo("i");
+        assertThat(sourceRow.getString(7).toString()).isEqualTo("t");
+        assertThat(sourceRow.getString(8).toString()).isEqualTo("profile");
+
+        // The configured schema stays unbound, and so does one a wrapper hides from forSource.
+        assertThatThrownBy(() -> mutations.open(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("forward forSource(...) to it");
+        BigtableChangeStreamSource<RowData> wrapped =
+                BigtableChangeStreamSource.<RowData>builder()
+                        .table(table)
+                        .appProfileId("profile")
+                        .deserializer(new Delegating(selectedCell(), false))
+                        .build();
+        assertThatThrownBy(() -> wrapped.getConfig().getDeserializer().open(null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "DebeziumSelectedCellDeserializationSchema reports no table or"
+                                + " application profile: pass it to"
+                                + " BigtableChangeStreamSourceBuilder#deserializer");
+        BigtableChangeStreamSource.<RowData>builder()
+                .table(table)
+                .appProfileId("profile")
+                .deserializer(selectedCell())
+                .build()
+                .getConfig()
+                .getDeserializer()
+                .open(null);
+        // A wrapper that forwards forSource gets its delegate bound, and refused alike.
+        BigtableChangeStreamSource.<RowData>builder()
+                .table(table)
+                .appProfileId("profile")
+                .deserializer(new Delegating(selectedCell(), true))
+                .build()
+                .getConfig()
+                .getDeserializer()
+                .open(null);
+        assertThatThrownBy(
+                        () ->
+                                BigtableChangeStreamSource.<RowData>builder()
+                                        .table(table)
+                                        .appProfileId("profile")
+                                        .deserializer(new Delegating(selectedCell(), true))
+                                        .qualifierIncludeList(Collections.singletonList("state:.*"))
+                                        .build())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(
+                        "DebeziumSelectedCellDeserializationSchema must see every entry");
+    }
+
+    @Test
+    void buildDescribesItsConfigurationToEveryDeserializer() {
+        TableDestination table = TableDestination.of("p", "i", "t");
+        BigtableChangeStreamMutationDeserializationSchema mutations =
+                new BigtableChangeStreamMutationDeserializationSchema();
+        assertThat(
+                        BigtableChangeStreamSource.<BigtableChangeStreamMutation>builder()
+                                .table(table)
+                                .appProfileId("profile")
+                                .deserializer(mutations)
+                                .build()
+                                .getConfig()
+                                .getDeserializer())
+                .as("the default forSource returns the deserializer itself")
+                .isSameAs(mutations);
+
+        Delegating plain = new Delegating(selectedCell(), false);
+        assertThat(
+                        BigtableChangeStreamSource.<RowData>builder()
+                                .table(table)
+                                .appProfileId("profile")
+                                .deserializer(plain)
+                                .familyExcludeList(Collections.singletonList("other"))
+                                .build()
+                                .getConfig()
+                                .getDeserializer())
+                .isSameAs(plain);
+        assertThat(plain.described.getTable()).isEqualTo(table);
+        assertThat(plain.described.getAppProfileId()).isEqualTo("profile");
+        assertThat(plain.described.filtersEntries()).isTrue();
+
+        BigtableChangeStreamSource.<RowData>builder()
+                .table(table)
+                .appProfileId("profile")
+                .deserializer(plain)
+                .build();
+        assertThat(plain.described.filtersEntries()).isFalse();
+    }
+
+    @Test
+    void aDeserializerKeepingItsSourceDescriptionStillShipsWithTheJob() throws Exception {
+        BigtableChangeStreamSource<RowData> source =
+                BigtableChangeStreamSource.<RowData>builder()
+                        .table(TableDestination.of("p", "i", "t"))
+                        .appProfileId("profile")
+                        .deserializer(new KeepsDescription(null))
+                        .familyIncludeList(Collections.singletonList("state"))
+                        .build();
+
+        BigtableChangeStreamSource<?> restored =
+                InstantiationUtil.deserializeObject(
+                        InstantiationUtil.serializeObject(source), getClass().getClassLoader());
+
+        BigtableChangeStreamSourceDescription kept =
+                ((KeepsDescription) restored.getConfig().getDeserializer()).source;
+        assertThat(kept.getTable()).isEqualTo(TableDestination.of("p", "i", "t"));
+        assertThat(kept.getAppProfileId()).isEqualTo("profile");
+        assertThat(kept.filtersEntries()).isTrue();
+    }
+
+    /** A user's deserializer that keeps the description it is given in a serialized field. */
+    private static final class KeepsDescription
+            implements BigtableChangeStreamDeserializationSchema<RowData> {
+        @Nullable private final BigtableChangeStreamSourceDescription source;
+
+        KeepsDescription(@Nullable BigtableChangeStreamSourceDescription source) {
+            this.source = source;
+        }
+
+        @Override
+        public BigtableChangeStreamDeserializationSchema<RowData> forSource(
+                BigtableChangeStreamSourceDescription source) {
+            return new KeepsDescription(source);
+        }
+
+        @Override
+        public void deserialize(BigtableChangeStreamMutation mutation, Collector<RowData> out) {}
+
+        @Override
+        public TypeInformation<RowData> getProducedType() {
+            return TypeInformation.of(RowData.class);
+        }
+    }
+
+    /** A user's deserializer that delegates to another, forwarding forSource or not. */
+    private static final class Delegating
+            implements BigtableChangeStreamDeserializationSchema<RowData> {
+        private final BigtableChangeStreamDeserializationSchema<RowData> delegate;
+        private final boolean forwardsForSource;
+        @Nullable private transient BigtableChangeStreamSourceDescription described;
+
+        Delegating(
+                BigtableChangeStreamDeserializationSchema<RowData> delegate,
+                boolean forwardsForSource) {
+            this.delegate = delegate;
+            this.forwardsForSource = forwardsForSource;
+        }
+
+        @Override
+        public BigtableChangeStreamDeserializationSchema<RowData> forSource(
+                BigtableChangeStreamSourceDescription source) {
+            described = source;
+            return forwardsForSource ? new Delegating(delegate.forSource(source), false) : this;
+        }
+
+        @Override
+        public void open(DeserializationSchema.InitializationContext context) throws Exception {
+            delegate.open(context);
+        }
+
+        @Override
+        public void deserialize(BigtableChangeStreamMutation mutation, Collector<RowData> out)
+                throws IOException {
+            delegate.deserialize(mutation, out);
+        }
+
+        @Override
+        public TypeInformation<RowData> getProducedType() {
+            return delegate.getProducedType();
+        }
+    }
+
+    @Test
+    void aSelectedCellDebeziumDeserializerTakesNoEntryFilter() {
+        TableDestination table = TableDestination.of("p", "i", "t");
+        BigtableChangeStreamSource.<RowData>builder()
+                .table(table)
+                .appProfileId("profile")
+                .deserializer(selectedCell())
+                .build();
+        List<java.util.function.Consumer<BigtableChangeStreamSourceBuilder<RowData>>> filters =
+                Arrays.asList(
+                        builder -> builder.familyIncludeList(Collections.singletonList("state")),
+                        builder -> builder.familyExcludeList(Collections.singletonList("other")),
+                        builder ->
+                                builder.qualifierIncludeList(Collections.singletonList("state:.*")),
+                        builder ->
+                                builder.qualifierExcludeList(
+                                        Collections.singletonList("other:.*")));
+        for (java.util.function.Consumer<BigtableChangeStreamSourceBuilder<RowData>> filter :
+                filters) {
+            BigtableChangeStreamSourceBuilder<RowData> builder =
+                    BigtableChangeStreamSource.<RowData>builder()
+                            .table(table)
+                            .appProfileId("profile")
+                            .deserializer(selectedCell());
+            filter.accept(builder);
+            assertThatThrownBy(builder::build)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(
+                            "DebeziumSelectedCellDeserializationSchema must see every entry of a"
+                                    + " mutation");
+        }
+    }
+
+    private static DebeziumSelectedCellDeserializationSchema selectedCell() {
+        return DebeziumSelectedCellDeserializationSchema.builder()
+                .imageType(
+                        (RowType)
+                                DataTypes.ROW(
+                                                DataTypes.FIELD("id", DataTypes.STRING()),
+                                                DataTypes.FIELD("name", DataTypes.STRING()))
+                                        .getLogicalType())
+                .rowKeyField("id")
+                .family("state")
+                .qualifier(ByteString.copyFromUtf8("current"))
+                .sourceClusterId("cluster-a")
+                .valueDeserializer(
+                        new JsonRowDataDeserializationSchema(
+                                (RowType)
+                                        DataTypes.ROW(DataTypes.FIELD("name", DataTypes.STRING()))
+                                                .getLogicalType(),
+                                TypeInformation.of(RowData.class),
+                                false,
+                                false,
+                                TimestampFormat.SQL))
+                .build();
     }
 
     @Test

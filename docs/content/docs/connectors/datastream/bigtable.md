@@ -555,7 +555,9 @@ The filter configuration belongs to the submitted source, not to checkpointed sp
 A failure restart of the same job keeps that configuration, while a newly submitted job restoring
 a savepoint applies its new filter configuration to the restored split progress.
 These entry-projection setters belong to the DataStream mutation API and have no Table API or SQL
-option; SQL Change Streams preserve their documented envelope or selected-cell changelog contract.
+option; SQL Change Streams preserve their documented envelope, selected-cell or Debezium contract.
+The source refuses them beside a
+[`DebeziumSelectedCellDeserializationSchema`](#debezium-records).
 
 The application profile is required and must use single-cluster routing. A
 [Data Boost](#serverless-reads-with-data-boost) profile is refused. The Bigtable emulator
@@ -629,6 +631,98 @@ describes. Delivery is at least once across a
 failure between downstream emission and the next completed checkpoint, so side effects should be
 idempotent. A savepoint is the supported cross-job handoff: starting a separate job at a wall-clock
 time is not an exact continuation-token transfer.
+
+### Debezium records
+
+Two deserialization schemas in `source.changestream.debezium` turn each mutation into a
+Debezium-compatible value row, filling each field by the same rule as the Table API's
+[`debezium` mode]({{< relref "docs/connectors/table/bigtable" >}}#debezium-records).
+The DataStream row has the fixed field order of `getValueType()`; a SQL table matches its columns
+by name, so its column order and its subset of `source` fields follow its declaration.
+`DebeziumMutationDeserializationSchema` emits one create record per mutation, with the generic
+mutation envelope as `after`.
+`DebeziumSelectedCellDeserializationSchema` reads the
+[selected-cell producer protocol]({{< relref "docs/connectors/table/bigtable" >}}#selected-cell-upserts)
+and emits an update record, with a key-only `before` and the decoded row as `after`, for each
+replacement, and a delete record with a key-only `before` for each full delete.
+A garbage collection of the selected cell emits nothing, or a delete record under
+`garbageCollection(SelectedCellGarbageCollection.DELETE)`.
+Mutations of other cells emit nothing from the selected-cell schema.
+Both schemas are `@PublicEvolving`, like the rest of the change-stream API.
+
+Neither schema takes a table or an application profile.
+`BigtableChangeStreamSourceBuilder#build()` calls `forSource(...)` on every deserializer, with a
+`BigtableChangeStreamSourceDescription` of its `table(...)`, its `appProfileId(...)` and whether
+family or qualifier filters remove entries.
+The default implementation returns the deserializer unchanged.
+Both Debezium schemas return a copy whose `source` row reports that table and profile, so the row
+always reports what the source reads.
+A deserializer that wraps one of them must forward `forSource(...)` to it; a schema that never
+receives the call fails when it is opened, rather than reporting no table.
+A wrapper that never opens it is the user's own code.
+The selected-cell schema refuses a source that filters entries, which fails `build()`: a family
+delete passes a qualifier filter, so a filter that removed the selected `SetCell` after it would
+turn an update into a delete.
+`DebeziumMutationDeserializationSchema` accepts the filters, and its `entries` then hold only the
+retained entries.
+A mutation whose entries are all filtered out is still emitted, as a `c` record with empty
+`entries`, unless `skipMessagesWithoutChange(true)` is set.
+The filters are configured explicitly, so the projection removes only what the job asked to
+remove.
+
+In addition to the [Quickstart dependencies]({{< relref "docs/quickstart" >}}#getting-the-connector-onto-the-classpath), add `org.apache.flink:flink-table-runtime`, `org.apache.flink:flink-connector-kafka` and `org.apache.flink:flink-json`.
+Use `compile` scope for `flink-table-runtime` when running in an IDE or on the embedded MiniCluster, and `provided` when the cluster ships it in `lib/`.
+If `flink-table-runtime` is missing from the classpath, the job fails with a `NoClassDefFoundError` for a Flink table class.
+
+{{< java-snippet file="BigtableDebeziumKafka.java" tag="selected-cell-kafka" >}}
+
+`getValueType()` returns `before`, `after`, `op`, the complete
+[source row]({{< relref "docs/connectors/table/bigtable" >}}#source-fields), then `ts_ms`, `ts_us`
+and `ts_ns`.
+The outer timestamps share one processing instant per mutation and can change on replay; the
+`source` timestamps are the commit time.
+The builder makes every image field except `rowKeyField(...)` nullable, because a null non-key
+field means the record does not carry that value; `getImageType()` returns the result.
+The image must declare at least one field besides the row-key field, as the Table API requires.
+The value deserializer decodes the selected cell into the image fields other than the row-key
+field, in image order and each nullable, and is opened with the schema.
+`Builder#getPayloadType()` returns that row type once `imageType(...)` and `rowKeyField(...)` are
+set, so the example builds its JSON deserializer over it; the built schema's `getPayloadType()`
+returns the same type.
+When the value deserializer's type information is an `InternalTypeInfo` over a row, `build()`
+refuses a row type other than the payload type and names both types.
+Otherwise, an emitted row whose arity differs from the payload type's field count fails the job
+when it is read.
+The `source` row of each record reports the selected cell in `selected_cell_family` and
+`selected_cell_qualifier`; the mutation schema leaves both null.
+The row-key decode defaults to `TrailingBytes.REJECT`, which fails the job (the task fails and
+restarts) when a row key is longer than a fixed-width row-key field's layout.
+`trailingBytes(TrailingBytes.IGNORE)` decodes the leading bytes instead, as SQL's
+`decode.trailing-bytes` default does, but two row keys sharing those bytes then produce one key,
+and an update or delete names the wrong row downstream.
+`keySerializationSchema(...)` returns a `DebeziumSelectedCellKeySerializationSchema`, which
+serializes `getKeyType()`, the row-key field alone; returning null from the wrapped serializer
+fails the write rather than sending an unkeyed record.
+A key-only `before` cannot retract non-key values downstream, so an aggregation over a non-key
+field keeps counting the value an update replaced.
+
+{{< java-snippet file="BigtableDebeziumKafka.java" tag="mutation-kafka" >}}
+
+`DebeziumMutationDeserializationSchema` exposes no key serializer.
+Two mutations of one row are distinct records, so a row-key message key would let a compacted topic
+or an upsert sink discard the earlier ones.
+Both examples write ordinary JSON with `TimestampFormat.SQL`, the default timestamp format of the
+downstream `debezium-json` reader:
+
+{{< java-snippet file="BigtableDebeziumKafka.java" tag="json-sink" >}}
+
+Under `garbageCollection(SelectedCellGarbageCollection.DELETE)`, a garbage-collection deletion is
+not delivered when a family's maximum age passes, but when the change stream reports the collection,
+which Bigtable says
+["typically takes a few days but might take up to a week"](https://docs.cloud.google.com/bigtable/docs/garbage-collection).
+The [Table API page]({{< relref "docs/connectors/table/bigtable" >}}#garbage-collection-of-the-selected-cell)
+describes both settings, the collection a delete cannot tell apart from a removal, and the
+delay.
 
 ### One row key's changes across a partition split or merge
 

@@ -49,9 +49,11 @@ class ConnectorEnumOptionSpellingTest {
         assertSpellings(BigtableDeliveryGuarantee.class, "at-least-once", "exactly-once");
         assertSpellings(CatalogKeyType.class, "bytes", "string");
         assertSpellings(TrailingBytes.class, "ignore", "reject");
+        assertSpellings(SelectedCellGarbageCollection.class, "ignore", "delete");
         assertSpellings(ScanMode.class, "bounded", "change-stream");
         assertSpellings(RowKeyEncoding.class, "UTF8", "BASE64");
-        assertSpellings(ChangeStreamChangelogMode.class, "envelope", "selected-cell");
+        assertSpellings(ChangeStreamChangelogMode.class, "envelope", "selected-cell", "debezium");
+        assertSpellings(ChangeStreamDebeziumInputMode.class, "envelope", "selected-cell");
         assertSpellings(ChangeStreamStartMode.class, "earliest", "latest", "timestamp");
         assertSpellings(
                 WriteMode.class,
@@ -76,8 +78,10 @@ class ConnectorEnumOptionSpellingTest {
         assertRoundTrips(BigtableDeliveryGuarantee.class);
         assertRoundTrips(CatalogKeyType.class);
         assertRoundTrips(TrailingBytes.class);
+        assertRoundTrips(SelectedCellGarbageCollection.class);
         assertRoundTrips(ScanMode.class);
         assertRoundTrips(RowKeyEncoding.class);
+        assertRoundTrips(ChangeStreamDebeziumInputMode.class);
         assertRoundTrips(ChangeStreamChangelogMode.class);
         assertRoundTrips(ChangeStreamStartMode.class);
         assertRoundTrips(WriteMode.class);

@@ -90,7 +90,10 @@ reason = """
 DebeziumEnvelopeFunction must supply Flink's RowData serializer for its exact nested
 RowType when a DataStream crosses a network boundary. Generic RowData type information
 cannot do this. If Flink moves this adapter, follow its table runtime equivalent or
-supply TypeInformation backed by the runtime's row serializer."""
+supply TypeInformation backed by the runtime's row serializer. Bigtable's
+DebeziumRowDataDeserializationSchema needs the same serializer for its DataStream
+value rows, and DebeziumSelectedCellDeserializationSchema reads the row type a value
+deserializer's InternalTypeInfo declares."""
 
 [internal."org.apache.flink.annotation.VisibleForTesting"]
 reason = """
