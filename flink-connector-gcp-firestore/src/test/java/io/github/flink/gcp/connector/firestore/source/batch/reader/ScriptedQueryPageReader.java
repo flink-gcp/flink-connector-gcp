@@ -26,6 +26,7 @@ import com.google.firestore.v1.StructuredQuery;
 import com.google.firestore.v1.Value;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.TestDocuments;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -33,6 +34,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * A page reader over a scripted collection, answering name-ordered pages as the service would: from
@@ -52,6 +54,9 @@ final class ScriptedQueryPageReader implements QueryPageReader {
     private int failPage = -1;
     private int overfill;
     private int closeCalls;
+
+    /** Null after deserialization, like {@code pages}; created on first use. */
+    @Nullable private transient List<Optional<OpenTelemetry>> openTelemetries;
 
     ScriptedQueryPageReader(Firestore client, List<String> paths) {
         this.client = client;
@@ -131,6 +136,19 @@ final class ScriptedQueryPageReader implements QueryPageReader {
 
     @Override
     public void useCredentials(@Nullable Credentials credentials) {}
+
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        if (openTelemetries == null) {
+            openTelemetries = new ArrayList<>();
+        }
+        openTelemetries.add(Optional.ofNullable(openTelemetry));
+    }
+
+    /** Every instance an owner handed this reader, an empty one for none. */
+    List<Optional<OpenTelemetry>> openTelemetries() {
+        return openTelemetries == null ? new ArrayList<>() : new ArrayList<>(openTelemetries);
+    }
 
     @Override
     public void close() {

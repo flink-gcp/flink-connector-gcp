@@ -43,6 +43,7 @@ import io.github.flink.gcp.connector.firestore.source.batch.reader.QueryPageRead
 import io.github.flink.gcp.connector.firestore.table.FirestoreTableSchema;
 import io.github.flink.gcp.connector.firestore.table.TypeMismatchPolicy;
 import io.github.flink.gcp.connector.firestore.table.source.FirestoreFullCacheInputFormat.LoadSplit;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -344,6 +345,11 @@ class FirestoreFullCacheInputFormatITCase extends AbstractFirestoreEmulatorITCas
                 throw new IllegalStateException("scripted credential failure");
             }
             delegate.useCredentials(credentials);
+        }
+
+        @Override
+        public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+            delegate.useOpenTelemetry(openTelemetry);
         }
 
         @Override

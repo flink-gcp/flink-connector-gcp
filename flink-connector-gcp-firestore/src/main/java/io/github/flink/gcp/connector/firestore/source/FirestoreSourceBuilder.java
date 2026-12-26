@@ -26,7 +26,9 @@ import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
+import io.github.flink.gcp.connector.firestore.FirestoreTracing;
 import io.github.flink.gcp.connector.firestore.source.batch.FirestoreBatchEnumeratorState;
 import io.github.flink.gcp.connector.firestore.source.batch.FirestoreBatchSource;
 import io.github.flink.gcp.connector.firestore.source.batch.QuerySplit;
@@ -73,6 +75,7 @@ public class FirestoreSourceBuilder<T> {
     private @Nullable EmulatorEndpoint emulatorEndpoint;
     private @Nullable QueryPlannerFactory plannerFactory;
     private @Nullable QueryPageReader pageReader;
+    private @Nullable OpenTelemetrySupplier openTelemetrySupplier;
 
     FirestoreSourceBuilder() {}
 
@@ -328,6 +331,44 @@ public class FirestoreSourceBuilder<T> {
         return this;
     }
 
+    /**
+     * Enables OpenTelemetry tracing of the readers' Firestore client calls, recording into the
+     * global OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public FirestoreSourceBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the readers' Firestore client calls, recording into the
+     * instance the supplier returns. Optional; when unset the client records no spans, and the
+     * connector hands it the no-op instance rather than letting it read the global one.
+     *
+     * <p>The client records spans for each page a reader fetches. Planning is not traced: the
+     * enumerator plans on the JobManager, where the instance the job configures for its
+     * TaskManagers need not exist, and its client is given the no-op instance whether or not this
+     * is set.
+     *
+     * <p>Each reader calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider. It fails before calling the supplier if
+     * {@code FIRESTORE_ENABLE_TRACING} is set to {@code false} or {@code off} in that process's
+     * environment, which turns the client library's tracing off whatever instance it is given. The
+     * enumerator never calls it.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public FirestoreSourceBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
     /** Replaces the factory the source mints the enumerator's planner from. For tests. */
     @VisibleForTesting
     FirestoreSourceBuilder<T> plannerFactory(QueryPlannerFactory plannerFactory) {
@@ -348,8 +389,9 @@ public class FirestoreSourceBuilder<T> {
      * @return the source
      * @throws IllegalStateException if a required option is missing, both or neither of {@code
      *     collectionGroup} and {@code query} are set, a projection or a partition count is set for
-     *     a query, or {@code emulatorEndpoint} is set beside {@code serviceAccountKeyFile} or
-     *     {@code endpoint}
+     *     a query, {@code emulatorEndpoint} is set beside {@code serviceAccountKeyFile} or {@code
+     *     endpoint}, or OpenTelemetry tracing is enabled in the SQL connector jar, whose relocated
+     *     OpenTelemetry API nothing outside the jar can supply
      */
     public Source<T, QuerySplit, FirestoreBatchEnumeratorState> build() {
         Preconditions.checkState(
@@ -378,6 +420,7 @@ public class FirestoreSourceBuilder<T> {
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
                         + " emulator uses a plaintext channel with no credentials. Remove one of"
                         + " the two settings.");
+        FirestoreTracing.checkAvailable(openTelemetrySupplier);
         ClientEndpoint clientEndpoint = ClientEndpoint.of(endpoint, emulatorEndpoint);
         return new FirestoreBatchSource<>(
                 new FirestoreSourceConfig<>(
@@ -393,8 +436,7 @@ public class FirestoreSourceBuilder<T> {
                         plannerFactory != null
                                 ? plannerFactory
                                 : new DefaultQueryPlannerFactory(clientEndpoint),
-                        pageReader != null
-                                ? pageReader
-                                : new ClientQueryPageReader(clientEndpoint)));
+                        pageReader != null ? pageReader : new ClientQueryPageReader(clientEndpoint),
+                        openTelemetrySupplier));
     }
 }

@@ -40,10 +40,16 @@ import org.apache.flink.table.types.logical.LogicalType;
 
 import com.google.cloud.firestore.FieldPath;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
 import io.github.flink.gcp.connector.firestore.table.FirestoreDynamicTableFactory;
+import io.opentelemetry.api.GlobalOpenTelemetry;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -540,7 +546,13 @@ class FirestoreLookupSourceTest {
     void aMalformedEmulatorEndpointIsRefusedUnderItsKeyWhenTheClientIsBuilt() {
         FirestoreCollectionDocumentLookup lookup =
                 new FirestoreCollectionDocumentLookup(
-                        DatabaseDestination.of("p"), "c", new String[0], null, "no-port", null);
+                        DatabaseDestination.of("p"),
+                        "c",
+                        new String[0],
+                        null,
+                        "no-port",
+                        null,
+                        null);
 
         assertThatThrownBy(lookup::settings).hasMessageContaining("emulator-endpoint");
     }
@@ -563,9 +575,111 @@ class FirestoreLookupSourceTest {
     void aMalformedEndpointIsRefusedUnderItsKeyWhenTheClientIsBuilt() {
         FirestoreCollectionDocumentLookup lookup =
                 new FirestoreCollectionDocumentLookup(
-                        DatabaseDestination.of("p"), "c", new String[0], "host:0", null, null);
+                        DatabaseDestination.of("p"),
+                        "c",
+                        new String[0],
+                        "host:0",
+                        null,
+                        null,
+                        null);
 
         assertThatThrownBy(lookup::settings)
                 .hasMessageStartingWith("endpoint must be host, host:port");
+    }
+
+    /** A {@code FULL} cache's load is the scan's read, so it takes the table's tracing option. */
+    @Test
+    void theTracingOptionReachesAFullCachesLoad() {
+        String[] full = {
+            "lookup.cache", "FULL", "lookup.full-cache.periodic-reload.interval", "10 min"
+        };
+        String[] traced = Arrays.copyOf(full, full.length + 2);
+        traced[full.length] = "opentelemetry-tracing.enabled";
+        traced[full.length + 1] = "true";
+        assertThat(
+                        fullCacheLoader(
+                                        source(KEYED, traced)
+                                                .getLookupRuntimeProvider(context(new int[] {0})))
+                                .getConfig()
+                                .getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(
+                        fullCacheLoader(
+                                        source(KEYED, full)
+                                                .getLookupRuntimeProvider(context(new int[] {0})))
+                                .getConfig()
+                                .getOpenTelemetrySupplier())
+                .isNull();
+    }
+
+    /**
+     * The table option makes each lookup function resolve the TaskManager's global instance when it
+     * opens; none is registered in this JVM, so the lookup refuses the no-op instance before it
+     * takes a lease on the event-loop group, rather than opening a client that would record
+     * nothing. Without the option its client is given the no-op instance.
+     */
+    @Test
+    void theTracingOptionMakesTheLookupResolveTheGlobalInstanceAndRefuseANoOpOne()
+            throws Exception {
+        GlobalOpenTelemetry.resetForTest();
+        try {
+            for (String async : new String[] {"false", "true"}) {
+                FirestoreCollectionDocumentLookup traced =
+                        documentLookup(
+                                source(
+                                                KEYED,
+                                                "emulator-endpoint",
+                                                "localhost:1",
+                                                "lookup.async",
+                                                async,
+                                                "opentelemetry-tracing.enabled",
+                                                "true")
+                                        .getLookupRuntimeProvider(context(new int[] {0})));
+                assertThat(GrpcEventLoops.isRunning()).as("a lease before the test").isFalse();
+                assertThatThrownBy(traced::open)
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("no-op tracer provider");
+                assertThat(GrpcEventLoops.isRunning())
+                        .as("the refused lookup took no lease")
+                        .isFalse();
+            }
+        } finally {
+            // The global supplier's get() fixed the global to the no-op instance; a later test in
+            // this fork may need to set one.
+            GlobalOpenTelemetry.resetForTest();
+        }
+
+        FirestoreCollectionDocumentLookup untraced =
+                documentLookup(
+                        source(KEYED, "emulator-endpoint", "localhost:1")
+                                .getLookupRuntimeProvider(context(new int[] {0})));
+        assertThat(untraced.settings().build().getOpenTelemetryOptions().getOpenTelemetry())
+                .isSameAs(OpenTelemetry.noop());
+    }
+
+    @Test
+    void aLookupTracesItsClientWithTheInstanceItsSupplierReturns() throws Exception {
+        FirestoreCollectionDocumentLookup lookup =
+                new FirestoreCollectionDocumentLookup(
+                        DatabaseDestination.of("p"),
+                        "c",
+                        new String[0],
+                        null,
+                        "localhost:1",
+                        null,
+                        FirestoreLookupSourceTest::sdk);
+
+        assertThat(lookup.settings().build().getOpenTelemetryOptions().getOpenTelemetry())
+                .isSameAs(SDK);
+    }
+
+    /** An SDK the lookup's settings take; never exports, so it is never closed. */
+    private static final OpenTelemetry SDK =
+            OpenTelemetrySdk.builder()
+                    .setTracerProvider(SdkTracerProvider.builder().build())
+                    .build();
+
+    private static OpenTelemetry sdk() {
+        return SDK;
     }
 }

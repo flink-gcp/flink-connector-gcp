@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.sink.serializer.FirestoreWriteSerializationSchema;
 
@@ -45,6 +46,7 @@ public final class FirestoreSinkConfig<T> implements Serializable {
     private final PreconditionFailurePolicy preconditionFailurePolicy;
     @Nullable private final String serviceAccountKeyFile;
     private final ClientEndpoint endpoint;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     /**
      * Creates the configuration. The only caller is {@link FirestoreSinkBuilder#build()}, which has
@@ -57,7 +59,8 @@ public final class FirestoreSinkConfig<T> implements Serializable {
             FailureHandler<? super FailedWrite> failedWriteHandler,
             PreconditionFailurePolicy preconditionFailurePolicy,
             @Nullable String serviceAccountKeyFile,
-            ClientEndpoint endpoint) {
+            ClientEndpoint endpoint,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.database = database;
         this.serializer = serializer;
         this.writerOptions = writerOptions;
@@ -65,6 +68,7 @@ public final class FirestoreSinkConfig<T> implements Serializable {
         this.preconditionFailurePolicy = preconditionFailurePolicy;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.endpoint = endpoint;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the database to write to. */
@@ -103,5 +107,14 @@ public final class FirestoreSinkConfig<T> implements Serializable {
     /** Returns where the sink's clients send their calls. */
     public ClientEndpoint getEndpoint() {
         return endpoint;
+    }
+
+    /**
+     * Returns the supplier of the OpenTelemetry instance the client records its spans into, or
+     * {@code null} when tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

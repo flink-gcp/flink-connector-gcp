@@ -21,12 +21,14 @@ import com.google.cloud.Timestamp;
 import com.google.firestore.v1.RunQueryRequest;
 import com.google.firestore.v1.StructuredQuery;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -41,6 +43,7 @@ public final class ScriptedQueryPlanner implements QueryPlanner {
     @Nullable private final RuntimeException failure;
     private final List<Integer> defaultPartitionCounts = new ArrayList<>();
     private int closeCalls;
+    private final List<Optional<OpenTelemetry>> openTelemetries = new ArrayList<>();
 
     private ScriptedQueryPlanner(@Nullable QueryPlan plan, @Nullable RuntimeException failure) {
         this.plan = plan;
@@ -85,6 +88,16 @@ public final class ScriptedQueryPlanner implements QueryPlanner {
 
     @Override
     public void useCredentials(@Nullable Credentials credentials) {}
+
+    @Override
+    public synchronized void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        openTelemetries.add(Optional.ofNullable(openTelemetry));
+    }
+
+    /** Every instance an owner handed this planner, an empty one for none. */
+    public synchronized List<Optional<OpenTelemetry>> openTelemetries() {
+        return new ArrayList<>(openTelemetries);
+    }
 
     @Override
     public synchronized void close() {

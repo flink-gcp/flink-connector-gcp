@@ -24,6 +24,7 @@ import io.github.flink.gcp.connector.testutils.FakeSplitEnumeratorContext;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -87,6 +88,50 @@ class FirestoreBatchSourcePlannerLifecycleTest {
         assertThat(planners.minted()).hasSize(1);
         assertThat(planners.minted().get(0).defaultPartitionCounts()).isEmpty();
         assertThat(planners.minted().get(0).closeCalls()).isOne();
+    }
+
+    /**
+     * The enumerator plans on the JobManager, where the instance the job configures for its
+     * TaskManagers need not exist, so neither a created nor a restored one calls the supplier or
+     * hands its planner an instance (ADR-0227).
+     */
+    @Test
+    void neitherCreatingNorRestoringAnEnumeratorResolvesTheTracingSupplier() throws Exception {
+        ScriptedQueryPlanner.Factory planners = ScriptedQueryPlanner.Factory.answering("a");
+        FirestoreBatchSource<String> source =
+                TestSources.source(
+                        builder ->
+                                TestSources.withPlannerFactory(
+                                                builder.collectionGroup("orders"), planners)
+                                        .enableOpenTelemetryTracing(
+                                                () -> {
+                                                    throw new AssertionError(
+                                                            "the enumerator resolved the supplier");
+                                                }));
+
+        FakeSplitEnumeratorContext<QuerySplit> created = new FakeSplitEnumeratorContext<>(1);
+        try (SplitEnumerator<QuerySplit, FirestoreBatchEnumeratorState> enumerator =
+                source.createEnumerator(created)) {
+            enumerator.start();
+            created.runAsyncCalls();
+            assertThat(enumerator.snapshotState(1L).isPlanned())
+                    .as("the created enumerator planned without calling the tracing supplier")
+                    .isTrue();
+        }
+        FakeSplitEnumeratorContext<QuerySplit> restored = new FakeSplitEnumeratorContext<>(1);
+        try (SplitEnumerator<QuerySplit, FirestoreBatchEnumeratorState> enumerator =
+                source.restoreEnumerator(
+                        restored, new FirestoreBatchEnumeratorState(false, List.of()))) {
+            enumerator.start();
+            restored.runAsyncCalls();
+            assertThat(enumerator.snapshotState(1L).isPlanned())
+                    .as("the restored enumerator planned without calling the tracing supplier")
+                    .isTrue();
+        }
+
+        assertThat(planners.minted()).hasSize(2);
+        assertThat(planners.minted())
+                .allSatisfy(planner -> assertThat(planner.openTelemetries()).isEmpty());
     }
 
     @Test

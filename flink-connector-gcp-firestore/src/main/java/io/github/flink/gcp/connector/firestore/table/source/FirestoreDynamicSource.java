@@ -49,6 +49,7 @@ import org.apache.flink.util.Preconditions;
 import com.google.cloud.firestore.FieldPath;
 import io.github.flink.gcp.connector.base.table.FullCacheLookupKeys;
 import io.github.flink.gcp.connector.base.table.LookupKeyFilter;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.common.table.PushedFilters;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSource;
@@ -110,6 +111,7 @@ public final class FirestoreDynamicSource
     @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
+    private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
     @Nullable private final FirestoreTableLineage lineage;
 
@@ -134,6 +136,8 @@ public final class FirestoreDynamicSource
      * @param endpoint the production endpoint, or {@code null} for the service's default one
      * @param emulatorEndpoint the emulator endpoint, or {@code null} for the service
      * @param serviceAccountKeyFile the key file, or {@code null} for application default ones
+     * @param openTelemetryTracing whether the scan's readers, a lookup and a {@code FULL} cache's
+     *     load trace their client calls into the TaskManager's global OpenTelemetry instance
      * @param parallelism the source parallelism, or {@code null} for the planner's
      * @param lineage the lineage to report, or {@code null} for none
      */
@@ -148,6 +152,7 @@ public final class FirestoreDynamicSource
             @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable String serviceAccountKeyFile,
+            boolean openTelemetryTracing,
             @Nullable Integer parallelism,
             @Nullable FirestoreTableLineage lineage) {
         this.schema = Preconditions.checkNotNull(schema, "schema must not be null");
@@ -160,6 +165,7 @@ public final class FirestoreDynamicSource
         this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.openTelemetryTracing = openTelemetryTracing;
         this.parallelism = parallelism;
         this.lineage = lineage;
         int[] all = new int[schema.getRowType().getFieldCount()];
@@ -238,6 +244,9 @@ public final class FirestoreDynamicSource
         if (serviceAccountKeyFile != null) {
             builder.serviceAccountKeyFile(serviceAccountKeyFile);
         }
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         return builder;
     }
 
@@ -262,7 +271,8 @@ public final class FirestoreDynamicSource
                         fieldMask(schema, columns),
                         endpoint,
                         emulatorEndpoint,
-                        serviceAccountKeyFile);
+                        serviceAccountKeyFile,
+                        openTelemetryTracing ? OpenTelemetrySupplier.global() : null);
         int maxRetries = lookupConfig.getMaxRetries();
         boolean partial = lookupConfig.getCacheType() == LookupCacheType.PARTIAL;
         if (lookupConfig.isAsync()) {
@@ -484,6 +494,7 @@ public final class FirestoreDynamicSource
                         endpoint,
                         emulatorEndpoint,
                         serviceAccountKeyFile,
+                        openTelemetryTracing,
                         parallelism,
                         lineage);
         copy.columns = columns;
@@ -517,6 +528,7 @@ public final class FirestoreDynamicSource
                 && Objects.equals(endpoint, that.endpoint)
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(parallelism, that.parallelism)
                 && Objects.equals(lineage, that.lineage)
                 && Arrays.deepEquals(columns, that.columns)
@@ -538,6 +550,7 @@ public final class FirestoreDynamicSource
                 endpoint,
                 emulatorEndpoint,
                 serviceAccountKeyFile,
+                openTelemetryTracing,
                 parallelism,
                 lineage,
                 Arrays.deepHashCode(columns),

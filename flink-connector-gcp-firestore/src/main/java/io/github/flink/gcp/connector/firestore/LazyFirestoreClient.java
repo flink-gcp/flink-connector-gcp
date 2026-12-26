@@ -22,8 +22,10 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.auth.Credentials;
 import com.google.cloud.firestore.Firestore;
+import com.google.cloud.firestore.FirestoreOptions;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -39,8 +41,9 @@ import java.io.Serializable;
  * it, from a fetcher that outlived the reader's close timeout, is refused rather than building a
  * client nothing would close.
  *
- * <p>The client and the credentials are {@code transient}: the page reader holding this travels in
- * the job graph, and the reader pushes in the credentials it loaded.
+ * <p>The client, the credentials and the OpenTelemetry instance are {@code transient}: the page
+ * reader holding this travels in the job graph, and the reader pushes in the credentials it loaded
+ * and the instance it resolved.
  */
 @Internal
 public final class LazyFirestoreClient implements Serializable {
@@ -52,6 +55,7 @@ public final class LazyFirestoreClient implements Serializable {
 
     @Nullable private transient volatile GrpcEventLoops.LeasedClient<Firestore> client;
     @Nullable private transient volatile Credentials credentials;
+    @Nullable private transient volatile OpenTelemetry openTelemetry;
     private transient volatile boolean closed;
 
     /**
@@ -91,17 +95,18 @@ public final class LazyFirestoreClient implements Serializable {
                                     + " was closed before use.");
                 }
                 if (client == null) {
-                    client =
-                            FirestoreClients.open(
-                                    database,
-                                    endpoint,
-                                    FirestoreClients.settings(
-                                            database, endpoint, credentials, null));
+                    client = FirestoreClients.open(database, endpoint, settings(database));
                 }
                 existing = client;
             }
         }
         return existing.client();
+    }
+
+    /** The settings the client is built from; tests inspect them without a client. */
+    @VisibleForTesting
+    FirestoreOptions.Builder settings(DatabaseDestination database) {
+        return FirestoreClients.settings(database, endpoint, credentials, null, openTelemetry);
     }
 
     /**
@@ -118,6 +123,20 @@ public final class LazyFirestoreClient implements Serializable {
     }
 
     /**
+     * Takes the OpenTelemetry instance the owner resolved, or {@code null} when tracing is off.
+     *
+     * @param openTelemetry the instance the client records its spans into
+     * @throws IllegalStateException if the holder is already closed
+     */
+    public synchronized void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        Preconditions.checkState(
+                !closed,
+                "The Firestore %s was closed before its OpenTelemetry instance was supplied.",
+                owner);
+        this.openTelemetry = openTelemetry;
+    }
+
+    /**
      * Closes the client if one was built, then releases its lease, and refuses later use.
      *
      * @throws IOException if the client fails to close
@@ -129,6 +148,7 @@ public final class LazyFirestoreClient implements Serializable {
             toClose = client;
             client = null;
             credentials = null;
+            openTelemetry = null;
         }
         if (toClose == null) {
             return;

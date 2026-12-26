@@ -33,6 +33,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
+import io.github.flink.gcp.connector.firestore.FirestoreTracing;
 import io.github.flink.gcp.connector.firestore.sink.FirestoreWriterOptions;
 import io.github.flink.gcp.connector.firestore.table.sink.FirestoreDynamicSink;
 import io.github.flink.gcp.connector.firestore.table.sink.WriterOptionsMapper;
@@ -78,6 +79,7 @@ public final class FirestoreDynamicTableFactory
                         FirestoreConnectorOptions.ENDPOINT,
                         FirestoreConnectorOptions.EMULATOR_ENDPOINT,
                         FirestoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
+                        FirestoreConnectorOptions.OPENTELEMETRY_TRACING_ENABLED,
                         FirestoreConnectorOptions.GEO_POINT_FIELD_PATHS,
                         FirestoreConnectorOptions.REFERENCE_FIELD_PATHS,
                         FirestoreConnectorOptions.TYPE_MISMATCH_POLICY,
@@ -127,6 +129,8 @@ public final class FirestoreDynamicTableFactory
         WriteMode writeMode = config.get(FirestoreConnectorOptions.SINK_WRITE_MODE);
         validateWriteMode(context, schema, writeMode);
         FirestoreWriterOptions writerOptions = WriterOptionsMapper.map(config);
+        // Before the endpoints' grammar, as every check that refuses an option outright is.
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         validateEndpoints(config);
 
         return FirestoreDynamicSink.builder()
@@ -142,6 +146,7 @@ public final class FirestoreDynamicTableFactory
                 .serviceAccountKeyFile(
                         config.getOptional(FirestoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE)
                                 .orElse(null))
+                .openTelemetryTracing(openTelemetryTracing)
                 .parallelism(config.getOptional(FactoryUtil.SINK_PARALLELISM).orElse(null))
                 .build(
                         FirestoreTableLineage.of(
@@ -168,6 +173,8 @@ public final class FirestoreDynamicTableFactory
                             + " the 'document-path' metadata column, which is unique, instead.");
         }
         FirestoreLookupConfig lookupConfig = FirestoreLookupConfig.from(config);
+        // Before the endpoints' grammar, as every check that refuses an option outright is.
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         validateEndpoints(config);
         String logicalName = context.getObjectIdentifier().asSummaryString();
         return new FirestoreDynamicSource(
@@ -181,6 +188,7 @@ public final class FirestoreDynamicTableFactory
                 config.getOptional(FirestoreConnectorOptions.ENDPOINT).orElse(null),
                 config.getOptional(FirestoreConnectorOptions.EMULATOR_ENDPOINT).orElse(null),
                 config.getOptional(FirestoreConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
+                openTelemetryTracing,
                 config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null),
                 scanConfig.isCollectionGroup()
                         ? FirestoreTableLineage.ofCollectionGroup(
@@ -211,6 +219,25 @@ public final class FirestoreDynamicTableFactory
                         .orElse(Collections.emptyList()),
                 config.getOptional(FirestoreConnectorOptions.REFERENCE_FIELD_PATHS)
                         .orElse(Collections.emptyList()));
+    }
+
+    /**
+     * Reads whether the client's OpenTelemetry tracing is on, refusing it in the SQL connector jar,
+     * where nothing outside the jar can supply the instance the client would record into
+     * (ADR-0214). The builders refuse it too, but under their method's name, and only at
+     * plan-to-runtime translation.
+     */
+    private static boolean openTelemetryTracing(ReadableConfig config) {
+        boolean enabled =
+                config.getOptional(FirestoreConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
+                        .orElse(false);
+        String refusal =
+                FirestoreTracing.optionRefusal(
+                        enabled, FirestoreConnectorOptions.OPENTELEMETRY_TRACING_ENABLED);
+        if (refusal != null) {
+            throw new ValidationException(refusal);
+        }
+        return enabled;
     }
 
     /**

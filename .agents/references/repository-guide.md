@@ -1176,7 +1176,7 @@ connector gets its own module file rather than a section here.
   `ConfigOption` carries no `defaultValue()` (each module's `*ConnectorOptionsTest` records its
   exceptions), and no description states a declared default, a derived one, or the value absence
   selects — the reference and table docs pages carry those. Every module's `noDescriptionRestatesADefault`
-  calls `testutils.OptionDescriptionAssertions`, whose one phrase list holds all five guards
+  calls `testutils.OptionDescriptionAssertions`, whose one phrase list holds every guard
   (#1073); when it fires, the description is what changes, and a new observed restatement form
   extends that shared list. The three prose classes outside the rule (absence-imposed constraint,
   per-row-overridable role naming, default provenance) and the declined unobserved near-miss forms

@@ -36,6 +36,7 @@ import io.github.flink.gcp.connector.base.lineage.internal.Lineage;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageIdentifiers;
 import io.github.flink.gcp.connector.base.source.ReaderInitializationContext;
 import io.github.flink.gcp.connector.firestore.FirestoreCredentials;
+import io.github.flink.gcp.connector.firestore.FirestoreTracing;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
 import io.github.flink.gcp.connector.firestore.source.batch.enumerator.FirestoreBatchSplitEnumerator;
 import io.github.flink.gcp.connector.firestore.source.batch.enumerator.QueryPlanner;
@@ -114,6 +115,9 @@ public final class FirestoreBatchSource<T>
     public SourceReader<T, QuerySplit> createReader(SourceReaderContext context) throws Exception {
         QueryPageReader pageReader = config.getPageReader();
         pageReader.useCredentials(credentials());
+        // Resolved before anything opens: a supplier that fails or returns a no-op instance fails
+        // the reader with nothing to release. The enumerator never resolves it (ADR-0227).
+        pageReader.useOpenTelemetry(FirestoreTracing.resolve(config.getOpenTelemetrySupplier()));
         FirestoreDocumentDeserializationSchema<T> deserializer = config.getDeserializer();
         deserializer.open(new ReaderInitializationContext(context));
 

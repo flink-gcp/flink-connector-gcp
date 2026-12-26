@@ -23,9 +23,13 @@ import com.google.firestore.v1.PartitionQueryRequest;
 import com.google.firestore.v1.PartitionQueryResponse;
 import com.google.firestore.v1.Value;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -148,5 +152,36 @@ class ClientQueryPlannerTest {
 
     private static String path(Cursor cursor) {
         return cursor.getValues(0).getReferenceValue().substring(ROOT.length() + 1);
+    }
+
+    /**
+     * A full-cache load hands the planner an instance, and each plan's client then records into it;
+     * a planner handed none, as the enumerator's always is, gives its client the no-op instance.
+     */
+    @Test
+    void eachPlansClientTracesOnlyWhenHandedAnInstance() throws Exception {
+        OpenTelemetry sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build();
+        try (ClientQueryPlanner planner =
+                new ClientQueryPlanner(
+                        ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "e")))) {
+            assertThat(
+                            planner.settings(DATABASE)
+                                    .build()
+                                    .getOpenTelemetryOptions()
+                                    .getOpenTelemetry())
+                    .isSameAs(OpenTelemetry.noop());
+
+            planner.useOpenTelemetry(sdk);
+
+            assertThat(
+                            planner.settings(DATABASE)
+                                    .build()
+                                    .getOpenTelemetryOptions()
+                                    .getOpenTelemetry())
+                    .isSameAs(sdk);
+        }
     }
 }

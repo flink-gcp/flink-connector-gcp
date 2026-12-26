@@ -18,6 +18,7 @@ package io.github.flink.gcp.connector.firestore.table.source;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
+import org.apache.flink.configuration.Configuration;
 import org.apache.flink.connector.base.source.reader.splitreader.SplitReader;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.util.Collector;
@@ -28,6 +29,7 @@ import com.google.cloud.Timestamp;
 import com.google.firestore.v1.RunQueryRequest;
 import com.google.firestore.v1.StructuredQuery;
 import io.github.flink.gcp.connector.firestore.FirestoreCredentials;
+import io.github.flink.gcp.connector.firestore.FirestoreTracing;
 import io.github.flink.gcp.connector.firestore.common.table.FullCacheInputFormat;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
 import io.github.flink.gcp.connector.firestore.source.batch.FetchedDocument;
@@ -37,6 +39,9 @@ import io.github.flink.gcp.connector.firestore.source.batch.enumerator.QueryPlan
 import io.github.flink.gcp.connector.firestore.source.batch.reader.FirestoreSourceReaderMetrics;
 import io.github.flink.gcp.connector.firestore.source.batch.reader.FirestoreSplitReader;
 import io.github.flink.gcp.connector.firestore.source.batch.reader.QueryPageReader;
+import io.opentelemetry.api.OpenTelemetry;
+
+import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -69,6 +74,11 @@ final class FirestoreFullCacheInputFormat
 
     private final FirestoreSourceConfig<RowData> config;
 
+    /** The instance this object's planner or page reader records into; never serialized. */
+    @Nullable private transient OpenTelemetry openTelemetry;
+
+    private transient boolean openTelemetryResolved;
+
     FirestoreFullCacheInputFormat(FirestoreSourceConfig<RowData> config) {
         super(LoadSplit.class, "documents");
         this.config = Preconditions.checkNotNull(config, "config must not be null");
@@ -89,6 +99,30 @@ final class FirestoreFullCacheInputFormat
     }
 
     /**
+     * Resolves the tracing supplier for this object (ADR-0227, as ADR-0224 does for Datastore
+     * mode). Flink calls this on the format it plans every load with when the lookup's full cache
+     * opens, before it schedules the first load, and on each copy it deserializes to read a load.
+     * So a no-op instance fails the lookup function's open, rather than the first load, whose
+     * failure Flink records only after lookups may already have read the empty cache (#2225), and
+     * the copy a load reads from resolves its own instance, which the serialized form cannot carry.
+     */
+    @Override
+    public void configure(Configuration parameters) {
+        super.configure(parameters);
+        resolveOpenTelemetry();
+    }
+
+    /** The instance {@link #configure(Configuration)} resolved, resolving it if it was skipped. */
+    @Nullable
+    private OpenTelemetry resolveOpenTelemetry() {
+        if (!openTelemetryResolved) {
+            openTelemetry = FirestoreTracing.resolve(config.getOpenTelemetrySupplier());
+            openTelemetryResolved = true;
+        }
+        return openTelemetry;
+    }
+
+    /**
      * Plans one load: takes the service's current time and the queries to read at it.
      *
      * @return the one split of the load
@@ -98,9 +132,11 @@ final class FirestoreFullCacheInputFormat
     protected LoadSplit planLoad() throws IOException {
         GoogleCredentials credentials =
                 FirestoreCredentials.load(config.getServiceAccountKeyFile());
+        OpenTelemetry openTelemetry = resolveOpenTelemetry();
         QueryPlan plan;
         try (QueryPlanner planner = config.getPlannerFactory().create()) {
             planner.useCredentials(credentials);
+            planner.useOpenTelemetry(openTelemetry);
             plan = planner.plan(config, PARTITION_COUNT);
         }
         return new LoadSplit(plan.getQueries(), plan.getReadTime());
@@ -110,6 +146,7 @@ final class FirestoreFullCacheInputFormat
     protected SplitReader<FetchedDocument, QuerySplit> openReader() throws IOException {
         QueryPageReader openReader = closeWithLoad(config.getPageReader());
         openReader.useCredentials(FirestoreCredentials.load(config.getServiceAccountKeyFile()));
+        openReader.useOpenTelemetry(resolveOpenTelemetry());
         return new FirestoreSplitReader(
                 config.getDatabase(),
                 openReader,

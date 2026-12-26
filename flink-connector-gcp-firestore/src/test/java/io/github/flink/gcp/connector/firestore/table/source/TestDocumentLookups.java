@@ -53,7 +53,7 @@ public final class TestDocumentLookups {
             throws Exception {
         FirestoreCollectionDocumentLookup lookup =
                 new FirestoreCollectionDocumentLookup(
-                        database, collection, new String[0], null, emulatorEndpoint, null);
+                        database, collection, new String[0], null, emulatorEndpoint, null, null);
         try {
             lookup.open();
         } catch (Exception e) {

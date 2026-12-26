@@ -48,6 +48,7 @@ import io.github.flink.gcp.connector.firestore.source.FirestoreQueryFactory;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
 import io.github.flink.gcp.connector.firestore.source.batch.QueryCursors;
 import io.github.flink.gcp.connector.firestore.source.batch.ReadTimeQueries;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -93,6 +94,7 @@ public class ClientQueryPlanner implements QueryPlanner {
     private final ClientEndpoint endpoint;
     private final PerCallClientRunner runner = new PerCallClientRunner("Firestore query planner");
     @Nullable private volatile Credentials credentials;
+    @Nullable private volatile OpenTelemetry openTelemetry;
 
     /**
      * Creates the planner.
@@ -106,6 +108,11 @@ public class ClientQueryPlanner implements QueryPlanner {
     @Override
     public void useCredentials(@Nullable Credentials credentials) {
         this.credentials = credentials;
+    }
+
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        this.openTelemetry = openTelemetry;
     }
 
     /**
@@ -130,10 +137,13 @@ public class ClientQueryPlanner implements QueryPlanner {
         return credentials;
     }
 
-    /** Returns the settings a plan's client is built from. */
+    /**
+     * Returns the settings a plan's client is built from: the tracer a full-cache load handed in,
+     * or the no-op instance, which is what the enumerator's planner always gets.
+     */
     @VisibleForTesting
     FirestoreOptions.Builder settings(DatabaseDestination database) {
-        return FirestoreClients.settings(database, endpoint, credentials, null);
+        return FirestoreClients.settings(database, endpoint, credentials, null, openTelemetry);
     }
 
     private QueryPlan plan(

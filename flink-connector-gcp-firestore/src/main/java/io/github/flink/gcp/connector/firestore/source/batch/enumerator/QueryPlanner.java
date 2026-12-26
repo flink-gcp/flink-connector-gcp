@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 
 import com.google.auth.Credentials;
 import io.github.flink.gcp.connector.firestore.source.FirestoreSourceConfig;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -65,6 +66,23 @@ public interface QueryPlanner extends AutoCloseable {
      *     client's application default credentials in place
      */
     void useCredentials(@Nullable Credentials credentials);
+
+    /**
+     * Receives the OpenTelemetry instance a TaskManager-side owner resolved, before the first
+     * {@link #plan(FirestoreSourceConfig, int)}; the planner's client then records spans for its
+     * calls into it.
+     *
+     * <p>Only a full lookup cache load calls this, on the TaskManager. The source's enumerator
+     * never does: it runs on the JobManager, where the OpenTelemetry instance the job configures
+     * for its TaskManagers need not exist, and its client is given the no-op instance (ADR-0214,
+     * ADR-0227).
+     *
+     * <p>Abstract for the reason {@link #useCredentials(Credentials)} is: an implementation that
+     * quietly skipped it would plan a load without the spans the job asked for.
+     *
+     * @param openTelemetry the instance, or {@code null} when tracing is off
+     */
+    void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry);
 
     @Override
     void close() throws IOException;

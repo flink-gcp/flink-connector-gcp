@@ -31,10 +31,13 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.firestore.DatabaseDestination;
 import io.github.flink.gcp.connector.firestore.FirestoreClients;
 import io.github.flink.gcp.connector.firestore.FirestoreCredentials;
+import io.github.flink.gcp.connector.firestore.FirestoreTracing;
 import io.github.flink.gcp.connector.firestore.table.FirestoreConnectorOptions;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.GuardedBy;
@@ -66,6 +69,7 @@ final class FirestoreCollectionDocumentLookup implements FirestoreDocumentLookup
     @Nullable private final String endpoint;
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
     @Nullable private transient GrpcEventLoops.LeasedClient<Firestore> client;
 
     @GuardedBy("this")
@@ -90,6 +94,8 @@ final class FirestoreCollectionDocumentLookup implements FirestoreDocumentLookup
      * @param endpoint the production endpoint, or {@code null} for the service's default one
      * @param emulatorEndpoint the emulator endpoint, or {@code null} for the service
      * @param serviceAccountKeyFile the key file, or {@code null} for application default ones
+     * @param openTelemetrySupplier supplies the instance the client records its spans into, or
+     *     {@code null} when tracing is off
      */
     FirestoreCollectionDocumentLookup(
             DatabaseDestination database,
@@ -97,13 +103,15 @@ final class FirestoreCollectionDocumentLookup implements FirestoreDocumentLookup
             String[] fields,
             @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
-            @Nullable String serviceAccountKeyFile) {
+            @Nullable String serviceAccountKeyFile,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.database = database;
         this.collection = collection;
         this.fields = fields.clone();
         this.endpoint = endpoint;
         this.emulatorEndpoint = emulatorEndpoint;
         this.serviceAccountKeyFile = serviceAccountKeyFile;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the collection path documents are read from. */
@@ -128,27 +136,37 @@ final class FirestoreCollectionDocumentLookup implements FirestoreDocumentLookup
     @Override
     public void open() throws Exception {
         ClientEndpoint clientEndpoint = clientEndpoint();
-        client = FirestoreClients.open(database, clientEndpoint, settings(clientEndpoint));
+        // Resolved once per lookup function, on the TaskManager, before the client opens: a
+        // supplier that fails or returns a no-op instance fails the function with nothing held.
+        OpenTelemetry openTelemetry = FirestoreTracing.resolve(openTelemetrySupplier);
+        client =
+                FirestoreClients.open(
+                        database, clientEndpoint, settings(clientEndpoint, openTelemetry));
         synchronized (this) {
             documents = client.client().collection(collection);
             mask = FieldMask.of(maskPaths(fields));
         }
     }
 
-    /** Builds the settings the one client is opened on; tests inspect them without a client. */
+    /**
+     * Builds the settings the one client is opened on, resolving the supplier as {@link #open()}
+     * does; tests inspect them without a client.
+     */
     @VisibleForTesting
     FirestoreOptions.Builder settings() throws Exception {
-        return settings(clientEndpoint());
+        return settings(clientEndpoint(), FirestoreTracing.resolve(openTelemetrySupplier));
     }
 
-    private FirestoreOptions.Builder settings(ClientEndpoint clientEndpoint) throws Exception {
+    private FirestoreOptions.Builder settings(
+            ClientEndpoint clientEndpoint, @Nullable OpenTelemetry openTelemetry) throws Exception {
         return FirestoreClients.settings(
                 database,
                 clientEndpoint,
                 clientEndpoint.isEmulator()
                         ? null
                         : FirestoreCredentials.load(serviceAccountKeyFile),
-                null);
+                null,
+                openTelemetry);
     }
 
     /**
