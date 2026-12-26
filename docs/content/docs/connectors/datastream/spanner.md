@@ -1022,6 +1022,68 @@ The client keeps its built-in Cloud Monitoring tracer beside the one this option
 Each client that takes part runs an exporter of its own, and closing the client stops it after a final export, waiting at most 10 seconds for it; turning the option off keeps the components' clients out of the export.
 The option only ever turns the export off, so the client's own `SPANNER_DISABLE_BUILTIN_METRICS` environment variable still applies when the option is left alone.
 
+## OpenTelemetry tracing
+
+The Spanner client can record OpenTelemetry spans for the calls the connector makes through it.
+`enableOpenTelemetryTracing()` on `SpannerSink.builder()`, `SpannerSource.builder()` or `SpannerChangeStreamSource.builder()` turns that on for that sink or source, and `'opentelemetry-tracing.enabled' = 'true'` on a [`spanner` table]({{< relref "docs/connectors/table/spanner" >}}) turns it on for every direction the table is used in.
+Left unset, the client records nothing into an OpenTelemetry instance, even when an OpenTelemetry Java agent is attached: the connector hands it the no-op one.
+An agent's own instrumentation of gRPC channels is outside this setting, and the connector does not govern it.
+
+### Where the instance comes from
+
+Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which `GlobalOpenTelemetry.get()` returns there.
+An [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs provides that instance, and so does code that registers a global SDK on the TaskManager before the job's Spanner components start.
+`enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead; `OpenTelemetrySupplier` is in the `io.github.flink.gcp.connector.base.tracing` package of `flink-connector-gcp-base`.
+The Pub/Sub page describes [what either choice requires]({{< relref "docs/connectors/datastream/pubsub" >}}#where-the-instance-comes-from) of the job, which is the same for every connector.
+
+Each component that opens a client on the TaskManager calls the supplier once, as it starts, and fails to start if the instance has a no-op tracer provider, which is what the global instance is when no agent is attached and nothing registered one.
+Those components are the sink's writer, the reader of either source and the table's lookup function, and a `FULL` lookup cache, which calls it when the lookup opens and once more for each load.
+
+The connector traces nothing on the JobManager.
+The bounded source plans its read there and the Change Streams source coordinates its partitions there, where the instance the job configures for its TaskManagers need not exist, so their clients are given the no-op instance whether or not tracing is enabled, and neither calls the supplier.
+
+The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
+The option and the builder methods are refused there when the job is planned; use the plain `flink-connector-gcp-spanner` artifact with its dependencies for tracing.
+A [Pub/Sub dead-letter queue]({{< relref "docs/connectors/datastream/pubsub" >}}#dead-lettering-to-a-pubsub-topic) set as the sink's failure handler does not follow the sink's setting; it has a switch of its own.
+
+### Other Spanner clients in the same class loader
+
+The client library sends its spans either to OpenCensus or to OpenTelemetry.
+It holds that choice in a static field, so every Spanner client whose `SpannerOptions` class comes from the same class loader shares it, and once made it does not change.
+Building a plain `SpannerOptions` makes the choice, and makes it OpenCensus unless the library's own Cloud Trace export, described below, is on.
+
+The connector chooses OpenTelemetry before it builds any client, whether or not tracing is enabled, so that a job without tracing cannot leave a later one unable to use it.
+That affects a job whose own code also uses the Spanner client, and jobs that share a class loader because the client is in Flink's `lib/` directory:
+
+- **Spanner clients the job opens itself** record into OpenTelemetry once the connector has opened a client, into the instance set on their options or else the global one, and no longer into OpenCensus.
+- **A job that built `SpannerOptions` first** has made the choice OpenCensus.
+  A component with tracing enabled then fails to start and says so, before it calls the supplier; call `SpannerOptions.enableOpenTelemetryTraces()` before that code builds its options.
+  With tracing off the connector works under either choice; under OpenCensus its clients' spans go there, as they did before the connector had this option.
+
+### The spans the client records
+
+The spans are the client library's, and their names and attributes may change with it.
+It records `CloudSpannerOperation.BatchWrite` for a writer's batch, `CloudSpannerOperation.ExecuteStreamingRead` for a table or index read, a lookup's included, `CloudSpannerOperation.ExecuteStreamingQuery` for a query, a Change Streams partition's and the connector's own metadata queries included, and `CloudSpannerOperation.CreateMultiplexedSession` for the session a client creates.
+Some of them are children of a `CloudSpanner.ReadOnlyTransaction` or `CloudSpanner.ReadWriteTransaction` span.
+It records none for the calls that partition a read, so planning a `FULL` cache's load shows its session and not its partitioning.
+A Change Streams query stays open for as long as its partition is read, and its span ends with it.
+
+The library's environment variables still apply to the connector's clients.
+`SPANNER_ENABLE_API_TRACING=true` adds a span for each RPC the client sends, `SPANNER_ENABLE_EXTENDED_TRACING=true` adds the SQL text of queries to their spans, and `SPANNER_ENABLE_END_TO_END_TRACING=true` asks Spanner for server-side spans.
+`SPANNER_ENABLE_BUILTIN_TRACING=true` makes the library export to Cloud Trace by itself the spans of a client whose OpenTelemetry instance has tracing disabled, and ask Spanner for server-side spans.
+Every connector client without tracing is such a client, those on the JobManager included, and a global instance the job registered receives no spans from it.
+The library applies the variable only where it can use it, so not to a client without credentials or with an `endpoint` or an `emulatorEndpoint`.
+The library turns this export off by itself where it cannot make its own spans current, and names an attached OpenTelemetry Java agent as an example; it logs a warning then, and the spans go nowhere.
+Enable the connector's tracing to send them to the agent.
+The connector sets none of these and has no option for them.
+
+The sampler of the instance decides which spans are recorded and exported, and the spans carry resource names, so review what an exporter sends before pointing it at a shared backend.
+The connector adds no spans of its own.
+
+The same instance also receives the metrics the library records through it when code in the job calls `SpannerOptions.enableOpenTelemetryMetrics()`, and the gRPC channel-pool metrics.
+With tracing off, the no-op instance drops both for the connector's clients, where the library would otherwise send them to the global instance.
+The [client-library metrics](#client-library-metrics) above do not use it and are unaffected.
+
 ## Testing
 
 Coordinator-event unit tests reject null child entries at construction, accept immutable child lists, and verify that defensive copying preserves child order and duplicates.

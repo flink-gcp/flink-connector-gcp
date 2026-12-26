@@ -28,6 +28,7 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceBuilder;
 import io.github.flink.gcp.connector.spanner.source.batch.BatchReadSplit;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -144,6 +145,9 @@ final class SpannerSplitReaderMemoryProbe {
 
         @Override
         public void useClientMetrics(@Nullable ClientMetrics clientMetrics) {}
+
+        @Override
+        public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {}
 
         @Override
         public void close() {}

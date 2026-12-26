@@ -32,6 +32,7 @@ import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 
 import javax.annotation.Nullable;
 
@@ -95,7 +96,9 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
                 SpannerCredentials.load(serviceAccountKeyFile),
                 clientMetrics,
                 exportClientMetricsToCloudMonitoring,
-                directedReadOptions);
+                directedReadOptions,
+                // The coordinator runs on the JobManager, which records no spans (ADR-0228).
+                null);
     }
 
     @VisibleForTesting
@@ -112,7 +115,7 @@ public final class DefaultSpannerChangeStreamCoordinatorClientFactory
                     database.toString(),
                     changeStreamName,
                     absentRetentionFallback,
-                    client::getDialect,
+                    () -> SpannerTracing.dialect(client),
                     statement -> client.singleUse().executeQuery(statement),
                     spanner::close);
         } catch (Throwable e) {

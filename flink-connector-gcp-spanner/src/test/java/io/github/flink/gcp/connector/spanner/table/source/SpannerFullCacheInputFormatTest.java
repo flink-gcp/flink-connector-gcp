@@ -35,6 +35,8 @@ import com.google.cloud.spanner.SpannerException;
 import com.google.cloud.spanner.SpannerExceptionFactory;
 import com.google.cloud.spanner.TimestampBound;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.spanner.TracingFramework;
 import io.github.flink.gcp.connector.spanner.source.SpannerReadOperation;
 import io.github.flink.gcp.connector.spanner.source.SpannerSource;
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceBuilder;
@@ -45,7 +47,11 @@ import io.github.flink.gcp.connector.spanner.source.batch.enumerator.ScriptedPar
 import io.github.flink.gcp.connector.spanner.source.batch.reader.ScriptedStructStreamOpener;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerStructDeserializationSchema;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -54,6 +60,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -71,6 +78,26 @@ class SpannerFullCacheInputFormatTest {
                     Collections.emptyList(),
                     Collections.emptyMap(),
                     Collections.emptyMap());
+
+    /** One SDK for the whole class: the tests only compare it by identity and never export. */
+    private static final OpenTelemetry SDK =
+            OpenTelemetrySdk.builder()
+                    .setTracerProvider(SdkTracerProvider.builder().build())
+                    .build();
+
+    /** How often {@link #countedSdk()} ran; the supplier is serialized, so it cannot hold it. */
+    private static final AtomicInteger SUPPLIER_CALLS = new AtomicInteger();
+
+    private static OpenTelemetry countedSdk() {
+        SUPPLIER_CALLS.incrementAndGet();
+        return SDK;
+    }
+
+    @BeforeEach
+    void chooseTheFrameworkAfresh() {
+        TracingFramework.reset();
+        SUPPLIER_CALLS.set(0);
+    }
 
     @AfterEach
     void forgetRecordings() {
@@ -101,6 +128,37 @@ class SpannerFullCacheInputFormatTest {
         assertThat(opener.streamCloses()).isEqualTo(2);
         assertThat(opener.closes()).isEqualTo(1);
         assertThat(planning.closes()).isEqualTo(1);
+    }
+
+    @Test
+    void everyCopyResolvesTheTracingSupplierOnceForThePlannerAndTheOpener() throws Exception {
+        ScriptedPartitionPlanner.Factory planning =
+                ScriptedPartitionPlanner.planning("traced", "p0", "p1");
+        ScriptedStructStreamOpener opener = opener("traced");
+        SpannerFullCacheInputFormat initial =
+                format(planning, opener, SpannerFullCacheInputFormatTest::countedSdk);
+
+        // Flink configures the format as the lookup opens, before it schedules a load.
+        initial.configure(new Configuration());
+        assertThat(SUPPLIER_CALLS).hasValue(1);
+
+        assertThat(load(initial)).containsExactly(1L, 2L, 3L);
+        assertThat(SUPPLIER_CALLS).hasValue(2);
+        assertThat(planning.tracingInstances()).containsExactly(SDK);
+        assertThat(opener.tracingInstances()).containsExactly(SDK);
+    }
+
+    @Test
+    void aNoOpInstanceFailsTheFormatBeforeALoadIsScheduled() {
+        SpannerFullCacheInputFormat initial =
+                format(
+                        ScriptedPartitionPlanner.planning("refused", "p0"),
+                        opener("refused"),
+                        OpenTelemetry::noop);
+
+        assertThatThrownBy(() -> initial.configure(new Configuration()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
     }
 
     @Test
@@ -245,14 +303,13 @@ class SpannerFullCacheInputFormatTest {
             ScriptedStructStreamOpener opener,
             TimestampBound bound,
             boolean dataBoost) {
-        return format(
-                planning,
-                opener,
-                bound,
-                dataBoost,
-                new RowDataDeserializationSchema(
-                        new StructToRowDataConverter(SCHEMA, null),
-                        InternalTypeInfo.of(PHYSICAL.getLogicalType())));
+        return format(planning, opener, bound, dataBoost, deserializer());
+    }
+
+    private static RowDataDeserializationSchema deserializer() {
+        return new RowDataDeserializationSchema(
+                new StructToRowDataConverter(SCHEMA, null),
+                InternalTypeInfo.of(PHYSICAL.getLogicalType()));
     }
 
     private static SpannerFullCacheInputFormat format(
@@ -261,21 +318,42 @@ class SpannerFullCacheInputFormatTest {
             TimestampBound bound,
             boolean dataBoost,
             SpannerStructDeserializationSchema<RowData> deserializer) {
+        return new SpannerFullCacheInputFormat(
+                source(builder(bound, dataBoost, deserializer), planning, opener).getConfig());
+    }
+
+    private static SpannerFullCacheInputFormat format(
+            ScriptedPartitionPlanner.Factory planning,
+            ScriptedStructStreamOpener opener,
+            OpenTelemetrySupplier openTelemetrySupplier) {
         SpannerSourceBuilder<RowData> builder =
-                SpannerSource.<RowData>builder()
-                        .database(TestSources.DATABASE)
-                        .readOperation(
-                                SpannerReadOperation.read(
-                                        "people", KeySet.all(), Collections.singletonList("id")))
-                        .deserializer(deserializer)
-                        .timestampBound(bound)
-                        .dataBoostEnabled(dataBoost)
-                        .emulatorEndpoint("localhost:1");
+                builder(TimestampBound.strong(), false, deserializer())
+                        .enableOpenTelemetryTracing(openTelemetrySupplier);
+        return new SpannerFullCacheInputFormat(source(builder, planning, opener).getConfig());
+    }
+
+    private static SpannerSourceBuilder<RowData> builder(
+            TimestampBound bound,
+            boolean dataBoost,
+            SpannerStructDeserializationSchema<RowData> deserializer) {
+        return SpannerSource.<RowData>builder()
+                .database(TestSources.DATABASE)
+                .readOperation(
+                        SpannerReadOperation.read(
+                                "people", KeySet.all(), Collections.singletonList("id")))
+                .deserializer(deserializer)
+                .timestampBound(bound)
+                .dataBoostEnabled(dataBoost)
+                .emulatorEndpoint("localhost:1");
+    }
+
+    private static SpannerBatchReadSource<RowData> source(
+            SpannerSourceBuilder<RowData> builder,
+            ScriptedPartitionPlanner.Factory planning,
+            ScriptedStructStreamOpener opener) {
         TestSources.withPlannerFactory(builder, planning);
         TestSources.withOpener(builder, opener);
-        @SuppressWarnings("unchecked")
-        SpannerBatchReadSource<RowData> source = (SpannerBatchReadSource<RowData>) builder.build();
-        return new SpannerFullCacheInputFormat(source.getConfig());
+        return (SpannerBatchReadSource<RowData>) builder.build();
     }
 
     /** One load the way Flink's loader runs it: a configured copy per split. */

@@ -26,6 +26,7 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.source.SpannerReadOperation;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -94,6 +95,11 @@ public final class ScriptedPartitionPlanner implements PartitionPlanner {
 
     @Override
     public void useClientMetrics(@Nullable ClientMetrics clientMetrics) {}
+
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        state(id).tracingInstances.add(openTelemetry);
+    }
 
     @Override
     public PartitionPlan plan(
@@ -201,6 +207,11 @@ public final class ScriptedPartitionPlanner implements PartitionPlanner {
             return state(id).plans.get();
         }
 
+        /** Returns every tracing instance the planners were handed, {@code null} included. */
+        public List<OpenTelemetry> tracingInstances() {
+            return new ArrayList<>(state(id).tracingInstances);
+        }
+
         /** Returns how many times {@link ScriptedPartitionPlanner#close()} was called. */
         public int closes() {
             return state(id).closes.get();
@@ -252,6 +263,7 @@ public final class ScriptedPartitionPlanner implements PartitionPlanner {
         private final List<Boolean> dataBoostFlags = new CopyOnWriteArrayList<>();
         private final List<String> priorities = new CopyOnWriteArrayList<>();
         private final List<String> scopes = new CopyOnWriteArrayList<>();
+        private final List<OpenTelemetry> tracingInstances = new CopyOnWriteArrayList<>();
 
         @Nullable private volatile RuntimeException failNextPlan;
         @Nullable private volatile RuntimeException failClose;

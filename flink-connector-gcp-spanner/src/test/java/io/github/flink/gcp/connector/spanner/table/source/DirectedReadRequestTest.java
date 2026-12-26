@@ -158,7 +158,8 @@ class DirectedReadRequestTest {
                         SpannerClientMetricsConfig.unset(),
                         null,
                         null,
-                        TestDirectedReads.US_EAST1_READ_ONLY);
+                        TestDirectedReads.US_EAST1_READ_ONLY,
+                        null);
         try {
             lookup.open(new UnregisteredMetricsGroup());
             CompletableFuture.runAsync(() -> lookup.read(Key.of(1L)));

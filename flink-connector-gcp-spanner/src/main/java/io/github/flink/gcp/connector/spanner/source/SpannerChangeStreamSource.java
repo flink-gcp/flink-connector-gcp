@@ -37,12 +37,14 @@ import io.github.flink.gcp.connector.base.lineage.internal.Lineage;
 import io.github.flink.gcp.connector.base.lineage.internal.LineageIdentifiers;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClientMetrics;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.source.changestream.ChangeStreamPartitionSplit;
 import io.github.flink.gcp.connector.spanner.source.changestream.ChangeStreamPartitionSplitSerializer;
 import io.github.flink.gcp.connector.spanner.source.changestream.SpannerChangeStreamEnumeratorState;
 import io.github.flink.gcp.connector.spanner.source.changestream.SpannerChangeStreamEnumeratorStateSerializer;
 import io.github.flink.gcp.connector.spanner.source.changestream.enumerator.SpannerChangeStreamSplitEnumerator;
 import io.github.flink.gcp.connector.spanner.source.changestream.reader.SpannerChangeStreamReader;
+import io.opentelemetry.api.OpenTelemetry;
 
 import java.util.List;
 
@@ -118,8 +120,11 @@ public final class SpannerChangeStreamSource<T>
     @Override
     public SourceReader<T, ChangeStreamPartitionSplit> createReader(SourceReaderContext context)
             throws Exception {
+        // Before the deserializer opens: a refused instance then leaves nothing open, and a
+        // deserializer that builds SpannerOptions of its own cannot choose OpenCensus first.
+        OpenTelemetry openTelemetry = SpannerTracing.resolve(config.getOpenTelemetrySupplier());
         config.getDeserializer().open(new ReaderInitializationContext(context));
-        return new SpannerChangeStreamReader<>(context, config);
+        return new SpannerChangeStreamReader<>(context, config, openTelemetry);
     }
 
     @Override

@@ -28,6 +28,7 @@ import com.google.cloud.spanner.TimestampBound;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
+import io.github.flink.gcp.connector.spanner.TracingFramework;
 import io.github.flink.gcp.connector.spanner.source.SpannerReadOperation;
 import io.github.flink.gcp.connector.spanner.source.SpannerSource;
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceBuilder;
@@ -40,6 +41,10 @@ import io.github.flink.gcp.connector.spanner.source.batch.reader.StructStreamOpe
 import io.github.flink.gcp.connector.testutils.FakeSourceReaderContext;
 import io.github.flink.gcp.connector.testutils.FakeSplitEnumeratorContext;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -48,8 +53,11 @@ import javax.annotation.Nullable;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.UnaryOperator;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Verifies that each runtime component loads the configured key and hands the result to the seam it
@@ -62,6 +70,26 @@ import static org.assertj.core.api.Assertions.assertThat;
  * report it.
  */
 class SpannerBatchReadSourceRuntimeCredentialsTest {
+
+    /** One SDK for the whole class: the tests only compare it by identity and never export. */
+    private static final OpenTelemetry SDK =
+            OpenTelemetrySdk.builder()
+                    .setTracerProvider(SdkTracerProvider.builder().build())
+                    .build();
+
+    /** How often {@link #countedSdk()} ran; the supplier is serialized, so it cannot hold it. */
+    private static final AtomicInteger SUPPLIER_CALLS = new AtomicInteger();
+
+    private static OpenTelemetry countedSdk() {
+        SUPPLIER_CALLS.incrementAndGet();
+        return SDK;
+    }
+
+    @BeforeEach
+    void chooseTheFrameworkAfresh() {
+        TracingFramework.reset();
+        SUPPLIER_CALLS.set(0);
+    }
 
     @TempDir Path tempDir;
 
@@ -180,6 +208,53 @@ class SpannerBatchReadSourceRuntimeCredentialsTest {
         assertThat(planners.only().clientMetrics).isNull();
     }
 
+    @Test
+    void theReaderResolvesTheTracingSupplierOnceAndTheEnumeratorNever() throws Exception {
+        CapturingOpener opener = new CapturingOpener();
+        CapturingPlannerFactory planners = new CapturingPlannerFactory();
+        SpannerBatchReadSource<Long> source =
+                source(
+                        opener,
+                        planners,
+                        builder ->
+                                builder.enableOpenTelemetryTracing(
+                                        SpannerBatchReadSourceRuntimeCredentialsTest::countedSdk));
+
+        source.createEnumerator(new FakeSplitEnumeratorContext<>(1)).close();
+        source.restoreEnumerator(new FakeSplitEnumeratorContext<>(1), null).close();
+        assertThat(SUPPLIER_CALLS).hasValue(0);
+        assertThat(planners.minted())
+                .hasSize(2)
+                .allSatisfy(planner -> assertThat(planner.openTelemetry).isNull());
+
+        source.createReader(readerContext()).close();
+        assertThat(SUPPLIER_CALLS).hasValue(1);
+        assertThat(opener.openTelemetry).isSameAs(SDK);
+    }
+
+    @Test
+    void withoutTracingTheReaderHandsNoInstance() throws Exception {
+        CapturingOpener opener = new CapturingOpener();
+        opener.openTelemetry = SDK;
+
+        source(opener, new CapturingPlannerFactory()).createReader(readerContext()).close();
+
+        assertThat(opener.openTelemetry).isNull();
+    }
+
+    @Test
+    void aNoOpInstanceFailsTheReader() throws Exception {
+        SpannerBatchReadSource<Long> source =
+                source(
+                        new CapturingOpener(),
+                        new CapturingPlannerFactory(),
+                        builder -> builder.enableOpenTelemetryTracing(OpenTelemetry::noop));
+
+        assertThatThrownBy(() -> source.createReader(readerContext()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
+    }
+
     /**
      * Asserts the credentials came from the configured key file rather than from anywhere else.
      *
@@ -213,13 +288,22 @@ class SpannerBatchReadSourceRuntimeCredentialsTest {
     private SpannerBatchReadSource<Long> source(
             CapturingOpener opener, CapturingPlannerFactory planners, boolean exportToFlink)
             throws Exception {
+        return source(
+                opener, planners, builder -> builder.exportClientMetricsToFlink(exportToFlink));
+    }
+
+    private SpannerBatchReadSource<Long> source(
+            CapturingOpener opener,
+            CapturingPlannerFactory planners,
+            UnaryOperator<SpannerSourceBuilder<Long>> customizer)
+            throws Exception {
         SpannerSourceBuilder<Long> builder =
                 SpannerSource.<Long>builder()
                         .database(DatabaseDestination.of("p", "i", "d"))
                         .readOperation(TestSources.OPERATION)
                         .deserializer(new TestSources.IdDeserializer())
-                        .serviceAccountKeyFile(ServiceAccountKeyFiles.create(tempDir).toString())
-                        .exportClientMetricsToFlink(exportToFlink);
+                        .serviceAccountKeyFile(ServiceAccountKeyFiles.create(tempDir).toString());
+        customizer.apply(builder);
         TestSources.withOpener(builder, opener);
         return (SpannerBatchReadSource<Long>)
                 TestSources.withPlannerFactory(builder, planners).build();
@@ -237,6 +321,7 @@ class SpannerBatchReadSourceRuntimeCredentialsTest {
 
         @Nullable private GoogleCredentials credentials;
         @Nullable private ClientMetrics clientMetrics;
+        @Nullable private OpenTelemetry openTelemetry;
         private int pushes;
 
         @Override
@@ -253,6 +338,11 @@ class SpannerBatchReadSourceRuntimeCredentialsTest {
         @Override
         public void useClientMetrics(@Nullable ClientMetrics clientMetrics) {
             this.clientMetrics = clientMetrics;
+        }
+
+        @Override
+        public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+            this.openTelemetry = openTelemetry;
         }
 
         @Override
@@ -297,6 +387,7 @@ class SpannerBatchReadSourceRuntimeCredentialsTest {
 
         @Nullable private GoogleCredentials credentials;
         @Nullable private ClientMetrics clientMetrics;
+        @Nullable private OpenTelemetry openTelemetry;
         private int pushes;
 
         @Override
@@ -318,6 +409,11 @@ class SpannerBatchReadSourceRuntimeCredentialsTest {
         @Override
         public void useClientMetrics(@Nullable ClientMetrics clientMetrics) {
             this.clientMetrics = clientMetrics;
+        }
+
+        @Override
+        public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+            this.openTelemetry = openTelemetry;
         }
 
         @Override

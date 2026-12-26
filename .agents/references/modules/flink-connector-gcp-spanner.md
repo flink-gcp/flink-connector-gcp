@@ -283,6 +283,18 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `DirectedReadRequestTest` against `StallingSpannerServer`, which records each `ExecuteSqlRequest`
   and `ReadRequest`; the emulator accepts the options and routes nothing, and Spanner's
   serving-location metrics do not report where a partition read was served.
+- **Client tracing (`docs/adr/0228`, on ADR-0214's supplier) selects OpenTelemetry before every
+  client.** `SpannerClients.builder` calls `SpannerTracing.selectOpenTelemetry()` before the first
+  `build()`, which would otherwise fix the library's static framework to OpenCensus for the class
+  loader, and always sets an instance, `OpenTelemetry.noop()` for `null`, because an unset one means
+  the global. Never build main-code `SpannerOptions` outside it. Each TaskManager-side owner resolves
+  through `SpannerTracing.resolve` as it starts, before it opens or registers anything; JobManager
+  planning, coordination and the catalog pass `null`. Create a batch transaction
+  only under `SpannerTracing.leaveCallersSpan()`, and read a `DatabaseClient`'s dialect only through
+  `SpannerTracing.dialect`: the library ends the current span with them, tracing or not. A test of tracing calls
+  `TracingFramework.reset()` first: test classes share a JVM, and any plain `SpannerOptions` in one
+  leaves OpenCensus chosen for the rest. The library records no span for partitioning a read, so
+  assert a planner's presence or absence by its `CreateMultiplexedSession` span.
 - `SpannerClients` at the module root builds the service handle both directions open. The
   emulator-versus-credentials branch is exactly what `docs/adr/0064` exists for; do not grow a
   second copy.

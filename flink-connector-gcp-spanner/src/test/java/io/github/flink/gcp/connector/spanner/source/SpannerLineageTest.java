@@ -56,6 +56,7 @@ import io.github.flink.gcp.connector.spanner.source.changestream.reader.SpannerC
 import io.github.flink.gcp.connector.spanner.source.changestream.reader.SpannerChangeStreamQueryClientFactory;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerChangeStreamDeserializationSchema;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerStructDeserializationSchema;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
@@ -314,6 +315,11 @@ public class SpannerLineageTest {
         }
 
         @Override
+        public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+            throw new AssertionError("tracing instance used");
+        }
+
+        @Override
         public void close() {
             throw new AssertionError("opener closed");
         }
@@ -334,7 +340,8 @@ public class SpannerLineageTest {
         private static final long serialVersionUID = 1L;
 
         @Override
-        public SpannerChangeStreamQueryClient create(@Nullable ClientMetrics clientMetrics) {
+        public SpannerChangeStreamQueryClient create(
+                @Nullable ClientMetrics clientMetrics, @Nullable OpenTelemetry openTelemetry) {
             throw new AssertionError("query client opened");
         }
     }

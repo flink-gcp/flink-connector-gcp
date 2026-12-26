@@ -152,6 +152,24 @@ public final class SpannerConnectorOptions {
                                     + " client-side metrics to Cloud Monitoring.");
 
     /**
+     * Whether the Spanner client records OpenTelemetry spans for the calls the scan's readers, a
+     * lookup and the sink's writers make, into the global OpenTelemetry instance of each
+     * TaskManager, such as an OpenTelemetry Java agent's. The scan's planning and coordination on
+     * the JobManager are not traced. Not available in the flink-sql-connector-gcp-spanner jar.
+     */
+    public static final ConfigOption<Boolean> OPENTELEMETRY_TRACING_ENABLED =
+            ConfigOptions.key("opentelemetry-tracing.enabled")
+                    .booleanType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Whether the Spanner client records OpenTelemetry spans for the calls"
+                                    + " the scan's readers, a lookup and the sink's writers make, into the"
+                                    + " global OpenTelemetry instance of each TaskManager, such as an"
+                                    + " OpenTelemetry Java agent's. The scan's planning and coordination on"
+                                    + " the JobManager are not traced. Not available in the"
+                                    + " flink-sql-connector-gcp-spanner jar.");
+
+    /**
      * The replicas or regions every read of a scan, change-stream scan, or lookup goes to, as
      * DirectedReadOptions in protobuf JSON.
      */

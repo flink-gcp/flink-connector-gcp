@@ -36,6 +36,9 @@ import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.TestLeasedSpanners;
 import io.github.flink.gcp.connector.spanner.sink.SpannerWriterOptions;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -254,7 +257,8 @@ class DefaultSpannerDatabaseAccessFactoryTest {
                                 ClientEndpoint.serviceDefault(),
                                 credentials,
                                 false,
-                                metrics)
+                                metrics,
+                                null)
                         .settings();
         SpannerOptions on =
                 new DefaultSpannerDatabaseAccessFactory(
@@ -310,7 +314,8 @@ class DefaultSpannerDatabaseAccessFactoryTest {
                         ClientEndpoint.emulator(ClosedEmulator.endpoint()),
                         null,
                         true,
-                        metrics);
+                        metrics,
+                        null);
 
         assertThatThrownBy(factory::create).isInstanceOf(IOException.class);
 
@@ -325,7 +330,8 @@ class DefaultSpannerDatabaseAccessFactoryTest {
                         EmulatorEndpoint.parse("localhost:9010", "emulatorEndpoint")),
                 null,
                 true,
-                metrics);
+                metrics,
+                null);
     }
 
     private static SpannerOptions clientDefault(GoogleCredentials credentials) {
@@ -333,6 +339,29 @@ class DefaultSpannerDatabaseAccessFactoryTest {
                 .setProjectId(DATABASE.getProject())
                 .setCredentials(credentials)
                 .build();
+    }
+
+    @Test
+    void theWritersClientSettingsCarryItsTracingInstance() {
+        OpenTelemetry sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build();
+
+        assertThat(
+                        new DefaultSpannerDatabaseAccessFactory(
+                                        DATABASE,
+                                        SpannerWriterOptions.defaults(),
+                                        ClientEndpoint.emulator(
+                                                EmulatorEndpoint.parse(
+                                                        "localhost:9010", "endpoint")),
+                                        null,
+                                        true,
+                                        null,
+                                        sdk)
+                                .settings()
+                                .getOpenTelemetry())
+                .isSameAs(sdk);
     }
 
     @Test

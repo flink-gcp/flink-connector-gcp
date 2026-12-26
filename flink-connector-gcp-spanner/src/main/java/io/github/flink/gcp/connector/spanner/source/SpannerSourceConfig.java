@@ -21,6 +21,7 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.spanner.PartitionOptions;
 import com.google.cloud.spanner.TimestampBound;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.source.batch.enumerator.PartitionPlannerFactory;
@@ -59,6 +60,7 @@ public final class SpannerSourceConfig<T> implements Serializable {
     private final int maxRowsPerFetch;
     private final long maxBytesPerFetch;
     private final boolean exportClientMetricsToFlink;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     SpannerSourceConfig(
             DatabaseDestination database,
@@ -73,7 +75,8 @@ public final class SpannerSourceConfig<T> implements Serializable {
             StructStreamOpener opener,
             int maxRowsPerFetch,
             long maxBytesPerFetch,
-            boolean exportClientMetricsToFlink) {
+            boolean exportClientMetricsToFlink,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.database = Preconditions.checkNotNull(database, "database must not be null");
         this.readOperation =
                 Preconditions.checkNotNull(readOperation, "readOperation must not be null");
@@ -100,6 +103,7 @@ public final class SpannerSourceConfig<T> implements Serializable {
                 maxBytesPerFetch);
         this.maxBytesPerFetch = maxBytesPerFetch;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /**
@@ -224,5 +228,14 @@ public final class SpannerSourceConfig<T> implements Serializable {
      */
     public boolean isExportClientMetricsToFlink() {
         return exportClientMetricsToFlink;
+    }
+
+    /**
+     * Returns the supplier of the instance the readers record their clients' spans into, or {@code
+     * null} when tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

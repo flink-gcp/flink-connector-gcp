@@ -46,6 +46,7 @@ import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.TestDirectedReads;
@@ -555,6 +556,56 @@ class SpannerDynamicTableFactoryTest {
                 .rootCause()
                 .hasMessageContaining("scan.change-stream.name is incompatible with a sink")
                 .hasMessageNotContaining("http://");
+    }
+
+    @Test
+    void theTracingOptionReachesTheSinkAndTheScansAndIsKeptByACopy() {
+        Map<String, String> options = options();
+        options.put("opentelemetry-tracing.enabled", "true");
+        Map<String, String> changeStream = changeStreamOptions("full");
+        changeStream.put("opentelemetry-tracing.enabled", "true");
+
+        assertThat(built(SCHEMA, options).getConfig().getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(builtSource(SCHEMA, options).getOpenTelemetrySupplier())
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(changeStreamSupplier(changeStream)).isSameAs(OpenTelemetrySupplier.global());
+
+        DynamicTableSink sink = sink(SCHEMA, options);
+        assertThat(sink.copy())
+                .isEqualTo(sink)
+                .hasSameHashCodeAs(sink)
+                .isNotEqualTo(sink(SCHEMA, options()));
+        DynamicTableSource scan = source(SCHEMA, options);
+        assertThat(scan.copy())
+                .isEqualTo(scan)
+                .hasSameHashCodeAs(scan)
+                .isNotEqualTo(source(SCHEMA, options()));
+        DynamicTableSource changes = source(SCHEMA, changeStream);
+        assertThat(changes.copy())
+                .isEqualTo(changes)
+                .hasSameHashCodeAs(changes)
+                .isNotEqualTo(source(SCHEMA, changeStreamOptions("full")));
+    }
+
+    @Test
+    void withoutTheTracingOptionNoDirectionHasASupplier() {
+        Map<String, String> off = options();
+        off.put("opentelemetry-tracing.enabled", "false");
+        for (Map<String, String> options : Arrays.asList(options(), off)) {
+            assertThat(built(SCHEMA, options).getConfig().getOpenTelemetrySupplier()).isNull();
+            assertThat(builtSource(SCHEMA, options).getOpenTelemetrySupplier()).isNull();
+        }
+        assertThat(changeStreamSupplier(changeStreamOptions("full"))).isNull();
+    }
+
+    private static OpenTelemetrySupplier changeStreamSupplier(Map<String, String> options) {
+        SourceProvider provider =
+                (SourceProvider)
+                        ((ScanTableSource) source(SCHEMA, options))
+                                .getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE);
+        return TestSources.changeStreamConfig(runtimeSource(provider.createSource()))
+                .getOpenTelemetrySupplier();
     }
 
     @Test

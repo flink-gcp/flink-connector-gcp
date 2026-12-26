@@ -29,6 +29,7 @@ import com.google.spanner.v1.DirectedReadOptions.IncludeReplicas;
 import com.google.spanner.v1.DirectedReadOptions.ReplicaSelection;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.source.batch.BatchReadSplit;
@@ -37,11 +38,13 @@ import io.github.flink.gcp.connector.spanner.source.batch.SpannerBatchReadSource
 import io.github.flink.gcp.connector.spanner.source.batch.enumerator.BatchClientPartitionPlanner;
 import io.github.flink.gcp.connector.spanner.source.batch.enumerator.DefaultPartitionPlannerFactory;
 import io.github.flink.gcp.connector.spanner.source.batch.reader.BatchClientStructStreamOpener;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -54,6 +57,30 @@ class SpannerSourceBuilderTest {
             DatabaseDestination.of("my-project", "my-instance", "my-db");
     private static final SpannerReadOperation OPERATION =
             SpannerReadOperation.query(Statement.of("SELECT id FROM singers"));
+
+    @Test
+    void carriesTheTracingSupplierThroughJobSubmissionAndRejectsANullOne() throws Exception {
+        assertThat(tracing(builder -> builder)).isNull();
+        // The no-argument form's supplier is the global one's enum constant, so it is the same
+        // object after the round trip.
+        assertThat(tracing(SpannerSourceBuilder::enableOpenTelemetryTracing))
+                .isSameAs(OpenTelemetrySupplier.global());
+        assertThat(
+                        tracing(builder -> builder.enableOpenTelemetryTracing(OpenTelemetry::noop))
+                                .get())
+                .isSameAs(OpenTelemetry.noop());
+        assertThatThrownBy(() -> SpannerSource.builder().enableOpenTelemetryTracing(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("openTelemetrySupplier must not be null");
+    }
+
+    private static OpenTelemetrySupplier tracing(
+            UnaryOperator<SpannerSourceBuilder<Long>> customizer) throws Exception {
+        return ((SpannerBatchReadSource<Long>)
+                        InstantiationUtil.clone(customizer.apply(builder()).build()))
+                .getConfig()
+                .getOpenTelemetrySupplier();
+    }
 
     @Test
     void everyOptionReachesTheConfiguration() {

@@ -22,6 +22,7 @@ import com.google.auth.oauth2.GoogleCredentials;
 import com.google.cloud.spanner.BatchTransactionId;
 import com.google.cloud.spanner.Partition;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -78,6 +79,17 @@ public interface StructStreamOpener extends Serializable, AutoCloseable {
      *     Flink
      */
     void useClientMetrics(@Nullable ClientMetrics clientMetrics);
+
+    /**
+     * Receives the instance the owning reader resolved for the client's spans, before the first
+     * {@link #open(BatchTransactionId, Partition)}.
+     *
+     * <p>Abstract for the reason {@link #useCredentials(GoogleCredentials)} is: an implementation
+     * that quietly skipped it would record no spans, which nothing would flag.
+     *
+     * @param openTelemetry the instance to record into, or {@code null} when tracing is off
+     */
+    void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry);
 
     /**
      * Releases the client the reads were opened on, and then the client metrics it was given.

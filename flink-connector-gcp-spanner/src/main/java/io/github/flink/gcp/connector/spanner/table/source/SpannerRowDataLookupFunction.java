@@ -26,6 +26,7 @@ import com.google.cloud.spanner.Key;
 import com.google.cloud.spanner.KeySet;
 import com.google.cloud.spanner.Struct;
 import com.google.spanner.v1.DirectedReadOptions;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
 import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
@@ -60,6 +61,7 @@ public final class SpannerRowDataLookupFunction extends LookupFunction {
             @Nullable String serviceAccountKeyFile,
             SpannerClientMetricsConfig clientMetrics,
             @Nullable DirectedReadOptions directedReadOptions,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier,
             int maxRetries,
             SpannerFilterPushDown.RuntimeState filters) {
         this(
@@ -76,7 +78,8 @@ public final class SpannerRowDataLookupFunction extends LookupFunction {
                         emulatorEndpoint,
                         serviceAccountKeyFile,
                         clientMetrics,
-                        directedReadOptions),
+                        directedReadOptions,
+                        openTelemetrySupplier),
                 filters);
     }
 

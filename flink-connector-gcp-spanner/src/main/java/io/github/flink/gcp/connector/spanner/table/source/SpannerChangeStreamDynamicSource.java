@@ -85,6 +85,7 @@ public final class SpannerChangeStreamDynamicSource
     @Nullable private final String emulatorEndpoint;
     @Nullable private final String serviceAccountKeyFile;
     private final SpannerClientMetricsConfig clientMetrics;
+    private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
 
     private DataType producedDataType;
@@ -131,6 +132,8 @@ public final class SpannerChangeStreamDynamicSource
                 config.getOptional(SpannerConnectorOptions.SERVICE_ACCOUNT_KEY_FILE).orElse(null),
                 config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null),
                 SpannerClientMetricsConfig.from(config),
+                config.getOptional(SpannerConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
+                        .orElse(false),
                 lineage);
     }
 
@@ -157,6 +160,7 @@ public final class SpannerChangeStreamDynamicSource
             @Nullable String serviceAccountKeyFile,
             @Nullable Integer parallelism,
             SpannerClientMetricsConfig clientMetrics,
+            boolean openTelemetryTracing,
             @Nullable SpannerTableLineage lineage) {
         this.schema = schema;
         this.layout = layout;
@@ -184,6 +188,7 @@ public final class SpannerChangeStreamDynamicSource
         this.serviceAccountKeyFile = serviceAccountKeyFile;
         this.parallelism = parallelism;
         this.clientMetrics = clientMetrics;
+        this.openTelemetryTracing = openTelemetryTracing;
         this.lineage = lineage;
     }
 
@@ -283,6 +288,9 @@ public final class SpannerChangeStreamDynamicSource
         }
         clientMetrics.applyTo(
                 builder::exportClientMetricsToFlink, builder::exportClientMetricsToCloudMonitoring);
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         Source<RowData, ?, ?> source = builder.build();
         return SourceProvider.of(
                 lineage == null ? source : lineage.source(source, producedType), parallelism);
@@ -313,6 +321,7 @@ public final class SpannerChangeStreamDynamicSource
                 serviceAccountKeyFile,
                 parallelism,
                 clientMetrics,
+                openTelemetryTracing,
                 lineage);
     }
 
@@ -352,7 +361,8 @@ public final class SpannerChangeStreamDynamicSource
                 && Objects.equals(emulatorEndpoint, that.emulatorEndpoint)
                 && Objects.equals(serviceAccountKeyFile, that.serviceAccountKeyFile)
                 && Objects.equals(parallelism, that.parallelism)
-                && clientMetrics.equals(that.clientMetrics);
+                && clientMetrics.equals(that.clientMetrics)
+                && openTelemetryTracing == that.openTelemetryTracing;
     }
 
     @Override
@@ -380,6 +390,7 @@ public final class SpannerChangeStreamDynamicSource
                 serviceAccountKeyFile,
                 parallelism,
                 clientMetrics,
+                openTelemetryTracing,
                 lineage);
     }
 }

@@ -43,6 +43,7 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClientMetrics;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
+import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceConfig;
 import io.github.flink.gcp.connector.spanner.source.batch.enumerator.PartitionPlanner;
 import io.github.flink.gcp.connector.spanner.source.batch.enumerator.SpannerBatchReadSplitEnumerator;
@@ -139,6 +140,9 @@ public class SpannerBatchReadSource<T>
             throws Exception {
         StructStreamOpener opener = config.getOpener();
         opener.useCredentials(credentials());
+        // Resolved before anything opens: a supplier that fails or returns a no-op instance fails
+        // the reader with nothing to release. The enumerator never resolves it (ADR-0228).
+        opener.useOpenTelemetry(SpannerTracing.resolve(config.getOpenTelemetrySupplier()));
         // A reader's client rejoins the snapshot by id, with no session or transaction RPC of its
         // own: it only reads partitions, by query or by table read.
         opener.useClientMetrics(
@@ -210,6 +214,7 @@ public class SpannerBatchReadSource<T>
                             ? SpannerClientMetrics.registerForEnumerators(
                                     context.metricGroup(), ENUMERATOR_METHODS)
                             : null);
+            planner.useOpenTelemetry(null);
             return new SpannerBatchReadSplitEnumerator(context, config, planner, checkpoint);
         } catch (Throwable e) {
             // The enumerator never took ownership, so nothing else will close what was just minted.

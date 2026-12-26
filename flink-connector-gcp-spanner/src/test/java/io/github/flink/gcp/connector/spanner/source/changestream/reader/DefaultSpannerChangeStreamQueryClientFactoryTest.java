@@ -29,6 +29,9 @@ import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.TestDirectedReads;
 import io.github.flink.gcp.connector.testutils.ServiceAccountKeyFiles;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -47,6 +50,25 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class DefaultSpannerChangeStreamQueryClientFactoryTest {
+
+    @Test
+    void theSettingsCarryTheReadersTracingInstance() throws Exception {
+        OpenTelemetry sdk =
+                OpenTelemetrySdk.builder()
+                        .setTracerProvider(SdkTracerProvider.builder().build())
+                        .build();
+
+        assertThat(
+                        factory(EmulatorEndpoint.parse("localhost:9010", "endpoint"), true)
+                                .settings(null, sdk)
+                                .getOpenTelemetry())
+                .isSameAs(sdk);
+        assertThat(
+                        factory(EmulatorEndpoint.parse("localhost:9010", "endpoint"), true)
+                                .settings(null, null)
+                                .getOpenTelemetry())
+                .isSameAs(OpenTelemetry.noop());
+    }
 
     @Test
     void reentrantPublicationRunsOnlyAfterTheCallbackReturns() {
@@ -90,11 +112,14 @@ class DefaultSpannerChangeStreamQueryClientFactoryTest {
                                 null,
                                 true,
                                 TestDirectedReads.US_EAST1_READ_ONLY)
-                        .settings(null);
+                        .settings(null, null);
 
         assertThat(directed.getDirectedReadOptions())
                 .isEqualTo(TestDirectedReads.US_EAST1_READ_ONLY);
-        assertThat(factory(ClosedEmulator.endpoint(), true).settings(null).getDirectedReadOptions())
+        assertThat(
+                        factory(ClosedEmulator.endpoint(), true)
+                                .settings(null, null)
+                                .getDirectedReadOptions())
                 .isNull();
     }
 
@@ -104,7 +129,7 @@ class DefaultSpannerChangeStreamQueryClientFactoryTest {
         // hide whether the factory's own choice reaches the settings.
         ClientMetrics metrics = ClientMetricsProbe.create();
 
-        SpannerOptions off = factory(null, false).settings(metrics);
+        SpannerOptions off = factory(null, false).settings(metrics, null);
 
         assertThat(off.getClientMetricsProvider())
                 .isInstanceOfSatisfying(
@@ -119,7 +144,7 @@ class DefaultSpannerChangeStreamQueryClientFactoryTest {
     void closesTheClientMetricsWhenTheServiceHandleCannotBeOpened() {
         ClientMetrics metrics = ClientMetricsProbe.create();
 
-        assertThatThrownBy(() -> factory(ClosedEmulator.endpoint(), true).create(metrics))
+        assertThatThrownBy(() -> factory(ClosedEmulator.endpoint(), true).create(metrics, null))
                 .isInstanceOf(IOException.class);
 
         assertThat(ClientMetricsProbe.isOpen(metrics)).isFalse();
@@ -155,7 +180,7 @@ class DefaultSpannerChangeStreamQueryClientFactoryTest {
                                 keyFile,
                                 true,
                                 null)
-                        .settings(null);
+                        .settings(null, null);
 
         assertThat(settings.getHost())
                 .isEqualTo("https://spanner.us-central1.rep.googleapis.com:443");

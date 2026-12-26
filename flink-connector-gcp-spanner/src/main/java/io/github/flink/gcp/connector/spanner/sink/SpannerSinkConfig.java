@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.sink.serializer.SpannerMutationSerializationSchema;
 
@@ -47,6 +48,7 @@ public final class SpannerSinkConfig<T> implements Serializable {
     private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToFlink;
     private final boolean exportClientMetricsToCloudMonitoring;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     /**
      * Creates the configuration. The only caller is {@link SpannerSinkBuilder#build()}, which has
@@ -61,7 +63,8 @@ public final class SpannerSinkConfig<T> implements Serializable {
             @Nullable String serviceAccountKeyFile,
             ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.database = database;
         this.serializer = serializer;
         this.writerOptions = writerOptions;
@@ -71,6 +74,7 @@ public final class SpannerSinkConfig<T> implements Serializable {
         this.endpoint = endpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the database to write to. */
@@ -122,5 +126,14 @@ public final class SpannerSinkConfig<T> implements Serializable {
     /** Returns whether the client keeps its built-in Cloud Monitoring export. */
     public boolean isExportClientMetricsToCloudMonitoring() {
         return exportClientMetricsToCloudMonitoring;
+    }
+
+    /**
+     * Returns the supplier of the instance the writers record their clients' spans into, or {@code
+     * null} when tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

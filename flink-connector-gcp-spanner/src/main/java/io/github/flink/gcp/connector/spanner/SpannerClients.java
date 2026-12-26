@@ -33,6 +33,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.grpc.ManagedChannelBuilder;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -158,19 +159,29 @@ public final class SpannerClients {
      */
     public static SpannerOptions settings(
             String project, ClientEndpoint endpoint, @Nullable Credentials credentialsOverride) {
-        return builder(project, endpoint, credentialsOverride).build();
+        return builder(project, endpoint, credentialsOverride, null).build();
     }
 
     private static SpannerOptions.Builder builder(
-            String project, ClientEndpoint endpoint, @Nullable Credentials credentialsOverride) {
+            String project,
+            ClientEndpoint endpoint,
+            @Nullable Credentials credentialsOverride,
+            @Nullable OpenTelemetry openTelemetry) {
         Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         Preconditions.checkArgument(
                 !endpoint.isEmulator() || credentialsOverride == null,
                 "credentialsOverride cannot be combined with an emulator endpoint");
         EmulatorEndpoint emulatorEndpoint = endpoint.getEmulatorEndpoint();
         ServiceEndpoint serviceEndpoint = endpoint.getServiceEndpoint();
+        // Before the first build(), which would otherwise fix the framework to OpenCensus for every
+        // later client. The no-op instance keeps a client that does not trace from reading, and so
+        // registering, the global one, and from recording into it (ADR-0228).
+        SpannerTracing.selectOpenTelemetry();
         SpannerOptions.Builder settings =
-                new EventLoopOptionsBuilder(serviceEndpoint != null).setProjectId(project);
+                new EventLoopOptionsBuilder(serviceEndpoint != null)
+                        .setProjectId(project)
+                        .setOpenTelemetry(
+                                openTelemetry == null ? OpenTelemetry.noop() : openTelemetry);
         if (serviceEndpoint != null) {
             // setHost also clears the emulator host the builder read from SPANNER_EMULATOR_HOST
             // when it was created, so the variable cannot replace the endpoint (6.129.0). The
@@ -195,9 +206,14 @@ public final class SpannerClients {
                 // is what leaves the emulator mode. Since 6.129.0 the copy keeps only a host set
                 // explicitly and would otherwise fall back to the service's, so the host build()
                 // derived is set again. The copy is a plain builder, but the configurator it
-                // carries is the composed one, and without an emulator host its build() keeps it.
+                // carries is the composed one, and without an emulator host its build() keeps it. A
+                // copy drops the OpenTelemetry instance (6.130.0), so that is set again too.
                 SpannerOptions emulated = settings.build();
-                settings = emulated.toBuilder().setEmulatorHost(null).setHost(emulated.getHost());
+                settings =
+                        emulated.toBuilder()
+                                .setEmulatorHost(null)
+                                .setHost(emulated.getHost())
+                                .setOpenTelemetry(emulated.getOpenTelemetry());
             }
         } else if (credentialsOverride != null) {
             settings.setCredentials(credentialsOverride);
@@ -227,6 +243,8 @@ public final class SpannerClients {
      *     Monitoring export
      * @param directedReadOptions the replicas or regions the reads go to, or {@code null} to leave
      *     the routing to Spanner
+     * @param openTelemetry the instance the client records its spans into, or {@code null} for no
+     *     spans
      * @return the settings
      */
     public static SpannerOptions settings(
@@ -235,14 +253,16 @@ public final class SpannerClients {
             @Nullable Credentials credentialsOverride,
             @Nullable ClientMetrics clientMetrics,
             boolean exportClientMetricsToCloudMonitoring,
-            @Nullable DirectedReadOptions directedReadOptions) {
+            @Nullable DirectedReadOptions directedReadOptions,
+            @Nullable OpenTelemetry openTelemetry) {
         SpannerOptions.Builder settings =
                 settingsBuilder(
                         database,
                         endpoint,
                         credentialsOverride,
                         clientMetrics,
-                        exportClientMetricsToCloudMonitoring);
+                        exportClientMetricsToCloudMonitoring,
+                        openTelemetry);
         if (directedReadOptions != null) {
             settings.setDirectedReadOptions(directedReadOptions);
         }
@@ -251,8 +271,8 @@ public final class SpannerClients {
 
     /**
      * Returns the builder {@link #settings(DatabaseDestination, ClientEndpoint, Credentials,
-     * ClientMetrics, boolean, DirectedReadOptions)} builds without directed-read options, for a
-     * component that sets more on it.
+     * ClientMetrics, boolean, DirectedReadOptions, OpenTelemetry)} builds without directed-read
+     * options, for a component that sets more on it.
      *
      * <p>Set it here rather than on a {@code toBuilder()} copy of built settings: the copy is a
      * plain builder, whose {@code build()} replaces the channel configurator when an emulator host
@@ -268,6 +288,8 @@ public final class SpannerClients {
      *     nothing to Flink
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
+     * @param openTelemetry the instance the client records its spans into, or {@code null} for no
+     *     spans
      * @return the settings builder
      */
     public static SpannerOptions.Builder settingsBuilder(
@@ -275,9 +297,10 @@ public final class SpannerClients {
             ClientEndpoint endpoint,
             @Nullable Credentials credentialsOverride,
             @Nullable ClientMetrics clientMetrics,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetry openTelemetry) {
         SpannerOptions.Builder settings =
-                builder(database.getProject(), endpoint, credentialsOverride);
+                builder(database.getProject(), endpoint, credentialsOverride, openTelemetry);
         applyClientMetrics(settings, clientMetrics, exportClientMetricsToCloudMonitoring);
         return settings;
     }

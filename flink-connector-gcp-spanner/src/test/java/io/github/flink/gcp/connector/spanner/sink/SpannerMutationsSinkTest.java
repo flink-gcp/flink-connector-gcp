@@ -25,6 +25,7 @@ import com.google.cloud.spanner.MutationGroup;
 import io.github.flink.gcp.connector.base.failure.FailedElement;
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
+import io.github.flink.gcp.connector.spanner.TracingFramework;
 import io.github.flink.gcp.connector.spanner.sink.serializer.SingleTableSerializationSchema;
 import io.github.flink.gcp.connector.spanner.sink.serializer.SpannerMutationSerializationSchema;
 import io.github.flink.gcp.connector.spanner.sink.writer.CellWeights;
@@ -32,6 +33,7 @@ import io.github.flink.gcp.connector.spanner.sink.writer.PrimaryKeys;
 import io.github.flink.gcp.connector.spanner.sink.writer.SpannerDatabaseAccess;
 import io.github.flink.gcp.connector.spanner.sink.writer.SpannerDatabaseAccessFactory;
 import io.github.flink.gcp.connector.testutils.StubWriterInitContext;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
@@ -172,6 +174,28 @@ class SpannerMutationsSinkTest {
                 .isInstanceOf(IOException.class);
 
         assertThat(handler.closed).isEqualTo(1);
+    }
+
+    /** The one check on the production path, so the emulator endpoint keeps it off credentials. */
+    @Test
+    void aNoOpTracingInstanceFailsTheWriterBeforeAnythingOpens() {
+        TracingFramework.reset();
+        RecordingHandler handler = new RecordingHandler();
+        SpannerMutationsSink<String> sink =
+                (SpannerMutationsSink<String>)
+                        SpannerSink.<String>builder()
+                                .database(DatabaseDestination.of("p", "i", "d"))
+                                .serializer(new RecordingSerializer())
+                                .failedMutationHandler(handler)
+                                .emulatorEndpoint("localhost:1")
+                                .enableOpenTelemetryTracing(OpenTelemetry::noop)
+                                .build();
+
+        assertThatThrownBy(() -> sink.createWriter(new StubWriterInitContext(0)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
+        assertThat(handler.opened).isZero();
+        assertThat(handler.closed).isZero();
     }
 
     @Test

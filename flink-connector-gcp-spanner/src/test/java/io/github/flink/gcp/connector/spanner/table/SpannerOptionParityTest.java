@@ -107,7 +107,8 @@ class SpannerOptionParityTest {
                         "endpoint",
                         "emulatorEndpoint",
                         "exportClientMetricsToFlink",
-                        "exportClientMetricsToCloudMonitoring");
+                        "exportClientMetricsToCloudMonitoring",
+                        "enableOpenTelemetryTracing");
 
         // database is assembled from project/instance/database, serializer from the physical DDL,
         // writerOptions from the nine options above. Failure policy stays fail-job because a DDL
@@ -121,7 +122,8 @@ class SpannerOptionParityTest {
                         "endpoint",
                         "emulator-endpoint",
                         "client-metrics.export-to-flink",
-                        "client-metrics.export-to-cloud-monitoring");
+                        "client-metrics.export-to-cloud-monitoring",
+                        "opentelemetry-tracing.enabled");
     }
 
     @Test
@@ -143,7 +145,8 @@ class SpannerOptionParityTest {
                         "endpoint",
                         "emulatorEndpoint",
                         "exportClientMetricsToFlink",
-                        "exportClientMetricsToCloudMonitoring");
+                        "exportClientMetricsToCloudMonitoring",
+                        "enableOpenTelemetryTracing");
 
         // The database and read operation come from destination options and the projected DDL;
         // the planner supplies the RowData deserializer. Every remaining setter has one option.
@@ -163,7 +166,8 @@ class SpannerOptionParityTest {
                         "endpoint",
                         "emulator-endpoint",
                         "client-metrics.export-to-flink",
-                        "client-metrics.export-to-cloud-monitoring");
+                        "client-metrics.export-to-cloud-monitoring",
+                        "opentelemetry-tracing.enabled");
     }
 
     @Test
@@ -192,7 +196,8 @@ class SpannerOptionParityTest {
                         "endpoint",
                         "emulatorEndpoint",
                         "exportClientMetricsToFlink",
-                        "exportClientMetricsToCloudMonitoring");
+                        "exportClientMetricsToCloudMonitoring",
+                        "enableOpenTelemetryTracing");
 
         // The table layer supplies database and RowData deserialization, and performs exact table
         // matching itself. It deliberately does not expose the builder's regex projections.
@@ -215,7 +220,8 @@ class SpannerOptionParityTest {
                         "endpoint",
                         "emulator-endpoint",
                         "client-metrics.export-to-flink",
-                        "client-metrics.export-to-cloud-monitoring");
+                        "client-metrics.export-to-cloud-monitoring",
+                        "opentelemetry-tracing.enabled");
     }
 
     @Test
@@ -233,6 +239,7 @@ class SpannerOptionParityTest {
                         "service-account-key-file",
                         "client-metrics.export-to-flink",
                         "client-metrics.export-to-cloud-monitoring",
+                        "opentelemetry-tracing.enabled",
                         "directed-read",
                         "json-field-paths",
                         "uuid-field-paths",

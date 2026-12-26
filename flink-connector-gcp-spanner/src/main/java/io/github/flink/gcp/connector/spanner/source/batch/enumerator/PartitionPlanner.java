@@ -24,6 +24,7 @@ import com.google.cloud.spanner.TimestampBound;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.source.SpannerReadOperation;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -103,6 +104,15 @@ public interface PartitionPlanner extends AutoCloseable {
      *     Flink
      */
     void useClientMetrics(@Nullable ClientMetrics clientMetrics);
+
+    /**
+     * Receives the instance the owner resolved for the client's spans, before the one planning
+     * call. Only a full lookup cache's load, which plans on a TaskManager, ever has one: an
+     * enumerator plans on the JobManager, which records no spans (ADR-0228).
+     *
+     * @param openTelemetry the instance to record into, or {@code null} for no spans
+     */
+    void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry);
 
     /**
      * Ends the planner: cancels a call still in flight, releases what that call holds, and refuses

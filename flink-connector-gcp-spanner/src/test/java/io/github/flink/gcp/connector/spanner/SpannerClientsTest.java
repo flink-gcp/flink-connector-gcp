@@ -95,7 +95,13 @@ class SpannerClientsTest {
     void theServicesChannelsRunOnTheGroup() throws Exception {
         assertRunsOnTheGroup(
                 SpannerClients.settings(
-                        DATABASE, ClientEndpoint.serviceDefault(), CREDENTIALS, null, true, null));
+                        DATABASE,
+                        ClientEndpoint.serviceDefault(),
+                        CREDENTIALS,
+                        null,
+                        true,
+                        null,
+                        null));
     }
 
     @Test
@@ -113,7 +119,7 @@ class SpannerClientsTest {
     void aBuilderAComponentSetsMoreOnKeepsTheGroup() throws Exception {
         SpannerOptions.Builder builder =
                 SpannerClients.settingsBuilder(
-                        DATABASE, ClientEndpoint.emulator(EMULATOR), null, null, true);
+                        DATABASE, ClientEndpoint.emulator(EMULATOR), null, null, true, null);
         builder.setNumChannels(2);
 
         assertRunsOnTheGroup(builder.build());
@@ -139,7 +145,7 @@ class SpannerClientsTest {
         // run on gRPC's own group.
         SpannerOptions withProvider =
                 SpannerClients.settingsBuilder(
-                                DATABASE, ClientEndpoint.emulator(EMULATOR), null, null, true)
+                                DATABASE, ClientEndpoint.emulator(EMULATOR), null, null, true, null)
                         .setChannelProvider(
                                 com.google.api.gax.grpc.InstantiatingGrpcChannelProvider
                                         .newBuilder()
@@ -286,10 +292,17 @@ class SpannerClientsTest {
                         CREDENTIALS,
                         null,
                         true,
-                        directed);
+                        directed,
+                        null);
         SpannerOptions emulator =
                 SpannerClients.settings(
-                        DATABASE, ClientEndpoint.emulator(EMULATOR), null, null, true, directed);
+                        DATABASE,
+                        ClientEndpoint.emulator(EMULATOR),
+                        null,
+                        null,
+                        true,
+                        directed,
+                        null);
 
         assertThat(service.getDirectedReadOptions()).isEqualTo(directed);
         assertThat(emulator.getDirectedReadOptions()).isEqualTo(directed);
@@ -301,6 +314,7 @@ class SpannerClientsTest {
                                         CREDENTIALS,
                                         null,
                                         true,
+                                        null,
                                         null)
                                 .getDirectedReadOptions())
                 .isNull();
@@ -325,7 +339,8 @@ class SpannerClientsTest {
                                             null,
                                             null,
                                             true,
-                                            directed)
+                                            directed,
+                                            null)
                                     .getDirectedReadOptions())
                     .isEqualTo(directed);
         } finally {
@@ -344,6 +359,7 @@ class SpannerClientsTest {
                         CREDENTIALS,
                         metrics,
                         true,
+                        null,
                         null);
 
         assertThat(settings.getClientMetricsProvider())
@@ -358,7 +374,13 @@ class SpannerClientsTest {
     void withoutClientMetricsTheClientKeepsItsDefaultProvider() {
         SpannerOptions settings =
                 SpannerClients.settings(
-                        DATABASE, ClientEndpoint.serviceDefault(), CREDENTIALS, null, true, null);
+                        DATABASE,
+                        ClientEndpoint.serviceDefault(),
+                        CREDENTIALS,
+                        null,
+                        true,
+                        null,
+                        null);
 
         assertThat(settings.getClientMetricsProvider())
                 .isNotInstanceOf(CustomOpenTelemetryMetricsProvider.class);
@@ -403,7 +425,8 @@ class SpannerClientsTest {
                         ClientEndpoint.service(ServiceEndpoint.parse("localhost:8443", "endpoint")),
                         CREDENTIALS,
                         null,
-                        true);
+                        true,
+                        null);
         builder.setNumChannels(2);
         SpannerOptions settings = builder.build();
 
@@ -432,6 +455,7 @@ class SpannerClientsTest {
                         CREDENTIALS,
                         null,
                         true,
+                        null,
                         null)
                 .isEnableBuiltInMetrics();
     }
@@ -623,6 +647,7 @@ class SpannerClientsTest {
                         null,
                         metrics,
                         true,
+                        null,
                         null);
 
         assertThatThrownBy(() -> SpannerClients.open(DATABASE, settings, metrics))

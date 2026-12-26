@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.spanner.source;
 import org.apache.flink.annotation.Internal;
 
 import io.github.flink.gcp.connector.base.source.StartPosition;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerRpcPriority;
 import io.github.flink.gcp.connector.spanner.source.changestream.SpannerChangeStreamRecordFilter;
@@ -55,6 +56,7 @@ public final class SpannerChangeStreamSourceConfig<T> implements Serializable {
     private final SpannerChangeStreamCoordinatorClientFactory coordinatorClientFactory;
     private final SpannerChangeStreamQueryClientFactory queryClientFactory;
     private final boolean exportClientMetricsToFlink;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     SpannerChangeStreamSourceConfig(
             DatabaseDestination database,
@@ -73,7 +75,8 @@ public final class SpannerChangeStreamSourceConfig<T> implements Serializable {
             @Nullable Instant endTimestamp,
             SpannerChangeStreamCoordinatorClientFactory coordinatorClientFactory,
             SpannerChangeStreamQueryClientFactory queryClientFactory,
-            boolean exportClientMetricsToFlink) {
+            boolean exportClientMetricsToFlink,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.database = database;
         this.changeStreamName = changeStreamName;
         this.deserializer = deserializer;
@@ -91,6 +94,7 @@ public final class SpannerChangeStreamSourceConfig<T> implements Serializable {
         this.coordinatorClientFactory = coordinatorClientFactory;
         this.queryClientFactory = queryClientFactory;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     public DatabaseDestination getDatabase() {
@@ -167,5 +171,14 @@ public final class SpannerChangeStreamSourceConfig<T> implements Serializable {
      */
     public boolean isExportClientMetricsToFlink() {
         return exportClientMetricsToFlink;
+    }
+
+    /**
+     * Returns the supplier of the instance the readers record their clients' spans into, or {@code
+     * null} when tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

@@ -40,7 +40,8 @@ class SpannerChangeStreamSourceCredentialsTest {
 
     @Test
     void queryFactoryLoadsCredentialsOnTheTaskManager() {
-        assertCredentialFailure(() -> source().getConfig().getQueryClientFactory().create(null));
+        assertCredentialFailure(
+                () -> source().getConfig().getQueryClientFactory().create(null, null));
     }
 
     private static SpannerChangeStreamSource<Long> source() {
