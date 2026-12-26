@@ -46,12 +46,14 @@ import java.util.OptionalLong;
  * class adds is the plan: parallelism comes from how finely the table happens to be sampled, and a
  * table with one tablet is read by one subtask however many are running.
  *
- * <p><b>A restore never samples again.</b> Tablets split and merge while a job runs, so a second
- * sampling would produce different boundaries and therefore different splits — under the same
- * ordinal ids the readers are already holding, which would make {@link #addSplitsBack} and the
- * readers' restored splits disagree about which range each id names. The checkpointed flag is what
- * prevents it, and it is not the same statement as "the queue is non-empty": a plan that has been
- * fully handed out must not be recomputed either.
+ * <p><b>A restore of a recorded plan never samples again.</b> Tablets split and merge while a job
+ * runs, so a second sampling would produce different boundaries and therefore different splits —
+ * under the same ordinal ids the readers are already holding, which would make {@link
+ * #addSplitsBack} and the readers' restored splits disagree about which range each id names. The
+ * checkpointed flag is what prevents it, and it is not the same statement as "the queue is
+ * non-empty": a plan that has been fully handed out must not be recomputed either. The flag is set
+ * only once sampling has finished, so a checkpoint taken earlier records no plan, and a restore
+ * from it samples afresh.
  */
 @Internal
 public class BigtableScanSplitEnumerator

@@ -72,7 +72,7 @@ The SQL connector jar refuses both, and `ClientTracing.checkAvailable` takes the
 
 **The query runner resolves the supplier when it opens its client, on the JobManager.**
 `BigQueryQueryRunner.client()` calls `ClientTracing.resolve` under the guard that already builds the client lazily.
-The runner is built where the job graph is, so resolving it there would run user code on the submitting machine, and an enumerator restored from a checkpoint taken after planning runs no query, so resolving it when an enumerator is created would refuse a no-op instance in a job that makes no call.
+The runner is built where the job graph is, so resolving it there would run user code on the submitting machine, and an enumerator restored from a checkpoint that recorded the plan runs no query, so resolving it when an enumerator is created would refuse a no-op instance in a job that makes no call.
 A supplier that fails, or returns an instance that cannot record, fails the planning call and with it the job; no client is kept, so the next attempt resolves again.
 The runner, not the enumerator, keeps the client, so an enumerator rebuilt over the same source object, as the default scheduler rebuilds one after a failover, reuses it and does not call the supplier again; the adaptive scheduler deserializes a new source object at every restart ([ADR-0128]), as a new JobManager does, and that runner calls it again if its enumerator has to plan again.
 
@@ -124,10 +124,10 @@ Tracing it would mean starting a connector-made span or depending on the library
   The commit fails as a failed load does: on recovery the restored committables re-attach to the job by its id if it is running or succeeded and probe past it if it failed, and during a stop-with-savepoint the stop fails.
   The connector does not work around the library; the DataStream page documents the restart, and `BigQueryLoadJobRunnerTracingTest` fails when a release stops dereferencing the status, which is when that passage goes.
 - A traced query job submission that finds its job already there fails for the same reason.
-  The source's planning fails, and with it the job: with a random id the restarted attempt runs the query again under a new id, as any re-plan before the first checkpoint does, leaving a first job's result table in a named result dataset without the connector's expiration, and under `reuseQueryResultWithin` it finds the job and re-attaches to it, or probes past it if it failed.
+  The source's planning fails, and with it the job: with a random id the restarted attempt runs the query again under a new id, as any re-plan does, leaving a first job's result table in a named result dataset without the connector's expiration, and under `reuseQueryResultWithin` it looks for the job and judges it as any re-plan does ([ADR-0089]).
   An untraced submission attaches only where the library's look-up finds the job, which without `queryLocation` misses a job in a single region ([ADR-0089]'s `us-central1` measurement); there it fails traced or not.
   The connector does not work around this either; the DataStream page documents it, and `BigQueryQueryRunnerTracingTest` fails on both paths when a release stops dereferencing the status.
-- The query source's spans are recorded on the JobManager, and a job restored from a checkpoint taken after planning records none, since it runs no query.
+- The query source's spans are recorded on the JobManager, and a job restored from a checkpoint that recorded the plan records none, since it runs no query.
 - `BigQueryTableTracingITCase` shows that the emulator accepts the extra headers, so table-creation spans are covered offline; load-job spans are covered over a scripted transport, since `FILE_LOADS` has no emulator path.
   `BigQueryQuerySourceTracingITCase` covers a query job's spans against the emulator, through the builder's supplier and through the table option.
 

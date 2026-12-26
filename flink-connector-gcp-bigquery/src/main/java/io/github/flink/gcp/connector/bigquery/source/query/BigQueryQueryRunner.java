@@ -61,16 +61,17 @@ import java.util.UUID;
  * where the restored job goes on reading the read session that table backs, so deleting on teardown
  * would break the recovery it appears to tidy up after.
  *
- * <p><b>The job id is random by default, and nothing is ever reused then</b>: a JobManager failover
- * before the first checkpoint re-plans and runs the query again, which against the anonymous
- * dataset is answered from cache — free, landing on the same table (measured) — and against a named
- * dataset writes a second result table that expires on its own. A {@link QuerySpec} carrying a
- * {@link QueryJobIdentity} opts into the deterministic id instead, under which a re-plan finds the
- * previous attempt's job and reuses it; what the identity is derived from, and why reuse has a
- * bounded window at all, is that class's record. BigQuery keeps a finished job's id for six months
- * and refuses to reuse one, which shapes that second path: a failed id is probed past to {@code
- * _rN} ids exactly as {@code BigQueryLoadJobRunner} probes, and an id from an expired window is
- * never submitted again because the window rides in the id.
+ * <p><b>The job id is random by default, and nothing is ever reused then</b>: a failover that
+ * rebuilds the enumerator before a checkpoint has recorded the plan re-plans and runs the query
+ * again. Against the anonymous dataset, once the first query has completed, that can be answered
+ * from cache — free, landing on the same table (measured) — while BigQuery keeps the cached result;
+ * against a named dataset it writes a second result table that expires on its own. A {@link
+ * QuerySpec} carrying a {@link QueryJobIdentity} opts into the deterministic id instead, under
+ * which a re-plan finds the previous attempt's job and reuses it; what the identity is derived
+ * from, and why reuse has a bounded window at all, is that class's record. BigQuery keeps a
+ * finished job's id for six months and refuses to reuse one, which shapes that second path: a
+ * failed id is probed past to {@code _rN} ids exactly as {@code BigQueryLoadJobRunner} probes, and
+ * an id from an expired window is never submitted again because the window rides in the id.
  *
  * <p><b>That chain is walked by {@code QueryJobReuseOrchestrator} rather than here.</b> What stays
  * is every call that needs the client: the ones both paths make — submit, poll, land, and the
@@ -104,7 +105,7 @@ public final class BigQueryQueryRunner implements QueryRunner {
      * How the completion of the query job is polled for.
      *
      * <p>Deliberately not exposed, as the sink's schema-wait schedule is not: a query runs once per
-     * job, on the JobManager, and no workload makes a particular poll interval the right answer.
+     * plan, on the JobManager, and no workload makes a particular poll interval the right answer.
      *
      * <p>The polling carries <b>no attempt bound</b>, matching {@code BigQueryLoadJobRunner}, and
      * here the service is what makes that terminate: BigQuery ends a query job at its own execution
@@ -606,12 +607,12 @@ public final class BigQueryQueryRunner implements QueryRunner {
      * one it can determine, and an emulator offers no environment to determine it from — holds
      * identically here, and a second spelling of it is a second thing to keep true.
      *
-     * <p>Guarded, though {@link #run} is called once per job and from one thread: under the default
-     * scheduler, a global failover before the first checkpoint builds a second enumerator over this
-     * same object, and its planning call runs on a different coordinator worker thread. Without the
-     * guard that thread may not see the first one's write and would build a second client — nothing
-     * this class can release, since the REST client holds no resource on the paths this runner
-     * uses. The lock covers construction only.
+     * <p>Guarded, though {@link #run} is called once per plan and from one thread: under the
+     * default scheduler, a global failover builds a second enumerator over this same object, and
+     * when no checkpoint has recorded the plan, its planning call runs on a different coordinator
+     * worker thread. Without the guard that thread may not see the first one's write and would
+     * build a second client — nothing this class can release, since the REST client holds no
+     * resource on the paths this runner uses. The lock covers construction only.
      *
      * <p>The OpenTelemetry supplier is called here, under the same guard, rather than where the
      * source is built: the supplier is user code that travels with the job and has to run on the

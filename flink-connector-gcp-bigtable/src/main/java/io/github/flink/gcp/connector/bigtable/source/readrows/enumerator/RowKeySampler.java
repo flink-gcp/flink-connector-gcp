@@ -54,7 +54,7 @@ public interface RowKeySampler extends AutoCloseable {
     /**
      * Returns the sampled section boundaries of a table.
      *
-     * <p>Called once per job from the enumerator's asynchronous planning step, which is why a
+     * <p>Called once per plan from the enumerator's asynchronous planning step, which is why a
      * blocking implementation is fine. The samples may arrive in any order and may include the
      * service's empty "end of table" key; interpreting them is the planner's job.
      *

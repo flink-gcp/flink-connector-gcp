@@ -49,20 +49,23 @@ about cannot carry the contract "this deduplicates only your failover". Keying o
 was the user's call, taken 2026-08-10, for the property the JobID lacks: the user sets it, so
 "rename the job to force a fresh result" is a contract a user can act on.
 
-**A task failure never re-runs the query at all** (measured 2026-08-10, Flink 2.2.1/2.3.0/1.20.4,
-`BigQueryQueryJobIdentityITCase`): under the default `region` failover strategy *and* under
-`full`, a task failure restarts tasks around a surviving operator coordinator — the enumerator,
-and with it the planned query, live on. Only the global-restore path
+**Under the default scheduler, a task failure never re-runs the query at all** (measured
+2026-08-10, Flink 2.2.1/2.3.0/1.20.4, `BigQueryQueryJobIdentityITCase`): under the default `region`
+failover strategy *and* under `full`, a task failure restarts tasks around a surviving operator
+coordinator — the enumerator, and with it the planned query, live on. Only the global-restore path
 (`OperatorCoordinatorRestoreBehavior.RESTORE_OR_RESET`) rebuilds the enumerator: a JobManager
-failover, or a coordinator-reported failure. The exposure [#477] describes is therefore exactly a
-JobManager failover before the first checkpoint, not "any restart", and the same ITCase pins the
-other half the design rests on: `SplitEnumeratorContext.metricGroup().getAllVariables()` carries
-`<job_name>` — the only route to it, since the context has no first-class job identity — with the
-name the user passed to `execute(...)`, stable across the failover, on all three supported Flink
-versions. Reading it is a use of the metrics system as a data channel; this paragraph is the
-recorded decision the issue asked for, and it costs no API-tier entry because `getAllVariables()`
-is a plain `MetricGroup` method and the `"<job_name>"` key is inlined rather than imported from
-the `@Internal` `ScopeFormat`.
+failover, or a coordinator-reported failure. The adaptive scheduler answers a task failure by
+rebuilding the execution graph, coordinators included (ADR-0188), so there a task failure rebuilds
+it too. The exposure [#477] describes is therefore a failover that rebuilds the enumerator before a
+checkpoint has recorded the plan, not "any restart"; a checkpoint taken before planning finished
+records none. The same ITCase pins the other half the design rests on:
+`SplitEnumeratorContext.metricGroup().getAllVariables()` carries `<job_name>` — the only route to
+it, since the context has no first-class job identity — with the name the user passed to
+`execute(...)`, stable across the failover, on all three supported Flink versions. Reading it is a
+use of the metrics system as a data channel; this paragraph is the recorded decision the issue
+asked for, and it costs no API-tier entry because `getAllVariables()` is a plain `MetricGroup`
+method and the `"<job_name>"` key is inlined rather than imported from `ScopeFormat`, which carries
+no API-tier annotation.
 
 **Both landing places expire at about a day**: the anonymous dataset by BigQuery's own policy, the
 named path by the 24-hour expiration `BigQueryQueryRunner` sets (ADR-0087). Past a day there is
@@ -122,9 +125,10 @@ keeps meaning "the query ran here".
 
 ## Consequences
 
-- A JobManager failover before the first checkpoint no longer bills the query twice on an opted-in
-  source — including the worst case, two concurrent full scans of a still-running query, which no
-  cache mitigates.
+- A failover that re-plans an opted-in source inside its window adopts a reusable job it finds
+  under the deterministic ids instead of billing the query twice — including the worst case, two
+  concurrent full scans of a still-running query, which no cache mitigates. When the look-up finds
+  no reusable job, the source submits the query again.
 - **The knob's honest reading is "attempts inside a window share a result", not "failover
   deduplication".** In deployments where the pipeline redeploys under the same job name inside one
   window, the new run adopts the old run's result even though the source data may have moved; that

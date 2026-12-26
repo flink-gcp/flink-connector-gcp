@@ -54,17 +54,20 @@ import java.util.List;
  * are subtasks rather than from splitting a stream at runtime, so a stream that takes longer than
  * its siblings does not hold up a subtask that could be reading another.
  *
- * <p><b>A restore never creates a second session.</b> A second session would pin a second snapshot
- * of the table, so a failed-over job would read it as of two different instants. The checkpointed
- * flag is what prevents that, and it is also why nothing here can recover an expired restored
- * session: creating another one is precisely what must not happen, so the expiry is named in the
- * log and the reads fail.
+ * <p><b>A restore of a recorded plan never creates a second session.</b> A second session would pin
+ * a second snapshot of the table, so a failed-over job would read it as of two different instants.
+ * The checkpointed flag is what prevents that, and it is also why nothing here can recover an
+ * expired restored session: creating another one is precisely what must not happen, so the expiry
+ * is named in the log and the reads fail.
  *
- * <p><b>A query source resolves its table here too, and the same flag is what runs it once.</b> The
- * query job goes out from the planning call, ahead of the session, and the table it landed in is
- * what the session is created against. Nothing after that point can tell the two kinds of source
- * apart — a split names a stream, and a reader is handed splits — which is why the restored path
- * needs nothing of the query: it adopts the session the first plan created.
+ * <p><b>A query source resolves its table here too, and the same flag is what keeps a restore from
+ * running it again.</b> The query job goes out from the planning call, ahead of the session, and
+ * the table it landed in is what the session is created against. Nothing after that point can tell
+ * the two kinds of source apart — a split names a stream, and a reader is handed splits — which is
+ * why the restored path needs nothing of the query: it adopts the session its checkpoint recorded.
+ * The flag is set only once planning has finished, so a checkpoint taken before then records no
+ * plan, and a restore from it plans again, and runs the query again unless the runner reuses the
+ * first attempt's job.
  */
 @Internal
 public class BigQueryReadSplitEnumerator
@@ -201,9 +204,10 @@ public class BigQueryReadSplitEnumerator
     /**
      * Returns the table to read: the configured one, or the one the query's result landed in.
      *
-     * <p>Runs off the coordinator thread, once per job — a restore returns before this, having
-     * adopted the session the first plan created, so a query is never run twice for one job that
-     * checkpointed.
+     * <p>Runs off the coordinator thread, once per plan. A restore from a checkpoint that recorded
+     * the plan returns before this, having adopted the session that plan created, and runs no
+     * query; one from a checkpoint taken before planning finished comes here again, and runs the
+     * query again unless the runner reuses the first attempt's job.
      */
     private TableDestination resolveTable() throws Exception {
         TableDestination configured = config.getTable();
@@ -304,9 +308,9 @@ public class BigQueryReadSplitEnumerator
         queryJobsSubmitted = metrics.counter(BigQueryMetricNames.QUERY_JOBS_SUBMITTED);
         queryJobsReattached = metrics.counter(BigQueryMetricNames.QUERY_JOBS_REATTACHED);
         // The literal is the key Flink's JobMetricGroup publishes the name under
-        // (ScopeFormat.SCOPE_JOB_NAME); the constant lives in an @Internal flink-runtime class,
-        // and inlining the two characters of syntax around "job_name" is cheaper than an audit
-        // entry for it.
+        // (ScopeFormat.SCOPE_JOB_NAME); the constant lives in a flink-runtime class that carries
+        // no API-tier annotation, and inlining the two characters of syntax around "job_name" is
+        // cheaper than the audit entry an unannotated type needs.
         SplitEnumeratorMetricGroup metricGroup = context.metricGroup();
         flinkJobName = metricGroup == null ? null : metricGroup.getAllVariables().get("<job_name>");
         return new EnumeratorCounters(

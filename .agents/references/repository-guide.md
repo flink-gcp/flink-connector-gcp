@@ -1196,9 +1196,10 @@ connector gets its own module file rather than a section here.
   why each connector's tripwire asserts the property of the *interface*, the type the field would
   have to be declared as, rather than of a concrete seam that could opt back in. A seam that is not `AutoCloseable`
   (BigQuery's `QueryRunner`) stays on the configuration and says in its javadoc why it has no
-  teardown. Which failures rebuild an enumerator at all — not a task failure, under `region` or
-  `full` alike — is measured by `BigQueryQueryJobIdentityITCase`. The declined repairs and the
-  60-second window that rules out clearing the flag are in the ADR.
+  teardown. Which failures rebuild an enumerator at all — under the default scheduler not a task
+  failure, under `region` or `full` alike — is measured by `BigQueryQueryJobIdentityITCase`; the
+  adaptive scheduler rebuilds it on a task failure too (`docs/adr/0188`). The declined repairs and
+  the 60-second window that rules out clearing the flag are in the ADR.
 - **A serializer returning `null` skips the record** (#230; `docs/adr/0001`): every connector
   serialization SPI is `@Nullable` on `serialize`, and a `null` means filter, only filter — the
   record is written nowhere, is not a failure, never reaches the `FailureHandler`, and

@@ -62,9 +62,9 @@ import java.util.function.Supplier;
 /**
  * The bounded batch source over Spanner's partitioned reads.
  *
- * <p>Bounded, and only bounded: the read is planned once at one snapshot, its partitions are read
- * once, and the source finishes. A change stream is a different API with different semantics and is
- * a source of its own.
+ * <p>Bounded, and only bounded: the read is planned at one snapshot, its partitions are read once,
+ * and the source finishes. A change stream is a different API with different semantics and is a
+ * source of its own.
  *
  * @param <T> the record type produced
  */

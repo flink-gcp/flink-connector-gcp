@@ -112,7 +112,7 @@ class FirestoreBatchSourcePlannerLifecycleTest {
         FakeSplitEnumeratorContext<QuerySplit> created = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<QuerySplit, FirestoreBatchEnumeratorState> enumerator =
                 source.createEnumerator(created)) {
-            enumerator.start();
+            created.startAndRequestPlan(enumerator);
             created.runAsyncCalls();
             assertThat(enumerator.snapshotState(1L).isPlanned())
                     .as("the created enumerator planned without calling the tracing supplier")
@@ -122,7 +122,7 @@ class FirestoreBatchSourcePlannerLifecycleTest {
         try (SplitEnumerator<QuerySplit, FirestoreBatchEnumeratorState> enumerator =
                 source.restoreEnumerator(
                         restored, new FirestoreBatchEnumeratorState(false, List.of()))) {
-            enumerator.start();
+            restored.startAndRequestPlan(enumerator);
             restored.runAsyncCalls();
             assertThat(enumerator.snapshotState(1L).isPlanned())
                     .as("the restored enumerator planned without calling the tracing supplier")

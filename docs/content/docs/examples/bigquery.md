@@ -88,7 +88,8 @@ views — `materializeViews()` handles both without the job having to know which
 {{< java-snippet file="BigQueryExamplesMaterializingViews.java" tag="bigquery-examples-materializing-views" >}}
 
 A view is materialized and read; an ordinary table is read directly, with nothing billed for a
-query. It is off by default because it costs one metadata call per job to tell the two apart, and
+query. It is off by default because it costs one metadata call each time the source plans to tell
+the two apart, and
 because materializing bills a query nobody wrote. `selectedFields` is folded into the generated
 `SELECT`, so a view is not scanned for columns that would only be discarded.
 

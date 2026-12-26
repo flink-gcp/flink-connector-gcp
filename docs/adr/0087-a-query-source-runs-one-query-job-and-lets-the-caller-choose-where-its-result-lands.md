@@ -74,13 +74,13 @@ naming `query(...)`.
 
 **View materialization ships as `materializeViews()`, opt-in and off by default** — the shape the
 reference converged on (`viewsEnabled` in Spark and in the Dataproc connector), gated the same way.
-With it, the source asks BigQuery once what the configured name is and materializes a view through
-the same query path; an ordinary table is read directly. The two costs are exactly why it is a knob
-and not a default: it spends a metadata call, and ADR-0079 named "the source makes no REST call" as
-a property to revisit deliberately rather than to erode — a source pointed at a table must not pay a
-round trip to be told it is a table — and it bills a query nobody wrote, which is a thing to ask for
-rather than to inherit. Making it *unconditional* was declined for the first of those; both survive
-as the argument for the default rather than against the feature.
+With it, the source asks BigQuery, when it plans, what the configured name is and materializes a
+view through the same query path; an ordinary table is read directly. The two costs are exactly why
+it is a knob and not a default: it spends a metadata call, and ADR-0079 named "the source makes no
+REST call" as a property to revisit deliberately rather than to erode — a source pointed at a table
+must not pay a round trip to be told it is a table — and it bills a query nobody wrote, which is a
+thing to ask for rather than to inherit. Making it *unconditional* was declined for the first of
+those; both survive as the argument for the default rather than against the feature.
 
 **Detecting a view reactively — catching the `INVALID_ARGUMENT` and materializing then — was
 declined outright**, and this one is a rule rather than a trade. It would cost no metadata call at
@@ -101,13 +101,13 @@ typed.
 
 **Both landing places ship, and the knob is what selects them.** Unset, the query is submitted with
 no destination table and BigQuery writes the result into its anonymous dataset, expires it and
-charges no storage — nothing created, nothing to clean up, and a re-plan is a free cache hit onto
-the same table. That is the default because it needs no configuration, not because it is the safer
-of the two; its constraints are real and documented on the connector page, and they are Google's
-(owner-only access, the advice against depending on a cached results table, the response-size
-limit). `queryResultDataset(...)` opts into a table the connector creates, with a one-day
-expiration. Deciding this by measurement alone and shipping one path was the earlier plan; shipping
-both is the user's call, taken 2026-08-10.
+charges no storage — nothing created, nothing to clean up, and a re-plan can be a free cache hit
+onto the same table. That is the default because it needs no configuration, not because it is the
+safer of the two; its constraints are real and documented on the connector page, and they are
+Google's (owner-only access, the advice against depending on a cached results table, the
+response-size limit). `queryResultDataset(...)` opts into a table the connector creates, with a
+one-day expiration. Deciding this by measurement alone and shipping one path was the earlier plan;
+shipping both is the user's call, taken 2026-08-10.
 
 **Nothing deletes a result table at teardown.** A source's teardown also runs on a JobManager
 failover, where the restored job goes on reading the read session that table backs — so a delete
@@ -115,19 +115,21 @@ there would break the recovery it appears to tidy after. The expiration is the c
 cannot cut a read short: a session lasts six hours and a bounded read must finish inside that.
 
 **The query runs from `plan()`, guarded by the same checkpointed flag as the read session.** A
-restore adopts the session the first plan created and runs no query. Nothing after planning can
-tell the two kinds of source apart — a split names a stream, and `ReadClientRowStreamOpener` opens
-by stream name — so **neither the enumerator state nor its serializer changed**, and neither did the
-split's. `ReadSessionRequests.of` takes the resolved table as a parameter, which is the one point
-where the two converge.
+restore from a checkpoint that recorded the plan adopts the session that plan created and runs no
+query; one from a checkpoint taken before planning finished plans again. Nothing after planning can
+tell the two kinds of source apart — a split names a stream, and
+`ReadClientRowStreamOpener` opens by stream name — so **neither the enumerator state nor its
+serializer changed**, and neither did the split's. `ReadSessionRequests.of` takes the resolved table
+as a parameter, which is the one point where the two converge.
 
-**The job id is random by default and no previous attempt is re-attached to then**, the opposite
-of `BigQueryLoadJobRunner`'s choice. A deterministic id derived from the query would re-attach the
+**The job id is random by default and no previous attempt is re-attached to then**, the opposite of
+`BigQueryLoadJobRunner`'s choice. A deterministic id derived from the query would re-attach the
 second run of the same pipeline to the first run's completed job — BigQuery keeps a job's metadata,
 and so its id, for six months — and read a stale result. What buys only the window between
-submitting the query and the first checkpoint is deduplicating a *failover*: there a re-plan is a
-cache hit on the anonymous path and a second expiring table on the named one, unless the first
-query is still running, where nothing mitigates the doubled scan. `queryJobsSubmitted` reports it.
+submitting the query and a checkpoint recording the plan is deduplicating a *failover*: there a
+re-plan can be a cache hit on the anonymous path and a second expiring table on the named one,
+unless the first query is still running, where nothing mitigates the doubled scan.
+`queryJobsSubmitted` reports it.
 **The opt-in that closes that window is ADR-0089** ([#477]): an id keyed on the Flink job name and
 a digest of the query configuration, valid inside a configurable window that rides in the id — the
 shape that keeps the six-month retention from ever answering `ALREADY_EXISTS` for a job too old to

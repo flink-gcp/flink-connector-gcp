@@ -216,7 +216,7 @@ The Storage Read API session and streams that read the rows belong to another cl
 A source reading a `table(...)` without `materializeViews()` makes no REST call, so the builder refuses the method there and the table refuses the option, rather than accepting a setting that would record nothing.
 
 These calls run in the source's split enumerator, so their spans are recorded on the JobManager.
-A job restored from a checkpoint taken after the source finished planning reads the session that plan created and runs no query, so it records nothing; one restored from an earlier checkpoint plans, and records, again.
+A job restored from a checkpoint that recorded the source's plan reads the session that plan created and runs no query, so it records nothing; one restored from a checkpoint taken before planning finished plans, and records, again.
 
 ### Where the instance comes from
 
@@ -272,9 +272,9 @@ Traced, the library's tracing fails on the job it fetches, for the same reason a
 The source's planning then fails, and with it the job, which an untraced source would not do; the job then restarts as its restart strategy allows.
 
 What a restart costs depends on the job id.
-With the default random id, the restarted attempt runs the query again under a new id, as any re-plan before the first checkpoint does, while the first job runs on in BigQuery; [Reusing the query job across a failover](#reusing-the-query-job-across-a-failover) describes what a repeated query costs.
+With the default random id, the restarted attempt runs the query again under a new id, as any re-plan does, while the first job runs on in BigQuery; [Reusing the query job across a failover](#reusing-the-query-job-across-a-failover) describes what a repeated query costs.
 In a named `queryResultDataset(...)`, the first job's result table is then never given the connector's one-day expiration, and it stays until the dataset's default table expiration, if one is set, or until someone removes it.
-Under `reuseQueryResultWithin(...)`, the restarted attempt finds the job under its id and re-attaches to it if it is running or succeeded, or probes past it if it failed.
+Under `reuseQueryResultWithin(...)`, the restarted attempt looks for the job under its id and judges it as that section describes.
 The connector does not work around the library in either case.
 
 ## Source
@@ -340,13 +340,14 @@ A **split is one `ReadStream` of the read session, plus the number of rows alrea
 Restoring re-issues `ReadRows` at that offset, which is the API's own resume mechanism rather than
 anything this connector invents. Three facts hold it together:
 
-- The **read session is created exactly once**, by the enumerator, guarded by a checkpointed flag so
-  a restore adopts the existing session instead of creating a second one. A second session would pin
-  a second snapshot of the table, and a failed-over job would silently read the table as of two
-  different instants. `readSessionsCreated` reports the same fact at runtime. The guard is the
-  checkpoint, so a recovery that has none — a JobManager failover before the first checkpoint
-  completes — plans afresh at a new snapshot, which is correct because the readers restarted with no
-  state either and nothing survives from the first session.
+- The **read session is created once per plan**, by the enumerator, guarded by a checkpointed flag
+  so a restore of the plan adopts the existing session instead of creating a second one. A second
+  session would pin a second snapshot of the table, and a failed-over job would silently read the
+  table as of two different instants. `readSessionsCreated` reports the same fact at runtime. The
+  guard is the checkpointed flag, so a failover that rebuilds the enumerator from a checkpoint taken
+  before planning finished, or from none, plans afresh: at a new snapshot, unless `snapshotTime(...)`
+  is set. That is correct because the readers restarted with no splits either and nothing survives
+  from the first session.
 - The offset advances **once per successfully deserialized row**, after every synchronous output
   has reached the source output.
   It advances by one whether the row emitted zero, one, or many records, because it counts input
@@ -487,10 +488,16 @@ aggregate, a `FOR SYSTEM_TIME AS OF`:
 
 {{< java-snippet file="BigQueryConnectorQueryOrView.java" tag="bigquery-connector-query-or-view" >}}
 
-The query runs once, as an ordinary query job, from the enumerator's planning call — and once is
-enforced by the same checkpointed flag that stops a second read session, so a restore adopts the
-session the first plan created and never re-runs the query. The source then reads the table the
-result landed in; from the split downwards nothing can tell the two kinds of source apart.
+The query runs as an ordinary query job from the enumerator's planning call, guarded by the same
+checkpointed flag that stops a second read session: a restore from a checkpoint that recorded the
+plan adopts the session that plan created and does not run the query again. A failover that
+rebuilds the enumerator from a checkpoint taken before planning finished, or from none, plans again
+and runs the query again unless the source reuses the first attempt's job, as
+[Reusing the query job across a failover](#reusing-the-query-job-across-a-failover) describes. A
+source that the checkpoint recorded as finished does not: it
+[plans only when a reader asks for work]({{< relref "docs/connectors/datastream" >}}#when-a-bounded-source-plans). The
+source then reads the table the result landed in; from the split downwards nothing can tell the two
+kinds of source apart.
 
 **Cancelling the Flink job does not cancel the query.** By then it is an ordinary BigQuery job, and
 BigQuery runs it to completion — or to its own execution limit — and bills for it either way. Cancel
@@ -509,7 +516,7 @@ applies its generated row restriction only to the Storage Read session over that
 #### Reading a view without writing the query
 
 View materialization is **opt-in and never automatic by default**. `materializeViews()` turns it on:
-the source then asks BigQuery once, at job start, what the configured name is, and a view — logical
+the source then asks BigQuery, each time it plans, what the configured name is, and a view — logical
 or materialized — is read by generating `SELECT … FROM the_view` and reading its result. An ordinary
 table is read directly, exactly as without it.
 
@@ -540,8 +547,9 @@ Two choices, and they differ in who owns the result rather than in what is read.
 table, so BigQuery writes the result into a hidden dataset of its own, expires it after about a day
 and charges no storage for it. Nothing is created here, so nothing is left to clean up, and an
 identical query re-run inside that window is answered from cache — free, and landing on the same
-table (measured 2026-08-10), which is what makes a JobManager failover before the first checkpoint
-cost nothing. Its constraints are BigQuery's, not this connector's:
+table (measured 2026-08-10), which is what lets a re-plan after the first query has completed cost
+nothing while BigQuery keeps the cached result. Its constraints are BigQuery's, not this
+connector's:
 
 - access to an anonymous dataset is restricted to the identity that ran the query.
   With `serviceAccountKeyFile(...)`, the deployment must mount the same key at the configured path
@@ -596,7 +604,8 @@ BigQuery, or it may still start later and be billed as well.
 #### Reusing the query job across a failover
 
 By default the query job's id is random and a previous attempt is never re-attached to: a
-JobManager failover before the first checkpoint re-plans the source and runs the query again.
+JobManager failover, or any other failover that rebuilds the split enumerator, before a checkpoint
+has recorded the plan re-plans the source and runs the query again.
 Against the anonymous dataset a completed first query makes that a free cache hit; a first query
 still *running* is the expensive case, since the cache serves only completed results and the two
 scans run — and bill — concurrently. Against a named dataset every re-run writes a second result
@@ -777,8 +786,9 @@ The query path is covered against BigQuery and nowhere else, for the reason
 [Reading against the emulator](#reading-against-the-emulator) gives: a gated case reads a view
 through both landing places and asserts the same rows, and reads the same view as a table to hold
 the failure message that names `query(...)` to what BigQuery actually answers. The planning
-behaviour around it — the query running once, a restore running none, the session being created
-against the table the result landed in — is the enumerator's unit tests, which need no service.
+behaviour around it — the query running once per plan, a restore of the plan running none, the
+session being created against the table the result landed in — is the enumerator's unit tests,
+which need no service.
 
 ## Sink
 

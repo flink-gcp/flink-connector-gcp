@@ -103,10 +103,12 @@ input row whose processing did not complete.
 Split and split state are **two types**, because the split reader reads one on the fetcher thread
 while the emitter mutates the other on the task thread.
 
-**The read session is created exactly once**, guarded by a checkpointed `initialized` flag; a
-restore adopts the session. A second session would pin a second snapshot of the table and a
-failed-over job would read it as of two different instants. `readSessionsCreated` reports the same
-fact at runtime: 1 for a job that started, 0 for one that restored.
+**The read session is created once per plan**, guarded by a checkpointed `initialized` flag; a
+restore from a checkpoint that recorded the plan adopts the session. A second session would pin a
+second snapshot of the table and a failed-over job would read it as of two different instants. The
+flag is set only once planning has finished, so a checkpoint taken earlier records no plan, and a
+restore from it plans afresh. `readSessionsCreated` reports the same fact at runtime: it rises each
+time a planning call completes, and ADR-0188 records when a rise means the guard failed.
 
 **The enumerator keeps no ledger.** No map of subtask to splits — one queue of unassigned splits and
 the `initialized` flag. (Since [#452] that protocol is

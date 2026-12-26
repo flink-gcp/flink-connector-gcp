@@ -857,8 +857,8 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   after each successful deserializer call and its synchronous downstream emissions.** Zero, one,
   or many outputs advance it by one; a deserialization or downstream failure does not advance it.
   Split and split state are two types because two threads touch them. The read session is created
-  once, guarded by a checkpointed flag; a `readSessionsCreated` rise after a checkpoint that
-  recorded the session means that guard failed (the counter spans resets, `docs/adr/0188`).
+  once per plan, guarded by a checkpointed flag; a `readSessionsCreated` rise after a checkpoint
+  that recorded the session means that guard failed (the counter spans resets, `docs/adr/0188`).
 - **The enumerator keeps no ledger** — no subtask-to-splits map. That absence is the design (the
   reference implementation's change log records a "critical data loss bug in reader split handling"
   *fixed by adding* per-reader no-more-splits signalling — so the protocol, not the ledger, is what
@@ -888,7 +888,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   precedent for `isMissingTable`-style matching (`docs/adr/0030` still governs there), and **do not
   make it route** by materializing reactively off that error: that is the one shape of automatic
   view handling this module refuses outright.
-- **`materializeViews()` is the opt-in, and it stays opt-in.** It spends one metadata call per job
+- **`materializeViews()` is the opt-in, and it stays opt-in.** It spends one metadata call per plan
   to tell a view from a table, and making it unconditional would put that call on every ordinary
   table read — the property ADR-0079 asked to be revisited deliberately rather than eroded. Its
   generated `SELECT` folds `selectedFields` and **not** `rowRestriction`: the rule is **fold into
@@ -896,10 +896,10 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   passed through untouched. `snapshotTime` is rejected beside it.
 - **Where a query's result lands is the caller's choice, and neither path deletes anything at
   teardown** (`docs/adr/0087`). Unset is BigQuery's anonymous dataset — nothing created, no storage
-  charged, a re-plan a free cache hit onto the same table (measured); `queryResultDataset(...)`
-  creates a table with a one-day expiration. A teardown-time delete is wrong in both: teardown also
-  runs on a JobManager failover, where the restored job is still reading the session that table
-  backs.
+  charged, a re-plan after the first query completed possibly a free cache hit onto the same table
+  (measured); `queryResultDataset(...)` creates a table with a one-day expiration. A teardown-time
+  delete is wrong in both: teardown also runs on a JobManager failover, where the restored job is
+  still reading the session that table backs.
 - **The query runs from `plan()` under the same flag as the read session, and neither the enumerator
   state nor any serializer changed for it.** Nothing after planning can tell the two kinds of source
   apart, since a split names a stream and the opener opens by stream name — so if a change here
@@ -914,10 +914,12 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   The window is bounded at 24 h at the setter to match the result table's nominal one-day
   retention, not to guarantee the table outlives it (ADR-0089's 2026-12-10 revision);
   the previous window's id is only ever looked up, never submitted, which is what keeps BigQuery's
-  six-month id retention from producing an unreachable id. A task failure never re-runs the query
-  at all — only the global-restore path rebuilds the enumerator (measured, same ITCase) — so the
-  exposure the knob closes is a JobManager failover before the first checkpoint, and the honest
-  reading of the knob is "attempts inside a window share a result", redeploys included. Adopting
+  six-month id retention from producing an unreachable id. Under the default scheduler a task
+  failure never re-runs the query — only the global-restore path rebuilds the enumerator (measured,
+  same ITCase); the adaptive scheduler rebuilds it on a task failure too (`docs/adr/0188`) — so the
+  exposure the knob closes is a failover that rebuilds the enumerator before a checkpoint has
+  recorded the plan (a checkpoint taken mid-plan records none), and the honest reading of the knob
+  is "attempts inside a window share a result", redeploys included. Adopting
   a **finished** job spends one `getTable` on its result table (#485): the job's metadata names
   the table whether or not it still exists, so a table gone early — deleted by hand, or an
   anonymous cache table dropped inside its nominal day — is probed past like a failed link and

@@ -406,8 +406,8 @@ and a multi-cluster profile is confined to the region. Neither kind is marked as
   it were Data Boost, which a restart retries. Explaining the failure after the client gave up was the first version, and was
   dropped: a lookup's explanation would seldom be read, because Flink's async timeout (three
   minutes by default) fails an async lookup first, with no cause, and with checkpointing enabled
-  the checkpoint timeout fails a blocked synchronous lookup first. A restored scan does not sample,
-  and its readers keep the bare status after the client's ten `ReadRows` attempts.
+  the checkpoint timeout fails a blocked synchronous lookup first. A scan restored with its plan
+  does not sample, and its readers keep the bare status after the client's ten `ReadRows` attempts.
 
 ## Alternatives considered
 
