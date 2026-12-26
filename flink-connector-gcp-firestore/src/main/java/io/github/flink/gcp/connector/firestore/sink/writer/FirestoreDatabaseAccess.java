@@ -41,8 +41,7 @@ public interface FirestoreDatabaseAccess extends AutoCloseable {
      *
      * @param write the write
      * @return the write's outcome, completed on a library thread
-     * @throws RuntimeException if the library refuses the write synchronously — after which the
-     *     {@code BulkWriter} may hold an operation it will never answer
+     * @throws RuntimeException if the library refuses the write synchronously
      */
     ApiFuture<WriteResult> submit(FirestoreWrite write);
 

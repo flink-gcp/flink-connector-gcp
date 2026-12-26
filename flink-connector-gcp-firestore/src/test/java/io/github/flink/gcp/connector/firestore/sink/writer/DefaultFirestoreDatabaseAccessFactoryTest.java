@@ -81,12 +81,12 @@ class DefaultFirestoreDatabaseAccessFactoryTest {
     }
 
     @Test
-    void aDeserializedRateBelowTheLibrarysBatchSizeIsRefused() throws Exception {
+    void aDeserializedRateBelowOneIsRefused() throws Exception {
         // Forged on a fresh builder result, never on defaults() (ADR-0002).
         FirestoreWriterOptions forged = FirestoreWriterOptions.builder().build();
         Field field = FirestoreWriterOptions.class.getDeclaredField("maxOpsPerSecond");
         field.setAccessible(true);
-        field.set(forged, 10);
+        field.set(forged, 0);
         ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
         try {
             assertThatThrownBy(

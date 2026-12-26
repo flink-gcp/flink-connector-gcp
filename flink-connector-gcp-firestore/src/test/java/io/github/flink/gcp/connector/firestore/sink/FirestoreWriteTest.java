@@ -358,7 +358,7 @@ class FirestoreWriteTest {
     @Test
     void everyAcceptedValueIsOneTheClientLibraryEncodes() throws Exception {
         // A value the library would refuse is rejected when the write is built, so that no accepted
-        // value makes the library throw after it has queued an operation (ADR-0171). WriteBatch
+        // value makes the library throw, which would fail the job (ADR-0171). WriteBatch
         // converts synchronously through the same
         // encoder BulkWriter uses and sends nothing until commit, so an unreachable emulator
         // endpoint is enough. A FirestoreDocumentReference is the one accepted value the library

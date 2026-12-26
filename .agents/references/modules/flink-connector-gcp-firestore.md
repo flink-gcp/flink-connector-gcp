@@ -32,20 +32,21 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
 - **The writer sends through the client library's `BulkWriter`, on an executor the writer owns,
   and never calls `BulkWriter.close()`** (it waits without a bound). Closing the access shuts the
   executor down.
-- **Three library defects are worked around, and `BulkWriterDefectsITCase` pins all three**: a
-  failed write never releases its pending-operation slot (the writer replaces the `BulkWriter`
-  before a submission could reach 500), a synchronous refusal corrupts its request
-  (`FirestoreWrite` rejects every value the library would refuse when the write is built, which
-  keeps it unreachable; a refusal that still arrives fails the job), and a throttle ceiling below
-  20 never sends a first batch holding more writes than the ceiling (the rate floor below). All
-  three are reported upstream as issues (ADR-0171), but that test, not the issues, reports a fix:
-  when it fails after a BOM bump, re-examine the workaround rather than the test.
+- **One library defect is worked around, and `BulkWriterDefectsITCase` pins it**: a failed write
+  never releases its pending-operation slot, so the writer replaces the `BulkWriter` before a
+  submission could reach 500. It is reported upstream (ADR-0171), but that test, not the issue,
+  reports a fix: when it fails after a BOM bump, re-examine the workaround rather than the test.
+  The same test holds two defects google-cloud-firestore 3.56.0 fixed. The options accept a rate
+  below 20 only because of one of them, so a regression there needs that floor back.
+- **`FirestoreWrite` still rejects every value the library would refuse**, so the failure is routed
+  and names its field; a refusal that reaches the writer fails the job.
 - **The library sends on no timer** — at 20 writes (10 with a retry) or on `flush()`, and a
   retried write joins whatever batch is open. Every pass of a wait that finds the mailbox empty
   asks it to send (`sendOutstanding`); asking once per wait can strand a retry. Never wait on the
   library's `flush()` future; wait on the writer's own ledger.
-- **Rates below 20 are refused** (the library's first batch is 20 and never passes a lower
-  rate), and `maxInFlightWrites` defaults to 250 so failed writes do not force a replacement each.
+- **Rates start at 1**; a starting rate below 20 is also the library's batch size for the
+  `BulkWriter`'s life. `maxInFlightWrites` defaults to 250 so failed writes do not force a
+  replacement each.
 - **`DocumentSizeEstimator` is the `Write`'s wire size**, not Firestore's storage formula;
   `DocumentSizeEstimatorTest` holds it equal to a proto reconstruction of the library's `Write`,
   and `DocumentSizeEstimatorITCase` to the request the library actually sends — add a new
@@ -67,8 +68,8 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   count configurable as `writeMaxAttempts`; that backoff has no knobs because the library exposes
   none. The transport's per-call retries are the Pub/Sub-shaped `retry*` options, mapped by
   `DefaultFirestoreDatabaseAccessFactory.retrySettings` onto the library's `BatchWrite` values.
-- **A value the library would refuse is rejected; one it encodes is not refused merely for the
-  synchronous-refusal defect's sake** (#1747). Other reasons still reject an encodable value: the
+- **A value the library would refuse is rejected; one it encodes needs its own reason to be
+  refused** (#1747). These have one: the
   BSON classes and a subtyped `Blob` (#1589), the library's `DocumentReference`, a POJO.
   `FirestoreWriteChecks` converts `Integer`, `Float`, `Date` and `Instant` to the `Long`, `Double`
   and `Timestamp` they are sent as, and passes `VectorValue` through. Never hand a `Date` to the

@@ -232,8 +232,7 @@ An `Integer`, a `Float`, a `java.util.Date` and a `java.time.Instant` are accept
 A `Date` or an `Instant` outside the years 1 to 9999 is rejected, and a `java.sql.Timestamp` is converted with its nanoseconds, of which Firestore stores the microseconds.
 A `Date` before 1970 that is not a whole second is written correctly only through this conversion: the client library sends one with a negative nanosecond count, which the emulator refuses as an invalid timestamp ([googleapis/google-cloud-java#14635](https://github.com/googleapis/google-cloud-java/issues/14635)).
 Any other value is rejected when the write is built, which the sink reports as a failure to serialize that record.
-The check runs then because of how the client library fails.
-A value it cannot encode, such as a `Short` or a `byte[]`, makes it throw after it has already queued the operation, and the rest of that request is then answered out of step: in the measurement, one write was applied while its result never arrived.
+The check runs then because the client library throws on a value it cannot encode, such as a `Short` or a `byte[]`, without naming the field, and a failure there fails the job instead of reporting that record.
 Write a `short` as a `Long` and bytes as `Blob.fromBytes(...)`.
 A `BigDecimal` or an enum constant is rejected too, although the library would store it as a string: write its `toString()` or `name()` when a string is what the document should hold.
 A reference to a document is written as `FirestoreDocumentReference.of("users/alice")`, and Firestore stores it as a reference value, which the source hands back as the client library's `DocumentReference`.
@@ -256,12 +255,12 @@ That is the only precondition the client library exposes publicly.
 ### How the sink writes
 
 Each writer subtask holds one `BulkWriter` and hands it every write.
-The library sends a request once it holds 20 writes (10 once it holds a retried write), or when the writer asks it to.
+The library sends a request once it holds 20 writes (10 once it holds a retried write, and fewer under a [starting rate](#throttling) below 20), or when the writer asks it to.
 It sends on no timer, and a write it retries after a backoff joins whatever batch is open at that moment, so the writer asks on every pass of every wait: at each checkpoint barrier, and whenever its in-flight bounds are full.
 It also asks before the writes since the last request would pass 9 MiB on the wire, because Firestore documents a 10 MiB limit on an API request, and 20 documents of up to 1 MiB each can exceed that.
 The service did not enforce that limit when measured: it applied a request of about 10.5 MiB (twelve documents of 900 KiB, 2026-10-10), so the budget is a margin under the documented figure, not a measured ceiling.
 The writer counts a write's size as the protobuf message the library sends for it, masks and preconditions included; Firestore's storage-size formula, the unit of the 1 MiB document limit, can undercount that by half for a document of many small fields.
-A retried write rejoins a later batch outside that count, so a request carrying retries can still pass the limit; the service then refuses it whole, and its writes are confirmed alone, which is slower but loses nothing.
+A retried write rejoins a later batch outside that count, where the library's own cap of 10 MiB per batch applies; a single write larger than that is sent alone.
 
 The writer bounds what it has handed over and not yet seen answered, by count (`maxInFlightWrites`) and by size (`maxInFlightBytes`), and yields to the Flink mailbox at either bound.
 The client library offers no backpressure of its own: past 500 pending writes it queues further ones without limit.
@@ -385,14 +384,14 @@ A handler that wants the write itself should take `FailureHandler<FailedWrite>` 
 The client library retries a write refused with `RESOURCE_EXHAUSTED`, `UNAVAILABLE` or `ABORTED`, with a jittered backoff that starts at one second and grows by half up to a minute, except that after `RESOURCE_EXHAUSTED` it waits the full minute from the first retry.
 `writeMaxAttempts` is the one part of that loop the library lets a caller decide; it counts the first attempt, and its default of 11 is the library's own ten retries.
 The sink owns no retry loop, and this loop's backoff has no knobs, because the library exposes none.
-A write the database keeps refusing with `RESOURCE_EXHAUSTED` can therefore take about ten minutes to exhaust the default budget, close to Flink's default checkpoint timeout, and every failed attempt counts as an answer, about two minutes at most after the one before it (a minute of backoff and a 60-second attempt), so the stall warning below stays silent; `writesRetried` is the signal that shows it, together with `errorClass.RESOURCE_EXHAUSTED.errors` once a write gives up.
+A write the database keeps refusing with `RESOURCE_EXHAUSTED` can therefore take about ten minutes to exhaust the default budget, close to Flink's default checkpoint timeout, and every failed attempt counts as an answer, which while the sink waits comes about two minutes after the one before it at most (a minute of backoff and a 60-second attempt) plus any wait for the throttle, so the stall warning below stays silent; `writesRetried` is the signal that shows it, together with `errorClass.RESOURCE_EXHAUSTED.errors` once a write gives up.
 Underneath, the library's transport also retries each `BatchWrite` call, and by default bounds each call, its own retries included, at 60 seconds.
 The `retry*` options set that layer, as the Pub/Sub sink's options of the same names set its publish call; the [reference]({{< relref "docs/reference/firestore" >}}#transport-retries) lists the library's values they replace.
 The two-minute gap above assumes those values: a longer `retryTotalTimeout` or per-attempt timeout lengthens it, and a gap past three minutes then logs the warning below for a write that is still being retried.
 Zero per-attempt timeouts, which gax reads as no deadline, remove the bound on an attempt altogether.
 
 A wait that goes three minutes without the library answering anything logs a warning naming the database and the writes in flight.
-The sink does not fail such a wait, because every attempt is bounded by the `BatchWrite` call's timeouts unless they are set to zero, and the one stall the options could cause, a rate below the library's batch size, is refused when the options are built.
+The sink does not fail such a wait, because every attempt is bounded by the `BatchWrite` call's timeouts unless they are set to zero.
 The library can still stall on a defect of its own: its rate limiter throws, inside a scheduled task whose failure nothing reads, if the wall clock steps backwards.
 A streaming job's checkpoint timeout then fails the job, with a message that names nothing about Firestore; a bounded job has no such backstop, and the warning is what names the cause.
 
@@ -401,8 +400,10 @@ A streaming job's checkpoint timeout then fails the job, with a message that nam
 The library throttles itself to Firestore's 500/50/5 ramp-up guidance: it starts at 500 operations per second and raises the rate by half every five minutes.
 The rate is per writer subtask, so a sink of parallelism 4 starts at 2,000 operations per second across the job.
 `initialOpsPerSecond` and `maxOpsPerSecond` move the start and cap the ramp; `throttlingEnabled(false)` removes it, and a database without the warm-up it paces may then answer a burst with `RESOURCE_EXHAUSTED`.
-Neither rate may be set below 20.
-The library opens its first batch at 20 writes before it lowers its batch size to a slower rate, and a batch larger than the rate cannot pass the throttle: the library retries sending it with no delay, spinning its thread, until the ramp-up lifts the rate to the batch's size, which takes minutes, or forever when the ceiling is below it.
+Either rate can be as low as 1.
+A checkpoint waits for every write in flight, so a low ceiling lengthens checkpoints: the default `maxInFlightWrites` of 250 takes roughly 50 seconds at 5 operations per second.
+Lower `maxInFlightWrites` with the ceiling to keep checkpoints short.
+A starting rate below 20, the library's batch size, also becomes the size of the batches the writer sends, and stays so while the rate ramps up.
 
 {{< java-snippet file="FirestoreConnectorTuning.java" tag="firestore-connector-tuning" >}}
 
@@ -417,7 +418,7 @@ After 500 failed writes in one `BulkWriter`'s life, it sends nothing more.
 The writer counts the failures of its `BulkWriter` and, once nothing is in flight, replaces it before a submission could reach that ceiling.
 A new `BulkWriter` starts its throttle's ramp-up again, and `bulkWritersReplaced` counts the replacements.
 That cost is why `maxInFlightWrites` defaults to 250 rather than to the ceiling: the other 250 slots absorb failed writes, such as the creates a restart replays, without a replacement for each one.
-`BulkWriterDefectsITCase` pins this defect, the synchronous-refusal one, and the throttle one above, so a library release that fixes any of them fails that test.
+`BulkWriterDefectsITCase` pins this defect, so a library release that fixes it fails that test.
 
 ### Sink metrics
 

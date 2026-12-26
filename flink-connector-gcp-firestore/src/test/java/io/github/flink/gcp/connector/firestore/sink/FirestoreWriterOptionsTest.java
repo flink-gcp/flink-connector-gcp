@@ -18,7 +18,6 @@ package io.github.flink.gcp.connector.firestore.sink;
 
 import org.apache.flink.util.InstantiationUtil;
 
-import com.google.cloud.firestore.BulkWriter;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -137,22 +136,19 @@ class FirestoreWriterOptionsTest {
     }
 
     @Test
-    void aRateBelowTheLibrarysBatchSizeIsRefused() {
-        // The library opens its first batch at 20 writes and never sends a batch larger than its
-        // rate, so a lower rate would keep that batch unsent.
-        assertThat(FirestoreWriterOptions.MIN_OPS_PER_SECOND).isEqualTo(BulkWriter.MAX_BATCH_SIZE);
+    void aRateBelowOneIsRefused() {
         assertThat(
                         FirestoreWriterOptions.builder()
-                                .initialOpsPerSecond(20)
-                                .maxOpsPerSecond(20)
+                                .initialOpsPerSecond(1)
+                                .maxOpsPerSecond(1)
                                 .build())
                 .isNotNull();
-        assertThatThrownBy(() -> FirestoreWriterOptions.builder().initialOpsPerSecond(19))
+        assertThatThrownBy(() -> FirestoreWriterOptions.builder().initialOpsPerSecond(0))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("at least 20");
-        assertThatThrownBy(() -> FirestoreWriterOptions.builder().maxOpsPerSecond(19))
+                .hasMessage("initialOpsPerSecond must be at least 1, was 0.");
+        assertThatThrownBy(() -> FirestoreWriterOptions.builder().maxOpsPerSecond(0))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("at least 20");
+                .hasMessage("maxOpsPerSecond must be at least 1, was 0.");
     }
 
     @Test
