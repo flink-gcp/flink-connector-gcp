@@ -440,6 +440,20 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   unset one through `BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_*`, which the builders
   start from too. Never write a literal `true`/`false` default for either. The seams' `useClientMetrics` is defaulted, unlike `useCredentials`.
 
+## OpenTelemetry tracing (`docs/adr/0225`, #2459)
+
+- **No component sets a tracer factory on a data client, and no builder or Table option offers
+  tracing.** The client drops the context gax gives a factory set on `stubSettings()` (ADR-0225
+  § Context; googleapis/google-cloud-java#15653, tracked by #2577), so a plain
+  `OpenTelemetryTracingFactory` records nothing.
+- `BigtableTracingFactoryITCase` holds that premise. When its plain-factory case fails on a
+  `libraries-bom` bump, the client has started recording: supersede ADR-0225 with a new ADR offering
+  an option over the plain factory, checking the session path too, rather than adjusting the test.
+  When a bump removes or changes `ApiTracerContext` or `LibraryMetadata` (both `@InternalApi`), which
+  the test's control case builds, fix or drop that case and note the change on #2576.
+- The hand-built route is #2576's design; never add it as a side change. Never derive `rpc.method`
+  from the client's span name: `ReadRow` names a call on the `ReadRows` RPC.
+
 ## Authorized views (`docs/adr/0217`, #1997)
 
 - **The view is a setting beside the table, never a `TableDestination` component.**
