@@ -1010,7 +1010,7 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   That target bounds neither the retained response block nor decoded-object heap, and Flink may hold
   `(source.reader.element.queue.capacity + 2)` batches per reader.
 
-## OpenTelemetry tracing (`docs/adr/0222`, `docs/adr/0214`, #2457, #2558)
+## OpenTelemetry tracing (`docs/adr/0222`, `docs/adr/0214`, #2457, #2553, #2558)
 
 - REST tracing is the client library's: set `setEnableOpenTelemetryTracing(true)` and
   `setOpenTelemetryTracer` together, through `BigQueryTableAdmin`'s option factories, never the
@@ -1027,8 +1027,13 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   under the guard, never in the builder or when an enumerator is created: an enumerator restored
   after planning makes no REST call. Keep one `BigQueryTracing.TRACING` and widen its components string rather
   than adding a constant.
-- The CDC conditional label update bypasses the library and stays untraced; Storage Read/Write
-  tracing is #2553's question.
+- The CDC conditional label update bypasses the library and stays untraced.
+- The connector offers no tracing option for Storage Read or Write: the clients it uses record no
+  span that covers a session creation as the connector makes it, a `ReadRows` stream or an
+  append. A session creation through the generated read client and the unary Write calls could be
+  traced; no option is designed (`docs/adr/0222`, #2553). When `BigQueryStorageTracingTest` fails
+  on a client release, re-examine the ADR instead of adjusting the test. It does not cover pooled
+  connections.
 - Traced, a `FILE_LOADS` submission that finds its job already there fails instead of attaching
   (googleapis/google-cloud-java#15650: the library's span reads the status its statistics-only
   re-fetch omits). Do not work around it in the runner (owner, 2026-12-20); the DataStream page

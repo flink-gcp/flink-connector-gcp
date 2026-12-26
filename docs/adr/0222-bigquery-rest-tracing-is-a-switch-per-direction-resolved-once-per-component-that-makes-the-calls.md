@@ -17,7 +17,7 @@ limitations under the License.
 # ADR-0222: BigQuery REST tracing is a switch per direction, resolved once per component that makes the calls
 
 - Status: Accepted
-- Date: 2026-12-19; revised by [#2558] (2026-12-20: the query source gains a switch of its own, resolved on the JobManager)
+- Date: 2026-12-19; revised by [#2558] (2026-12-20: the query source gains a switch of its own, resolved on the JobManager) and [#2553] (2026-12-26: the Storage Read and Write clients stay untraced, measured)
 - Issues: [#2457], [#2553], [#2558]
 - Modules: bigquery (`sink`, `sink.storage`, `sink.fileloads.committer`, `sink.tables`, `source`, `source.query`, `table`, `table.sink`, `table.source`), base (`tracing`), `flink-sql-connector-gcp-bigquery`
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § OpenTelemetry tracing;
@@ -53,6 +53,18 @@ The facts below were read from google-cloud-bigquery 2.79.0 (libraries-bom 26.96
 - **The shared checks assumed the TaskManager.**
   `ClientTracing`'s refusal messages told the reader to attach an agent to the TaskManagers and named the builder method `enableOpenTelemetryTracing`, and the `@Public` `OpenTelemetrySupplier` documented that it is called on the TaskManager.
   [ADR-0214] declined tracing Pub/Sub's subscription admin from the source's setting because that would resolve the instance on the JobManager, and left a coordinator-side switch with its own refusal open.
+
+- **`BigQueryReadClient`, which the connector uses, records no span that covers the calls the connector makes.**
+  `BigQueryReadSettings` has a switch and takes a tracer provider, but `createReadSessionCallable()` and `readRowsCallable()` record spans that end when the callable is built, before the call is sent.
+  Only the blocking `createReadSession(...)` records a span that covers its call, and the connector does not use it: `ReadClientSessionCreator` needs the future, to cancel the call when the enumerator closes.
+  gax's `OpenTelemetryTracingFactory` on the client's stub settings records nothing, because `EnhancedBigQueryReadStub.create` rebuilds the settings without it.
+- **The generated read client does trace them.**
+  With gax's factory on its stub settings, `BaseBigQueryReadClient` records an operation span and an attempt span over `CreateReadSession` and over `ReadRows`.
+  It lacks the enhanced client's `ReadRows` resumption, which the connector's reading relies on ([ADR-0084]); creating a session does not involve that resumption.
+- **gax's factory on a Storage Write client covers a connection, not an append.**
+  `StreamWriter.Builder` has no tracing setter; its `setEnableOpenTelemetry` is for metrics.
+  With the factory on a `BigQueryWriteClient`'s stub settings, a unary call such as `FlushRows` records an operation span and an attempt span, and `AppendRows` records one span that ends when the connection does.
+  The connection pool builds every connection from the first writer's settings ([ADR-0208]), so every pooled append connection is traced into the first writer's instance.
 
 ## Decision
 
@@ -96,6 +108,12 @@ The `FILE_LOADS` writer does not resolve it, so a TaskManager that runs only wri
 **The CDC label update stays untraced and is documented as such.**
 Tracing it would mean starting a connector-made span or depending on the library's `@InternalApi` initializer.
 
+**The Storage Read and Write clients stay untraced, and no option is offered for them.**
+No setting on the clients the connector uses records a span for a session creation as the connector makes it, for a `ReadRows` stream or for an append.
+Two groups of calls could be traced with gax's factory, and this revision designs no option for them: a session creation, through the generated read client, and the unary Storage Write calls, such as the exactly-once sink's `CreateWriteStream` and `FlushRows`.
+`BigQueryStorageTracingTest` holds what the clients record for a session creation, a row stream and an append on a dedicated connection, and fails on the `libraries-bom` bump that changes it.
+Both gaps were reported upstream, for the read client ([googleapis/google-cloud-java#15695]) and for a span per append ([googleapis/google-cloud-java#15696]), and [#2607] tracks them.
+
 ## Alternatives declined
 
 - **The unprefixed `opentelemetry-tracing.enabled`.**
@@ -115,7 +133,34 @@ Tracing it would mean starting a connector-made span or depending on the library
 - **Naming the TaskManager or the JobManager in each connector's messages.**
   A module whose constant covers components on both, as BigQuery's does, would need both names in every message; the generic phrase covers every connector with its constant unchanged, and the components it names tell the reader which process runs them.
 - **Tracing the Storage Read and Write clients through the same switch.**
-  Their libraries trace differently, and what one span would cover is unmeasured; [#2553] investigates.
+  Split out as [#2553], which measured what each records.
+- **Offering the Storage Read client's own switch.**
+  For session creation and row streams it would record only spans of about a millisecond that end before the call is sent.
+- **Creating the read session through the blocking method, to get its span.**
+  It returns no future, so closing the enumerator could no longer cancel the call, and it would trace one call per planned read while the row streams stayed untraced.
+- **Reading rows through the generated client, to get its spans.**
+  The connector would have to replace the resumption that [ADR-0084] leaves to the enhanced client.
+- **Offering gax's factory on the Storage Write clients to trace appends.**
+  One span per connection says nothing about an append and is exported only when the connection ends.
+  The default-stream path would also have to open a client of its own, and its pooled writers could not record into different instances.
+
+## Evidence
+
+Measured 2026-12-26 with google-cloud-bigquerystorage 3.42.0 and gax 2.94.0 (libraries-bom 26.97.0) against a local gRPC server that delayed each answer, one run ([measurement](https://github.com/flink-gcp/flink-connector-gcp/issues/2553#issuecomment-8083575466)):
+
+| Client and setting | Call | Spans |
+| --- | --- | --- |
+| Read, its own switch | `createReadSessionCallable().futureCall(...)`, answered after 300 ms | two, of 0 and 1 ms |
+| Read, its own switch | `createReadSession(...)`, answered after 300 ms | one of 308 ms, beside the two above |
+| Read, its own switch | `readRowsCallable().call(...)`, three responses over 300 ms | two of 0 ms |
+| Read, gax's factory | both calls | none |
+| `BaseBigQueryReadClient`, gax's factory (`BigQueryStorageTracingTest`) | both calls | an operation and an attempt each, open while the call runs |
+| Write, gax's factory | `GetWriteStream`, `FlushRows` | an operation and an attempt, each as long as the call |
+| Write, gax's factory | three appends of 100 ms on one connection | one, as long as the connection |
+| Write, gax's factory | two pooled writers whose clients have different instances | all in the first writer's instance |
+
+The emulator path was not run separately.
+Its read clients differ in the channel provider, which carries no tracing setting; its default-stream writer opens a client of its own and does not use the pool.
 
 ## Consequences
 
@@ -135,9 +180,14 @@ Tracing it would mean starting a connector-made span or depending on the library
 [#2457]: https://github.com/flink-gcp/flink-connector-gcp/issues/2457
 [#2553]: https://github.com/flink-gcp/flink-connector-gcp/issues/2553
 [#2558]: https://github.com/flink-gcp/flink-connector-gcp/issues/2558
+[#2607]: https://github.com/flink-gcp/flink-connector-gcp/issues/2607
 [googleapis/google-cloud-java#15650]: https://github.com/googleapis/google-cloud-java/issues/15650
+[googleapis/google-cloud-java#15695]: https://github.com/googleapis/google-cloud-java/issues/15695
+[googleapis/google-cloud-java#15696]: https://github.com/googleapis/google-cloud-java/issues/15696
+[ADR-0084]: 0084-the-bigquery-read-path-is-bounded-and-explained-and-the-clients-own-resumption-is-the-loop.md
 [ADR-0089]: 0089-a-query-job-is-reused-under-a-name-keyed-id-inside-an-opt-in-window.md
 [ADR-0128]: 0128-an-enumerators-closeable-seam-is-minted-per-enumerator.md
+[ADR-0208]: 0208-grpc-channels-run-on-a-connector-owned-event-loop-group.md
 [ADR-0133]: 0133-a-table-option-value-the-builder-rejects-is-renamed-to-its-option-key.md
 [ADR-0137]: 0137-a-cross-connector-name-diverges-only-to-name-a-real-difference.md
 [ADR-0214]: 0214-pubsub-tracing-records-into-a-taskmanagers-opentelemetry-instance-and-refuses-the-no-op-one.md

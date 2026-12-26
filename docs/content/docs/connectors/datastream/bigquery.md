@@ -207,12 +207,14 @@ The traced calls are the sink's REST calls: table creation, schema look-ups and 
 Some of the sink's traffic stays untraced.
 The conditional label update that moves a CDC table between states is sent outside the client library, so the library's tracing never sees it.
 The Storage Write API connections and the Cloud Storage staging of `FILE_LOADS` belong to other client libraries, which this setting does not reach.
+The connector has no tracing setting for the Storage Write API either, because its client library can record a span for a whole connection but none for an append.
 A source's calls are traced only by the source's own setting.
 
 ### What the query source traces
 
 The traced calls are the REST calls a [`query(...)` or `materializeViews()`](#reading-a-query-or-a-view) source makes to run its query: the view look-up, the query job's submission and its polling, the look-ups of a previous attempt's job under [`reuseQueryResultWithin(...)`](#reusing-the-query-job-across-a-failover), and the look-up and expiration of a result table in a named `queryResultDataset(...)`.
 The Storage Read API session and streams that read the rows belong to another client library, which this setting does not reach.
+The connector has no tracing setting for them either, because the client the connector reads through records spans that end before the call is sent.
 A source reading a `table(...)` without `materializeViews()` makes no REST call, so the builder refuses the method there and the table refuses the option, rather than accepting a setting that would record nothing.
 
 These calls run in the source's split enumerator, so their spans are recorded on the JobManager.
