@@ -117,15 +117,8 @@ public final class FirestoreWriterOptions implements Serializable {
     /** {@link Builder#maxConsecutiveRejections(int)} value under which the bound never fires. */
     public static final int UNBOUNDED = -1;
 
-    /**
-     * The lowest rate the throttle accepts: the client library's batch size ({@code
-     * BulkWriter.MAX_BATCH_SIZE}). The library opens its first batch at that size before it lowers
-     * the batch size to a slower rate, and a full batch cannot pass a throttle slower than itself:
-     * the library retries its send with no delay, spinning its thread, until the ramp-up lifts the
-     * rate to the batch size, or forever when the ceiling is below it (google-cloud-firestore
-     * 3.49.0, pinned by {@code BulkWriterDefectsITCase}).
-     */
-    static final int MIN_OPS_PER_SECOND = BulkWriter.MAX_BATCH_SIZE;
+    /** The lowest rate the throttle accepts: at zero it would never send a write. */
+    static final int MIN_OPS_PER_SECOND = 1;
 
     private static final FirestoreWriterOptions DEFAULTS = builder().build();
 
@@ -406,8 +399,10 @@ public final class FirestoreWriterOptions implements Serializable {
          * Sets the rate, in operations per second per writer subtask, the throttle starts at.
          * Defaults to the client library's own starting rate (500, Firestore's ramp-up guidance).
          *
-         * @param initialOpsPerSecond the starting rate, at least 20 — the client library's batch
-         *     size, below which its first full batch cannot pass the throttle
+         * <p>A starting rate below 20, the client library's batch size, also becomes the size of
+         * the batches the writer sends, and stays so while the rate ramps up.
+         *
+         * @param initialOpsPerSecond the starting rate, at least 1
          * @return this builder
          */
         public Builder initialOpsPerSecond(int initialOpsPerSecond) {
@@ -420,7 +415,11 @@ public final class FirestoreWriterOptions implements Serializable {
          * Sets the rate, in operations per second per writer subtask, the throttle ramps up to.
          * Defaults to no ceiling: the rate keeps rising by half every five minutes.
          *
-         * @param maxOpsPerSecond the rate ceiling, at least 20 and at least the initial rate
+         * <p>A checkpoint waits for every write in flight, up to {@link #maxInFlightWrites(int)} of
+         * them, so a low ceiling lengthens checkpoints: 250 writes at 5 per second take about 50
+         * seconds.
+         *
+         * @param maxOpsPerSecond the rate ceiling, at least 1 and at least the initial rate
          * @return this builder
          */
         public Builder maxOpsPerSecond(int maxOpsPerSecond) {
@@ -694,13 +693,10 @@ public final class FirestoreWriterOptions implements Serializable {
         private static void checkRate(int rate, String name) {
             Preconditions.checkArgument(
                     rate >= MIN_OPS_PER_SECOND,
-                    "%s must be at least %s, was %s: the Firestore client library opens its first"
-                            + " batch at %s writes, and a batch larger than the throttle's rate"
-                            + " is never sent.",
+                    "%s must be at least %s, was %s.",
                     name,
                     MIN_OPS_PER_SECOND,
-                    rate,
-                    MIN_OPS_PER_SECOND);
+                    rate);
         }
 
         /**

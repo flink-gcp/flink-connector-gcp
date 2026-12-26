@@ -121,37 +121,27 @@ import java.util.function.LongSupplier;
  * in flight and only buffered writes hold the bounds, the admission wait confirms the parked writes
  * they wait behind itself rather than wait for a record that cannot be admitted.
  *
- * <h2>Two defects of the client library this writer works around</h2>
+ * <h2>The defect of the client library this writer works around</h2>
  *
- * <p>Both measured against google-cloud-firestore 3.46.0 on the emulator, 2026-09-27, one run, and
- * pinned by {@code BulkWriterDefectsITCase} so that a library release that fixes either fails that
- * test instead of leaving the workaround in place unexamined.
- *
- * <ul>
- *   <li><b>A failed write keeps its pending-operation slot forever.</b> {@code BulkWriter} frees a
- *       slot only through a handler for {@code ApiException}, and the {@code BulkWriterException} a
- *       failed write completes with is not one. Past 500 occupied slots the library queues every
- *       further write without sending it, so after 500 failures in one {@code BulkWriter}'s life a
- *       write never completes. The writer counts the failures of its current {@code BulkWriter} and
- *       replaces it, once nothing is in flight, before a submission could reach the ceiling. A
- *       fresh {@code BulkWriter} starts its throttle's ramp-up again, which {@code
- *       bulkWritersReplaced} makes visible.
- *   <li><b>A synchronous refusal corrupts the request it happened in.</b> A value the library
- *       cannot encode makes it throw after it has already queued the operation, and the rest of
- *       that request is then answered out of step — one write was applied while its future never
- *       completed. {@link FirestoreWrite} accepts only values the library encodes, and a
- *       synchronous refusal that still reaches this writer fails the job rather than being routed.
- * </ul>
+ * <p>A failed write keeps its pending-operation slot forever. {@code BulkWriter} frees a slot only
+ * through a handler for {@code ApiException}, and the {@code BulkWriterException} a failed write
+ * completes with is not one. Past 500 occupied slots the library queues every further write without
+ * sending it, so after 500 failures in one {@code BulkWriter}'s life a write never completes. The
+ * writer counts the failures of its current {@code BulkWriter} and replaces it, once nothing is in
+ * flight, before a submission could reach the ceiling. A fresh {@code BulkWriter} starts its
+ * throttle's ramp-up again, which {@code bulkWritersReplaced} makes visible. {@code
+ * BulkWriterDefectsITCase} pins the defect, so a library release that fixes it fails that test
+ * instead of leaving the workaround in place unexamined.
  *
  * <h2>Request size</h2>
  *
- * <p>The library sends batches of up to 20 writes without looking at their size, and Firestore
- * limits a request to 10 MiB. So the writer asks the library to send what it holds before the
- * {@link DocumentSizeEstimator} bound on the writes since the last send would pass {@value
- * #REQUEST_BYTE_BUDGET} bytes: a batch never spans a send, so no first-attempt batch grows past
- * that. A write the library retries rejoins a later batch of at most ten, outside that count, so a
- * request carrying retries can still pass the limit; if the service then refuses it whole, its
- * writes are confirmed one at a time, which is slower but loses nothing.
+ * <p>The library sends batches of up to 20 writes (fewer under a lower starting rate), and
+ * Firestore limits a request to 10 MiB. So the writer asks the library to send what it holds before
+ * the {@link DocumentSizeEstimator} bound on the writes since the last send would pass {@value
+ * #REQUEST_BYTE_BUDGET} bytes: a batch never spans a send, so no first-attempt batch of several
+ * writes grows past that. A write the library retries rejoins a later batch of at most ten, outside
+ * that count; the library's own cap of 10 MiB per batch (google-cloud-firestore 3.56.0) applies
+ * then, a single larger write going alone.
  *
  * @param <T> type of the records written by the sink
  */
@@ -184,9 +174,8 @@ public class FirestoreWriter<T> implements SinkWriter<T> {
      * minutes of silence is past anything a healthy write does at those settings. A longer {@code
      * retryTotalTimeout} lengthens the gap, and the warning may then name a write that is still
      * being retried; it is a log line, not a verdict. The writer does not fail a stalled wait: a
-     * streaming job's checkpoint timeout ends one, and the library can stall only through its own
-     * defects (a rate below its batch size, which the options refuse, or a wall clock stepping
-     * backwards inside its rate limiter).
+     * streaming job's checkpoint timeout ends one, and the library can stall only through a defect
+     * of its own (a wall clock stepping backwards inside its rate limiter).
      */
     private static final long STALL_WARN_AFTER_NANOS = Duration.ofMinutes(3).toNanos();
 
@@ -483,8 +472,8 @@ public class FirestoreWriter<T> implements SinkWriter<T> {
             throw new IOException(
                     "The Firestore client refused a write to "
                             + describe(write)
-                            + " synchronously. Its BulkWriter may now hold a write it will never"
-                            + " answer, so the job fails rather than routing the record.",
+                            + " synchronously. FirestoreWrite accepts only values the client"
+                            + " encodes, so the job fails rather than routing the record.",
                     e);
         }
         // Counted only once the library accepted it: a synchronous throw registers no callback,
@@ -700,7 +689,7 @@ public class FirestoreWriter<T> implements SinkWriter<T> {
      * wait has gone without the library answering anything.
      *
      * <p>The send is on every pass that finds the mailbox empty, not once per wait. The library
-     * sends a batch when it holds 20 writes (10 once it holds a retry) or when asked, and on no
+     * sends a batch when it is full (20 writes at most, 10 once it holds a retry) or asked, on no
      * timer, and a write it retries after a backoff joins whatever batch is open at that moment —
      * possibly after this wait's last request to send. A wait that asked only once could then wait
      * for a write nothing will ever send. Asking again costs one lock acquisition when the library

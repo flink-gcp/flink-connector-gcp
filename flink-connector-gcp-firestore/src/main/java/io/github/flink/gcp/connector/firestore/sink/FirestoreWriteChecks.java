@@ -38,12 +38,12 @@ import java.util.Map;
  *
  * <p>Both exist for what the sink does with the value, not for what the service might refuse
  * (ADR-0127). The path is parsed here and composed into a document reference, so it is checked
- * against the grammar that reads it. The values are handed to the client library, which fails
- * synchronously on a value it cannot encode in a way that corrupts the rest of its request
- * (ADR-0171), so a value the library would refuse is rejected here, naming its field. The one value
- * the library never sees is {@link FirestoreDocumentReference}: the writer replaces it with the
- * library's own reference before it hands the fields over, and the library would otherwise encode
- * it as a map of its properties.
+ * against the grammar that reads it. The values are handed to the client library, which throws on a
+ * value it cannot encode without naming the field, and the writer then fails the job (ADR-0171), so
+ * a value the library would refuse is rejected here, naming its field. The one value the library
+ * never sees is {@link FirestoreDocumentReference}: the writer replaces it with the library's own
+ * reference before it hands the fields over, and the library would otherwise encode it as a map of
+ * its properties.
  *
  * <p>An {@link Integer}, a {@link Float}, a {@link Date} or an {@link Instant} is converted to the
  * {@link Long}, {@link Double} or {@link Timestamp} the library sends it as, so the copy holds only

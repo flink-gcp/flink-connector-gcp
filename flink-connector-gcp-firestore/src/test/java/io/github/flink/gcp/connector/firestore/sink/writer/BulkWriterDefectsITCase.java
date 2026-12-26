@@ -24,6 +24,8 @@ import io.github.flink.gcp.connector.firestore.AbstractFirestoreEmulatorITCase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -38,14 +40,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * Pins the three {@code BulkWriter} defects the sink works around, against the client library as
- * the build resolves it — so a release that fixes one fails here, and the workaround is then
- * re-examined rather than kept on faith. The first two are worked around by {@link FirestoreWriter}
- * (google-cloud-firestore 3.46.0, measured 2026-09-27), the third by the options' rate floor
- * (3.49.0, measured 2026-10-11).
+ * Pins the {@code BulkWriter} defect the sink works around, against the client library as the build
+ * resolves it, so a release that fixes it fails here and the workaround in {@link FirestoreWriter}
+ * is then re-examined rather than kept on faith.
  *
- * <p>All three are client-side logic, so the emulator is a faithful stage for them. Each asserts an
- * absence with a short wait beside a positive control that completes in milliseconds on the same
+ * <p>It also holds two defects that google-cloud-firestore 3.56.0 fixed. The options accept a rate
+ * below the library's batch size only because of the second fix, so a regression fails here.
+ *
+ * <p>All of it is client-side logic, so the emulator is a faithful stage. The pinned defect asserts
+ * an absence with a short wait beside a positive control that completes in milliseconds on the same
  * emulator: the wait bounds how long the absence is observed, not how long a healthy write takes.
  */
 class BulkWriterDefectsITCase extends AbstractFirestoreEmulatorITCase {
@@ -104,7 +107,7 @@ class BulkWriterDefectsITCase extends AbstractFirestoreEmulatorITCase {
     }
 
     @Test
-    void aSynchronousRefusalStrandsAWriteItsRequestApplied() throws Exception {
+    void aSynchronousRefusalLeavesTheRestOfTheBatchIntact() throws Exception {
         BulkWriter bulkWriter = bulkWriter();
         ApiFuture<WriteResult> before =
                 bulkWriter.set(client().document(collection + "/before"), Map.of("v", 1L));
@@ -116,47 +119,27 @@ class BulkWriterDefectsITCase extends AbstractFirestoreEmulatorITCase {
                 .isInstanceOf(IllegalArgumentException.class);
         ApiFuture<WriteResult> after =
                 bulkWriter.set(client().document(collection + "/after"), Map.of("v", 1L));
-        bulkWriter.flush();
+        ApiFuture<Void> flush = bulkWriter.flush();
 
         assertThat(before.get(30, TimeUnit.SECONDS)).isNotNull();
-        assertThatThrownBy(() -> after.get(ABSENCE_SECONDS, TimeUnit.SECONDS))
-                .isInstanceOf(TimeoutException.class);
+        assertThat(after.get(30, TimeUnit.SECONDS)).isNotNull();
+        flush.get(30, TimeUnit.SECONDS);
         assertThat(read(collection + "/after").exists()).isTrue();
     }
 
-    @Test
-    void aRateBelowTheBatchSizeNeverSendsTheFirstBatch() throws Exception {
-        int batchSize = BulkWriter.MAX_BATCH_SIZE;
-        BulkWriter atTheBatchSize = bulkWriter(batchSize);
-        List<ApiFuture<WriteResult>> control = new ArrayList<>();
-        for (int i = 0; i < batchSize; i++) {
-            control.add(
-                    atTheBatchSize.set(client().document(collection + "/c" + i), Map.of("v", 1L)));
-        }
-        atTheBatchSize.flush();
-        for (ApiFuture<WriteResult> future : control) {
-            assertThat(future.get(30, TimeUnit.SECONDS)).isNotNull();
-        }
-
-        String strandedCollection = collection + "/parent/stranded";
-        BulkWriter throttled = bulkWriter(batchSize - 1);
-        List<ApiFuture<WriteResult>> stranded = new ArrayList<>();
-        for (int i = 0; i < batchSize; i++) {
-            stranded.add(
-                    throttled.set(
-                            client().document(strandedCollection + "/s" + i), Map.of("v", 1L)));
+    @ParameterizedTest
+    @ValueSource(ints = {1, 19})
+    void aRateBelowTheBatchSizeSendsMoreWritesThanTheRate(int maxOpsPerSecond) throws Exception {
+        assertThat(maxOpsPerSecond).isLessThan(BulkWriter.MAX_BATCH_SIZE);
+        BulkWriter throttled = bulkWriter(maxOpsPerSecond);
+        List<ApiFuture<WriteResult>> writes = new ArrayList<>();
+        for (int i = 0; i <= maxOpsPerSecond; i++) {
+            writes.add(throttled.set(client().document(collection + "/d" + i), Map.of("v", 1L)));
         }
         throttled.flush();
-        assertThatThrownBy(() -> stranded.get(0).get(ABSENCE_SECONDS, TimeUnit.SECONDS))
-                .as("the first batch of %s writes under a rate of %s", batchSize, batchSize - 1)
-                .isInstanceOf(TimeoutException.class);
-        assertThat(
-                        client().collection(strandedCollection)
-                                .get()
-                                .get(30, TimeUnit.SECONDS)
-                                .isEmpty())
-                .as("documents the stranded batch applied although no future completed")
-                .isTrue();
+        for (ApiFuture<WriteResult> future : writes) {
+            assertThat(future.get(30, TimeUnit.SECONDS)).isNotNull();
+        }
     }
 
     /** Sends {@code count} creates of seeded documents from {@code first}, each refused. */

@@ -18,6 +18,13 @@ package io.github.flink.gcp.connector.firestore.sink.writer;
 
 import com.google.api.gax.rpc.StatusCode;
 import com.google.cloud.Timestamp;
+import com.google.cloud.firestore.spi.v1.FirestoreRpc;
+import com.google.firestore.v1.BatchWriteRequest;
+import com.google.firestore.v1.BatchWriteResponse;
+import com.google.firestore.v1.Document;
+import com.google.firestore.v1.Value;
+import com.google.firestore.v1.Write;
+import com.google.rpc.Code;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.firestore.AbstractFirestoreEmulatorITCase;
 import io.github.flink.gcp.connector.firestore.sink.FirestoreWrite;
@@ -161,14 +168,28 @@ class FirestoreRejectionITCase extends AbstractFirestoreEmulatorITCase {
     void theEmulatorDoesNotEnforceTheRequestSizeLimit() throws Exception {
         // A deviation from the service, which documents a 10 MiB request limit: twelve documents of
         // 900 KiB are one request of about 10.5 MiB, and the emulator applies it. The writer's
-        // request budget is therefore untested against a refusal here.
-        String payload = "y".repeat(900 * 1024);
-        List<FirestoreWrite> writes = new ArrayList<>();
+        // request budget is therefore untested against a refusal here. The request goes to the RPC
+        // directly, because BulkWriter splits a batch before 10 MiB (google-cloud-firestore
+        // 3.56.0).
+        String database = "projects/" + PROJECT + "/databases/" + database().getDatabaseId();
+        Value payload = Value.newBuilder().setStringValue("y".repeat(900 * 1024)).build();
+        BatchWriteRequest.Builder request = BatchWriteRequest.newBuilder().setDatabase(database);
         for (int i = 0; i < 12; i++) {
-            writes.add(FirestoreWrite.set(path("large" + i), Map.of("v", payload)));
+            request.addWrites(
+                    Write.newBuilder()
+                            .setUpdate(
+                                    Document.newBuilder()
+                                            .setName(database + "/documents/" + path("large" + i))
+                                            .putFields("v", payload)));
         }
+        assertThat(request.build().getSerializedSize()).isGreaterThan(10 * 1024 * 1024);
 
-        assertThat(batch(writes, null)).containsOnlyNulls();
+        FirestoreRpc rpc = (FirestoreRpc) client().getOptions().getRpc();
+        BatchWriteResponse response = rpc.batchWriteCallable().call(request.build());
+
+        assertThat(response.getStatusList())
+                .hasSize(12)
+                .allSatisfy(status -> assertThat(status.getCode()).isEqualTo(Code.OK_VALUE));
     }
 
     private String path(String id) {

@@ -22,7 +22,6 @@ import org.apache.flink.annotation.VisibleForTesting;
 import com.google.api.gax.retrying.RetrySettings;
 import com.google.auth.Credentials;
 import com.google.cloud.ServiceOptions;
-import com.google.cloud.firestore.BulkWriter;
 import com.google.cloud.firestore.BulkWriterOptions;
 import com.google.cloud.firestore.Firestore;
 import com.google.cloud.firestore.FirestoreOptions;
@@ -124,8 +123,7 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
      * Maps the writer options onto the library's, leaving an unset rate to its default.
      *
      * <p>The rates are checked again here, because a Java-deserialized options object never passed
-     * through its builder, and a rate below the library's batch size makes the library spin on its
-     * first full batch until the ramp-up passes it, or forever.
+     * through its builder, and at a rate of zero the library would never send a write.
      */
     @VisibleForTesting
     static BulkWriterOptions bulkWriterOptions(
@@ -292,9 +290,8 @@ public final class DefaultFirestoreDatabaseAccessFactory implements FirestoreDat
     }
 
     private static void checkRate(@Nullable Integer rate, String name) {
-        if (rate != null && rate < BulkWriter.MAX_BATCH_SIZE) {
-            throw new IllegalArgumentException(
-                    name + " must be at least " + BulkWriter.MAX_BATCH_SIZE + ", was " + rate);
+        if (rate != null && rate < 1) {
+            throw new IllegalArgumentException(name + " must be at least 1, was " + rate);
         }
     }
 }
