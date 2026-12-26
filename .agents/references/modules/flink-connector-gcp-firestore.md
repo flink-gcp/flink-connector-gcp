@@ -32,10 +32,12 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
 - **The writer sends through the client library's `BulkWriter`, on an executor the writer owns,
   and never calls `BulkWriter.close()`** (it waits without a bound). Closing the access shuts the
   executor down.
-- **One library defect is worked around, and `BulkWriterDefectsITCase` pins it**: a failed write
+- **Two library defects are worked around, and `BulkWriterDefectsITCase` pins them**: a failed write
   never releases its pending-operation slot, so the writer replaces the `BulkWriter` before a
-  submission could reach 500. It is reported upstream (ADR-0171), but that test, not the issue,
-  reports a fix: when it fails after a BOM bump, re-examine the workaround rather than the test.
+  submission could reach 500; and the rate limiter overflows an `int`, so the library always gets a
+  rate ceiling and never its own disabled throttling (#2603). They are reported upstream
+  (ADR-0171), but that test, not the issues, reports a fix: when it fails after a BOM bump,
+  re-examine the workaround rather than the test.
   The same test holds two defects google-cloud-firestore 3.56.0 fixed. The options accept a rate
   below 20 only because of one of them, so a regression there needs that floor back.
 - **`FirestoreWrite` still rejects every value the library would refuse**, so the failure is routed

@@ -382,7 +382,7 @@ No table write carries a precondition.
 | `sink.write-mode` | `merge` | `merge`, `replace` or `update`, for a table with a PRIMARY KEY |
 | `sink.throttling.enabled` | `true` | Maps to `throttlingEnabled`: whether the client library ramps the write rate up |
 | `sink.throttling.initial-ops-per-second` | *unset ⇒ the client library's `500`* | Maps to `initialOpsPerSecond`, at least `1`; only with throttling enabled |
-| `sink.throttling.max-ops-per-second` | *unset ⇒ no ceiling* | Maps to `maxOpsPerSecond`, at least `1` and at least the initial rate; only with throttling enabled |
+| `sink.throttling.max-ops-per-second` | *unset ⇒ `10000`, or the initial rate if that is higher* | Maps to `maxOpsPerSecond`, at least `1` and at least the initial rate; only with throttling enabled |
 | `sink.write.max-attempts` | `11` | Maps to `writeMaxAttempts`: how many attempts the client library gives a write refused with a retryable status, the first included |
 | `sink.retry.total-timeout` | *unset ⇒ the library's 60 s* | Maps to `retryTotalTimeout` |
 | `sink.retry.initial-delay` | *unset ⇒ the library's 100 ms* | Maps to `retryInitialDelay`, at most `sink.retry.max-delay` |

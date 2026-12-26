@@ -392,14 +392,16 @@ Zero per-attempt timeouts, which gax reads as no deadline, remove the bound on a
 
 A wait that goes three minutes without the library answering anything logs a warning naming the database and the writes in flight.
 The sink does not fail such a wait, because every attempt is bounded by the `BatchWrite` call's timeouts unless they are set to zero.
-The library can still stall on a defect of its own: its rate limiter throws, inside a scheduled task whose failure nothing reads, if the wall clock steps backwards.
+The library can still stall on a defect of its own: its rate limiter throws, inside a scheduled task whose failure nothing reads, if the wall clock steps backwards, and it overflows after [a long pause](#a-long-pause-stalls-the-sink).
 A streaming job's checkpoint timeout then fails the job, with a message that names nothing about Firestore; a bounded job has no such backstop, and the warning is what names the cause.
 
 ### Throttling
 
 The library throttles itself to Firestore's 500/50/5 ramp-up guidance: it starts at 500 operations per second and raises the rate by half every five minutes.
 The rate is per writer subtask, so a sink of parallelism 4 starts at 2,000 operations per second across the job.
-`initialOpsPerSecond` and `maxOpsPerSecond` move the start and cap the ramp; `throttlingEnabled(false)` removes it, and a database without the warm-up it paces may then answer a burst with `RESOURCE_EXHAUSTED`.
+The ramp stops at 10,000 operations per second.
+`initialOpsPerSecond` and `maxOpsPerSecond` move the start and the end of the ramp.
+`throttlingEnabled(false)` removes it: a subtask then sends at up to 20,000 operations per second from the start, and a database without the warm-up it paces may then answer a burst with `RESOURCE_EXHAUSTED`.
 Either rate can be as low as 1.
 A checkpoint waits for every write in flight, so a low ceiling lengthens checkpoints: the default `maxInFlightWrites` of 250 takes roughly 50 seconds at 5 operations per second.
 Lower `maxInFlightWrites` with the ceiling to keep checkpoints short.
@@ -410,6 +412,27 @@ A starting rate below 20, the library's batch size, also becomes the size of the
 Throughput is also bounded by the documents a stream writes to.
 Firestore limits how fast one document can be updated, at a rate that depends on the workload, and document ids that increase monotonically, such as timestamps or sequence numbers, concentrate writes on one key range; the [best practices](https://cloud.google.com/firestore/docs/best-practices) page describes both.
 A serializer that derives ids from a hash, or that spreads a hot document's updates across several documents, avoids both limits.
+
+#### A long pause stalls the sink
+
+The library's rate limiter overflows a 32-bit integer ([googleapis/google-cloud-java#15693](https://github.com/googleapis/google-cloud-java/issues/15693)).
+It does so once the rate, multiplied by the seconds since the last request, passes about 2,147,483,647.
+It then sends the writes it still has room for, at most one second's worth, and can then stop for up to as long as the pause in this table:
+
+| Rate | Pause that stalls the sink |
+|---|---|
+| 10,000, the default ceiling | about 60 hours |
+| 20,000, throttling disabled | about 30 hours |
+| 100,000 | about 6 hours |
+| 1,000,000 | about 36 minutes |
+
+The sink always sets a ceiling on the rate, so at the default rates a job that keeps writing never gets there; a subtask that receives no record for that long does.
+A `maxOpsPerSecond` near a thousand million can overflow without any pause, so do not set `Integer.MAX_VALUE` to mean no limit.
+
+No write is lost.
+If the stall outlasts the checkpoint timeout, the checkpoint that waits for the writes fails, and once Flink fails the job for it, the restart begins with a new rate limiter and replays the records.
+A job that tolerates failed checkpoints restarts later, and one without checkpointing waits the stall out unless it is restarted by hand.
+A lower `maxOpsPerSecond` makes the pause longer.
 
 ### The client library's pending-operation leak
 

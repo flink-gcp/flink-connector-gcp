@@ -40,7 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DefaultFirestoreDatabaseAccessFactoryTest {
 
     @Test
-    void unsetRatesLeaveTheLibrarysDefaultsInPlace() {
+    void unsetRatesKeepTheLibrarysStartAndGetACeiling() {
         ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
         try {
             BulkWriterOptions options =
@@ -49,7 +49,7 @@ class DefaultFirestoreDatabaseAccessFactoryTest {
 
             assertThat(options.getThrottlingEnabled()).isTrue();
             assertThat(options.getInitialOpsPerSecond()).isNull();
-            assertThat(options.getMaxOpsPerSecond()).isNull();
+            assertThat(options.getMaxOpsPerSecond()).isEqualTo(10_000d);
             assertThat(options.getExecutor()).isSameAs(executor);
         } finally {
             executor.shutdownNow();
@@ -57,7 +57,7 @@ class DefaultFirestoreDatabaseAccessFactoryTest {
     }
 
     @Test
-    void setRatesAndDisabledThrottlingReachTheLibrary() {
+    void setRatesReachTheLibraryAndDisabledThrottlingIsAConstantRate() {
         ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
         try {
             BulkWriterOptions throttled =
@@ -74,7 +74,46 @@ class DefaultFirestoreDatabaseAccessFactoryTest {
 
             assertThat(throttled.getInitialOpsPerSecond()).isEqualTo(20d);
             assertThat(throttled.getMaxOpsPerSecond()).isEqualTo(40d);
-            assertThat(unthrottled.getThrottlingEnabled()).isFalse();
+            // The library's own disabled throttling overflows from the first writes.
+            assertThat(unthrottled.getThrottlingEnabled()).isTrue();
+            assertThat(unthrottled.getInitialOpsPerSecond()).isEqualTo(20_000d);
+            assertThat(unthrottled.getMaxOpsPerSecond()).isEqualTo(20_000d);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void anInitialRateAboveTheDefaultCeilingRaisesIt() {
+        ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+        try {
+            BulkWriterOptions options =
+                    DefaultFirestoreDatabaseAccessFactory.bulkWriterOptions(
+                            FirestoreWriterOptions.builder().initialOpsPerSecond(15_000).build(),
+                            executor);
+
+            assertThat(options.getInitialOpsPerSecond()).isEqualTo(15_000d);
+            assertThat(options.getMaxOpsPerSecond()).isEqualTo(15_000d);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void aDeserializedRateWithoutThrottlingIsRefused() throws Exception {
+        FirestoreWriterOptions forged =
+                FirestoreWriterOptions.builder().throttlingEnabled(false).build();
+        Field field = FirestoreWriterOptions.class.getDeclaredField("maxOpsPerSecond");
+        field.setAccessible(true);
+        field.set(forged, 5);
+        ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+        try {
+            assertThatThrownBy(
+                            () ->
+                                    DefaultFirestoreDatabaseAccessFactory.bulkWriterOptions(
+                                            forged, executor))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("throttlingEnabled(true)");
         } finally {
             executor.shutdownNow();
         }

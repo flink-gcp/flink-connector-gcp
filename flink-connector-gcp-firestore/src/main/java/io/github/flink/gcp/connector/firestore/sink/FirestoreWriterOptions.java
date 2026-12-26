@@ -34,8 +34,8 @@ import java.util.Objects;
  *
  * <p>Set via {@link FirestoreSinkBuilder#writerOptions(FirestoreWriterOptions)}; optional — every
  * knob is defaulted, so {@link #defaults()} is equivalent to not setting options at all. An unset
- * rate leaves the client library's own default in place rather than restating it here, so a client
- * upgrade that retunes it is inherited.
+ * starting rate leaves the client library's own default in place rather than restating it here, so
+ * a client upgrade that retunes it is inherited.
  *
  * <h2>Throttling</h2>
  *
@@ -44,8 +44,8 @@ import java.util.Objects;
  * half every five minutes up to {@link Builder#maxOpsPerSecond(int)}. That is Firestore's own
  * 500/50/5 ramp-up guidance for new traffic, and each writer subtask ramps separately, so a sink
  * with parallelism {@code p} starts at {@code p} times the initial rate. Disabling throttling
- * removes the ramp; a database without the warm-up it paces may then answer a burst with {@code
- * RESOURCE_EXHAUSTED}, which the retries below absorb.
+ * removes the ramp and sends at up to 20,000 operations per second; a database without the warm-up
+ * it paces may then answer a burst with {@code RESOURCE_EXHAUSTED}, which the retries below absorb.
  *
  * <h2>Retries</h2>
  *
@@ -168,11 +168,11 @@ public final class FirestoreWriterOptions implements Serializable {
     }
 
     /**
-     * Returns the default options: the client library's throttling at its own rates, its own retry
-     * budgets and transport settings, at most {@value #DEFAULT_MAX_IN_FLIGHT_WRITES} unacknowledged
-     * writes and 64 MiB of them, and a job failure after {@value
-     * #DEFAULT_MAX_CONSECUTIVE_REJECTIONS} consecutive confirmed rejections under a dropping
-     * policy, and no order between writes to one document.
+     * Returns the default options: the client library's ramp-up from its own starting rate to
+     * 10,000 operations per second, its own retry budgets and transport settings, at most {@value
+     * #DEFAULT_MAX_IN_FLIGHT_WRITES} unacknowledged writes and 64 MiB of them, and a job failure
+     * after {@value #DEFAULT_MAX_CONSECUTIVE_REJECTIONS} consecutive confirmed rejections under a
+     * dropping policy, and no order between writes to one document.
      *
      * @return the default options
      */
@@ -180,7 +180,7 @@ public final class FirestoreWriterOptions implements Serializable {
         return DEFAULTS;
     }
 
-    /** Returns whether the client library throttles the writes it sends. */
+    /** Returns whether throttling is enabled. */
     public boolean isThrottlingEnabled() {
         return throttlingEnabled;
     }
@@ -191,7 +191,7 @@ public final class FirestoreWriterOptions implements Serializable {
         return initialOpsPerSecond;
     }
 
-    /** Returns the throttling rate ceiling, or {@code null} for the client library's default. */
+    /** Returns the throttling rate ceiling, or {@code null} for the sink's default. */
     @Nullable
     public Integer getMaxOpsPerSecond() {
         return maxOpsPerSecond;
@@ -384,8 +384,11 @@ public final class FirestoreWriterOptions implements Serializable {
         private Builder() {}
 
         /**
-         * Sets whether the client library throttles the writes it sends. Defaults to {@code true}.
-         * The two rates below can only be set while throttling is on.
+         * Sets whether the client library ramps the write rate up. Defaults to {@code true}. The
+         * two rates below can only be set while throttling is on.
+         *
+         * <p>Without it a writer subtask sends at up to 20,000 operations per second from the
+         * start. To send faster, keep throttling on and set both rates to the one you need.
          *
          * @param throttlingEnabled whether to throttle
          * @return this builder
@@ -413,7 +416,13 @@ public final class FirestoreWriterOptions implements Serializable {
 
         /**
          * Sets the rate, in operations per second per writer subtask, the throttle ramps up to.
-         * Defaults to no ceiling: the rate keeps rising by half every five minutes.
+         * Defaults to 10,000, or to the initial rate if that is higher.
+         *
+         * <p>The client library's rate limiter overflows after a pause of about 2,147,483,647
+         * divided by this rate, in seconds: some 60 hours at 10,000, and 6 hours at 100,000. It can
+         * then stop sending for up to as long again. A checkpoint that waits for those writes past
+         * its timeout fails, and a restart of the job clears the limiter. A rate near a thousand
+         * million can overflow without any pause.
          *
          * <p>A checkpoint waits for every write in flight, up to {@link #maxInFlightWrites(int)} of
          * them, so a low ceiling lengthens checkpoints: 250 writes at 5 per second take about 50

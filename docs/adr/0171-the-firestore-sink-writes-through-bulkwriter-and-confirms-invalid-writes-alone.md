@@ -26,8 +26,9 @@ limitations under the License.
   Standard-edition database refuses nested arrays), and 2026-10-24 by [#1895] (it stores them
   again), and 2026-10-27 by [#1556] (same-document order on opt-in, [ADR-0187]), and 2026-12-02 by [#2421]
   (the emulator stores nested arrays in `google-cloud-cli:594.0.1-emulators`), and 2026-12-26 by
-  [#1748] (google-cloud-firestore 3.56.0 fixes two of the three defects; the rate floor drops to 1)
-- Issues: [#1540], [#355], [#1556], [#1561], [#1606], [#1680], [#1706], [#1747], [#1748], [#1819], [#1895], [#2421]
+  [#1748] (google-cloud-firestore 3.56.0 fixes two of the three defects; the rate floor drops to 1) and by
+  [#2603] (the rate always has a ceiling)
+- Issues: [#1540], [#355], [#1556], [#1561], [#1606], [#1680], [#1706], [#1747], [#1748], [#1819], [#1895], [#2421], [#2603]
 - Modules: firestore (`sink`, `sink.writer`)
 - Current behavior: `docs/content/docs/connectors/datastream/firestore.md` § Sink, § Error handling
 
@@ -87,6 +88,20 @@ Read from its sources: a write is encoded before it is queued, the first batch o
 The batch size is set once, from the starting rate, so a starting rate below 20 keeps batches that small while the rate ramps up.
 Measured against the emulator, one run: with ceilings of 1, 5, 10 and 19, and with a starting rate of 5 with and without a higher ceiling, more writes than one second's rate were all answered, in 13 executor tasks each; after a refused `Short`, the next write and `flush()` completed; and thirteen documents of 900 KiB were split across batches.
 
+**Refinement, 2026-12-26 ([#2603]).** The rate limiter counts tokens in an `int`, reported as [googleapis/google-cloud-java#15693].
+Its refill computes `elapsed * rate / 1000`, narrows it, and adds it to the tokens left, so it overflows once `rate * (1 + seconds since the last refill)` reaches `2^31`, and refuses writes until the sum is positive again.
+Measured on the limiter of google-cloud-firestore 3.56.0 with the time passed in (3.55.0 is the same):
+
+| Rate | Result |
+|---|---|
+| No ceiling, starting rate 500 | no refusal 185 minutes in; about 31 refusals a minute at 190 and 240 minutes, each wait up to a second |
+| Throttling disabled in the library, which makes the rate `Integer.MAX_VALUE` | the same, from the first writes |
+| Ceiling 10,000 | sends after 59 idle hours; after 60 it sent the tokens it had left, then nothing for 59 hours |
+
+A real `BulkWriter` on the emulator, one run each, agreed: 10 writes of a 20-second run waited, up to 1,007 ms, with throttling disabled, and up to 1,003 ms with the limiter's start moved back four hours; none did with it moved back three.
+The stall ends when the narrowed sum comes round to positive again, so it shortens as the pause grows past that point: 23 hours after 96, none after 120 (computed).
+Nothing fails when the limiter refuses, so the writer sees only writes that are not answered.
+
 ## Decision
 
 ### The writer
@@ -95,6 +110,8 @@ Measured against the emulator, one run: with ceilings of 1, 5, 10 and 19, and wi
 - **The writer runs the mailbox model** of the Bigtable and Pub/Sub writers: completions re-dispatch onto the task mailbox, and all logical state stays on the task thread. It bounds unanswered writes by count (`maxInFlightWrites`, at most 500, the library's pending ceiling, default 250) and by size (`maxInFlightBytes`), and every pass of a wait that finds the mailbox empty asks the library to send, because a retry can join a batch after any earlier request to send. The default leaves half the library's slots for failed writes, so a burst of refusals does not force a `BulkWriter` replacement, and its ramp-up restart, per refusal.
 - **The writer asks the library to send before the bytes since the last send would pass 9 MiB**, a mebibyte under Firestore's documented 10 MiB request limit for the request's envelope. A write's bytes are the protobuf wire size of the `Write` the library sends for it, masks and preconditions included, computed from the values and held equal to the serialized message by a test; Firestore's storage-size formula was the first choice and was rejected on measurement: for 100,000 boolean fields of one to four characters the formula gives 552,064 bytes and the serialized `Write` 1,152,062, about 2.09 times (measured in self-review, 2026-09-27). A first-attempt batch never spans a send, so none grows past the budget; a retried write rejoins a later batch outside the count, where the library's own 10 MiB cap bounds the request since 3.56.0. That cap would bound first attempts too; the budget stays, because it keeps the margin under the documented limit in the connector rather than in a constant internal to the library.
 - **Neither throttle rate may be below 1**: at a rate of zero the library would never send (revised 2026-12-26, [#1748]). The floor was 20, the library's batch size, until the library fixed the throttle defect, its only reason. A low ceiling lengthens checkpoints, which wait for every write in flight, and the docs say so rather than the options refusing it.
+- **The library is always given a rate ceiling** ([#2603]): 10,000 operations per second when `maxOpsPerSecond` is unset, or the starting rate if that is higher. `throttlingEnabled(false)` is a constant 20,000, not the library's own switch. At these rates the limiter never overflows under steady traffic; a rate the user sets near 10^9 still can. The two values are a trade between speed and the pause they survive: 59 hours, and 29 hours, which covers a day's pause and is a rate that 500 writes in flight reach only if Firestore answers within 25 ms.
+- **A pause past that is left to the job's restart** ([#2603]). If the stall outlasts the checkpoint timeout, the checkpoint that waits for the unanswered writes fails, and the restart builds a new limiter and replays the records.
 - **The writer replaces its `BulkWriter` before a submission could reach the pending ceiling**, counting the slots its failed writes hold, and only once nothing is in flight. A fresh `BulkWriter` restarts the throttle's ramp-up, which `bulkWritersReplaced` counts.
 - **`FirestoreWrite` rejects, when the write is built, every value the library would refuse**, so such a value is a routed serialization failure naming its field rather than a synchronous refusal; one that still reaches the writer fails the job. It accepts `null`, `String`, `Long` and `Integer`, `Double` and `Float`, `Boolean`, `Timestamp`, `Date` and `Instant`, `GeoPoint`, `Blob` of subtype 0, `VectorValue`, `FirestoreDocumentReference`, `List`, and `Map` with non-empty `String` keys, nested no deeper than the library's recursion bound. Until 3.56.0, rejecting what the library would refuse also kept the synchronous-refusal defect unreachable; the defect was never a reason to reject a value the library encodes (revised 2026-10-11, [#1747]; until then the accepted values were a closed list). An `Integer`, a `Float`, a `Date` and an `Instant` are converted when the write is built to the `Long`, `Double` and `Timestamp` they are sent as: the write then holds only types the request-size accounting already counts, and no mutable `Date` travels in an immutable write. The conversion is also the only way a `Date` before the epoch that is not a whole second is written correctly: the library sends one with negative `nanos`, which the emulator refuses with `INVALID_ARGUMENT` (measured 2026-10-11 on `587.0.0-emulators` and `588.0.0-emulators`; [googleapis/google-cloud-java#14635]). A `java.sql.Timestamp` keeps its nanoseconds, through `Math.floorDiv` rather than `Timestamp.of(java.sql.Timestamp)`, which returns a time one second late for a value less than a second before the epoch ([googleapis/google-cloud-java#14636]). A `VectorValue` is passed through: it is immutable and serializable, and the request-size accounting counts the reserved map the library sends it as. `FirestoreDocumentReference` joined on 2026-10-03 ([#1606]): it is a connector-owned, serializable document path that the writer replaces, at any depth, with a `DocumentReference` of its own client just before the write reaches `BulkWriter`, because the library's `DocumentReference` cannot travel in a serializable write. The replacement is not optional: the library encodes an object of a class it does not know as a bean (`CustomClassMapper`, google-cloud-firestore 3.49.0), so an unreplaced reference would be stored as a map with a `documentPath` field, without an error; `FirestoreWriterITCase` reads each operation's reference back as a `DocumentReference`. The subtype restriction dates from 2026-10-03: google-cloud-firestore 3.49.0, adopted with libraries-bom 26.90.0, made BSON binary `Blob`s of other subtypes constructible, and the library encodes them as a reserved map that the request-size accounting does not count ([#1589]).
 - **Every field name is literal in every operation**; `update` goes through the `FieldPath` overload, so `a.b` never means a path in one operation and a name in another.
@@ -124,12 +141,13 @@ The public types enter at `@PublicEvolving` (ADR-0170).
 
 - An `INVALID_ARGUMENT` costs one solo round trip per write of the refused request, sequentially on the task thread. A stream whose data is broken wholesale therefore slows to one write per round trip until `maxConsecutiveRejections` or the default `failJob()` handler stops it.
 - Under the default `failJob()` handler, a stream of creates or conditional writes fails again on each restart whose replay reaches a write already applied. The docs say so beside the replay table.
-- The remaining defect's workaround is held by `BulkWriterDefectsITCase`, which fails when a library release fixes the defect, so the workaround is re-examined rather than kept on faith. The same test holds the two fixes of 3.56.0: the rate floor of 1 rests on one of them.
+- The workarounds of the two remaining defects are held by `BulkWriterDefectsITCase`, which fails when a library release fixes either, so its workaround is re-examined rather than kept on faith. The same test holds the two fixes of 3.56.0: the rate floor of 1 rests on one of them.
 - The three defects are reported upstream as [googleapis/google-cloud-java#14630], [#14631][googleapis/google-cloud-java#14631] and [#14632][googleapis/google-cloud-java#14632], without fix pull requests: the owner's decision of 2026-10-11 ([#1561]), because the pull requests counted above were still unmerged. A failure of `BulkWriterDefectsITCase`, not the issues, is what reports a fix, since a BOM bump that brings one fails it.
 - The emulator enforces no request size, and the service applied a request over the limit when measured, so the 9 MiB budget has been exercised against no refusal.
 
 ## Alternatives declined
 
+- **Replacing the `BulkWriter` after a long pause** ([#2603]). It would spare the job one checkpoint timeout and one restart, in a case that takes days of silence at the default, and the writer would carry a clock and a second reason to replace for it.
 - **A hand-rolled `BatchWrite` batcher on Apache Beam's `RpcQosOptions` shape** (batches of up to 500, adaptive sizing and throttling). Google's guidance for bulk entry is a bulk writer or parallel individual writes, and `BulkWriter` brings the ramp-up and retry schedule with it; Beam was read as a design reference only. Reopen if the library's 20-write batches measure as the throughput ceiling in the gated suite.
 - **Solo confirmation through a single-write `Commit`** instead of the same `BulkWriter`. A `Commit` has its own retry settings and bypasses the throttle, and the confirmation should answer through the same RPC the write first failed on.
 - **Solo confirmation for every routed status.** `ALREADY_EXISTS` and `FAILED_PRECONDITION` are answered for the write in the measurement, and confirming them would cost one round trip per replayed create after every restart.
@@ -157,6 +175,8 @@ The public types enter at `@PublicEvolving` (ADR-0170).
 [#1819]: https://github.com/flink-gcp/flink-connector-gcp/issues/1819
 [#1895]: https://github.com/flink-gcp/flink-connector-gcp/issues/1895
 [#2421]: https://github.com/flink-gcp/flink-connector-gcp/issues/2421
+[#2603]: https://github.com/flink-gcp/flink-connector-gcp/issues/2603
+[googleapis/google-cloud-java#15693]: https://github.com/googleapis/google-cloud-java/issues/15693
 [googleapis/google-cloud-java#14630]: https://github.com/googleapis/google-cloud-java/issues/14630
 [googleapis/google-cloud-java#14631]: https://github.com/googleapis/google-cloud-java/issues/14631
 [googleapis/google-cloud-java#14632]: https://github.com/googleapis/google-cloud-java/issues/14632
