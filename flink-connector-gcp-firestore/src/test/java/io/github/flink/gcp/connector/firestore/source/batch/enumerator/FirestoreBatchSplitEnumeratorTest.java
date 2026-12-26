@@ -55,7 +55,7 @@ class FirestoreBatchSplitEnumeratorTest {
                 new FirestoreBatchSplitEnumerator(context, config(), planner, null);
         context.registerReader(0);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         for (int i = 0; i < 3; i++) {
             enumerator.handleSplitRequest(0, "localhost");
@@ -95,7 +95,7 @@ class FirestoreBatchSplitEnumeratorTest {
                         new FirestoreBatchEnumeratorState(true, List.of(held)));
         context.registerReader(0);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 
@@ -117,7 +117,7 @@ class FirestoreBatchSplitEnumeratorTest {
                         new FirestoreBatchEnumeratorState(true, Collections.emptyList()));
         context.registerReader(0);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 
@@ -137,7 +137,7 @@ class FirestoreBatchSplitEnumeratorTest {
                                 new IllegalStateException("permission denied")),
                         null);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         assertThatThrownBy(context::runAsyncCalls)
                 .isInstanceOf(FlinkRuntimeException.class)
@@ -169,7 +169,7 @@ class FirestoreBatchSplitEnumeratorTest {
         context.registerReader(0);
 
         assertThat(enumerator.snapshotState(1L).isPlanned()).isFalse();
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 

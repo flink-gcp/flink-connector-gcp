@@ -324,7 +324,7 @@ class RowRangeSplitPlannerTest {
     void estimatesARangeStartingExactlyAtABoundaryAgainstTheSectionThatBoundaryOpens() {
         // A range whose start is a sampled key lies in the section that *begins* there, not in the
         // one that ends there. Getting this off by one is invisible in the splits and wrong in the
-        // only number that reports a skewed table before the job runs.
+        // only number that reports a skewed table before any split is read.
         List<PlannedSplit> planned =
                 RowRangeSplitPlanner.plan(
                         Collections.singletonList(range("m", "z")),

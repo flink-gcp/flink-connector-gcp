@@ -66,7 +66,7 @@ class SpannerBatchReadSplitEnumeratorTest {
 
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> enumerator =
                 enumerator(context, planner, null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(planner.plans()).isEqualTo(1);
@@ -97,7 +97,7 @@ class SpannerBatchReadSplitEnumeratorTest {
 
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> enumerator =
                 enumerator(context, planner, null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(enumerator.snapshotState(1L).getPendingSplits())
@@ -121,7 +121,7 @@ class SpannerBatchReadSplitEnumeratorTest {
 
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> enumerator =
                 enumerator(context, planner, restored)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             // A second plan would open a second batch transaction, at a second timestamp, and hand
@@ -143,7 +143,7 @@ class SpannerBatchReadSplitEnumeratorTest {
                         context,
                         planner,
                         new SpannerBatchReadEnumeratorState(false, Collections.emptyList()))) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(planner.plans()).isEqualTo(1);
@@ -167,7 +167,7 @@ class SpannerBatchReadSplitEnumeratorTest {
                                         .dataBoostEnabled(true)
                                         .rpcPriority(SpannerRpcPriority.LOW),
                         null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(planner.bounds())
@@ -192,7 +192,7 @@ class SpannerBatchReadSplitEnumeratorTest {
 
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> enumerator =
                 enumerator(context, planner, null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(planner.priorities()).containsExactly("null");
@@ -207,7 +207,7 @@ class SpannerBatchReadSplitEnumeratorTest {
 
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> enumerator =
                 enumerator(context, planner, null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
 
             assertThatThrownBy(context::runAsyncCalls)
                     .isInstanceOf(FlinkRuntimeException.class)
@@ -226,7 +226,7 @@ class SpannerBatchReadSplitEnumeratorTest {
 
         SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> enumerator =
                 enumerator(context, planner, null);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.close();
 
@@ -243,7 +243,7 @@ class SpannerBatchReadSplitEnumeratorTest {
 
         SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> enumerator =
                 enumerator(context, planner, null);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         assertThatThrownBy(enumerator::close)
                 .isInstanceOf(IOException.class)
@@ -259,7 +259,7 @@ class SpannerBatchReadSplitEnumeratorTest {
 
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> enumerator =
                 enumerator(context, planner, null)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
             enumerator.handleSplitRequest(0, null);
             enumerator.addSplitsBack(
@@ -284,7 +284,7 @@ class SpannerBatchReadSplitEnumeratorTest {
                         context,
                         planner,
                         new SpannerBatchReadEnumeratorState(true, Collections.emptyList()))) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(context.counter(SpannerMetricNames.READS_PLANNED)).isZero();

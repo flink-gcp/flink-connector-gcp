@@ -52,13 +52,13 @@ class FirestoreBatchSourcePlannerLifecycleTest {
         FakeSplitEnumeratorContext<QuerySplit> firstContext = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<QuerySplit, FirestoreBatchEnumeratorState> first =
                 source.createEnumerator(firstContext)) {
-            first.start();
+            firstContext.startAndRequestPlan(first);
             firstContext.runAsyncCalls();
         }
         FakeSplitEnumeratorContext<QuerySplit> context = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<QuerySplit, FirestoreBatchEnumeratorState> second =
                 source.createEnumerator(context)) {
-            second.start();
+            context.startAndRequestPlan(second);
             context.runAsyncCalls();
 
             assertThat(second.snapshotState(1L).isPlanned())
@@ -81,7 +81,7 @@ class FirestoreBatchSourcePlannerLifecycleTest {
                 source.restoreEnumerator(
                         context,
                         new FirestoreBatchEnumeratorState(true, Collections.emptyList()))) {
-            restored.start();
+            context.startAndRequestPlan(restored);
             context.runAsyncCalls();
         }
 

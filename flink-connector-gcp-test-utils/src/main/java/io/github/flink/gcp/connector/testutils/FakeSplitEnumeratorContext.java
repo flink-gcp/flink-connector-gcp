@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.connector.source.ReaderInfo;
 import org.apache.flink.api.connector.source.SourceEvent;
 import org.apache.flink.api.connector.source.SourceSplit;
+import org.apache.flink.api.connector.source.SplitEnumerator;
 import org.apache.flink.api.connector.source.SplitEnumeratorContext;
 import org.apache.flink.api.connector.source.SplitsAssignment;
 import org.apache.flink.metrics.Gauge;
@@ -94,6 +95,19 @@ public final class FakeSplitEnumeratorContext<SplitT extends SourceSplit>
     /** Drops a reader, as the coordinator does when its last attempt goes away. */
     public void unregisterReader(int subtaskId) {
         registeredReaders.remove(subtaskId);
+    }
+
+    /**
+     * Starts an enumerator and sends it one split request, which is what makes a pull-assignment
+     * enumerator plan.
+     *
+     * <p>The request comes from a subtask that is not registered, as from a reader that failed
+     * after it asked. {@link #runAsyncCalls()} then makes the plan all the same, and none of its
+     * splits is assigned, so a test finds them all unassigned.
+     */
+    public void startAndRequestPlan(SplitEnumerator<SplitT, ?> enumerator) {
+        enumerator.start();
+        enumerator.handleSplitRequest(parallelism, "localhost");
     }
 
     /** Returns a copy: a caller that fed this straight back in would otherwise mutate it. */

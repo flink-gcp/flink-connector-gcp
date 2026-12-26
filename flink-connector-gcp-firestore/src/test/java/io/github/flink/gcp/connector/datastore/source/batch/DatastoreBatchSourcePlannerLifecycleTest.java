@@ -50,13 +50,13 @@ class DatastoreBatchSourcePlannerLifecycleTest {
         FakeSplitEnumeratorContext<QuerySplit> firstContext = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<QuerySplit, DatastoreBatchEnumeratorState> first =
                 source.createEnumerator(firstContext)) {
-            first.start();
+            firstContext.startAndRequestPlan(first);
             firstContext.runAsyncCalls();
         }
         FakeSplitEnumeratorContext<QuerySplit> context = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<QuerySplit, DatastoreBatchEnumeratorState> second =
                 source.createEnumerator(context)) {
-            second.start();
+            context.startAndRequestPlan(second);
             context.runAsyncCalls();
 
             assertThat(second.snapshotState(1L).isPlanned())
@@ -79,7 +79,7 @@ class DatastoreBatchSourcePlannerLifecycleTest {
                 source.restoreEnumerator(
                         context,
                         new DatastoreBatchEnumeratorState(true, Collections.emptyList()))) {
-            restored.start();
+            context.startAndRequestPlan(restored);
             context.runAsyncCalls();
         }
 
@@ -109,7 +109,7 @@ class DatastoreBatchSourcePlannerLifecycleTest {
         FakeSplitEnumeratorContext<QuerySplit> created = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<QuerySplit, DatastoreBatchEnumeratorState> enumerator =
                 source.createEnumerator(created)) {
-            enumerator.start();
+            created.startAndRequestPlan(enumerator);
             created.runAsyncCalls();
             assertThat(enumerator.snapshotState(1L).isPlanned())
                     .as("the created enumerator planned without calling the tracing supplier")
@@ -119,7 +119,7 @@ class DatastoreBatchSourcePlannerLifecycleTest {
         try (SplitEnumerator<QuerySplit, DatastoreBatchEnumeratorState> enumerator =
                 source.restoreEnumerator(
                         restored, new DatastoreBatchEnumeratorState(false, List.of()))) {
-            enumerator.start();
+            restored.startAndRequestPlan(enumerator);
             restored.runAsyncCalls();
             assertThat(enumerator.snapshotState(1L).isPlanned())
                     .as("the restored enumerator planned without calling the tracing supplier")

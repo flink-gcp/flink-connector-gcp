@@ -254,7 +254,7 @@ class BigQuerySourceBuilderTest {
                     new FakeSplitEnumeratorContext<>(1);
             try (SplitEnumerator<ReadStreamSplit, BigQueryReadEnumeratorState> enumerator =
                     InstantiationUtil.clone(source).restoreEnumerator(context, beforePlanning)) {
-                enumerator.start();
+                context.startAndRequestPlan(enumerator);
                 assertThatThrownBy(context::runAsyncCalls)
                         .hasRootCauseInstanceOf(IOException.class)
                         .hasRootCauseMessage(
@@ -277,7 +277,7 @@ class BigQuerySourceBuilderTest {
 
         try (SplitEnumerator<ReadStreamSplit, BigQueryReadEnumeratorState> enumerator =
                 source.restoreEnumerator(context, initialized)) {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             context.runAsyncCalls();
 
             assertThat(enumerator.snapshotState(1L).isInitialized()).isTrue();

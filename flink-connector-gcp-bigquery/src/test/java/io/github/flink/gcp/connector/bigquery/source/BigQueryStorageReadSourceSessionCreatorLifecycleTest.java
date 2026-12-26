@@ -70,14 +70,14 @@ class BigQueryStorageReadSourceSessionCreatorLifecycleTest {
                 new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<ReadStreamSplit, BigQueryReadEnumeratorState> first =
                 source.createEnumerator(firstContext)) {
-            first.start();
+            firstContext.startAndRequestPlan(first);
             firstContext.runAsyncCalls();
         }
 
         FakeSplitEnumeratorContext<ReadStreamSplit> context = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<ReadStreamSplit, BigQueryReadEnumeratorState> second =
                 source.createEnumerator(context)) {
-            second.start();
+            context.startAndRequestPlan(second);
             context.runAsyncCalls();
 
             assertThat(second.snapshotState(1L).isInitialized())
@@ -133,7 +133,7 @@ class BigQueryStorageReadSourceSessionCreatorLifecycleTest {
                 new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<ReadStreamSplit, BigQueryReadEnumeratorState> first =
                 source.createEnumerator(firstContext)) {
-            first.start();
+            firstContext.startAndRequestPlan(first);
             firstContext.runAsyncCalls();
         }
 
@@ -146,7 +146,7 @@ class BigQueryStorageReadSourceSessionCreatorLifecycleTest {
         FakeSplitEnumeratorContext<ReadStreamSplit> context = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<ReadStreamSplit, BigQueryReadEnumeratorState> restored =
                 source.restoreEnumerator(context, initialized)) {
-            restored.start();
+            context.startAndRequestPlan(restored);
             context.runAsyncCalls();
 
             assertThat(restored.snapshotState(1L).isInitialized())

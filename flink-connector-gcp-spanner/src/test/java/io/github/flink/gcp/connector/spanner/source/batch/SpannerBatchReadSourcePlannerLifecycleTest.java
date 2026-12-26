@@ -60,14 +60,14 @@ class SpannerBatchReadSourcePlannerLifecycleTest {
                 new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> first =
                 source.createEnumerator(firstContext)) {
-            first.start();
+            firstContext.startAndRequestPlan(first);
             firstContext.runAsyncCalls();
         }
 
         FakeSplitEnumeratorContext<BatchReadSplit> context = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> second =
                 source.createEnumerator(context)) {
-            second.start();
+            context.startAndRequestPlan(second);
             context.runAsyncCalls();
 
             assertThat(second.snapshotState(1L).isPlanned())
@@ -120,7 +120,7 @@ class SpannerBatchReadSourcePlannerLifecycleTest {
                 new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> first =
                 source.createEnumerator(firstContext)) {
-            first.start();
+            firstContext.startAndRequestPlan(first);
             firstContext.runAsyncCalls();
         }
 
@@ -135,7 +135,7 @@ class SpannerBatchReadSourcePlannerLifecycleTest {
         FakeSplitEnumeratorContext<BatchReadSplit> context = new FakeSplitEnumeratorContext<>(1);
         try (SplitEnumerator<BatchReadSplit, SpannerBatchReadEnumeratorState> restored =
                 source.restoreEnumerator(context, planned)) {
-            restored.start();
+            context.startAndRequestPlan(restored);
             context.runAsyncCalls();
 
             assertThat(restored.snapshotState(1L).getPendingSplits())

@@ -49,6 +49,13 @@ import java.util.Set;
  * subtask that could be reading another. A request that arrives before the plan exists is parked
  * and served, in arrival order, as soon as it does.
  *
+ * <p>The first such request is also what starts the planning call; {@link #start()} plans nothing.
+ * A checkpoint taken after every subtask of a bounded source finished holds no enumerator state for
+ * it, so a failover that restores such a checkpoint gives Flink nothing to restore the enumerator
+ * from: it creates a new one and starts it (measured on Flink 1.20.6 and 2.2.1). The subtasks are
+ * restored as finished and request nothing, so a plan made in {@link #start()} would spend the
+ * planning call, a billed query for one connector, on splits nobody reads.
+ *
  * <p>The enumerator keeps <em>no</em> record of which subtask holds which split. Its whole state is
  * a queue of unassigned splits and the flag saying the plan exists, and every question a ledger
  * would answer is answered instead by what this class is handed — a request, or a returned split.
@@ -119,6 +126,9 @@ public abstract class PullAssignmentSplitEnumerator<SplitT extends SourceSplit, 
 
     private boolean planned;
 
+    /** Whether the planning call was made, so that only the first request makes it. */
+    private boolean planningStarted;
+
     /**
      * Written by {@link #close()}, usually on Flink's closer thread, read by the completion
      * handler.
@@ -170,12 +180,8 @@ public abstract class PullAssignmentSplitEnumerator<SplitT extends SourceSplit, 
     @Override
     public final void start() {
         registerMetrics();
-        if (restore()) {
-            planned = true;
-            return;
-        }
-        onPlanningStarted();
-        context.callAsync(planFailures.observing(this::plan), this::onPlanCompleted);
+        // Without a restored plan, the first split request starts the planning call.
+        planned = restore();
     }
 
     /**
@@ -196,9 +202,9 @@ public abstract class PullAssignmentSplitEnumerator<SplitT extends SourceSplit, 
     /**
      * Plans the source's splits.
      *
-     * <p>Runs <em>off</em> the coordinator thread, once, and only when nothing was restored. Its
-     * result reaches {@link #onPlanned(Object)}; a failure fails the job with the message this
-     * enumerator was built with.
+     * <p>Runs <em>off</em> the coordinator thread, once, and only when nothing was restored and a
+     * reader asked for a split. Its result reaches {@link #onPlanned(Object)}; a failure fails the
+     * job with the message this enumerator was built with.
      *
      * @return whatever the connector plans from
      * @throws Exception if the planning call fails
@@ -210,7 +216,7 @@ public abstract class PullAssignmentSplitEnumerator<SplitT extends SourceSplit, 
      *
      * <p>An implementation adds the planned splits with {@link #addPlannedSplits(Collection)},
      * keeps whatever its checkpointed state needs, and reports the plan — which is the only place a
-     * skewed or unexpectedly small plan shows itself before the job runs.
+     * skewed or unexpectedly small plan shows itself before any split is read.
      *
      * @param plan what {@link #plan()} answered with
      */
@@ -332,12 +338,22 @@ public abstract class PullAssignmentSplitEnumerator<SplitT extends SourceSplit, 
     @Override
     public final void handleSplitRequest(int subtaskId, @Nullable String requesterHostname) {
         if (!planned) {
+            if (closed) {
+                // Flink closes the enumerator while requests may still be queued on the
+                // coordinator thread, and a plan made now would be paid for and dropped.
+                return;
+            }
             log.info(
                     "Source subtask {} asked for a {} before the source was planned; it waits for"
                             + " the plan.",
                     subtaskId,
                     splitNoun);
             awaitingPlan.add(subtaskId);
+            if (!planningStarted) {
+                planningStarted = true;
+                onPlanningStarted();
+                context.callAsync(planFailures.observing(this::plan), this::onPlanCompleted);
+            }
             return;
         }
         serve(subtaskId);

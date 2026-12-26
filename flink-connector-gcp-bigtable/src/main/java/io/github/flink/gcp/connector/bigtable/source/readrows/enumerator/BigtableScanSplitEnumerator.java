@@ -156,7 +156,8 @@ public class BigtableScanSplitEnumerator
     }
 
     /**
-     * Reports the plan, which is the only place a skewed table shows itself before the job runs.
+     * Reports the plan, which is the only place a skewed table shows itself before any split is
+     * read.
      *
      * <p>An empty sample list is called out by name, because a reader of the log has to be able to
      * tell "the service offered no boundaries" from "planning went wrong". These are the raw

@@ -17,10 +17,10 @@ limitations under the License.
 # ADR-0083: The pull-assignment split enumerator is one base class, parameterised by the planning step
 
 - Status: Accepted
-- Date: 2026-08-10 ([#452])
-- Issues: [#452], [#390], [#216]
-- Modules: base, bigquery, bigtable
-- Current behavior: unchanged — no user-visible behaviour, option or metric name moves with this
+- Date: 2026-08-10 ([#452]); revised by [#2583] (2026-12-23)
+- Issues: [#452], [#390], [#216], [#2583]
+- Modules: base, bigquery, bigtable, spanner, firestore
+- Current behavior: the DataStream connectors overview, § When a bounded source plans
 
 ## Context
 
@@ -144,6 +144,40 @@ data loss bug in reader split handling". Writing it a third time was the cost wo
   happens in production — so a split that shared the queue and duplicated the guard would have
   shared the easy half.
 
+## Revision: the first split request starts the planning call (2026-12-23)
+
+`start()` no longer plans. It restores a checkpointed plan if there is one; otherwise the first
+split request makes the planning call ([#2583]).
+
+**Why.** A checkpoint taken after every subtask of a bounded source finished holds no enumerator
+state for it. A global failover that restores such a checkpoint therefore creates a new enumerator
+rather than restoring one, and starts it, while the source's subtasks are restored as finished and
+request nothing. Planning in `start()` then spent the call for nobody: for the BigQuery query
+source, a query job and a read session. A planning failure also failed a job whose source had
+nothing left to read.
+
+**Measured** on Flink 1.20.6 and 2.2.1 (2026-12-23), with a bounded source beside one that
+does not finish, and a deliberate global failure after the bounded one finished: that source got
+`createEnumerator` and `start()`, and neither `addReader` nor `handleSplitRequest`.
+`PullAssignmentFinishedSourceITCase` holds the outcome on every version the build runs on: a second
+enumerator is created and started, not restored, and it plans nothing.
+
+**What it relies on.** Each of the five readers requests a split when it starts with none, so every
+source with work left to plan sends a request.
+
+**What it costs.** Planning starts once the first reader runs rather than while the job is being
+deployed, so the first record can come later by up to the time the planning call used to overlap
+with the deployment. In exchange, a job still waiting for its slots plans nothing yet.
+
+Declined:
+
+- **Planning when the first reader registers** (`addReader`). It avoids the wasted plan as well, but
+  a registration is not a demand for a split, and the enumerator already parks the requests that
+  arrive before the plan.
+- **Telling a finished source apart in `start()`.** Flink gives the enumerator nothing to tell it by:
+  a fresh start and this restore both call `createEnumerator` with the same arguments.
+
+[#2583]: https://github.com/flink-gcp/flink-connector-gcp/issues/2583
 [#35]: https://github.com/flink-gcp/flink-connector-gcp/issues/35
 [#216]: https://github.com/flink-gcp/flink-connector-gcp/issues/216
 [#221]: https://github.com/flink-gcp/flink-connector-gcp/issues/221

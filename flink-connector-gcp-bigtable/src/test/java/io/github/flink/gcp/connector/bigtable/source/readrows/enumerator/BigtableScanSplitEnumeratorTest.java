@@ -84,7 +84,7 @@ class BigtableScanSplitEnumeratorTest {
         context.registerReader(0);
         context.registerReader(1);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
         enumerator.handleSplitRequest(1, "localhost");
@@ -104,7 +104,7 @@ class BigtableScanSplitEnumeratorTest {
                         ScriptedRowKeySampler.answering(
                                 sample("c", 100), sample("m", 200), sample("t", 300)));
         context.registerReader(0);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
 
         for (int i = 0; i < 5; i++) {
@@ -135,7 +135,7 @@ class BigtableScanSplitEnumeratorTest {
                 new BigtableScanSplitEnumerator(context, config(), sampler, restored);
         context.registerReader(0);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 
@@ -161,7 +161,7 @@ class BigtableScanSplitEnumeratorTest {
                         new BigtableScanEnumeratorState(true, Collections.emptyList()));
         context.registerReader(0);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 
@@ -179,7 +179,7 @@ class BigtableScanSplitEnumeratorTest {
                         ScriptedRowKeySampler.failingWith(
                                 new IllegalStateException("permission denied")));
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         // Not softened into a single unsplit plan: that would read the whole table on one subtask
         // for reasons nothing reports.
@@ -201,7 +201,7 @@ class BigtableScanSplitEnumeratorTest {
                                 new IllegalStateException("permission denied")),
                         null);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
 
         assertThatThrownBy(context::runAsyncCalls)
                 .hasMessageContaining(
@@ -217,7 +217,7 @@ class BigtableScanSplitEnumeratorTest {
         ScriptedRowKeySampler sampler = ScriptedRowKeySampler.answering();
         BigtableScanSplitEnumerator enumerator = enumerator(context, sampler);
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         enumerator.close();
 
         assertThat(sampler.closeCalls()).isEqualTo(1);
@@ -231,7 +231,7 @@ class BigtableScanSplitEnumeratorTest {
         ExecutorService executor = Executors.newSingleThreadExecutor();
 
         try {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             Future<?> planning = executor.submit(context::runAsyncCalls);
             sampler.awaitStarted();
 
@@ -260,7 +260,7 @@ class BigtableScanSplitEnumeratorTest {
         ExecutorService executor = Executors.newSingleThreadExecutor();
 
         try {
-            enumerator.start();
+            context.startAndRequestPlan(enumerator);
             Future<?> planning = executor.submit(context::runAsyncCalls);
             sampler.awaitStarted();
 
@@ -286,7 +286,7 @@ class BigtableScanSplitEnumeratorTest {
         BigtableScanSplitEnumerator enumerator =
                 enumerator(context, ScriptedRowKeySampler.answering(sample("m", 100)));
         context.registerReader(0);
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
 
@@ -310,7 +310,7 @@ class BigtableScanSplitEnumeratorTest {
 
         assertThat(enumerator.snapshotState(1L).isPlanned()).isFalse();
 
-        enumerator.start();
+        context.startAndRequestPlan(enumerator);
         context.runAsyncCalls();
         enumerator.handleSplitRequest(0, "localhost");
         BigtableScanEnumeratorState state = enumerator.snapshotState(2L);

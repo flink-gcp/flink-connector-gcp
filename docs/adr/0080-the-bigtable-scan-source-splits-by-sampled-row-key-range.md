@@ -286,7 +286,7 @@ A constrained 192 MiB child-JVM test reads 384 generated 256 KiB rows while hold
 - **A size-weighted planner**, cutting sections into equal byte budgets. The offsets are
   approximate and describe sections rather than rows, and a split finer than a tablet buys nothing
   the service will honour. The estimates are logged once and dropped instead, which is what surfaces
-  a skewed table before the job runs.
+  a skewed table before any split is read.
 - **A per-record last-in-split envelope**, so a reader could know a range had ended without a
   further call. It would put a field in every record to save one empty read per split.
 - **A single-split fallback when sampling fails.** The client has already retried the transient
