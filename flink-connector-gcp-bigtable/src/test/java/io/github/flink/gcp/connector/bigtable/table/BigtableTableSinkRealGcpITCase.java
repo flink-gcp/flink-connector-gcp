@@ -203,7 +203,7 @@ class BigtableTableSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
     void writesThroughTheProductionClientPath() throws Exception {
         TableDestination table = createTable("table-sink");
         TableEnvironment tEnv = tableEnvironment();
-        tEnv.executeSql(ddl("table-sink"));
+        tEnv.executeSql(ddl("table-sink", "sink.insert-only-input-mode", "insert-only"));
 
         tEnv.executeSql("INSERT INTO bt VALUES ('r1', ROW('alice', CAST(7 AS BIGINT)))").await();
 
@@ -219,7 +219,13 @@ class BigtableTableSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
         TableDestination table = createTable("table-sink-app-profile");
         createSingleClusterAppProfile(APP_PROFILE);
         TableEnvironment tEnv = tableEnvironment();
-        tEnv.executeSql(ddl("table-sink-app-profile", "sink.app-profile-id", APP_PROFILE));
+        tEnv.executeSql(
+                ddl(
+                        "table-sink-app-profile",
+                        "sink.app-profile-id",
+                        APP_PROFILE,
+                        "sink.insert-only-input-mode",
+                        "insert-only"));
 
         tEnv.executeSql("INSERT INTO bt VALUES ('r1', ROW('alice', CAST(7 AS BIGINT)))").await();
 
@@ -275,7 +281,9 @@ class BigtableTableSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
                                 "sink.app-profile-id",
                                 "no-such-profile",
                                 "sink.create-disposition",
-                                createDisposition));
+                                createDisposition,
+                                "sink.insert-only-input-mode",
+                                "insert-only"));
         if (createDisposition.equals("create-if-needed")) {
             // The factory refuses create-if-needed without a rule for the families it creates.
             options.addAll(List.of("sink.table-create.gc-rule.max-versions", "1"));

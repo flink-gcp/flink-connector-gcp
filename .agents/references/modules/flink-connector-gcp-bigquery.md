@@ -292,9 +292,11 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
 - The sink writes an Iceberg managed table as an ordinary existing table: do not add a
   `biglakeConfiguration` check, a per-method refusal or Iceberg creation without engaging ADR-0202.
   Every path the service refuses (truncating or `WRITE_EMPTY` loads, schema update options, the
-  overflow copy and query, change data capture) fails with the service's own message.
-- `BigQueryIcebergManagedTableRealGcpITCase` asserts two of those refusals; when one fails because
-  the write went through, the service changed, and the docs table and ADR-0202 change with it.
+  overflow copy and query) fails with the service's own message. Change data capture was refused
+  on 2026-11-07 and accepted on 2026-12-26 (#2611).
+- `BigQueryIcebergManagedTableRealGcpITCase` asserts the truncating-load refusal and that change
+  data capture applies upserts and deletes by sequence number; when either changes, the service
+  changed, and the docs table and ADR-0202 change with it.
 
 ## Encryption keys (`docs/adr/0203`)
 
