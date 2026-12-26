@@ -401,7 +401,7 @@ The [configuration reference]({{< relref "docs/reference/firestore" >}}#firestor
 
 ## Delivery guarantee
 
-A scan restored from a checkpoint resumes each split just after the last document it passed, at the same read time, without reading a document twice or skipping one; a job that restarts before its first checkpoint plans again, at a new read time unless `scan.read-time` is set.
+A scan restored from a checkpoint resumes each split just after the last document it passed, at the same read time, without reading a document twice or skipping one; if a failover rebuilds the split enumerator before a checkpoint has recorded the plan — none has completed, or only ones taken before planning finished — the read is planned again, at a new read time unless `scan.read-time` is set.
 
 The sink is at-least-once: it waits for every write it has sent at each checkpoint, and a restart replays the records after the last completed one.
 With a PRIMARY KEY, `merge`, `replace` and a delete are idempotent, so a replayed row writes the same document again; an `update` replayed after something outside the job deleted the document fails the job, and fails again after each restart until the document exists.

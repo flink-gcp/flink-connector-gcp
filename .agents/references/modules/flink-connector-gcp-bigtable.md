@@ -570,9 +570,10 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
 - **A cancelled `ServerStream` is indistinguishable from an ended one** — measured: `cancel()` makes
   the iterator report the end, and a consumer already blocked gets a thrown error instead. The
   `cancelled` flag decides whether a split finished, never the stream's behaviour.
-- **A restore never re-samples**, and the `planned` flag is not `!pending.isEmpty()`: it guards
-  split-id stability against tablets that moved. `rowKeySamplesTaken` reports the same fact at
-  runtime: it does not move for a restore (it counts across coordinator resets, `docs/adr/0188`).
+- **A restore of a recorded plan never re-samples**, and the `planned` flag is not
+  `!pending.isEmpty()`: it guards split-id stability against tablets that moved.
+  `rowKeySamplesTaken` reports the same fact at runtime: it does not move for a restore of the plan
+  (it counts across coordinator resets, `docs/adr/0188`).
 - **Overlapping configured ranges are merged, not rejected** — nested prefixes otherwise emit their
   shared rows twice from one green run. Prefix→range is **always** the SDK's `ByteStringRange.prefix`
   (all-`0xFF` has no successor). `RowRanges` is the one home for the range algebra, and every range

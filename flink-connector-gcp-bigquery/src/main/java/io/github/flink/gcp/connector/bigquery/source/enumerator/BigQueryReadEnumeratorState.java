@@ -35,8 +35,10 @@ import java.util.Objects;
  *
  * <p>{@code initialized} is what keeps a restore from creating a second read session. A second
  * session would pin a second snapshot of the table, so a job that failed over would silently read a
- * table as of two different instants; the {@code readSessionsCreated} metric reports the same fact
- * at runtime, and any value above one means this flag failed.
+ * table as of two different instants. {@code initialized} is set only once planning has finished,
+ * so a state taken before then is uninitialized, and a restore from it creates a session
+ * legitimately. The {@code readSessionsCreated} metric reports the same fact at runtime; the
+ * BigQuery DataStream page's metrics section says which rises mean this flag failed.
  *
  * <p>The state holds no record of which subtask holds which split. Splits that were assigned come
  * back through {@code addSplitsBack} when their reader fails, and splits covered by a completed

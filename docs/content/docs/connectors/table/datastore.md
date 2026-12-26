@@ -433,7 +433,7 @@ The pair `sink.recovery.initial-backoff` and `sink.recovery.max-backoff` is chec
 
 ## Delivery guarantee
 
-A scan restored from a checkpoint resumes each split just after the last entity it passed, at the same read time; a job that restarts before its first checkpoint plans again, at a new read time unless `scan.read-time` is set.
+A scan restored from a checkpoint resumes each split just after the last entity it passed, at the same read time; if a failover rebuilds the split enumerator before a checkpoint has recorded the plan — none has completed, or only ones taken before planning finished — the read is planned again, at a new read time unless `scan.read-time` is set.
 
 The sink is at-least-once: it commits everything it holds at each checkpoint, and a restart replays the records after the last completed one.
 With a PRIMARY KEY, a `merge`, a `replace` and a delete are idempotent, so a replayed row writes the same entity again; an `update` replayed after something outside the job deleted the entity fails the job, and fails again after each restart until the entity exists.

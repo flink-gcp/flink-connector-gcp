@@ -57,18 +57,18 @@ import static org.assertj.core.api.Assertions.assertThat;
  * variables map and would prove nothing.
  *
  * <p>The recreation half matters as much as the presence half, and <em>which failures recreate an
- * enumerator at all</em> is this class's other finding (measured 2026-08-10, Flink 2.2.1): a task
- * failure — under the default {@code region} failover strategy and under {@code full} alike —
- * restarts tasks but keeps the operator coordinator, and so the enumerator and its query, alive;
- * only the global-restore path resets coordinators ({@code
+ * enumerator at all</em> is this class's other finding (measured 2026-08-10, Flink 2.2.1, default
+ * scheduler): a task failure — under the default {@code region} failover strategy and under {@code
+ * full} alike — restarts tasks but keeps the operator coordinator, and so the enumerator and its
+ * query, alive; only the global-restore path resets coordinators ({@code
  * OperatorCoordinatorRestoreBehavior.RESTORE_OR_RESET}), which with no completed checkpoint builds
  * a fresh enumerator from {@code Source#createEnumerator}. That path is reached by a JobManager
  * failover — the failure #477 is about — and by a coordinator-reported failure ({@code
  * SplitEnumeratorContext#failJob} escalates to {@code handleGlobalFailure}), which is how this test
  * drives it in one JVM: the probe's enumerator throws once from a coordinator action.
  *
- * <p>The probe deliberately checkpoints nothing, which is exactly the pre-first-checkpoint window
- * the deterministic job id exists for.
+ * <p>The probe deliberately checkpoints nothing, which is exactly the window before a checkpoint
+ * records the plan that the deterministic job id exists for.
  *
  * <p>Kept as a permanent test rather than a one-off probe so the weekly Flink version matrix
  * re-verifies the assumption on every supported version.
@@ -134,7 +134,8 @@ class BigQueryQueryJobIdentityITCase {
                 StreamExecutionEnvironment.getExecutionEnvironment(configuration);
         env.setParallelism(1);
         // No checkpointing, deliberately: the recovery then rebuilds the enumerator from
-        // scratch, which is the pre-first-checkpoint window the deterministic job id exists for.
+        // scratch, which is the window before a checkpoint records the plan that the
+        // deterministic job id exists for.
 
         env.fromSource(
                         new VariablesRecordingSource(runId, 0, 99),

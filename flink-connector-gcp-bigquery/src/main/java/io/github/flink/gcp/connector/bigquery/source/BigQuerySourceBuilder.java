@@ -143,10 +143,10 @@ public class BigQuerySourceBuilder<T> {
     /**
      * Sets a query whose result is read, instead of reading a table directly.
      *
-     * <p>The query is run once, at job start, as an ordinary BigQuery query job, and the source
-     * reads the table its result landed in. That is what makes a <b>view readable</b> — the Storage
-     * Read API cannot read a logical or materialized view at all, because it reads storage and a
-     * view has none.
+     * <p>The query is run from the source's planning call, as an ordinary BigQuery query job, and
+     * the source reads the table its result landed in. That is what makes a <b>view readable</b> —
+     * the Storage Read API cannot read a logical or materialized view at all, because it reads
+     * storage and a view has none.
      *
      * <p><b>It is billed twice</b>: once for the bytes the query scans, and again for the bytes the
      * read session scans out of its result. Prune inside the query itself rather than relying on
@@ -172,7 +172,7 @@ public class BigQuerySourceBuilder<T> {
     /**
      * Reads a {@link #table(TableDestination)} that turns out to be a view by materializing it.
      *
-     * <p>Optional, and off by default. With it, the source asks BigQuery once, at job start, what
+     * <p>Optional, and off by default. With it, the source asks BigQuery, each time it plans, what
      * the configured name is; a view — logical or materialized — is then read the way {@link
      * #query(String)} reads one, by running {@code SELECT … FROM the_view} and reading its result.
      * An ordinary table is read directly, exactly as without this. Spark's and the Dataproc
@@ -300,11 +300,11 @@ public class BigQuerySourceBuilder<T> {
      *
      * <p>Optional, and off by default — the job id is then random and every plan runs the query.
      * With it, the job id is derived from the <b>Flink job name</b>, a digest of the query
-     * configuration, and the window, so a JobManager failover before the first checkpoint — the one
-     * failure that re-plans a source — finds the first attempt's job and adopts it: a job still
-     * running is waited for instead of racing it with a second scan, and one that finished
-     * successfully has its result table checked, and is read only if that table still exists.
-     * {@code queryJobsReattached} reports each reuse.
+     * configuration, and the window, so an attempt that re-plans inside the window — after a
+     * failover that rebuilt the enumerator before a checkpoint had recorded the plan — finds the
+     * first attempt's job and adopts it: a job still running is waited for instead of racing it
+     * with a second scan, and one that finished successfully has its result table checked, and is
+     * read only if that table still exists. {@code queryJobsReattached} reports each reuse.
      *
      * <p>Each job submitted under its deterministic id carries the job label {@code
      * flink_gcp_submission}, with a value drawn for that one submission. The label is how the

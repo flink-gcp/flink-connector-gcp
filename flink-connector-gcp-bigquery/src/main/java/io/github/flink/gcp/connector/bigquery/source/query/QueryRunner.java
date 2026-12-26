@@ -51,8 +51,10 @@ public interface QueryRunner extends Serializable {
     /**
      * Runs the query and returns the table holding its result.
      *
-     * <p>Called once per job, from the enumerator's planning call, and never again after a restore:
-     * a restored enumerator adopts the read session the first one created.
+     * <p>Called once per plan, from the enumerator's planning call, and not again after a restore
+     * from a checkpoint that recorded the plan: such a restored enumerator adopts the read session
+     * that plan created. A restore from a checkpoint taken before planning finished plans, and
+     * calls this, again.
      *
      * <p>A specification carrying a {@link QueryJobIdentity} asks for the job to be submitted under
      * that identity's deterministic id, and for a previous attempt's job found under it — still
@@ -71,7 +73,7 @@ public interface QueryRunner extends Serializable {
      * <p>Lives here because it is the same REST client, and because what it answers {@code true} to
      * becomes a {@link #run} call: a view is read by materializing it.
      *
-     * <p><b>Called only when the source opted into materializing views</b>, and once per job. That
+     * <p><b>Called only when the source opted into materializing views</b>, and once per plan. That
      * is the whole reason it is opt-in: a source reading an ordinary table must not pay a metadata
      * round trip to discover it is an ordinary table, and the read path deliberately makes no REST
      * call at all.

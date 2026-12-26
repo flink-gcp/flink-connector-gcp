@@ -345,8 +345,10 @@ stores the table, so a table held in few tablets is read by few subtasks whateve
 the subtasks left without a split finish immediately, and the enumerator logs a warning naming both
 numbers. Splitting more finely than a tablet is not something the read path can do.
 
-A restore does **not** sample the table again. Tablets split and merge while a job runs, so a second
-sampling would name different ranges under the split ids the readers are already holding.
+A restore from a checkpoint that recorded the plan does **not** sample the table again. Tablets
+split and merge while a job runs, so a second sampling would name different ranges under the split
+ids the readers are already holding. A checkpoint taken before sampling finished records no plan, so
+a restore from it samples afresh, as a start without one does.
 
 ### Fetch memory and responsiveness
 

@@ -46,11 +46,13 @@ import java.util.List;
  * a hint, so how many subtasks end up reading is decided by how finely Spanner chose to divide the
  * read, not by the job's parallelism.
  *
- * <p><b>A restore never plans again.</b> Planning a second time would open a second batch
- * transaction, at a second timestamp, and hand out its partitions under the ordinal split ids the
- * readers are already holding — so the job would read two snapshots and report one. The
- * checkpointed flag is what prevents it, and it is not the same statement as "the queue is
- * non-empty": a plan that has been fully handed out must not be recomputed either.
+ * <p><b>A restore of a recorded plan never plans again.</b> Planning a second time would open a
+ * second batch transaction, at a second timestamp, and hand out its partitions under the ordinal
+ * split ids the readers are already holding — so the job would read two snapshots and report one.
+ * The checkpointed flag is what prevents it, and it is not the same statement as "the queue is
+ * non-empty": a plan that has been fully handed out must not be recomputed either. The flag is set
+ * only once planning has finished, so a checkpoint taken earlier records no plan, and a restore
+ * from it plans afresh.
  */
 @Internal
 public class SpannerBatchReadSplitEnumerator

@@ -42,10 +42,12 @@ import java.util.List;
  * time.
  *
  * <p>The assignment protocol is {@link PullAssignmentSplitEnumerator}'s. What this class adds is
- * the plan, and the rule that <b>a restore never plans again</b>: a second plan would pick a second
- * snapshot time, so a restored job would read part of the data at one time and the rest at another,
- * and new key-range boundaries would give the ids the readers hold a different meaning. The
- * checkpointed flag is what prevents it.
+ * the plan, and the rule that <b>a restore of a recorded plan never plans again</b>: a second plan
+ * would pick a second snapshot time, so a restored job would read part of the data at one time and
+ * the rest at another, and new key-range boundaries would give the ids the readers hold a different
+ * meaning. The checkpointed flag is what prevents it. The flag is set only once planning has
+ * finished, so a checkpoint taken earlier records no plan, and a restore from it plans afresh, as a
+ * start without one does.
  */
 @Internal
 public class DatastoreBatchSplitEnumerator

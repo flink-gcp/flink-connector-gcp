@@ -91,8 +91,9 @@ public final class SpannerMetricNames {
     // Registered by the batch source's enumerator (SpannerBatchReadSplitEnumerator).
 
     /**
-     * Reads planned into partitions: one each time an enumerator's planning call completes. A
-     * restored enumerator plans nothing, so a restore shows as the counter not moving.
+     * Reads planned into partitions: one each time an enumerator's planning call completes. An
+     * enumerator restored from a checkpoint that recorded the plan plans nothing, so such a restore
+     * shows as the counter not moving.
      */
     public static final String READS_PLANNED = "readsPlanned";
 
