@@ -371,7 +371,7 @@ Both tables declare `name` and `tier` nullable, which keeps the delete clear of 
 The checkpoint interval persists the Change Streams position and flushes the BigQuery default
 stream, so it must remain enabled for at-least-once recovery.
 The example selects one source cluster so multi-cluster conflict resolution cannot reorder the selected-cell changelog.
-Each change carries a BigQuery [sequence]({{< relref "docs/connectors/table/bigquery" >}}#what-the-sequence-value-looks-like) built from its Bigtable commit timestamp and tie breaker, so BigQuery applies a key's change with the larger sequence even when an earlier one reaches it later, as a replay after a restart does; it keeps a delete for two days to resolve one that arrives out of order.
+Each change carries a BigQuery [sequence]({{< relref "docs/connectors/table/bigquery" >}}#what-the-sequence-value-looks-like) built from its Bigtable commit timestamp and tie breaker, so BigQuery applies a key's change with the larger sequence even when an earlier one reaches it later, as a replay after a restart does; by default it keeps a delete for 48 hours to resolve one that arrives out of order.
 The minutes since the epoch stay in a section of their own because Flink's `TIMESTAMPDIFF` returns an `INT`, which a count of seconds outgrows in 2038.
 On Flink 2.x every change, a delete included, carries its own sequence, so the order in which the changes reach BigQuery does not matter: a change read across a Change Streams partition split or merge, or an append attempt that timed out on the client and was committed later, loses to the change with the larger sequence.
 
