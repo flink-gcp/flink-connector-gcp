@@ -1302,9 +1302,12 @@ A garbage-collection deletion is not delivered when a family's maximum age passe
 Bigtable's [garbage collection overview](https://docs.cloud.google.com/bigtable/docs/garbage-collection)
 says that removing expired data "typically takes a few days but might take up to a week", and
 "Until the data is deleted, it appears in read results".
-In one measurement on a single-cluster instance, the collection of cells that were eligible for
-collection as soon as they were written reached the change stream four days and five hours after
-the write.
+In one measurement on a single-cluster instance in December 2026, cells that were eligible for
+collection as soon as they were written were collected four days and five hours after the write in
+one table, and six days and 21 hours after it in another.
+The delay is the collection's: until then a read still returned every cell, and once the second
+table was collected, an open change-stream read received 3,118 of its 3,137 garbage-collection
+mutations within one second of their commit and the rest within 35 seconds.
 Under `delete`, the `DELETE` arrives when the change stream reports the collection.
 The connector does not expire rows itself: the change stream is the service's record of the
 deletion, and only that record says the data is gone.

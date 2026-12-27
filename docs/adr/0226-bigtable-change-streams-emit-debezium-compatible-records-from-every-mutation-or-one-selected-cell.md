@@ -23,8 +23,9 @@ limitations under the License.
   [ADR-0194](0194-change-stream-sources-fill-physical-commit-coordinate-columns.md), whose
   coordinate options are refused under the new mode
 - Date: 2026-12-20 (measured 2026-12-20; garbage collection decided 2026-12-26 after a measurement
-  on 2026-12-24)
-- Issues: [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557)
+  on 2026-12-24, and measured again on 2026-12-27)
+- Issues: [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557),
+  [#2620](https://github.com/flink-gcp/flink-connector-gcp/issues/2620)
 - Modules: bigtable (`table`, `table.source`, `source`, `source.changestream.debezium`),
   bigquery (`sink.cdc`, `table.sink`), docs-validation
 - Current behavior: `docs/content/docs/connectors/table/bigtable.md` § Debezium records and
@@ -58,7 +59,7 @@ Under that record a garbage-collection mutation affecting the selected cell fail
 ## Decision
 
 Each point names who decided it.
-A point marked "owner" is one of the decisions the owner recorded in [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557) on 2026-12-20, or on 2026-12-26 for garbage collection, after design consultations with Codex and Fable 5.2 and the measurements under Evidence; where such a decision adopts a model's proposal, the point says so.
+A point marked "owner" is one of the decisions the owner recorded in [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557) on 2026-12-20, or on 2026-12-26 for garbage collection, after design consultations with Codex and Fable 5.2 and the measurements under Evidence that preceded it; where such a decision adopts a model's proposal, the point says so.
 A point marked as an implementation reading is a choice the implementing session (Claude) made while writing the code, which the owner has not decided.
 A point that adopts a model's proposal without an owner decision names the model and the implementing session.
 The last subsection records four points the implementing session proposed and the owner approved on 2026-12-20.
@@ -255,7 +256,8 @@ Under each point, the first sentence paraphrases that record; the sentences afte
 
 ## Evidence
 
-All measurements were taken on 2026-12-20 and are recorded in [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557).
+All measurements were taken on 2026-12-20 and are recorded in [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557), except garbage collection, which was observed from 2026-12-20 to 2026-12-27 and is recorded in [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557) and [#2620](https://github.com/flink-gcp/flink-connector-gcp/issues/2620).
+Its first table was collected on 2026-12-24, before the garbage-collection decision, and its second on 2026-12-27, after it, with the same entry shapes.
 
 - **Flink's own writers.**
   A throwaway probe on Flink 2.2.1 (flink-connector-kafka 5.0.0-2.2) and 1.20.6 (3.4.0-1.20), one run each, planned a `selected-cell` table through this connector's factory.
@@ -282,14 +284,22 @@ All measurements were taken on 2026-12-20 and are recorded in [#2557](https://gi
   A `SetCell` older than the live cell was delivered as written.
   A full-column delete arrived as `CLOSED(0)..OPEN(0)`, the form the 2026-09-06 refinement of ADR-0106 already reads as a full delete.
 - **Garbage collection.**
-  On a single-cluster free-trial instance, a table with a maximum-age family (one hour) and a maximum-versions family (one version) was written on 2026-12-20 at 14:29 UTC with cells already eligible for collection, among them a protocol replacement in the maximum-versions family followed by an older-timestamp write of the same column.
-  The change stream delivered no garbage-collection mutation for four days, and a direct read showed every cell still stored, so no collection had run.
-  The collection was committed on 2026-12-24 at 20:05:42 UTC, four days, five hours and 36 minutes after the write, and a poll every ten minutes read it within six minutes of the commit.
-  It arrived as one `GARBAGE_COLLECTION` mutation per row, all with the same commit timestamp, tie breaker 0 and an empty source cluster.
-  Each collected column was one `DeleteCells` over `[0, t + 1)`, where `t` is the newest collected version's timestamp; a row whose every cell was collected got one `DeleteCells` per column, never a `DeleteFamily`.
-  For the protocol replacement, the collection removed only the older version, over `[0, older + 1)`, and the replacement stayed in the table, while a column whose only version was collected produced the same shape.
-  A family with no rule produced nothing.
-  A second table, with union and intersection rules, was still uncollected on 2026-12-26.
+  On a single-cluster free-trial instance, two tables were written with cells already eligible for collection.
+  The first, written on 2026-12-20 at 14:29 UTC, had a maximum-age family (one hour) and a maximum-versions family (one version).
+  The second, written at 14:38 UTC, had families with a maximum age, one version, two versions, the union of the age and one-version rules, and their intersection.
+  In both tables, every family with a rule except the two-version one held a protocol replacement followed by an older-timestamp write of the same column.
+  Neither change stream delivered a garbage-collection mutation before its table's collection ran, and a direct read two days after the writes, and every three hours afterwards, showed every cell of a table still stored until then.
+  The first table's collection was committed on 2026-12-24 at 20:05:42 UTC, four days, five hours and 36 minutes after the write, and a poll about every twelve minutes read it within six minutes of the commit.
+  The second table's was committed on 2026-12-27 at 12:13:27 UTC, six days, 21 hours and 35 minutes after the write.
+  An open change-stream read received 3,118 of its 3,137 mutations within one second of their commit timestamps, and the last 19, which shared the final commit timestamp, after 34 seconds.
+  Every mutation was `GARBAGE_COLLECTION` with tie breaker 0 and an empty source cluster.
+  Each table's collection carried many commit timestamps within 0.11 seconds, 118 for the first table's 4,007 mutations and 153 for the second's 3,137.
+  The first table's arrived as one mutation per row, while 114 of the second table's 3,000 bulk rows arrived as two mutations with different commit timestamps, each deleting different columns of the row.
+  Under every rule kind, each collected column was one `DeleteCells` over `[0, t + 1)`, where `t` is the newest collected version's timestamp, so a two-version column of six versions lost its four oldest in one entry.
+  A row whose every cell was collected, across two families, got one `DeleteCells` per column, never a `DeleteFamily` or a `DeleteFromRow`.
+  For the protocol replacement under the one-version rule and the intersection, the collection removed only the older version, over `[0, older + 1)`, and the replacement stayed in the table, while a column whose only version was collected produced the same shape.
+  Under the maximum-age and union rules, both versions had expired by the collection, which removed them over `[0, replacement + 1)`.
+  A family with no rule produced nothing, and neither did a column with no more versions than a count rule or the intersection keeps.
   Some test mutations take the measured shape, beside other ranges and a `DeleteFamily` the code also reads.
 
 These tests hold the rules:
