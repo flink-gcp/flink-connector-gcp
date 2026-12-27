@@ -29,10 +29,13 @@ Exit codes: 0 clean, 1 everything else — this script has no infra/policy split
 """
 
 import hashlib
+import http.client
 import io
+import os
 import shutil
 import subprocess
 import sys
+import urllib.error
 import zipfile
 
 import pytest
@@ -112,6 +115,8 @@ def module(tmp_path, check_notice, monkeypatch):
         parents=True
     )
     monkeypatch.setattr(check_notice, "SOURCES", tmp_path / "licence-sources.toml")
+    # An inherited fetch cache would answer a url test from an earlier one.
+    monkeypatch.delenv("NOTICE_FETCH_CACHE", raising=False)
     # ROOT is what the dead-entry check discovers shaded modules under. Pointed at
     # the synthetic tree, never the real repository.
     monkeypatch.setattr(check_notice, "ROOT", tmp_path)
@@ -702,6 +707,205 @@ def test_a_token_is_sent_as_a_bearer_header(module, check_notice, monkeypatch):
     }
     assert check_notice.obtain_text("LICENSE.l", entry, module, {}) == text
     assert seen[0].get_header("Authorization") == "Bearer a-token"
+
+
+# --- transient failures and the per-run fetch cache (issue #2618) ---
+
+
+class TruncatedBody:
+    """A response whose body breaks off while it is read, as a real one does."""
+
+    def read(self):
+        raise http.client.IncompleteRead(b"partial")
+
+
+def answer(check_notice, monkeypatch, *outcomes):
+    """Serve each outcome in turn, the last one repeatedly: bytes are a body, an
+    exception is raised by urlopen, and any other object is the response."""
+    calls, sleeps = [], []
+
+    def urlopen(request, **kwargs):
+        calls.append(request)
+        outcome = outcomes[min(len(calls), len(outcomes)) - 1]
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return io.BytesIO(outcome) if isinstance(outcome, bytes) else outcome
+
+    monkeypatch.delenv("NOTICE_FETCH_CACHE", raising=False)
+    monkeypatch.setattr(check_notice, "github_token", lambda: None)
+    monkeypatch.setattr(check_notice.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(check_notice, "sleep", sleeps.append)
+    return calls, sleeps
+
+
+def http_error(code):
+    return urllib.error.HTTPError("https://example.invalid", code, "reason", {}, None)
+
+
+TEXT = b"Licence text\n"
+URL_ENTRY = {
+    "artifacts": ["c:l"],
+    "url": "https://example.invalid",
+    "sha256": sha256(TEXT),
+}
+
+
+@pytest.mark.parametrize(
+    "transient",
+    [
+        http_error(503),
+        http_error(429),
+        urllib.error.URLError(ConnectionRefusedError(111, "refused")),
+        TimeoutError("timed out"),
+        http.client.BadStatusLine("HTTP/1.1 5"),
+        TruncatedBody(),
+    ],
+)
+def test_a_transient_failure_is_retried_with_backoff(
+    module, check_notice, monkeypatch, transient
+):
+    calls, sleeps = answer(check_notice, monkeypatch, transient, transient, TEXT)
+    assert check_notice.obtain_text("LICENSE.l", URL_ENTRY, module, {}) == TEXT
+    assert len(calls) == 3
+    assert sleeps == [2.0, 4.0]
+
+
+@pytest.mark.parametrize("status", [429, 500, 520, 599])
+def test_every_5xx_and_429_is_transient(check_notice, status):
+    assert check_notice.is_transient(status)
+
+
+@pytest.mark.parametrize("status", [400, 403, 404, 410, 428, 430, 600])
+def test_other_statuses_are_answers(check_notice, status):
+    assert not check_notice.is_transient(status)
+
+
+def test_each_attempt_sends_a_fresh_request(module, check_notice, monkeypatch):
+    # urllib's proxy handler rewrites the Request it is given, so a reused one
+    # leaves https on the third attempt behind an http proxy.
+    calls, _ = answer(check_notice, monkeypatch, http_error(503), http_error(503), TEXT)
+    monkeypatch.setattr(check_notice, "github_token", lambda: "a-token")
+    check_notice.obtain_text("LICENSE.l", URL_ENTRY, module, {})
+    assert len({id(request) for request in calls}) == 3
+    assert all(r.get_header("Authorization") == "Bearer a-token" for r in calls)
+
+
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        http.client.InvalidURL("control characters"),
+        urllib.error.URLError("no host given"),
+    ],
+)
+def test_a_malformed_url_fails_without_a_retry(
+    module, check_notice, monkeypatch, capsys, malformed
+):
+    calls, sleeps = answer(check_notice, monkeypatch, malformed)
+    with pytest.raises(SystemExit) as error:
+        check_notice.obtain_text("LICENSE.l", URL_ENTRY, module, {})
+    assert error.value.code == 1
+    assert (len(calls), sleeps) == (1, [])
+    assert "cannot be fetched" in capsys.readouterr().err
+
+
+def test_an_unusable_response_fails_without_a_retry(module, check_notice, monkeypatch):
+    calls, sleeps = answer(
+        check_notice, monkeypatch, http.client.UnknownProtocol("HTTP/2.0")
+    )
+    with pytest.raises(http.client.UnknownProtocol):
+        check_notice.obtain_text("LICENSE.l", URL_ENTRY, module, {})
+    assert (len(calls), sleeps) == (1, [])
+
+
+def test_a_missing_source_fails_without_a_retry(
+    module, check_notice, monkeypatch, capsys
+):
+    # A tag deleted upstream is what the live check exists to report, so a 404
+    # is an answer, not a hiccup.
+    calls, sleeps = answer(check_notice, monkeypatch, http_error(404), TEXT)
+    with pytest.raises(SystemExit) as error:
+        check_notice.obtain_text("LICENSE.l", URL_ENTRY, module, {})
+    assert error.value.code == 1
+    assert (len(calls), sleeps) == (1, [])
+    assert "HTTP 404" in capsys.readouterr().err
+
+
+def test_a_failure_that_persists_fails_after_the_last_attempt(
+    module, check_notice, monkeypatch, capsys
+):
+    calls, sleeps = answer(check_notice, monkeypatch, http_error(503))
+    with pytest.raises(SystemExit) as error:
+        check_notice.obtain_text("LICENSE.l", URL_ENTRY, module, {})
+    assert error.value.code == 1
+    assert len(calls) == check_notice.FETCH_ATTEMPTS
+    assert sleeps == [2.0, 4.0, 8.0]
+    assert "failed 4 times" in capsys.readouterr().err
+
+
+def test_the_cache_fetches_each_url_once(tmp_path, module, check_notice, monkeypatch):
+    calls, _ = answer(check_notice, monkeypatch, TEXT)
+    monkeypatch.setenv("NOTICE_FETCH_CACHE", str(tmp_path))
+    other = {**URL_ENTRY, "url": "https://example.invalid/other"}
+    for entry in (URL_ENTRY, URL_ENTRY, other, other):
+        assert check_notice.obtain_text("LICENSE.l", entry, module, {}) == TEXT
+    assert [request.full_url for request in calls] == [
+        "https://example.invalid",
+        "https://example.invalid/other",
+    ]
+
+
+def test_the_cache_outlives_the_process_that_filled_it(
+    tmp_path, module, check_notice, monkeypatch
+):
+    # update-notices.sh runs one process per shaded module, so the cache has to
+    # be the directory, not anything held in memory.
+    calls, _ = answer(check_notice, monkeypatch, TEXT)
+    monkeypatch.setenv("NOTICE_FETCH_CACHE", str(tmp_path))
+    check_notice.obtain_text("LICENSE.l", URL_ENTRY, module, {})
+    # A second interpreter, with its own hash seed, and no network to fall back on.
+    second = subprocess.run(
+        [sys.executable, "-c", SECOND_PROCESS, check_notice.__file__, URL_ENTRY["url"]],
+        capture_output=True,
+        check=False,
+        env={
+            **os.environ,
+            "NOTICE_FETCH_CACHE": str(tmp_path),
+            "PYTHONHASHSEED": "random",
+        },
+    )
+    assert second.returncode == 0, second.stderr.decode()
+    assert second.stdout == TEXT
+    assert len(calls) == 1
+
+
+SECOND_PROCESS = """
+import importlib.util, sys, urllib.request
+spec = importlib.util.spec_from_file_location("check_notice", sys.argv[1])
+check_notice = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check_notice)
+urllib.request.urlopen = None
+check_notice.github_token = lambda: None
+sys.stdout.buffer.write(check_notice.fetch("LICENSE.l", sys.argv[2]))
+"""
+
+
+def test_a_cached_text_is_still_checked_against_its_pin(
+    tmp_path, module, check_notice, monkeypatch
+):
+    calls, _ = answer(check_notice, monkeypatch, b"rewritten upstream\n")
+    monkeypatch.setenv("NOTICE_FETCH_CACHE", str(tmp_path))
+    for _ in range(2):
+        with pytest.raises(SystemExit) as error:
+            check_notice.obtain_text("LICENSE.l", URL_ENTRY, module, {})
+        assert error.value.code == 1
+    assert len(calls) == 1
+
+
+def test_without_the_cache_every_call_fetches(module, check_notice, monkeypatch):
+    calls, _ = answer(check_notice, monkeypatch, TEXT)
+    for _ in range(2):
+        check_notice.obtain_text("LICENSE.l", URL_ENTRY, module, {})
+    assert len(calls) == 2
 
 
 # --- the offline check, end to end ---

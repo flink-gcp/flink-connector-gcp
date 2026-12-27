@@ -46,7 +46,14 @@ A fetched text must hash to the pinned sha256 — an upstream edit is a failure 
 human reviews, never something silently shipped. HTML responses are rejected
 outright: several POM-declared licence URLs serve web pages, which is how
 unreviewed content would otherwise sneak in. GITHUB_TOKEN (or `gh auth token`)
-is sent when available; raw.githubusercontent.com needs neither.
+is sent when available; raw.githubusercontent.com needs neither. A 429 or 5xx
+answer and a failed connection are retried with backoff, since neither says
+anything about the pin; any other HTTP status, a 404 from a tag deleted upstream
+above all, fails at once.
+When NOTICE_FETCH_CACHE names a directory, each url is fetched once into it and
+read from it afterwards; scripts/update-notices.sh sets it for one run, so a
+text the shaded modules share is fetched once rather than once per module
+(issue #2618).
 
 The offline check never fetches, so the recorded sources would otherwise be
 consulted only when a human happens to run --update. What actually exercises
@@ -60,12 +67,16 @@ Standard library only, deliberately: nothing here justifies a package manager.
 
 import argparse
 import hashlib
+import http.client
+import os
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
+from time import sleep
 
 try:
     import tomllib  # stdlib since 3.11
@@ -296,9 +307,70 @@ def render_notice(
     return "\n".join(lines) + "\n"
 
 
-def github_token() -> str | None:
-    import os
+FETCH_ATTEMPTS = 4
+FETCH_FIRST_BACKOFF_SECONDS = 2.0
 
+
+def is_transient(status: int) -> bool:
+    """What an overloaded or briefly unavailable host answers. Any other status, a
+    404 from a tag deleted upstream above all, is the answer the fetch reports."""
+    return status == 429 or 500 <= status <= 599
+
+
+def fetch(name: str, url: str) -> bytes:
+    """GET one url source, retrying a transient failure, once per NOTICE_FETCH_CACHE."""
+    cache = os.environ.get("NOTICE_FETCH_CACHE")
+    cached = Path(cache) / hashlib.sha256(url.encode()).hexdigest() if cache else None
+    if cached is not None and cached.is_file():
+        return cached.read_bytes()
+    headers = {"User-Agent": "flink-connector-gcp-notice"}
+    token = github_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    for attempt in range(1, FETCH_ATTEMPTS + 1):
+        # A new Request per attempt: urllib's proxy handler rewrites the one it
+        # is given, and a reused https Request is sent as plain http on the third
+        # attempt through an http proxy, token included.
+        request = urllib.request.Request(url, headers=headers)
+        try:
+            body = urllib.request.urlopen(request, timeout=30).read()
+            break
+        except urllib.error.HTTPError as error:
+            if not is_transient(error.code):
+                fail(f"{name}: {url} answered HTTP {error.code} {error.reason}.")
+            problem = f"HTTP {error.code} {error.reason}"
+        except urllib.error.URLError as error:
+            # urllib wraps a socket error (a refused connection, a failed lookup)
+            # and reports a url it cannot use, such as one with no host, as text.
+            if not isinstance(error.reason, OSError):
+                fail(f"{name}: {url} cannot be fetched: {error.reason}.")
+            problem = repr(error.reason)
+        except http.client.InvalidURL as error:
+            fail(f"{name}: {url} cannot be fetched: {error}.")
+        except (
+            OSError,
+            http.client.BadStatusLine,
+            http.client.IncompleteRead,
+        ) as error:
+            # A reset connection, a timeout, a truncated status line or body: the
+            # transport failed, so the source said nothing either way. Every
+            # BadStatusLine is retried, a malformed status line too, since the class
+            # does not tell it from a truncated one; UnknownProtocol and LineTooLong
+            # are not caught, and fail at once.
+            problem = repr(error)
+        if attempt == FETCH_ATTEMPTS:
+            fail(
+                f"{name}: {url} failed {FETCH_ATTEMPTS} times; the last was {problem}."
+            )
+        delay = FETCH_FIRST_BACKOFF_SECONDS * 2 ** (attempt - 1)
+        print(f"{name}: {url}: {problem}; retrying in {delay:g} s.", file=sys.stderr)
+        sleep(delay)
+    if cached is not None:
+        cached.write_bytes(body)
+    return body
+
+
+def github_token() -> str | None:
     if os.environ.get("GITHUB_TOKEN"):
         return os.environ["GITHUB_TOKEN"]
     try:
@@ -376,13 +448,7 @@ def obtain_text(
         url = entry["url"]
         if "{version}" in url:
             url = url.replace("{version}", resolve_url_version(name, entry, resolved))
-        request = urllib.request.Request(
-            url, headers={"User-Agent": "flink-connector-gcp-notice"}
-        )
-        token = github_token()
-        if token:
-            request.add_header("Authorization", f"Bearer {token}")
-        body = urllib.request.urlopen(request, timeout=30).read()
+        body = fetch(name, url)
         if b"<html" in body[:400].lower() or b"<!doctype" in body[:400].lower():
             fail(
                 f"{name}: {url} served an HTML page, not a licence text. "
