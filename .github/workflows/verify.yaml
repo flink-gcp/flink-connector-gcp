@@ -275,9 +275,10 @@ jobs:
       # that needs no change to trigger (a deleted tag, an edited archived
       # head).
       # One lane only. The condition is a run-level output, so without the index both
-      # lanes would compile the reactor and fetch all fourteen pinned sources -- doubling
+      # lanes would compile the reactor and fetch every url source -- doubling
       # the exposure to a transient upstream failure the comment above is at pains to
-      # keep off ordinary pull requests.
+      # keep off ordinary pull requests. Within the lane each url is fetched once and a
+      # 429 or 5xx is retried (issue #2618).
       - name: Verify the licence pins against their sources
         if: >-
           needs.changes.outputs.check_notice_sources == 'true'

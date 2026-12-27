@@ -17,7 +17,7 @@
 # Regenerate every shaded module's META-INF/NOTICE and META-INF/licenses/ in
 # one reactor build: `just update-notice <module>` for all of them, without
 # building the shared modules once per shaded module. Fetches each url source
-# in scripts/config/licence-sources.toml, so it needs the network.
+# in scripts/config/licence-sources.toml once, so it needs the network.
 #
 # Run from two places: check-notice-sources.sh, which then requires the
 # working tree unchanged, and renovate.yaml's bom_notices job, whose result
@@ -44,6 +44,14 @@ fi
 # goal, for the reason the justfile's update-notice recipe records.
 printf -v selection '%s,' "${modules[@]}"
 ./mvnw -ntp -pl "${selection%,}" -am generate-test-resources
+
+# Each url source is fetched once per run rather than once per module that
+# ships it: five of the texts are shared by every shaded module (issue #2618).
+# A fresh directory each run, never an inherited one, so every run still asks
+# the sources whether they serve the pinned texts.
+NOTICE_FETCH_CACHE="$(mktemp -d)"
+export NOTICE_FETCH_CACHE
+trap 'rm -rf "$NOTICE_FETCH_CACHE"' EXIT
 
 for module in "${modules[@]}"; do
     scripts/check-notice.py --update "$module"

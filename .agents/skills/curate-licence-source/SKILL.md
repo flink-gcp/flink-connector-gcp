@@ -82,6 +82,11 @@ stops at; never repin blind:
 - **A fetch error (404: deleted or moved tag)** — re-resolve the tag with
   rung 2 and fix the entry; if the repository vanished, work the ladder from
   rung 1 again.
+- **"failed 4 times; the last was …"** — a 429, a 5xx or a failed connection
+  outlasted the fetch's retries. A 429 or 5xx is the host, not the pin: re-run
+  the job later, and touch nothing in the entry. A lookup or connection error
+  that persists across re-runs can also be a wrong host in the entry's url, so
+  check it against rung 2.
 - **"does not start with version_strip_prefix"** — the tag scheme the entry
   encodes no longer holds (protobuf moving off the Java-major offset is the
   anticipated case). Re-derive the scheme with `matching-refs`, and update
