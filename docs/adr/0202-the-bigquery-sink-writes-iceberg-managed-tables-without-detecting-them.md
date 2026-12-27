@@ -19,7 +19,8 @@ limitations under the License.
 - Status: Accepted
 - Date: 2026-11-07
 - Issues: [#1994](https://github.com/flink-gcp/flink-connector-gcp/issues/1994),
-  [#2089](https://github.com/flink-gcp/flink-connector-gcp/issues/2089)
+  [#2089](https://github.com/flink-gcp/flink-connector-gcp/issues/2089),
+  [#2611](https://github.com/flink-gcp/flink-connector-gcp/issues/2611)
 - Modules: bigquery
 - Current behavior: `docs/content/docs/connectors/datastream/bigquery.md` § Iceberg managed tables
 
@@ -60,6 +61,15 @@ provisions, then through the connector by `BigQueryIcebergManagedTableRealGcpITC
   The same rows into a standard table applied as documented, including a `DELETE` whose sequence
   number is higher than a later-arriving `UPSERT`.
 - A load with `CREATE_IF_NEEDED` into a missing table created a standard table, not an Iceberg one.
+- Change data capture again, on 2026-12-26 ([#2611](https://github.com/flink-gcp/flink-connector-gcp/issues/2611)):
+  the scheduled E2E run found the refusal gone, and the connector's change stream into a table with
+  a primary key and `max_staleness = INTERVAL 0 MINUTE` was applied as on a standard table.
+  Written in this order, `UPSERT` 2 then `UPSERT` 1 left the first, `UPSERT` 1 then `UPSERT` 2
+  left the second, `UPSERT` 2 then `DELETE` 1 left the row, and `UPSERT` 2, `DELETE` 3 and then
+  `UPSERT` 1 left no row.
+  The query ran after the job had written every change and observed only the resulting state, not
+  when BigQuery applied each change, so it does not show what happens to an `UPSERT` that arrives
+  after its key's `DELETE` was already applied.
 - The dataset's default table expiration applies to an Iceberg managed table.
 
 ## Decision
@@ -74,17 +84,20 @@ for it, and does not create one.
 - The user creates the table.
   When it is missing, the sink's auto-creation makes a standard table without saying so, which is
   why the docs say to create it first.
-- Change data capture is refused by the service today.
+- Change data capture was refused by the service on 2026-11-07 and accepted on 2026-12-26.
   The silent case Google documents for these tables, a `DELETE` arriving before its row being
-  discarded because no delete retention window is kept, cannot happen while the stream is refused.
-  A service change that admits the stream reopens it, and the gated case that asserts the refusal
-  is what shows that change.
+  discarded because no delete retention window is kept, could not happen while the stream was
+  refused; the gated case asserting the refusal showed the change, as intended.
+  With the stream admitted, the sink still treats these tables like any other: the user docs state
+  the documented case, and the gated case now asserts that upserts and deletes are applied by
+  sequence number.
 - Tables in the Lakehouse runtime catalog are outside this connector.
 
 ## Consequences
 
 - The docs carry the measured table, dated, and the gated suite carries one case per accepted
-  write method plus one per refusal the docs rely on (a truncating load and change data capture).
+  write method plus one per refusal the docs rely on (a truncating load; change data capture until
+  its 2026-12-26 re-measurement, after which its case asserts the applied changes).
   A refusal case that starts failing means the service changed, and the docs change with it.
 - A `FILE_LOADS` commit that overflows into temporary tables fails on its copy or query, which can
   happen first on a large commit after many small ones succeeded.

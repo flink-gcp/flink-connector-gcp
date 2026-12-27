@@ -16,15 +16,24 @@
 
 package io.github.flink.gcp.connector.bigquery.table;
 
+import org.apache.flink.api.common.typeinfo.Types;
 import org.apache.flink.configuration.CheckpointingOptions;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.RestartStrategyOptions;
+import org.apache.flink.streaming.api.datastream.DataStream;
+import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.EnvironmentSettings;
+import org.apache.flink.table.api.Schema;
 import org.apache.flink.table.api.TableEnvironment;
+import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
+import org.apache.flink.table.connector.ChangelogMode;
 import org.apache.flink.types.Row;
+import org.apache.flink.types.RowKind;
 import org.apache.flink.util.CloseableIterator;
 import org.apache.flink.util.ExceptionUtils;
 
+import com.google.cloud.bigquery.FieldValueList;
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.testutils.TestNames;
 import io.github.flink.gcp.connector.testutils.bigquery.RealBigQuery;
@@ -39,6 +48,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -226,12 +236,53 @@ class BigQueryIcebergManagedTableRealGcpITCase {
     }
 
     /**
-     * Google documents change data capture into these tables as a Preview, but on 2026-11-07 the
-     * Storage Write API refused the UPSERT stream for them in this project; no row is written.
+     * Change data capture into these tables, which Google documents as a Preview. On 2026-11-07 the
+     * Storage Write API refused the UPSERT stream for them in this project; by 2026-12-26 it
+     * accepted it. Mutations are applied by sequence number as on a standard table: whichever of
+     * two upserts has the higher one survives, in either arrival order, a delete with a higher one
+     * than the upsert removes the row, and a delete with a lower one leaves it. Equal sequence
+     * numbers, which BigQuery resolves by ingestion time, are not exercised.
      */
     @Test
-    void changeDataCaptureFailsWithTheServicesMessage() throws Exception {
-        TableEnvironment tEnv = streaming();
+    void changeDataCaptureAppliesUpsertsAndDeletesBySequenceNumber() throws Exception {
+        Configuration configuration = new Configuration();
+        // A refused write must fail the job rather than restart it until the timeout.
+        configuration.set(RestartStrategyOptions.RESTART_STRATEGY, "none");
+        StreamExecutionEnvironment env =
+                StreamExecutionEnvironment.getExecutionEnvironment(configuration);
+        env.setParallelism(1);
+        StreamTableEnvironment tEnv = StreamTableEnvironment.create(env);
+        DataStream<Row> changes =
+                env.fromData(
+                        Arrays.asList(
+                                Row.ofKind(RowKind.INSERT, 1L, "newer", "2"),
+                                Row.ofKind(RowKind.UPDATE_AFTER, 1L, "older", "1"),
+                                Row.ofKind(RowKind.INSERT, 2L, "newer", "2"),
+                                Row.ofKind(RowKind.DELETE, 2L, null, "3"),
+                                Row.ofKind(RowKind.UPDATE_AFTER, 2L, "older", "1"),
+                                Row.ofKind(RowKind.INSERT, 3L, "kept", "2"),
+                                Row.ofKind(RowKind.DELETE, 3L, null, "1"),
+                                Row.ofKind(RowKind.INSERT, 4L, "older", "1"),
+                                Row.ofKind(RowKind.UPDATE_AFTER, 4L, "newer", "2")),
+                        Types.ROW_NAMED(
+                                new String[] {"id", "name", "sequence"},
+                                Types.LONG,
+                                Types.STRING,
+                                Types.STRING));
+        tEnv.createTemporaryView(
+                "changes",
+                tEnv.fromChangelogStream(
+                        changes,
+                        Schema.newBuilder()
+                                .column("id", DataTypes.BIGINT().notNull())
+                                .column("name", DataTypes.STRING())
+                                .column("sequence", DataTypes.STRING())
+                                .primaryKey("id")
+                                .build(),
+                        // A retract mode, not an upsert one: an upsert source makes the 1.20
+                        // planner insert ChangelogNormalize, which replaces a delete's sequence
+                        // number with that of the row it deletes (ADR-0193).
+                        ChangelogMode.all()));
         tEnv.executeSql(
                 "CREATE TABLE t (id BIGINT NOT NULL, name STRING, "
                         + "sequence STRING METADATA FROM 'change-sequence-number', "
@@ -245,12 +296,17 @@ class BigQueryIcebergManagedTableRealGcpITCase {
                                 "sink.create-disposition",
                                 "create-never"));
 
-        assertThatThrownBy(() -> tEnv.executeSql("INSERT INTO t VALUES (1, 'a', '1')").await())
-                .satisfies(
-                        failure ->
-                                assertThat(ExceptionUtils.stringifyException(failure))
-                                        .contains("UPSERT stream is not supported"));
-        assertThat(RealBigQuery.queryLongs("SELECT COUNT(*) FROM " + RealBigQuery.tablePath(CDC)))
-                .containsExactly(0L);
+        tEnv.executeSql("INSERT INTO t SELECT id, name, sequence FROM changes").await();
+
+        List<FieldValueList> rows =
+                RealBigQuery.queryRows(
+                        "SELECT id, name FROM " + RealBigQuery.tablePath(CDC) + " ORDER BY id");
+        assertThat(rows)
+                .extracting(
+                        row ->
+                                row.get("id").getLongValue()
+                                        + "="
+                                        + row.get("name").getStringValue())
+                .containsExactly("1=newer", "3=kept", "4=newer");
     }
 }

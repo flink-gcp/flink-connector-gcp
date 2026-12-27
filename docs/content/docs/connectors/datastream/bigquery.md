@@ -1074,7 +1074,9 @@ The change-type provider must return `UPSERT` or `DELETE` for every row the seri
 the sequence provider must return a non-null value for every emitted row.
 Each value contains one to four slash-separated hexadecimal sections of at most 16 digits each,
 and the connector canonicalizes hexadecimal letters to uppercase.
-BigQuery applies one primary key's mutations in sequence order, whatever order they commit in.
+BigQuery applies one primary key's mutations in sequence order, whatever order they commit in
+(an Iceberg managed table has an exception, described under
+[Iceberg managed tables](#iceberg-managed-tables)).
 
 The sequence is required because without one BigQuery orders a key's mutations by the time it
 ingests them, which the writer under the default ordering mode does not make follow the order it
@@ -2393,7 +2395,7 @@ If the table is missing, auto-creation makes a standard BigQuery table without a
 `CreateDisposition.CREATE_NEVER` (`sink.create-disposition = 'create-never'`) when the destination
 must be an Iceberg table.
 
-What BigQuery accepts for these tables was measured on 2026-11-07:
+What BigQuery accepts for these tables was measured on 2026-11-07, and change data capture again on 2026-12-26:
 
 | Write | Result |
 |---|---|
@@ -2403,10 +2405,15 @@ What BigQuery accepts for these tables was measured on 2026-11-07:
 | `FILE_LOADS` with `WRITE_TRUNCATE`, `WRITE_TRUNCATE_DATA` or `WRITE_EMPTY` | Fails: the load job is refused |
 | `FILE_LOADS` with schema update options | Fails: a load cannot update the schema of these tables |
 | `FILE_LOADS` commit that overflows into temporary tables | Fails: the final copy, or the query under `WRITE_TRUNCATE_DATA`, is refused |
-| Change data capture | Fails: the Storage Write API refuses the change stream, although Google lists change data capture into these tables as a Preview |
+| Change data capture | Works since the 2026-12-26 measurement (refused on 2026-11-07); upserts and deletes in and out of sequence order were applied by sequence number, as on a standard table. Google lists it as a Preview |
 
 Each failure fails the job with BigQuery's own message, which names "BigQuery tables for Apache
 Iceberg".
+For change data capture, Google documents that these tables keep no delete retention window: a
+`DELETE` that arrives before its row is discarded, so an `UPSERT` with a lower sequence number that
+arrives after it still writes the row.
+The 2026-12-26 measurement observed only the table's state after every change was written, so it
+does not show that case.
 The overflow row matters for `FILE_LOADS`: a job whose commits load directly can succeed for a long
 time and then fail on the first commit large enough to need temporary tables (see
 [File loads](#file-loads)).
@@ -2508,8 +2515,10 @@ The job keeps running through all three, and the re-sends show only in the write
 as `appendRetries`, and its log.
 
 The difference is visible to a reader that depends on the commit order, and in a
-[CDC](#change-data-capture) table only between mutations of one key with equal sequences: BigQuery
-applies a key's mutations by sequence and falls back to ingestion time for equal ones.
+[CDC](#change-data-capture) table only between mutations of one key with equal sequences, or, in an
+[Iceberg managed table](#iceberg-managed-tables), where a key's `DELETE` commits before its row:
+BigQuery applies a key's mutations by sequence and falls back to ingestion time for equal ones, and
+an Iceberg managed table keeps no delete retention window.
 Such a reader may read any table: a query over `APPENDS` that keeps the row with the latest
 `_CHANGE_TIMESTAMP` per key, a BigQuery continuous query that forwards rows as they commit, or a
 reader that resumes after the highest value it has seen and never returns for a row that lands
@@ -4404,8 +4413,8 @@ credential-less CI:
   (`BigQueryBufferedStreamExactlyOnceITCase`, gated on `BQ_IT_PROJECT`/`BQ_IT_DATASET` only;
   no bucket needed)
 - Iceberg managed tables: each write method that works writes into a table created beforehand and
-  the source reads it back, and a truncating load and change data capture fail with the service's
-  message (`BigQueryIcebergManagedTableRealGcpITCase`, also gated on `BQ_IT_ICEBERG_CONNECTION`
+  the source reads it back, change data capture applies upserts and deletes by sequence number,
+  and a truncating load fails with the service's message (`BigQueryIcebergManagedTableRealGcpITCase`, also gated on `BQ_IT_ICEBERG_CONNECTION`
   and `BQ_IT_ICEBERG_BUCKET`, which name the connection as `project.location.connection` and the
   bucket that holds the tables' files)
 - customer-managed encryption keys: a `FILE_LOADS` commit under every write disposition keeps an
