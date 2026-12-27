@@ -217,7 +217,7 @@ These are never pushed, each because the service would drop an entity Flink keep
 
 - metadata columns, and a column `sink.unindexed-columns` names, or any field of it;
 - `DOUBLE` under `NaN` or an infinity, whose matching was not measured;
-- a field of a geographical point or of a key value, and a `NOT NULL` field under a nullable `ROW`, which Flink takes to be never NULL;
+- a field of a geographical point or of a key value, and a `NOT NULL` field under a nullable `ROW`, which Flink before 2.4 takes to be never NULL;
 - `IS NULL`, because a missing property, which Flink reads as `NULL`, matches no filter, and `IS NOT NULL` on an `ARRAY` or a `ROW`, because whether an empty array or an embedded entity matches was not measured;
 - a string or bytes literal over 1,500 bytes, which the service refuses in a filter, and a timestamp outside the range the service stores;
 - `<>` and `IS NOT NULL` on the key, which every entity has;

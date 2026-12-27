@@ -143,7 +143,7 @@ class FirestoreTableNestedProjectionPlanTest {
 
     @Test
     void aTableWithANotNullFieldInANullableRowProjectsWholeColumns() {
-        // Flink would produce r_a NOT NULL although r may be NULL.
+        // Flink before 2.4 would produce r_a NOT NULL although r may be NULL.
         assertThat(table.from("strict").getResolvedSchema().toString())
                 .contains("`a` BIGINT NOT NULL");
         assertThat(scan("SELECT r.a FROM strict")).contains("project=[r]");

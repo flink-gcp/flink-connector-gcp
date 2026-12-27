@@ -215,7 +215,7 @@ class PredicateMatcherTest {
 
     @Test
     void aNotNullFieldIsResolvedOnlyWhereNoNullableRowLiesAboveIt() {
-        // Flink takes loose.a to be never NULL, although a NULL loose makes it so.
+        // Flink before 2.4 takes loose.a to be never NULL, although a NULL loose makes it so.
         assertThat(
                         translate(
                                 call(
