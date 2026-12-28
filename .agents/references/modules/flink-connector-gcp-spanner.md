@@ -638,10 +638,10 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `TIMESTAMP_LTZ(9)`, `STRING` and `INT`, in `upsert` mode only (a `full`-mode retraction must
   repeat the withdrawn row), that `ChangeStreamCoordinateColumns` resolves before the schema
   converter is built, so record validation and conversion run over the remaining watched columns and
-  each converted row is widened back. Reading any metadata column keeps Flink's
+  each converted row is widened back. Before Flink 2.5, reading any metadata column keeps Flink's
   `ChangelogNormalize`, which completes a key-only delete from the held row;
   `SpannerChangeStreamCoordinatePlanTest` pins that 2.x drops it for physical-only queries and 1.20
-  does not. Do not make the coordinates metadata again, and keep the values identical to the
+  does not, and that 2.5 drops it for metadata queries too (FLINK-41803). Do not make the coordinates metadata again, and keep the values identical to the
   metadata column of the same name.
 
 ## Catalog (`docs/adr/0168`, `docs/adr/0176`)

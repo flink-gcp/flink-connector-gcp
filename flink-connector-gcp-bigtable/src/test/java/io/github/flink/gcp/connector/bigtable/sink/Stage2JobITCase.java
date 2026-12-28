@@ -341,6 +341,9 @@ class Stage2JobITCase {
 
     @Test
     void sustainedSourceFinishesAndDrainsWithoutFiniteTraceRetention() throws Exception {
+        // Paced: the task thread commits what the warm-up staged before it reads on, and an unpaced
+        // warm-up can stage enough to spend the whole measured second committing, which leaves no
+        // measured input.
         BigtableStage2Probe.timed(
                 null,
                 "local-table",
@@ -356,7 +359,8 @@ class Stage2JobITCase {
                 1000,
                 10_000,
                 1,
-                true);
+                true,
+                1000);
         assertThat(directory.resolve("run")).doesNotExist();
     }
 

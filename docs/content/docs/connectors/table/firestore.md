@@ -161,7 +161,8 @@ The [DataStream source]({{< relref "docs/connectors/datastream/firestore" >}}#so
 A query that reads only some fields of a `ROW` column asks the service for those fields, not for the whole map.
 `SELECT r.a FROM t` reads `r.a` from each document, so a document whose `r` holds a wide map transfers one value instead of the map; against a Standard- and an Enterprise-edition database, a query for `r.a` over 100 documents each holding a 5,000-key map took a quarter to a fifth of the time of the same query for `r`.
 A field is named by its path segments, so a column or `ROW` field whose name contains a dot is read as one segment.
-This applies to a scan of one collection and to a collection-group scan; a lookup reads whole columns.
+This applies to a scan of one collection and to a collection-group scan.
+A lookup reads whole columns, with one exception: a nested field that the join only compares for equality, beside the document id or as a key of the full lookup cache, is read as a scan reads it, within the limits below, when the query reads nothing else of its `ROW`.
 
 The scan asks for a nested field only as far as the answer reads the same as the whole column would.
 It does not descend into a `ROW` that `geo-point-field-paths` marks, because a geographical point is not a map, and it stops at a `NOT NULL` field: the service returns a nested field only when every field on its path is a map holding the next, so a missing field and a missing parent look alike, and only a nullable field reads the same in both cases.

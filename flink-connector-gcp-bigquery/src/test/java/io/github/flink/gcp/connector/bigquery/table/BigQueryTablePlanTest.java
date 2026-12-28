@@ -24,6 +24,7 @@ import org.apache.flink.table.api.Schema;
 import org.apache.flink.table.api.TableDescriptor;
 import org.apache.flink.table.api.TableEnvironment;
 
+import io.github.flink.gcp.connector.testutils.FlinkVersions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -231,18 +232,30 @@ class BigQueryTablePlanTest {
         assertThat(table.explainSql("SELECT r.c.e, r.a, id FROM nested"))
                 .contains("project=[r_c_e, r_a, id]");
 
-        // Every predicate stays residual, so the planner keeps a filtering Calc above the scan and
-        // then pushes whole top-level columns: nested projection reaches the source only for a
-        // query without WHERE (measured identically on Flink 1.20.5, 2.2.1 and 2.3.0).
+        // Every predicate stays residual, so the planner keeps a filtering Calc above the scan.
+        // Before Flink 2.5 it then pushes whole top-level columns; from 2.5 (FLINK-39804) it
+        // pushes the fields the query and the predicate read. The predicate names the declared
+        // paths either way.
         assertThat(table.explainSql("SELECT r.b FROM nested WHERE r.a = 5 AND r.c.d IS NULL"))
                 .containsPattern("filter=\\[[^\\]]*=\\(r\\.a, 5")
                 .containsPattern("filter=\\[[^\\]]*IS NULL\\(r\\.c\\.d\\)")
-                .contains("project=[r]")
-                .contains("Calc(select=[r.b AS b], where=[AND(=(r.a, 5), IS NULL(r.c.d))])");
+                .contains(
+                        FlinkVersions.isAtLeast(2, 5)
+                                ? new String[] {
+                                    "project=[r_b, r_a, r_c_d]",
+                                    "Calc(select=[r_b AS b], where=[AND(=(r_a, 5), IS NULL(r_c_d))])"
+                                }
+                                : new String[] {
+                                    "project=[r]",
+                                    "Calc(select=[r.b AS b], where=[AND(=(r.a, 5), IS NULL(r.c.d))])"
+                                });
 
         assertThat(table.explainSql("SELECT id FROM nested WHERE span.`start` IS NULL"))
                 .contains("filter=[]")
-                .contains("where=[IS NULL(span.start)]");
+                .contains(
+                        FlinkVersions.isAtLeast(2, 5)
+                                ? "where=[IS NULL(span_start)]"
+                                : "where=[IS NULL(span.start)]");
     }
 
     @Test

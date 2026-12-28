@@ -405,7 +405,9 @@ class BigQueryCatalogITCase extends AbstractBigQuerySourceEmulatorITCase {
         table.executeSql("USE CATALOG bq");
 
         assertThat(firstColumn(table, "SHOW TABLES FROM " + VIEW_DATASET)).contains(view);
-        assertThat(firstColumn(table, "SHOW VIEWS FROM " + VIEW_DATASET)).doesNotContain(view);
+        // Flink 1.20 has no SHOW VIEWS FROM.
+        table.useDatabase(VIEW_DATASET);
+        assertThat(firstColumn(table, "SHOW VIEWS")).doesNotContain(view);
         // The emulator's Storage Read serves a view directly, so the rows alone would pass
         // without materialization; the query job's result table in the named dataset is what
         // shows the read went through it.

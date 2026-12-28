@@ -66,6 +66,7 @@ import io.github.flink.gcp.connector.bigquery.source.query.QuerySpec;
 import io.github.flink.gcp.connector.bigquery.source.reader.ReadClientRowStreamOpener;
 import io.github.flink.gcp.connector.bigquery.table.sink.BigQueryDynamicSink;
 import io.github.flink.gcp.connector.bigquery.table.source.BigQueryDynamicSource;
+import io.github.flink.gcp.connector.testutils.FlinkVersions;
 import org.assertj.core.util.Throwables;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -327,8 +328,7 @@ class BigQueryDynamicTableFactoryTest {
                 "CREATE TABLE times (clock TIME(3)) WITH ('connector'='bigquery', "
                         + "'project'='my-project', 'dataset'='my_dataset', 'table'='my_table')");
 
-        DataType expected =
-                FlinkVersions.retainsSqlTimePrecision() ? DataTypes.TIME(3) : DataTypes.TIME(0);
+        DataType expected = FlinkVersions.isAtLeast(2, 3) ? DataTypes.TIME(3) : DataTypes.TIME(0);
         assertThat(table.from("times").getResolvedSchema().getColumnDataTypes())
                 .containsExactly(expected);
     }

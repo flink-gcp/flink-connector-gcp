@@ -868,9 +868,10 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   `scan.change-stream.commit-timestamp-column` and `scan.change-stream.tie-breaker-column` name
   non-key `TIMESTAMP_LTZ(9)` and `INT` columns the source fills from the mutation on every row, a
   key-only delete included, and `value.format` does not decode (`docs/adr/0194`). They are physical
-  because reading a metadata column keeps Flink's `ChangelogNormalize`, which completes a delete
+  because before Flink 2.5 reading a metadata column keeps Flink's `ChangelogNormalize`, which completes a delete
   from the held row; `SelectedCellCommitColumnsPlanTest` pins that 2.x drops it for a
-  physical-only query and 1.20 does not.
+  physical-only query and 1.20 does not, and that 2.5 drops it for a metadata query too
+  (FLINK-41803).
 - **`debezium` mode emits insert-only Debezium-compatible rows from one of two inputs**
   (`docs/adr/0226`). `scan.change-stream.debezium.input-mode` is required there, has no default,
   and is refused under the other modes, on bounded scans and on sinks. `envelope` wraps every
