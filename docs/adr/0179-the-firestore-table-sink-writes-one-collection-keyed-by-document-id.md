@@ -113,7 +113,14 @@ A `NULL` column writes a null under every mode, as before.
 **A projected field of a `ROW` column is read as its nested path** (revised 2026-11-06, [#1839]).
 The scan used to answer `supportsNestedProjection()` with false, so `SELECT r.a` read the whole of `r`, with any keys the `ROW` does not declare.
 It now keeps the planner's index paths, selects each as a nested `FieldPath` in the encoded form the builder already keeps, and reads the produced field by descending from the top-level value, each field on the way converted as it is inside the whole column.
-A projection the planner merges (`r.a` with `r`) arrives as the whole column, and the lookup receives top-level columns only, both held by `FirestoreTableNestedProjectionPlanTest` on Flink 2.2.1 and 1.20.5. Filters are pushed before the projection, against the declared columns, so a projected name such as `r_a` never reaches the filter translation.
+A projection the planner merges (`r.a` with `r`) arrives as the whole column.
+A lookup join that selects `r.a` receives the whole of `r` before Flink 2.5 and the nested path from 2.5 ([FLINK-41410](https://issues.apache.org/jira/browse/FLINK-41410)).
+A nested field that the query only compares for equality is a lookup key on every version; one compared while the query also selects from its `ROW` stays a join condition before 2.5 and is a lookup key from 2.5, unless the whole `ROW` is selected.
+Selecting the only field of a one-field `ROW` reads the whole `ROW` on every version measured.
+Under a `FULL` cache such a key follows the rule for a top-level one, so a nested `DOUBLE` is refused at planning.
+These plans were measured on Flink 1.20.6, 2.3.1 and `2.5-SNAPSHOT` on 2026-12-28; `FirestoreTableNestedProjectionPlanTest` holds them except for the whole and the one-field `ROW`. An earlier version of this record said a lookup receives top-level columns only.
+The lookup reads a nested path through the scan's mask and converter, and `FirestoreTableLookupITCase` and `FirestoreTableFullCacheITCase` hold the rows of a join that selects nested fields and of one that compares one beside the document id.
+Filters are pushed before the projection, against the declared columns, so a projected name such as `r_a` never reaches the filter translation.
 
 What the service returns for a nested path was measured on the emulator and on a Standard- and an Enterprise-edition database (2026-11-06), with the same answers everywhere and for a collection-group query too.
 A mask `r.a` returns `r` only when `r` is a map holding `a`, so a document whose `r` is missing, null, a string, an array, an empty map or a map without `a` comes back without `r`.

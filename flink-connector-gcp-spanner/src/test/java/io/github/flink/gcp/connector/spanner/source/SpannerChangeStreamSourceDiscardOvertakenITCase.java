@@ -31,7 +31,6 @@ import org.apache.flink.runtime.execution.ExecutionState;
 import org.apache.flink.runtime.executiongraph.AccessExecutionVertex;
 import org.apache.flink.runtime.minicluster.MiniCluster;
 import org.apache.flink.runtime.testutils.MiniClusterResourceConfiguration;
-import org.apache.flink.runtime.util.EnvironmentInformation;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.streaming.api.functions.sink.v2.DiscardingSink;
 import org.apache.flink.streaming.api.operators.StreamMap;
@@ -49,6 +48,7 @@ import io.github.flink.gcp.connector.spanner.source.changestream.reader.RestoreS
 import io.github.flink.gcp.connector.spanner.source.changestream.reader.RestoreScriptedQueryClientFactory.Step;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerChangeStreamDeserializationSchema;
 import io.github.flink.gcp.connector.testutils.Awaits;
+import io.github.flink.gcp.connector.testutils.FlinkVersions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -59,6 +59,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -178,16 +179,13 @@ class SpannerChangeStreamSourceDiscardOvertakenITCase {
             stop(second);
         }
         assertThat(hold.failure).as(hold::toString).isNull();
-        String version = EnvironmentInformation.getVersion();
-        if (version.startsWith("1.") || version.startsWith("2.0.")) {
-            // Before Flink 2.1 the trigger is an ordinary mail, behind the initialization.
-            assertThat(hold.queueOrder.get(0)).as(hold::toString).startsWith(EVENT_MAIL);
-        } else if (version.startsWith("2.")) {
-            // From Flink 2.1 an unaligned checkpoint's trigger is an urgent mail.
-            assertThat(hold.queueOrder.get(0)).as(hold::toString).startsWith(CHECKPOINT_MAIL);
-        } else {
-            throw new AssertionError("Unrecognised Flink version " + version + ".");
-        }
+        // From Flink 2.1 an unaligned checkpoint's trigger is an urgent mail, which overtakes the
+        // initialization. From 2.5 (FLINK-41442) operator events are urgent too and keep their
+        // place. A patch release that carries the fix fails here; #2411 says what to update then.
+        boolean triggerOvertakes = FlinkVersions.isAtLeast(2, 1) && !FlinkVersions.isAtLeast(2, 5);
+        assertThat(hold.queueOrder.get(0))
+                .as(hold::toString)
+                .startsWith(triggerOvertakes ? CHECKPOINT_MAIL : EVENT_MAIL);
 
         assertThat(opens(script, failedAt.get()))
                 .as("after the failover: %s", diagnosis.get())
@@ -395,7 +393,7 @@ class SpannerChangeStreamSourceDiscardOvertakenITCase {
             }
         }
 
-        /** The descriptions of the mails queued in the task's mailbox, in mailbox order. */
+        /** The descriptions of the mails queued in the task's mailbox, in the order it serves. */
         private static List<String> queued(StreamTask<?, ?> task) throws Exception {
             Object processor = field(StreamTask.class, "mailboxProcessor").get(task);
             Object mailbox = field(processor.getClass(), "mailbox").get(processor);
@@ -403,9 +401,17 @@ class SpannerChangeStreamSourceDiscardOvertakenITCase {
             List<String> descriptions = new ArrayList<>();
             lock.lock();
             try {
-                for (Object mail :
-                        (Collection<?>) field(mailbox.getClass(), "queue").get(mailbox)) {
-                    descriptions.add(mail.toString());
+                // With FLINK-41442, urgent mails wait in a queue of their own, served first. Asked
+                // of the class, so that a patch release carrying it fails on the order instead.
+                boolean separateUrgentQueue =
+                        Arrays.stream(mailbox.getClass().getDeclaredFields())
+                                .anyMatch(field -> field.getName().equals("urgentQueue"));
+                for (String queue :
+                        separateUrgentQueue ? List.of("urgentQueue", "queue") : List.of("queue")) {
+                    for (Object mail :
+                            (Collection<?>) field(mailbox.getClass(), queue).get(mailbox)) {
+                        descriptions.add(mail.toString());
+                    }
                 }
             } finally {
                 lock.unlock();

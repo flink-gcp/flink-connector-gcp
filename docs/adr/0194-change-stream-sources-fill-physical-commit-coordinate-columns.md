@@ -113,7 +113,13 @@ Declaring the coordinate columns `NOT NULL` changed nothing on 2.2.1 or 2.3.0: t
 [FLINK-40528](https://issues.apache.org/jira/browse/FLINK-40528) failures need a `NULL` in a
 `NOT NULL` column, and these columns carry a value.
 `SelectedCellCommitColumnsPlanTest` and `SpannerChangeStreamCoordinatePlanTest` pin both plan
-shapes per build, with the metadata-column query as the control that keeps the operator everywhere.
+shapes per build, with the metadata-column query as the control that keeps the operator before
+Flink 2.5.
+From 2.5 the planner also drops the operator for a query that reads metadata columns when the sink
+accepts key-only deletes, and defines the metadata of such a delete as the delete's own
+([FLINK-41803](https://issues.apache.org/jira/browse/FLINK-41803), measured on `2.5-SNAPSHOT` on
+2026-12-28).
+The physical columns stay necessary for as long as a version before 2.5 is supported.
 `SpannerTableSourceITCase` runs an insert, an update and a delete of one key through the emulator in
 `upsert` mode and finds the delete carrying its own commit timestamp on 2.x and the update's on
 1.20; a credential-gated Bigtable test finds four selected-cell changes of one key, the delete
@@ -140,8 +146,8 @@ included, carrying strictly increasing commit timestamps on the service.
 - On Flink 2.x a query that reads the coordinate columns and no metadata column, filters nothing
   and needs no update-before rows hands each delete to the sink with its own coordinates, and the
   delete of a key the job never saw reaches the sink.
-- Reading any metadata column, filtering on a non-key column or aggregating brings the operator
-  back; the documentation says so beside the options.
+- Reading any metadata column before Flink 2.5, or filtering on a non-key column or aggregating on
+  any version, brings the operator back; the documentation says so beside the options.
 - A key-only delete is no longer `NULL` in every non-key column: the coordinate columns are
   filled.
 - A catalog table cannot declare the columns; the hand-written table that Flink 2.2 and 2.3's bugs

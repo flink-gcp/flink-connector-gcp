@@ -667,8 +667,8 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `RANGE` fields (`start`/`end`, either alone) or only fields of the measured `INTERVAL` record, drop a path below a selected one, and
   do not advertise nested projection when a `NOT NULL` field sits below a nullable `ROW`, which
   Flink before 2.4 types wrongly (FLINK-41766; #2050 tracks removing the rule).
-  Flink pushes nested paths only for a query without `WHERE`, because every predicate stays
-  residual; a plan test pins that, so a planner change shows up there. A view's generated `SELECT`
+  Before 2.5, Flink pushes nested paths only for a query without `WHERE`, because every predicate
+  stays residual; 2.5 pushes them through the filter too (FLINK-39804). A plan test pins both. A view's generated `SELECT`
   folds a path to its top-level column (ADR-0100).
   Its filter pushdown is a conservative Storage Read prefilter: literal comparisons for integer,
   date, decimal, float, double, `BYTES` / `VARBINARY`, `BINARY(n)`, `TIME(0..3)`, `TIMESTAMP(0..6)`, and `TIMESTAMP_LTZ(0..6)` columns; boolean equality and

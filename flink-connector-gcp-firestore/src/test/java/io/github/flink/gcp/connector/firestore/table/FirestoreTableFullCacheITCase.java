@@ -60,6 +60,14 @@ class FirestoreTableFullCacheITCase extends AbstractFirestoreEmulatorITCase {
         return table;
     }
 
+    private static TableEnvironment streaming() {
+        TableEnvironment table =
+                TableEnvironment.create(
+                        EnvironmentSettings.newInstance().inStreamingMode().build());
+        table.getConfig().set("parallelism.default", "1");
+        return table;
+    }
+
     private static String with(String collection, String... extra) {
         StringBuilder options =
                 new StringBuilder(
@@ -131,6 +139,38 @@ class FirestoreTableFullCacheITCase extends AbstractFirestoreEmulatorITCase {
     }
 
     @Test
+    void aFullCacheOfNestedFieldsHoldsWhatTheWholeColumnHolds() throws Exception {
+        // Flink 2.5 hands the load the nested paths, earlier versions the whole of r.
+        String collection = uniqueCollection();
+        client().document(collection + "/a")
+                .set(Map.of("r", Map.of("a", 1L, "b", "a-b", "c", Map.of("x", 2L))))
+                .get();
+        client().document(collection + "/none").set(Map.of("other", 1L)).get();
+        TableEnvironment table = streaming();
+        table.executeSql(
+                "CREATE TABLE dim (id STRING NOT NULL, r ROW<a BIGINT, b STRING, c ROW<x BIGINT>>,"
+                        + " PRIMARY KEY (id) NOT ENFORCED) "
+                        + with(collection));
+        probe(table, "a", "none", "missing");
+
+        assertThat(
+                        collect(
+                                table,
+                                "SELECT p.k, d.id, d.r.c.x, d.r.a FROM probe AS p JOIN dim"
+                                        + " FOR SYSTEM_TIME AS OF p.t AS d ON p.k = d.id"))
+                .containsExactlyInAnyOrder(
+                        Row.of("a", "a", 2L, 1L), Row.of("none", "none", null, null));
+
+        // Flink 2.5 makes the nested equality a lookup key, earlier versions filter the join by it.
+        assertThat(
+                        collect(
+                                table,
+                                "SELECT p.k, d.r.a FROM probe AS p JOIN dim FOR SYSTEM_TIME AS OF"
+                                        + " p.t AS d ON p.k = d.id AND p.k || '-b' = d.r.b"))
+                .containsExactly(Row.of("a", 1L));
+    }
+
+    @Test
     void aConditionOnTheDimensionTableNarrowsAStreamingLoadButNotABatchLoad() throws Exception {
         String collection = uniqueCollection();
         client().document(collection + "/a").set(Map.of("name", "Ada", "n", 1L)).get();
@@ -151,10 +191,7 @@ class FirestoreTableFullCacheITCase extends AbstractFirestoreEmulatorITCase {
 
         // Streaming mode offers the condition to the lookup source, so the load's query carries
         // it, and Flink still applies it to the cached rows.
-        TableEnvironment streaming =
-                TableEnvironment.create(
-                        EnvironmentSettings.newInstance().inStreamingMode().build());
-        streaming.getConfig().set("parallelism.default", "1");
+        TableEnvironment streaming = streaming();
         streaming.executeSql(table + with(collection));
         probe(streaming, "Ada");
         for (String join : joins) {
@@ -352,10 +389,7 @@ class FirestoreTableFullCacheITCase extends AbstractFirestoreEmulatorITCase {
     void aPeriodicReloadObservesAChangedDocument() throws Exception {
         String collection = uniqueCollection();
         client().document(collection + "/1").set(Map.of("name", "Ada")).get();
-        TableEnvironment table =
-                TableEnvironment.create(
-                        EnvironmentSettings.newInstance().inStreamingMode().build());
-        table.getConfig().set("parallelism.default", "1");
+        TableEnvironment table = streaming();
         String options =
                 with(collection)
                         .replace(

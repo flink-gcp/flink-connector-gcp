@@ -16,10 +16,10 @@
 
 package io.github.flink.gcp.connector.spanner.table;
 
-import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.TableEnvironment;
 
+import io.github.flink.gcp.connector.testutils.FlinkVersions;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,9 +30,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>That operator completes a key-only delete from the last row it holds for the key, coordinate
  * columns included. Flink 2.x removes it when the query reads no metadata column, filters nothing
- * and needs no update-before rows; Flink 1.20 always keeps it after an upsert source. The
- * documentation's version split rests on these two plans, so a Flink upgrade that changes either
- * one fails here first.
+ * and needs no update-before rows, and Flink 2.5 lifts the metadata condition for such a sink;
+ * Flink 1.20 always keeps it after an upsert source. The documentation's version split rests on
+ * these plans, so a Flink upgrade that changes one fails here first.
  */
 class SpannerChangeStreamCoordinatePlanTest {
 
@@ -107,21 +107,36 @@ class SpannerChangeStreamCoordinatePlanTest {
                                 + " STRING), '/', record_sequence, '/', CAST(mod_number AS"
                                 + " STRING)) FROM order_changes");
 
-        String version = DataTypes.class.getPackage().getImplementationVersion();
-        assertThat(version).as("the Flink version on the classpath").isNotNull();
-        if (version.startsWith("1.")) {
-            assertThat(plan).contains("ChangelogNormalize");
-        } else {
+        if (FlinkVersions.isAtLeast(2, 0)) {
             assertThat(plan).doesNotContain("ChangelogNormalize");
+        } else {
+            assertThat(plan).contains("ChangelogNormalize");
         }
     }
 
     @Test
-    void theCommitTimestampMetadataColumnKeepsTheNormalizeOnEveryVersion() {
+    void theCommitTimestampMetadataColumnKeepsTheNormalizeBeforeFlink25() {
         String plan =
                 plan(
                         "INSERT INTO replica SELECT OrderId, Status, CAST(metadata_commit_ts AS"
                                 + " STRING) FROM order_changes");
+
+        // Flink 2.5 (FLINK-41803) drops it for a sink that accepts key-only deletes, which then
+        // carry their own metadata.
+        if (FlinkVersions.isAtLeast(2, 5)) {
+            assertThat(plan).doesNotContain("ChangelogNormalize");
+        } else {
+            assertThat(plan).contains("ChangelogNormalize");
+        }
+    }
+
+    @Test
+    void aFilterOnANonKeyColumnKeepsTheNormalize() {
+        // The control on every version: these plans can show the operator.
+        String plan =
+                plan(
+                        "INSERT INTO replica SELECT OrderId, Status, CAST(commit_ts AS STRING)"
+                                + " FROM order_changes WHERE Status <> 'x'");
 
         assertThat(plan).contains("ChangelogNormalize");
     }

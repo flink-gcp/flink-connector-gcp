@@ -45,6 +45,14 @@ class FirestoreTableLookupITCase extends AbstractFirestoreEmulatorITCase {
         return table;
     }
 
+    private static TableEnvironment streaming() {
+        TableEnvironment table =
+                TableEnvironment.create(
+                        EnvironmentSettings.newInstance().inStreamingMode().build());
+        table.getConfig().set("parallelism.default", "1");
+        return table;
+    }
+
     private static String with(String collection, boolean async, String... extra) {
         StringBuilder options =
                 new StringBuilder(
@@ -139,6 +147,42 @@ class FirestoreTableLookupITCase extends AbstractFirestoreEmulatorITCase {
 
         assertThat(rows)
                 .containsExactlyInAnyOrder(Row.of("a", "a", true), Row.of("missing", null, false));
+    }
+
+    @ParameterizedTest(name = "async={0}")
+    @ValueSource(booleans = {false, true})
+    void aLookupOfNestedFieldsReadsWhatTheWholeColumnHolds(boolean async) throws Exception {
+        // Flink 2.5 hands the lookup the nested paths, earlier versions the whole of r.
+        String collection = uniqueCollection();
+        client().document(collection + "/a")
+                .set(Map.of("r", Map.of("a", 1L, "b", "a-b", "c", Map.of("x", 2L))))
+                .get();
+        client().document(collection + "/partial").set(Map.of("r", Map.of("b", "wide"))).get();
+        client().document(collection + "/none").set(Map.of("other", 1L)).get();
+        TableEnvironment table = streaming();
+        table.executeSql(
+                "CREATE TABLE dim (id STRING NOT NULL, r ROW<a BIGINT, b STRING, c ROW<x BIGINT>>,"
+                        + " PRIMARY KEY (id) NOT ENFORCED) "
+                        + with(collection, async));
+        probe(table, "a", "partial", "none", "missing");
+
+        assertThat(
+                        collect(
+                                table,
+                                "SELECT p.k, d.id, d.r.c.x, d.r.a FROM probe AS p JOIN dim"
+                                        + " FOR SYSTEM_TIME AS OF p.t AS d ON p.k = d.id"))
+                .containsExactlyInAnyOrder(
+                        Row.of("a", "a", 2L, 1L),
+                        Row.of("partial", "partial", null, null),
+                        Row.of("none", "none", null, null));
+
+        // Flink 2.5 makes the nested equality a lookup key, earlier versions filter the join by it.
+        assertThat(
+                        collect(
+                                table,
+                                "SELECT p.k, d.r.a FROM probe AS p JOIN dim FOR SYSTEM_TIME AS OF"
+                                        + " p.t AS d ON p.k = d.id AND p.k || '-b' = d.r.b"))
+                .containsExactly(Row.of("a", 1L));
     }
 
     @ParameterizedTest(name = "async={0}")

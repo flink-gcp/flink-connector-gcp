@@ -145,6 +145,38 @@ class BigQueryLookupSourceTest {
     }
 
     @Test
+    void aFullCacheLoadReadsTheNestedFieldsTheLookupProjects() {
+        // Flink 2.5 pushes a nested projection into a lookup. The emulator cannot read a nested
+        // selected field, so the load's request is what this holds.
+        BigQueryDynamicSource source =
+                source(
+                        builder ->
+                                builder.physicalDataType(
+                                        DataTypes.ROW(
+                                                DataTypes.FIELD("id", DataTypes.BIGINT()),
+                                                DataTypes.FIELD(
+                                                        "r",
+                                                        DataTypes.ROW(
+                                                                DataTypes.FIELD(
+                                                                        "a", DataTypes.BIGINT()),
+                                                                DataTypes.FIELD(
+                                                                        "b",
+                                                                        DataTypes.STRING()))))));
+        DataType produced =
+                DataTypes.ROW(
+                        DataTypes.FIELD("r_b", DataTypes.STRING()),
+                        DataTypes.FIELD("id", DataTypes.BIGINT()));
+        source.applyProjection(new int[][] {{1, 1}, {0}}, produced);
+
+        BigQuerySourceConfig<RowData> load =
+                loadConfig(source.getLookupRuntimeProvider(context(new int[] {1})));
+
+        assertThat(load.getSelectedFields()).containsExactly("r.b", "id");
+        assertThat(load.getDeserializer().getProducedType())
+                .isEqualTo(InternalTypeInfo.of(produced.getLogicalType()));
+    }
+
+    @Test
     void theScanOfTheSameTableKeepsItsOwnStreamCounts() {
         // The load's one stream must not leak into the scan, which shares the builder.
         BigQueryDynamicSource source =

@@ -36,6 +36,7 @@ import io.github.flink.gcp.connector.bigquery.source.enumerator.ReadSessionCreat
 import io.github.flink.gcp.connector.bigquery.source.reader.ReadClientRowStreamOpener;
 import io.github.flink.gcp.connector.bigquery.source.reader.RowStream;
 import io.github.flink.gcp.connector.bigquery.source.reader.RowStreamOpener;
+import io.github.flink.gcp.connector.testutils.FlinkVersions;
 import io.github.flink.gcp.connector.testutils.TestNames;
 import io.github.flink.gcp.connector.testutils.bigquery.RealBigQuery;
 import org.apache.avro.Schema;
@@ -169,7 +170,7 @@ class BigQueryTableSourceFidelityITCase {
         assertThat(set.getField("day_value")).isEqualTo(LocalDate.of(1969, 12, 31));
         DataType timeType = table.from("fidelity").getResolvedSchema().getColumnDataTypes().get(7);
         DataType expectedTimeType =
-                FlinkVersions.retainsSqlTimePrecision() ? DataTypes.TIME(3) : DataTypes.TIME(0);
+                FlinkVersions.isAtLeast(2, 3) ? DataTypes.TIME(3) : DataTypes.TIME(0);
         assertThat(timeType).isEqualTo(expectedTimeType);
         LocalTime expectedTime =
                 timeType.equals(DataTypes.TIME(3))

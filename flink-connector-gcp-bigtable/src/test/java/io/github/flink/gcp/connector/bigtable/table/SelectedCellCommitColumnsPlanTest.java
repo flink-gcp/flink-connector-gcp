@@ -16,10 +16,10 @@
 
 package io.github.flink.gcp.connector.bigtable.table;
 
-import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.TableEnvironment;
 
+import io.github.flink.gcp.connector.testutils.FlinkVersions;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,10 +30,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>That operator completes a key-only delete from the last row it holds for the key, commit
  * columns included, and drops the delete of a key it holds no row for. Flink 2.x removes it when
- * the query reads no metadata column, filters nothing and needs no update-before rows; Flink 1.20
- * always keeps it after an upsert source. The commit-timestamp and tie-breaker columns are physical
- * for exactly this reason, and the documentation's version split rests on these two plans, so a
- * Flink upgrade that changes either one fails here first.
+ * the query reads no metadata column, filters nothing and needs no update-before rows, and Flink
+ * 2.5 lifts the metadata condition for such a sink; Flink 1.20 always keeps it after an upsert
+ * source. The commit-timestamp and tie-breaker columns are physical for exactly this reason, and
+ * the documentation's version split rests on these plans, so a Flink upgrade that changes one fails
+ * here first.
  *
  * <p>Not an ITCase: the plan is built before any client is opened.
  */
@@ -85,23 +86,37 @@ class SelectedCellCommitColumnsPlanTest {
                         "INSERT INTO replica SELECT profile_id, ROW(name, CONCAT(CAST(commit_ts"
                                 + " AS STRING), '/', CAST(tie_breaker AS STRING))) FROM profiles");
 
-        String version = DataTypes.class.getPackage().getImplementationVersion();
-        assertThat(version).as("the Flink version on the classpath").isNotNull();
-        if (version.startsWith("1.")) {
-            assertThat(plan).contains("ChangelogNormalize");
-        } else {
+        if (FlinkVersions.isAtLeast(2, 0)) {
             assertThat(plan).doesNotContain("ChangelogNormalize");
+        } else {
+            assertThat(plan).contains("ChangelogNormalize");
         }
     }
 
     @Test
-    void theCommitTimestampMetadataColumnKeepsTheNormalizeOnEveryVersion() {
-        // The control: the same query over the metadata column is what the physical columns
-        // replace, and it is normalized whatever the version.
+    void theCommitTimestampMetadataColumnKeepsTheNormalizeBeforeFlink25() {
+        // The same query over the metadata column is what the physical columns replace.
         String plan =
                 plan(
                         "INSERT INTO replica SELECT profile_id, ROW(name,"
                                 + " CAST(metadata_commit_ts AS STRING)) FROM profiles");
+
+        // Flink 2.5 (FLINK-41803) drops it for a sink that accepts key-only deletes, which then
+        // carry their own metadata.
+        if (FlinkVersions.isAtLeast(2, 5)) {
+            assertThat(plan).doesNotContain("ChangelogNormalize");
+        } else {
+            assertThat(plan).contains("ChangelogNormalize");
+        }
+    }
+
+    @Test
+    void aFilterOnANonKeyColumnKeepsTheNormalize() {
+        // The control on every version: these plans can show the operator.
+        String plan =
+                plan(
+                        "INSERT INTO replica SELECT profile_id, ROW(name, CAST(commit_ts AS"
+                                + " STRING)) FROM profiles WHERE name <> 'x'");
 
         assertThat(plan).contains("ChangelogNormalize");
     }

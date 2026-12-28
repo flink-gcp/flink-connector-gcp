@@ -22,12 +22,14 @@ import org.apache.flink.table.api.Schema;
 import org.apache.flink.table.api.TableDescriptor;
 import org.apache.flink.table.api.TableEnvironment;
 
+import io.github.flink.gcp.connector.testutils.FlinkVersions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Pins which projections the {@code firestore} scan receives as nested paths ({@code
@@ -36,6 +38,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * FirestoreNestedProjectionTest}'s.
  */
 class FirestoreTableNestedProjectionPlanTest {
+
+    private static final String NESTED_DOUBLE_KEY =
+            "Lookup column 'r_a' has unsupported equality type DOUBLE";
 
     private TableEnvironment table;
 
@@ -117,7 +122,7 @@ class FirestoreTableNestedProjectionPlanTest {
     }
 
     @Test
-    void aLookupReadsWholeColumns() {
+    void aLookupReadsWholeColumnsBeforeFlink25() {
         TableEnvironment stream = TableEnvironment.create(EnvironmentSettings.inStreamingMode());
         stream.executeSql(
                 "CREATE TABLE d (id STRING, r ROW<a BIGINT, b STRING>, PRIMARY KEY (id) NOT"
@@ -130,10 +135,62 @@ class FirestoreTableNestedProjectionPlanTest {
                 stream.explainSql(
                         "SELECT k.k, d.r.a FROM k JOIN d FOR SYSTEM_TIME AS OF k.pt ON k.k = d.id");
 
-        assertThat(plan)
-                .contains("LookupJoin(")
-                .contains("select=[k, id, r]")
-                .doesNotContain("r_a");
+        assertThat(plan).contains("LookupJoin(");
+        // Flink 2.5 (FLINK-41410) pushes a nested projection through the join into the lookup.
+        if (FlinkVersions.isAtLeast(2, 5)) {
+            assertThat(plan).contains("select=[k, id, r_a]");
+        } else {
+            assertThat(plan).contains("select=[k, id, r]").doesNotContain("r_a");
+        }
+    }
+
+    @Test
+    void aNestedFieldOnlyComparedIsALookupKeyOnEveryVersion() {
+        assertThat(lookupComparingANestedField("k.k", "BIGINT", "NONE"))
+                .contains("lookup=[id=k, r_a=v]");
+        assertThatThrownBy(() -> lookupComparingANestedField("k.k", "DOUBLE", "FULL"))
+                .hasStackTraceContaining(NESTED_DOUBLE_KEY);
+    }
+
+    @Test
+    void aComparedNestedFieldOfASelectedRowIsALookupKeyFromFlink25() {
+        // Selecting another field of r makes earlier versions read the whole of r and leave the
+        // comparison to the join.
+        if (FlinkVersions.isAtLeast(2, 5)) {
+            assertThat(lookupComparingANestedField("d.r.b", "BIGINT", "NONE"))
+                    .contains("lookup=[id=k, r_a=v]");
+            assertThatThrownBy(() -> lookupComparingANestedField("d.r.b", "DOUBLE", "FULL"))
+                    .hasStackTraceContaining(NESTED_DOUBLE_KEY);
+        } else {
+            assertThat(lookupComparingANestedField("d.r.b", "BIGINT", "NONE"))
+                    .contains("lookup=[id=k], joinCondition=");
+            assertThat(lookupComparingANestedField("d.r.b", "DOUBLE", "FULL"))
+                    .contains("lookup=[id=k], joinCondition=");
+        }
+    }
+
+    private static String lookupComparingANestedField(String selected, String type, String cache) {
+        TableEnvironment stream = TableEnvironment.create(EnvironmentSettings.inStreamingMode());
+        stream.executeSql(
+                "CREATE TABLE d (id STRING, r ROW<a "
+                        + type
+                        + ", b STRING>, PRIMARY KEY (id) NOT ENFORCED) WITH ('connector' ="
+                        + " 'firestore', 'project' = 'p', 'collection' = 'c', 'lookup.cache' = '"
+                        + cache
+                        + "'"
+                        + (cache.equals("FULL")
+                                ? ", 'lookup.full-cache.periodic-reload.interval' = '1 h'"
+                                : "")
+                        + ")");
+        stream.executeSql(
+                "CREATE TABLE k (k STRING, v "
+                        + type
+                        + ", pt AS PROCTIME()) WITH ('connector' = 'datagen')");
+        return stream.explainSql(
+                "SELECT "
+                        + selected
+                        + " FROM k JOIN d FOR SYSTEM_TIME AS OF k.pt ON k.k = d.id AND k.v ="
+                        + " d.r.a");
     }
 
     @Test

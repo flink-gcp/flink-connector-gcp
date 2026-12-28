@@ -102,6 +102,10 @@ scan, and the planner then pushes whole top-level columns: `SELECT r.a FROM t WH
 all of `r`.
 This held identically on Flink 1.20.5, 2.2.1 and 2.3.0, and `BigQueryTablePlanTest` pins it so that
 a planner change shows up there.
+Flink 2.5 changes it: the planner pushes nested paths through the filter
+([FLINK-39804](https://issues.apache.org/jira/browse/FLINK-39804), measured on `2.5-SNAPSHOT` on
+2026-12-28), so the filtered query reads only the fields it selects or filters on.
+The user documentation keeps the earlier behaviour until 2.5 is supported.
 
 **The table layer converts the Storage Read API's documented Avro shapes directly to Flink's
 internal values.**

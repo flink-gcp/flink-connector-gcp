@@ -17,7 +17,6 @@
 package io.github.flink.gcp.connector.spanner.table;
 
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
-import org.apache.flink.table.api.DataTypes;
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.Schema;
 import org.apache.flink.table.api.TableEnvironment;
@@ -36,6 +35,7 @@ import io.github.flink.gcp.connector.spanner.AbstractSpannerEmulatorITCase;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
 import io.github.flink.gcp.connector.spanner.TestDirectedReads;
+import io.github.flink.gcp.connector.testutils.FlinkVersions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -413,10 +413,8 @@ class SpannerTableSourceITCase extends AbstractSpannerEmulatorITCase {
             rows.forEachRemaining(changes::add);
         }
 
-        String version = DataTypes.class.getPackage().getImplementationVersion();
-        assertThat(version).as("the Flink version on the classpath").isNotNull();
         // Flink 1.20 completes the delete from the row it holds, the update.
-        Instant deleteCommit = version.startsWith("1.") ? updated : deleted;
+        Instant deleteCommit = FlinkVersions.isAtLeast(2, 0) ? deleted : updated;
         assertThat(changes)
                 .extracting(row -> Row.ofKind(row.getKind(), row.getField(0), row.getField(2)))
                 .containsExactly(
