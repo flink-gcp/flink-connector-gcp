@@ -77,7 +77,8 @@ The client library's `BulkWriter` and queries are called, not copied. Its partit
 replaced by the source's own paging of `PartitionQuery`
 ([#2346](https://github.com/flink-gcp/flink-connector-gcp/issues/2346)), whose document-name order
 (`QueryPartitions`) is adapted from the library's `BasePath.compareTo` and
-`Order.compareUtf8Strings` ([googleapis/java-firestore](https://github.com/googleapis/java-firestore),
+`Order.compareUtf8Strings`
+([googleapis/google-cloud-java, `java-firestore`](https://github.com/googleapis/google-cloud-java/tree/main/java-firestore),
 Apache-2.0, Copyright 2017 Google LLC). Apache Beam's
 `DatastoreIO` (`DatastoreV1` and its `RampupThrottlingFn`, Apache-2.0) was likewise read as a
 design reference only, for the Datastore-mode sink's batch limits, its flush before a repeated key

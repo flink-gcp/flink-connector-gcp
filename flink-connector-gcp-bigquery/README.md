@@ -114,7 +114,7 @@ reference contributed lives in the decision records linked from each entry:
   ([ADR-0024](../docs/adr/0024-the-avro-serializer-mirrors-the-proto-path-and-derives-eagerly.md)),
   and a source design reference
   ([ADR-0079](../docs/adr/0079-the-bigquery-source-splits-by-read-stream-and-its-enumerator-keeps-no-ledger.md))
-- [googleapis/java-bigquerystorage](https://github.com/googleapis/java-bigquerystorage) —
+- [googleapis/google-cloud-java, `java-bigquerystorage`](https://github.com/googleapis/google-cloud-java/tree/main/java-bigquerystorage) —
   `BQTableSchemaToProtoDescriptor`, `CivilTimeEncoder` and `BigDecimalByteStringEncoder` are
   **called** by every serializer here, and `JsonToProtoMessage` is the whole of
   `JsonDocumentSerializationSchema`'s conversion
