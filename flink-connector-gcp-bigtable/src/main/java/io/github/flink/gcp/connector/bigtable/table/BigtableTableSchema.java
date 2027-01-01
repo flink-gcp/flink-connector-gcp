@@ -52,9 +52,9 @@ import java.util.Objects;
  *
  * <p>Exactly one column is neither a {@code ROW} nor a {@code MAP}, and that column is the row key;
  * every {@code ROW} column is a column family whose nested field names are the qualifiers. Upstream
- * google/flink-connector-gcp's alternative — a {@code value.format} per family — was weighed and
- * declined on <a href="https://github.com/flink-gcp/flink-connector-gcp/issues/34">#34</a>: it
- * cannot give a single qualifier its own type, and it ties a family to a format.
+ * google/flink-connector-gcp's model was declined and remains so: a cell written through its {@code
+ * value.format} holds a whole serialized row or family, and its nested rows without a format,
+ * though shaped like these, encode some types differently from HBase (ADR-0086).
  *
  * <p>A {@code MAP<STRING, V>} or {@code MAP<BYTES, V>} column is a column family too, declared
  * without its qualifiers: each entry is one qualifier and its latest cell, every value has the one

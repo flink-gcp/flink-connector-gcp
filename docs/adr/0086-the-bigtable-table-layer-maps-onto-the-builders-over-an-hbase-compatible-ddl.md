@@ -217,8 +217,19 @@ Measured 2026-08-10 against the pom-pinned `flink.version` 2.2.1 sources jars,
 
 ## Alternatives declined
 
-- **Upstream google/flink-connector-gcp's `value.format` per family** — declined on [#34](https://github.com/flink-gcp/flink-connector-gcp/issues/34): it cannot
-  give a single qualifier its own type, and it ties a family to a format.
+- **Upstream google/flink-connector-gcp's DDL model** — declined on [#34](https://github.com/flink-gcp/flink-connector-gcp/issues/34), and re-examined against its v0.4.0
+  release ([#478](https://github.com/flink-gcp/flink-connector-gcp/issues/478), 2027-01-01). That
+  release serializes cells in one of two ways, and neither is fully byte-compatible with HBase:
+  - With `value.format`, one format serves the whole table and a cell holds a whole serialized row
+    or family sub-row, so its fields are not independently typed qualifiers. This is the shape #34
+    declined, describing the format as per family.
+  - Without it, `use-nested-rows-mode` makes a `ROW` column a family and each nested field a typed
+    qualifier, as here. [The original decision](https://github.com/flink-gcp/flink-connector-gcp/issues/34#issuecomment-5152380638)
+    does not address this shape, and its typing objection does not apply to it. What rules it out is
+    the encoding: compared with this connector's HBase-compatible codec on one value per type, the
+    released serializer wrote `BOOLEAN` true as `0x01` rather than `0xFF`, `TIMESTAMP(3)` in 12
+    bytes rather than 8, a `DECIMAL(10, 2)` without the four-byte scale prefix, and an `INT` or
+    `BIGINT` row key as 19 zero-padded decimal digits rather than big-endian bytes.
 - **Depending on `hbase-common` for `Bytes`** — nine one-line encoders against a Hadoop dependency
   tree in a module headed for a SQL uber-jar.
 - **Deleting the declared qualifiers one by one on a `-D`**, which is what Flink's HBase connector
