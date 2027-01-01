@@ -103,8 +103,10 @@ google/flink-connector-gcp publishes a Bigtable table connector that registers t
 `FactoryUtil` discovery fails loudly, naming the ambiguous identifier — the acceptable outcome.
 Merged into one fat jar, the failure is silent: whichever factory registration survives owns
 `bigtable`, and the DDL then means whatever that connector says it means. The two option
-vocabularies overlap in only `project`, `instance` and `table`, so the first symptom is the other
-connector rejecting options it never declared.
+vocabularies overlap in only `project`, `instance`, `table` and `value.format`, and the last means
+something else there: it encodes the cells a sink writes, where here it decodes a change-stream
+cell. The likely first symptom is the surviving connector rejecting a statement that uses the table,
+for an option it never declared or for one it requires and does not find.
 
 ### Licensing
 
@@ -1690,10 +1692,13 @@ a row behind made of whatever else was in it.
 ## Design decisions
 
 **The DDL model is the HBase connector's, and that is the whole point.** Upstream
-google/flink-connector-gcp models a family with a `value.format`, which cannot give a single
-qualifier its own type and ties a family to a format; it was weighed and declined on
-[#34]({{< param BookRepo >}}/issues/34). `apache/flink-connector-hbase` has no Flink 2.x release, so
-the population this model serves has nowhere else to go.
+google/flink-connector-gcp serializes cells in one of two ways, and neither is fully byte-compatible
+with HBase. With its `value.format`, a cell holds a whole serialized row or family, so a single
+qualifier has no type of its own. Its nested rows without a format do type each qualifier, but
+encode some types, and numeric row keys, differently from HBase
+([ADR-0086]({{< param BookRepo >}}/blob/main/docs/adr/0086-the-bigtable-table-layer-maps-onto-the-builders-over-an-hbase-compatible-ddl.md)).
+`apache/flink-connector-hbase` has no Flink 2.x release, so the population this model serves has
+nowhere else to go.
 
 **Map column families are this connector's addition to that model**
 ([ADR-0172]({{< param BookRepo >}}/blob/main/docs/adr/0172-bigtable-column-families-may-be-declared-as-maps.md)).
