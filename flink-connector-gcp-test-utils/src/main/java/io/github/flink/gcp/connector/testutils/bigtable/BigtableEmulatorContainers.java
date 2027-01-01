@@ -47,7 +47,7 @@ public final class BigtableEmulatorContainers {
      */
     private static final DockerImageName IMAGE =
             DockerImageName.parse(
-                    "gcr.io/google.com/cloudsdktool/google-cloud-cli:594.0.1-emulators");
+                    "gcr.io/google.com/cloudsdktool/google-cloud-cli:596.0.2-emulators");
 
     private BigtableEmulatorContainers() {}
 
