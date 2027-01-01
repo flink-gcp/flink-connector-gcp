@@ -822,8 +822,8 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
 
 - The `table` layer maps onto the DataStream builders, never re-implements: one `ConfigOption` per
   setter, applied through `OptionSetters` (`docs/adr/0133`), no default restated. Table-owned options have no
-  builder setter behind them and form a separate partition in `BigtableOptionParityTest`. The ten
-  defaulted table-owned options are `scan.mode`, `null-string-literal`, `decode.trailing-bytes`,
+  builder setter behind them and form a separate partition in `BigtableOptionParityTest`. The eleven
+  defaulted table-owned options are `scan.mode`, `scan.change-stream.debezium.key-prefix`, `null-string-literal`, `decode.trailing-bytes`,
   `scan.change-stream.selected-cell.garbage-collection`, `scan.row-key-encoding`, `lookup.async`, `sink.cell-timestamp.truncate-to-millis`,
   `sink.insert-only-input-mode`, `sink.map-family.update-mode` and `sink.write-mode`; `sink.aggregate.column-family-types` is required
   in aggregate mode and has no default. `scan.change-stream.changelog-mode` is deliberately required so
@@ -876,10 +876,10 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   (`docs/adr/0226`). `scan.change-stream.debezium.input-mode` is required there, has no default,
   and is refused under the other modes, on bounded scans and on sinks. `envelope` wraps every
   mutation (GC included) as `op = c` with the envelope image as `after`, refuses the selected-cell
-  options, `value.format` and `decode.trailing-bytes`, and takes no `key_` copy — never give the
+  options, `value.format`, `decode.trailing-bytes` and the key prefix, and takes no key copy — never give the
   envelope output a row-key message key. `selected-cell` reuses the classifier and the shared
   `SelectedCellDecoder`: replacement `u`, delete `d` (selected-cell GC too, only under `delete`), key-only `before`, and
-  exactly one `key_<field>` naming the row-key image field, plus at least one other image field
+  exactly one `key_<field>` (prefix from `scan.change-stream.debezium.key-prefix`, #2624) naming the row-key image field, plus at least one other image field
   (refused in SQL and in the DataStream builder, as the keyed mode requires a non-key column).
   `DebeziumSelectedCellDeserializationSchema.Builder#trailingBytes` defaults to `REJECT` while SQL's
   `decode.trailing-bytes` keeps `ignore`; do not align them. Both refuse a SQL primary key and the

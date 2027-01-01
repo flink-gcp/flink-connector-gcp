@@ -1396,7 +1396,7 @@ Readable metadata still works as in the other modes.
 | `op` | Required `STRING`: `c`, `u` or `d` as above. |
 | `source` | Optional `ROW` with any subset of the fields below, in any order. |
 | `ts_ms`, `ts_us`, `ts_ns` | Independently optional `BIGINT` columns: one processing instant per mutation, in epoch milliseconds, microseconds and nanoseconds. They can change on replay. |
-| `key_<field>` | Under `selected-cell`, required exactly once: a copy of the image field that receives the row key, of the same type and nullability. Kafka's `key.fields` and `key.fields-prefix` make it the message key. Refused under `envelope`. |
+| `key_<field>` | Under `selected-cell`, required exactly once: a copy of the image field that receives the row key, of the same type and nullability. Kafka's `key.fields` and `key.fields-prefix` make it the message key. `scan.change-stream.debezium.key-prefix` sets another prefix than `key_`. Refused under `envelope`. |
 
 {{< sql-snippet file="flink/BigtableTableReference.sql" tag="change-stream-debezium-envelope" >}}
 
@@ -1407,11 +1407,22 @@ compaction or the sink keep only the last of them, losing the earlier mutations.
 
 {{< sql-snippet file="flink/BigtableTableReference.sql" tag="change-stream-debezium-selected-cell" >}}
 
+Set `scan.change-stream.debezium.key-prefix` to name the key copy by another convention, and give
+Kafka's `key.fields-prefix` the same value:
+
+{{< sql-snippet file="flink/BigtableTableReference.sql" tag="change-stream-debezium-key-prefix" >}}
+
+The prefix changes only the name of the copy: the message key is still `{"profile_id":"..."}`, and
+the images, metadata and message value are the same as with `key_`.
+It may not make a declared envelope column a copy as well: with the prefix `ts_` and an image field
+`ms`, the planner refuses a declared `ts_ms`.
+
 The selected-cell input requires `scan.change-stream.selected-cell.family`,
 `scan.change-stream.selected-cell.qualifier-base64`,
 `scan.change-stream.selected-cell.source-cluster-id` and an insert-only `value.format`, and decodes
 the row key under `decode.trailing-bytes` as the keyed mode does.
 The envelope input decodes no cell, so it refuses those options and `decode.trailing-bytes`.
+It takes no key copy either, so it refuses `scan.change-stream.debezium.key-prefix`.
 
 Set `decode.trailing-bytes = 'reject'` for the selected-cell input when the row-key field has a
 fixed width.
@@ -1524,6 +1535,7 @@ DataStream builder.
 | `scan.change-stream.selected-cell.family` | String | Required only in selected-cell mode and the Debezium selected-cell input; family that holds the complete serialized logical value |
 | `scan.change-stream.selected-cell.qualifier-base64` | String | Required only in selected-cell mode and the Debezium selected-cell input; exact qualifier in canonical padded RFC 4648 standard Base64. An empty decoded qualifier is valid |
 | `scan.change-stream.selected-cell.source-cluster-id` | String | Required only in selected-cell mode and the Debezium selected-cell input; the one source cluster accepted for user mutations affecting the selected cell. A garbage-collection mutation has no source cluster and is not compared |
+| `scan.change-stream.debezium.key-prefix` | String | Debezium selected-cell input only; default `key_`. The prefix of the top-level column that copies the row-key field, so `pk_` makes `pk_profile_id` the copy of the image field `profile_id`. Must not be blank. See [Debezium records](#debezium-records) |
 | `scan.change-stream.selected-cell.garbage-collection` | Enum | Selected-cell mode and the Debezium selected-cell input only; default `ignore`. What a garbage-collection mutation that deletes the selected column or family emits: `ignore` emits nothing, and `delete` emits a key-only `DELETE` (`op` `d` under `debezium`), including for a collection that removes an older version below a version that stays. See [garbage collection of the selected cell](#garbage-collection-of-the-selected-cell) |
 | `scan.change-stream.commit-timestamp-column` | String | Selected-cell mode only; a non-key `TIMESTAMP_LTZ(9)` physical column the source fills with the mutation's commit timestamp on every row, a key-only `DELETE` included. Refused under `debezium`, where the `source` column declares it as `ts_ns`. See [a delete's own commit time](#a-deletes-own-commit-time) |
 | `scan.change-stream.tie-breaker-column` | String | Selected-cell mode only; a non-key `INT` physical column the source fills with the mutation's tie breaker on every row, a key-only `DELETE` included. Refused under `debezium`, where the `source` column declares it as `tie_breaker` |

@@ -252,6 +252,7 @@ class SpannerOptionParityTest {
                         "scan.change-stream.commit-timestamp-column",
                         "scan.change-stream.sequence-column",
                         "scan.change-stream.mod-number-column",
+                        "scan.change-stream.debezium.key-prefix",
                         "scan.startup.mode",
                         "scan.startup.timestamp-millis",
                         "scan.resume-fallback.mode",

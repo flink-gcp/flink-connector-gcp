@@ -261,6 +261,21 @@ public final class SpannerConnectorOptions {
                             "Full includes UPDATE_BEFORE rows, upsert emits inserts, update-after rows and key-only deletes, and debezium emits one Debezium envelope per mod as an insert.");
 
     /**
+     * The prefix of the top-level columns that copy the primary-key fields of the Debezium images:
+     * the prefix followed by an image field's name declares a copy of that field. Valid only with
+     * scan.change-stream.changelog-mode=debezium.
+     */
+    public static final ConfigOption<String> SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX =
+            ConfigOptions.key("scan.change-stream.debezium.key-prefix")
+                    .stringType()
+                    .defaultValue("key_")
+                    .withDescription(
+                            "The prefix of the top-level columns that copy the primary-key fields"
+                                    + " of the Debezium images: the prefix followed by an image"
+                                    + " field's name declares a copy of that field. Valid only"
+                                    + " with scan.change-stream.changelog-mode=debezium.");
+
+    /**
      * The physical TIMESTAMP_LTZ(9) column the change-stream source fills with the record's commit
      * timestamp on every row it emits, a key-only delete included. The column is not a watched
      * table column.

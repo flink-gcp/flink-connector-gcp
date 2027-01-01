@@ -68,8 +68,9 @@ public final class DebeziumRowLayout implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
-    /** The prefix of the selected-cell output's copy of its row-key field. */
-    private static final String KEY_PREFIX = "key_";
+    /** What the fixed DataStream layouts carry; they declare no key copy for it to mark. */
+    private static final String DEFAULT_KEY_PREFIX =
+            BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX.defaultValue();
 
     private static final LogicalType STRING = DataTypes.STRING().getLogicalType();
     private static final LogicalType BIGINT = DataTypes.BIGINT().getLogicalType();
@@ -106,6 +107,7 @@ public final class DebeziumRowLayout implements Serializable {
     private final ChangeStreamDebeziumInputMode input;
     private final RowType valueType;
     private final RowType imageType;
+    private final String keyPrefix;
     @Nullable private final TableDestination table;
     @Nullable private final String appProfileId;
     private final Field[] fields;
@@ -119,9 +121,10 @@ public final class DebeziumRowLayout implements Serializable {
     private transient StringData appProfile;
 
     /**
-     * @param keyField the image field that receives the row key when the value row declares no
-     *     {@code key_} copy, as the fixed DataStream layout does; {@code null} to take it from the
-     *     one {@code key_} copy a declared table row carries
+     * @param keyField the image field that receives the row key when the value row declares no key
+     *     copy, as the fixed DataStream layout does; {@code null} to take it from the one key copy
+     *     a declared table row carries
+     * @param keyPrefix the prefix that marks a column as the copy of the image field named after it
      * @param table the table the {@code source} row reports, or {@code null} until {@link
      *     #bindSource} supplies it
      * @param appProfileId the application profile the {@code source} row reports, or {@code null}
@@ -132,9 +135,11 @@ public final class DebeziumRowLayout implements Serializable {
             ChangeStreamDebeziumInputMode input,
             RowType valueType,
             @Nullable String keyField,
+            String keyPrefix,
             @Nullable TableDestination table,
             @Nullable String appProfileId) {
         this.api = api;
+        this.keyPrefix = Preconditions.checkNotNull(keyPrefix, "keyPrefix must not be null");
         this.input = Preconditions.checkNotNull(input, "input must not be null");
         this.valueType = Preconditions.checkNotNull(valueType, "valueType must not be null");
         Preconditions.checkArgument(
@@ -159,6 +164,10 @@ public final class DebeziumRowLayout implements Serializable {
         for (int i = 0; i < names.size(); i++) {
             String name = names.get(i);
             LogicalType type = valueType.getTypeAt(i);
+            if (input == ChangeStreamDebeziumInputMode.SELECTED_CELL
+                    && FIXED_COLUMNS.contains(name)) {
+                checkNotAKeyCopyToo(name);
+            }
             switch (name) {
                 case "before":
                     fields[i] = Field.BEFORE;
@@ -198,16 +207,17 @@ public final class DebeziumRowLayout implements Serializable {
                     break;
                 default:
                     if (input == ChangeStreamDebeziumInputMode.ENVELOPE
-                            || !name.startsWith(KEY_PREFIX)) {
+                            || !name.startsWith(keyPrefix)) {
                         throw unexpectedColumn(name);
                     }
-                    key = imageType.getFieldIndex(name.substring(KEY_PREFIX.length()));
+                    String copied = name.substring(keyPrefix.length());
+                    key = imageType.getFieldIndex(copied);
                     if (key < 0 || !type.equals(imageType.getTypeAt(key))) {
                         throw invalid(
                                 "'"
                                         + name
                                         + "' must copy the image field '"
-                                        + name.substring(KEY_PREFIX.length())
+                                        + copied
                                         + "' with the same type and nullability");
                     }
                     keyColumns++;
@@ -229,7 +239,9 @@ public final class DebeziumRowLayout implements Serializable {
         } else {
             if (keyColumns != 1) {
                 throw invalid(
-                        "declare exactly one key_<field> column naming the image field that"
+                        "declare exactly one "
+                                + keyPrefix
+                                + "<field> column naming the image field that"
                                 + " receives the row key, but "
                                 + keyColumns
                                 + " were declared");
@@ -284,6 +296,8 @@ public final class DebeziumRowLayout implements Serializable {
      *
      * @param input what the records are built from
      * @param valueType the declared physical row, without metadata columns
+     * @param keyPrefix the prefix that marks a column as the copy of the image field named after
+     *     it; the envelope input takes no such copy
      * @param table the table whose identifiers the {@code source} row reports
      * @param appProfileId the application profile the {@code source} row reports
      * @throws ValidationException naming the option and the column when the row is not a layout
@@ -291,6 +305,7 @@ public final class DebeziumRowLayout implements Serializable {
     public static DebeziumRowLayout of(
             ChangeStreamDebeziumInputMode input,
             RowType valueType,
+            String keyPrefix,
             TableDestination table,
             String appProfileId) {
         // Flink marks the planner-owned physical root NOT NULL; the columns keep their own bits.
@@ -299,6 +314,7 @@ public final class DebeziumRowLayout implements Serializable {
                 input,
                 (RowType) valueType.copy(true),
                 null,
+                keyPrefix,
                 Preconditions.checkNotNull(table, "table must not be null"),
                 Preconditions.checkNotNull(appProfileId, "appProfileId must not be null"));
     }
@@ -310,6 +326,7 @@ public final class DebeziumRowLayout implements Serializable {
                 ChangeStreamDebeziumInputMode.ENVELOPE,
                 valueType(envelopeImageType()),
                 null,
+                DEFAULT_KEY_PREFIX,
                 null,
                 null);
     }
@@ -329,6 +346,7 @@ public final class DebeziumRowLayout implements Serializable {
                 ChangeStreamDebeziumInputMode.SELECTED_CELL,
                 valueType(selectedCellImage(image, rowKeyField)),
                 rowKeyField,
+                DEFAULT_KEY_PREFIX,
                 null,
                 null);
     }
@@ -577,6 +595,7 @@ public final class DebeziumRowLayout implements Serializable {
         this.input = unbound.input;
         this.valueType = unbound.valueType;
         this.imageType = unbound.imageType;
+        this.keyPrefix = unbound.keyPrefix;
         this.fields = unbound.fields;
         this.sourceFields = unbound.sourceFields;
         this.keyIndex = unbound.keyIndex;
@@ -614,13 +633,36 @@ public final class DebeziumRowLayout implements Serializable {
         }
     }
 
+    /** Refuses a prefix under which one declared column has two meanings. */
+    private void checkNotAKeyCopyToo(String name) {
+        if (!name.startsWith(keyPrefix)) {
+            return;
+        }
+        String copied = name.substring(keyPrefix.length());
+        if (imageType.getFieldIndex(copied) >= 0) {
+            throw invalid(
+                    String.format(
+                            "'%s' = '%s' makes the column '%s' both the envelope column and the"
+                                    + " copy of the image field '%s'. Set another prefix",
+                            BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX.key(),
+                            keyPrefix,
+                            name,
+                            copied));
+        }
+    }
+
     private ValidationException unexpectedColumn(String name) {
         String allowed =
                 input == ChangeStreamDebeziumInputMode.ENVELOPE
                         ? "before, after, op, source, ts_ms, ts_us and ts_ns; the envelope output"
-                                + " takes no key_ copy, since a row-key message key would let"
+                                + " takes no key copy, since a row-key message key would let"
                                 + " compaction or an upsert sink discard earlier mutations"
-                        : "before, after, op, source, ts_ms, ts_us, ts_ns and one key_<field>";
+                        : "before, after, op, source, ts_ms, ts_us, ts_ns and one "
+                                + keyPrefix
+                                + "<field>, whose prefix '"
+                                + BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX
+                                        .key()
+                                + "' sets";
         return invalid("unexpected column '" + name + "'. Allowed columns are " + allowed);
     }
 
@@ -790,12 +832,13 @@ public final class DebeziumRowLayout implements Serializable {
         DebeziumRowLayout that = (DebeziumRowLayout) other;
         return input == that.input
                 && valueType.equals(that.valueType)
+                && keyPrefix.equals(that.keyPrefix)
                 && Objects.equals(table, that.table)
                 && Objects.equals(appProfileId, that.appProfileId);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(input, valueType, table, appProfileId);
+        return Objects.hash(input, valueType, keyPrefix, table, appProfileId);
     }
 }

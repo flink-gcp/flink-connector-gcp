@@ -386,6 +386,63 @@ CREATE TABLE profile_topic (
 INSERT INTO profile_topic SELECT * FROM profile_records;
 -- end::change-stream-debezium-selected-cell[]
 
+-- tag::change-stream-debezium-key-prefix[]
+CREATE TABLE profile_records (
+  pk_profile_id STRING,
+  `before` ROW<profile_id STRING, name STRING, tier STRING>,
+  `after` ROW<profile_id STRING, name STRING, tier STRING>,
+  op STRING,
+  `source` ROW<
+    connector STRING,
+    ts_ns BIGINT,
+    tie_breaker INT,
+    mutation_type STRING,
+    selected_cell_family STRING
+  >,
+  ts_ms BIGINT
+) WITH (
+  'connector' = 'bigtable',
+  'project' = 'my-project',
+  'instance' = 'my-instance',
+  'table' = 'profiles',
+  'scan.mode' = 'change-stream',
+  'scan.app-profile-id' = 'single-cluster-profile',
+  'scan.change-stream.changelog-mode' = 'debezium',
+  'scan.change-stream.debezium.input-mode' = 'selected-cell',
+  'scan.change-stream.debezium.key-prefix' = 'pk_',
+  'scan.change-stream.selected-cell.family' = 'state',
+  'scan.change-stream.selected-cell.qualifier-base64' = 'Y3VycmVudA==',
+  'scan.change-stream.selected-cell.source-cluster-id' = 'cluster-a',
+  'value.format' = 'json'
+);
+
+CREATE TABLE profile_topic (
+  pk_profile_id STRING,
+  `before` ROW<profile_id STRING, name STRING, tier STRING>,
+  `after` ROW<profile_id STRING, name STRING, tier STRING>,
+  op STRING,
+  `source` ROW<
+    connector STRING,
+    ts_ns BIGINT,
+    tie_breaker INT,
+    mutation_type STRING,
+    selected_cell_family STRING
+  >,
+  ts_ms BIGINT
+) WITH (
+  'connector' = 'kafka',
+  'topic' = 'profiles',
+  'properties.bootstrap.servers' = 'kafka:9092',
+  'key.format' = 'json',
+  'key.fields' = 'pk_profile_id',
+  'key.fields-prefix' = 'pk_',
+  'value.format' = 'json',
+  'value.fields-include' = 'EXCEPT_KEY'
+);
+
+INSERT INTO profile_topic SELECT * FROM profile_records;
+-- end::change-stream-debezium-key-prefix[]
+
 -- tag::application-watermark[]
 commit_timestamp TIMESTAMP_LTZ(3) NOT NULL
   METADATA FROM 'commit-timestamp' VIRTUAL,

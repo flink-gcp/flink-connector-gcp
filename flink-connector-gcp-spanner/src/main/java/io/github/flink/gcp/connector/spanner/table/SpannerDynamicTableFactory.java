@@ -110,6 +110,7 @@ public final class SpannerDynamicTableFactory
                         SpannerConnectorOptions.SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN,
                         SpannerConnectorOptions.SCAN_CHANGE_STREAM_SEQUENCE_COLUMN,
                         SpannerConnectorOptions.SCAN_CHANGE_STREAM_MOD_NUMBER_COLUMN,
+                        SpannerConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX,
                         SpannerConnectorOptions.SCAN_STARTUP_MODE,
                         SpannerConnectorOptions.SCAN_STARTUP_TIMESTAMP_MILLIS,
                         SpannerConnectorOptions.SCAN_RESUME_FALLBACK_MODE,
@@ -218,6 +219,12 @@ public final class SpannerDynamicTableFactory
                                     () ->
                                             new ValidationException(
                                                     "scan.change-stream.changelog-mode is required when scan.mode=change-stream."));
+            if (mode != ChangeStreamChangelogMode.DEBEZIUM) {
+                rejectSupplied(
+                        context.getCatalogTable().getOptions(),
+                        "scan.change-stream.changelog-mode=" + mode,
+                        SpannerConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX);
+            }
             layout =
                     switch (mode) {
                         case FULL -> {
@@ -257,9 +264,12 @@ public final class SpannerDynamicTableFactory
                         case DEBEZIUM -> {
                             rejectCoordinates(
                                     context, "scan.change-stream.changelog-mode=debezium");
+                            String keyPrefix = debeziumKeyPrefix(config);
                             if (key.length != 0) {
                                 throw new ValidationException(
-                                        "scan.change-stream.changelog-mode=debezium does not allow a PRIMARY KEY. Write a CREATE TABLE statement with before and after rows and optional key_<column> copies. An OPTIONS hint on a catalog table retains its PRIMARY KEY.");
+                                        "scan.change-stream.changelog-mode=debezium does not allow a PRIMARY KEY. Write a CREATE TABLE statement with before and after rows and optional "
+                                                + keyPrefix
+                                                + "<column> copies. An OPTIONS hint on a catalog table retains its PRIMARY KEY.");
                             }
                             DebeziumEnvelopeLayout envelope =
                                     new DebeziumEnvelopeLayout(
@@ -268,10 +278,11 @@ public final class SpannerDynamicTableFactory
                                                     config.get(SpannerConnectorOptions.PROJECT),
                                                     config.get(SpannerConnectorOptions.INSTANCE),
                                                     config.get(SpannerConnectorOptions.DATABASE)),
-                                            stream);
+                                            stream,
+                                            keyPrefix);
                             row = envelope.getImageType();
                             key = envelope.getKeyIndexes();
-                            rejectNotNullImageFieldsOutsideKeyCopies(row, key);
+                            rejectNotNullImageFieldsOutsideKeyCopies(row, key, keyPrefix);
                             yield envelope;
                         }
                     };
@@ -431,8 +442,14 @@ public final class SpannerDynamicTableFactory
                     switch (config.get(SpannerConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE)) {
                         case FULL, UPSERT ->
                                 ", which are outside the declared PRIMARY KEY. Declare the table's Spanner primary key";
-                        case DEBEZIUM ->
-                                ", which have no key_<column> copies. Declare key_<column> copies for the entire Spanner primary key";
+                        case DEBEZIUM -> {
+                            String copies = debeziumKeyPrefix(config) + "<column> copies";
+                            yield ", which have no "
+                                    + copies
+                                    + ". Declare "
+                                    + copies
+                                    + " for the entire Spanner primary key";
+                        }
                     };
             throw new ValidationException(
                     "scan.mode=change-stream cannot read the generated columns "
@@ -467,6 +484,7 @@ public final class SpannerDynamicTableFactory
                 SpannerConnectorOptions.SCAN_CHANGE_STREAM_COMMIT_TIMESTAMP_COLUMN,
                 SpannerConnectorOptions.SCAN_CHANGE_STREAM_SEQUENCE_COLUMN,
                 SpannerConnectorOptions.SCAN_CHANGE_STREAM_MOD_NUMBER_COLUMN,
+                SpannerConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX,
                 SpannerConnectorOptions.SCAN_STARTUP_MODE,
                 SpannerConnectorOptions.SCAN_STARTUP_TIMESTAMP_MILLIS,
                 SpannerConnectorOptions.SCAN_RESUME_FALLBACK_MODE,
@@ -500,11 +518,12 @@ public final class SpannerDynamicTableFactory
     }
 
     /**
-     * Refuses a NOT NULL image field without a {@code key_} copy, because such a field is null
-     * whenever a change does not send its value. The DataStream adapter makes those fields nullable
-     * itself, so only a SQL table can declare one.
+     * Refuses a NOT NULL image field without a key copy, because such a field is null whenever a
+     * change does not send its value. The DataStream adapter makes those fields nullable itself, so
+     * only a SQL table can declare one.
      */
-    private static void rejectNotNullImageFieldsOutsideKeyCopies(RowType image, int[] keyCopies) {
+    private static void rejectNotNullImageFieldsOutsideKeyCopies(
+            RowType image, int[] keyCopies, String keyPrefix) {
         Set<Integer> copied = new HashSet<>();
         for (int index : keyCopies) {
             copied.add(index);
@@ -514,10 +533,14 @@ public final class SpannerDynamicTableFactory
                 throw new ValidationException(
                         "scan.change-stream.changelog-mode=debezium: image field '"
                                 + image.getFieldNames().get(i)
-                                + "' is NOT NULL, but an image field without a key_<column> copy"
+                                + "' is NOT NULL, but an image field without a "
+                                + keyPrefix
+                                + "<column> copy"
                                 + " is null whenever a change does not send its value. Declare it"
                                 + " nullable or, if it is a primary-key column, copy every"
-                                + " primary-key column as key_<column>; the copies must cover the"
+                                + " primary-key column as "
+                                + keyPrefix
+                                + "<column>; the copies must cover the"
                                 + " whole primary key, which is checked only against records.");
             }
         }
@@ -582,6 +605,13 @@ public final class SpannerDynamicTableFactory
             throw new ValidationException(option.key() + " must not be blank.");
         }
         return value;
+    }
+
+    private static String debeziumKeyPrefix(ReadableConfig config) {
+        ConfigOption<String> option =
+                SpannerConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX;
+        optionalNonBlank(config, option);
+        return config.get(option);
     }
 
     private static String changeStreamName(ReadableConfig config) {

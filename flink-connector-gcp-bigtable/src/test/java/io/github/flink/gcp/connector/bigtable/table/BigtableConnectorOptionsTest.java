@@ -62,6 +62,7 @@ class BigtableConnectorOptionsTest {
                                     .SCAN_CHANGE_STREAM_SELECTED_CELL_GARBAGE_COLLECTION
                                     .key(),
                             BigtableConnectorOptions.SCAN_MODE.key(),
+                            BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX.key(),
                             BigtableConnectorOptions.SCAN_ROW_KEY_ENCODING.key(),
                             BigtableConnectorOptions.LOOKUP_ASYNC.key(),
                             BigtableConnectorOptions.SINK_WRITE_MODE.key(),

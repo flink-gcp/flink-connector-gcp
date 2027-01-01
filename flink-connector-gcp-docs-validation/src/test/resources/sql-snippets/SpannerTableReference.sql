@@ -167,3 +167,44 @@ CREATE TABLE order_topic (
 
 INSERT INTO order_topic SELECT * FROM order_envelopes;
 -- end::change-stream-debezium[]
+
+-- tag::change-stream-debezium-key-prefix[]
+CREATE TABLE order_envelopes (
+  pk_order_id BIGINT,
+  `before` ROW<order_id BIGINT, status STRING>,
+  `after` ROW<order_id BIGINT, status STRING>,
+  op STRING,
+  `source` ROW<connector STRING, ts_ns BIGINT, `sequence` STRING, mod_number INT>,
+  ts_ms BIGINT
+) WITH (
+  'connector' = 'spanner',
+  'project' = 'my-project',
+  'instance' = 'my-instance',
+  'database' = 'orders-db',
+  'table' = 'orders',
+  'scan.mode' = 'change-stream',
+  'scan.change-stream.name' = 'sales_changes',
+  'scan.change-stream.changelog-mode' = 'debezium',
+  'scan.change-stream.debezium.key-prefix' = 'pk_'
+);
+
+CREATE TABLE order_topic (
+  pk_order_id BIGINT,
+  `before` ROW<order_id BIGINT, status STRING>,
+  `after` ROW<order_id BIGINT, status STRING>,
+  op STRING,
+  `source` ROW<connector STRING, ts_ns BIGINT, `sequence` STRING, mod_number INT>,
+  ts_ms BIGINT
+) WITH (
+  'connector' = 'kafka',
+  'topic' = 'orders-v2',
+  'properties.bootstrap.servers' = 'kafka:9092',
+  'key.format' = 'json',
+  'key.fields' = 'pk_order_id',
+  'key.fields-prefix' = 'pk_',
+  'value.format' = 'json',
+  'value.fields-include' = 'EXCEPT_KEY'
+);
+
+INSERT INTO order_topic SELECT * FROM order_envelopes;
+-- end::change-stream-debezium-key-prefix[]

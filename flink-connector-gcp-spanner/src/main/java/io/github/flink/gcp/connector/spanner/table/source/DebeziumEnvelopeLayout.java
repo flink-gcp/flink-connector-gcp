@@ -32,6 +32,7 @@ import io.github.flink.gcp.connector.spanner.SpannerTableName;
 import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecord;
 import io.github.flink.gcp.connector.spanner.source.serializer.SpannerChangeStreamDeserializationSchema;
 import io.github.flink.gcp.connector.spanner.table.ChangeStreamChangelogMode;
+import io.github.flink.gcp.connector.spanner.table.SpannerConnectorOptions;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 
 import javax.annotation.Nullable;
@@ -49,7 +50,10 @@ import java.util.Objects;
 @Internal
 public final class DebeziumEnvelopeLayout implements ChangeStreamRowLayout {
     private static final long serialVersionUID = 1L;
-    private static final String KEY_PREFIX = "key_";
+    private static final String KEY_PREFIX_OPTION =
+            SpannerConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX.key();
+    private static final List<String> FIXED_COLUMNS =
+            List.of("before", "after", "op", "source", "ts_ms", "ts_us", "ts_ns");
     private static final LogicalType STRING = DataTypes.STRING().getLogicalType();
     private static final LogicalType BIGINT = DataTypes.BIGINT().getLogicalType();
 
@@ -74,6 +78,7 @@ public final class DebeziumEnvelopeLayout implements ChangeStreamRowLayout {
     private final RowType imageType;
     private final DatabaseDestination database;
     private final String stream;
+    private final String keyPrefix;
     private final List<Integer> keyIndexes = new ArrayList<>();
     private final List<SourceField> sourceFields = new ArrayList<>();
     private final RowData.FieldGetter[] keyGetters;
@@ -85,11 +90,26 @@ public final class DebeziumEnvelopeLayout implements ChangeStreamRowLayout {
     private transient StringData databaseId;
     private transient StringData streamName;
 
-    /** Resolves the declared names once, before any record reaches a reader. */
+    /** Resolves a layout whose key copies, if it declares any, take the option's default prefix. */
     public DebeziumEnvelopeLayout(RowType valueType, DatabaseDestination database, String stream) {
+        this(
+                valueType,
+                database,
+                stream,
+                SpannerConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX.defaultValue());
+    }
+
+    /**
+     * Resolves the declared names once, before any record reaches a reader.
+     *
+     * @param keyPrefix the prefix that marks a column as the copy of the image field named after it
+     */
+    public DebeziumEnvelopeLayout(
+            RowType valueType, DatabaseDestination database, String stream, String keyPrefix) {
         this.valueType = valueType;
         this.database = database;
         this.stream = stream;
+        this.keyPrefix = keyPrefix;
         cacheIdentifiers();
         List<String> names = valueType.getFieldNames();
         imageType = requiredRow("before");
@@ -104,6 +124,22 @@ public final class DebeziumEnvelopeLayout implements ChangeStreamRowLayout {
         for (int i = 0; i < names.size(); i++) {
             String name = names.get(i);
             LogicalType type = valueType.getTypeAt(i);
+            // -1 when the name does not carry the prefix or names no image field after it.
+            int key =
+                    name.startsWith(keyPrefix)
+                            ? imageType.getFieldIndex(name.substring(keyPrefix.length()))
+                            : -1;
+            if (key >= 0 && FIXED_COLUMNS.contains(name)) {
+                throw invalid(
+                        KEY_PREFIX_OPTION
+                                + "="
+                                + keyPrefix
+                                + " makes column '"
+                                + name
+                                + "' both the envelope column and the copy of image field '"
+                                + imageType.getFieldNames().get(key)
+                                + "'. Set another prefix");
+            }
             fields[i] =
                     switch (name) {
                         case "before" -> Field.BEFORE;
@@ -128,13 +164,16 @@ public final class DebeziumEnvelopeLayout implements ChangeStreamRowLayout {
                             yield Field.SOURCE;
                         }
                         default -> {
-                            if (!name.startsWith(KEY_PREFIX)) {
+                            if (!name.startsWith(keyPrefix)) {
                                 throw invalid(
                                         "unexpected column '"
                                                 + name
-                                                + "'. Allowed columns are before, after, op, source, ts_ms, ts_us, ts_ns and key_<column>");
+                                                + "'. Allowed columns are before, after, op, source, ts_ms, ts_us, ts_ns and "
+                                                + keyPrefix
+                                                + "<column>, whose prefix "
+                                                + KEY_PREFIX_OPTION
+                                                + " sets");
                             }
-                            int key = imageType.getFieldIndex(name.substring(KEY_PREFIX.length()));
                             if (key < 0 || !type.equals(imageType.getTypeAt(key))) {
                                 throw invalid(
                                         name
@@ -193,7 +232,7 @@ public final class DebeziumEnvelopeLayout implements ChangeStreamRowLayout {
                                 .toList());
         return RowType.of(
                 new LogicalType[] {image, image, STRING, source, BIGINT, BIGINT, BIGINT},
-                new String[] {"before", "after", "op", "source", "ts_ms", "ts_us", "ts_ns"});
+                FIXED_COLUMNS.toArray(new String[0]));
     }
 
     /** The watched fields for physical conversion. */
@@ -336,11 +375,12 @@ public final class DebeziumEnvelopeLayout implements ChangeStreamRowLayout {
         return other instanceof DebeziumEnvelopeLayout that
                 && valueType.equals(that.valueType)
                 && database.equals(that.database)
-                && stream.equals(that.stream);
+                && stream.equals(that.stream)
+                && keyPrefix.equals(that.keyPrefix);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(valueType, database, stream);
+        return Objects.hash(valueType, database, stream, keyPrefix);
     }
 }

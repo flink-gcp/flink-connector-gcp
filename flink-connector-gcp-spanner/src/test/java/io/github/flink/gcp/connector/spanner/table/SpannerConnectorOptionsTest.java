@@ -52,8 +52,9 @@ class SpannerConnectorOptionsTest {
         // A mapped option's default lives on the connector's own builder and is applied by not
         // calling a setter, so a copy here would usually be a second copy that nothing keeps in
         // step. The recorded exceptions are of two kinds: table-owned selectors the factory reads
-        // with get() (dialect, scan.mode, scan.startup.mode, lookup.async), and three change-stream
-        // knobs whose defaultValue() references the builder's own constant, so the compiler keeps
+        // with get() (dialect, scan.mode, scan.startup.mode, lookup.async,
+        // scan.change-stream.debezium.key-prefix), and three change-stream knobs whose
+        // defaultValue() references the builder's own constant, so the compiler keeps
         // the two in step. Anything joining this list does so deliberately.
         assertThat(declaredOptions()).isNotEmpty();
         assertThat(declaredOptions())
@@ -62,6 +63,7 @@ class SpannerConnectorOptionsTest {
                         SpannerConnectorOptions.DIALECT,
                         SpannerConnectorOptions.SCAN_MODE,
                         SpannerConnectorOptions.SCAN_STARTUP_MODE,
+                        SpannerConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX,
                         SpannerConnectorOptions.SCAN_CHANGE_STREAM_ABSENT_RETENTION_FALLBACK,
                         SpannerConnectorOptions.SCAN_CHANGE_STREAM_HEARTBEAT_INTERVAL,
                         SpannerConnectorOptions.SCAN_MAX_CONCURRENT_QUERIES_PER_SUBTASK,
