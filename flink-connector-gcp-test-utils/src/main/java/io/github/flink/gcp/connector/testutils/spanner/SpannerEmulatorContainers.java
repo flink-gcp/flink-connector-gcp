@@ -33,7 +33,7 @@ public final class SpannerEmulatorContainers {
      * issue #172, closed 2025-06-20).
      */
     private static final DockerImageName IMAGE =
-            DockerImageName.parse("gcr.io/cloud-spanner-emulator/emulator:1.5.59");
+            DockerImageName.parse("gcr.io/cloud-spanner-emulator/emulator:1.5.63");
 
     private SpannerEmulatorContainers() {}
 
