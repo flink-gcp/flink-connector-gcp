@@ -311,7 +311,7 @@ public final class SpannerTableSchemaConverter implements Serializable {
                             case TABLE ->
                                     "The declared PRIMARY KEY contains an invalid physical column index.";
                             case KEY_COPIES ->
-                                    "The key_<column> copies must name distinct image fields.";
+                                    "The Debezium key copies must name distinct image fields.";
                             case DATA_STREAM -> "primaryKey(...) must name distinct image fields.";
                         });
             }
@@ -329,7 +329,8 @@ public final class SpannerTableSchemaConverter implements Serializable {
                 String field =
                         switch (declaration) {
                             case TABLE -> "PRIMARY KEY column '" + name + "'";
-                            case KEY_COPIES -> "Debezium key copy 'key_" + name + "'";
+                            case KEY_COPIES ->
+                                    "The Debezium key copy of image field '" + name + "'";
                             case DATA_STREAM -> "primaryKey(...) field '" + name + "'";
                         };
                 throw new ValidationException(

@@ -532,6 +532,24 @@ public final class BigtableConnectorOptions {
                                             + " and delete records. Required in that mode and"
                                             + " refused in every other.");
 
+    /**
+     * The prefix of the top-level column that copies the row-key field of the images under
+     * 'scan.change-stream.debezium.input-mode' = 'selected-cell': the prefix followed by an image
+     * field's name declares that field as the one that receives the row key. Refused for the
+     * 'envelope' input, which takes no key copy, and in every mode but 'debezium'.
+     */
+    public static final ConfigOption<String> SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX =
+            ConfigOptions.key("scan.change-stream.debezium.key-prefix")
+                    .stringType()
+                    .defaultValue("key_")
+                    .withDescription(
+                            "The prefix of the top-level column that copies the row-key field of"
+                                    + " the images under 'scan.change-stream.debezium.input-mode'"
+                                    + " = 'selected-cell': the prefix followed by an image field's"
+                                    + " name declares that field as the one that receives the row"
+                                    + " key. Refused for the 'envelope' input, which takes no key"
+                                    + " copy, and in every mode but 'debezium'.");
+
     /** The column family holding the selected-cell mode's complete serialized logical row. */
     public static final ConfigOption<String> SCAN_CHANGE_STREAM_SELECTED_CELL_FAMILY =
             ConfigOptions.key("scan.change-stream.selected-cell.family")

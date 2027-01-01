@@ -33,6 +33,7 @@ import org.apache.flink.table.connector.source.SourceProvider;
 import org.apache.flink.table.connector.source.abilities.SupportsReadingMetadata;
 import org.apache.flink.table.connector.source.abilities.SupportsSourceWatermark;
 import org.apache.flink.table.data.GenericRowData;
+import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.factories.utils.FactoryMocks;
 import org.apache.flink.table.runtime.connector.sink.SinkRuntimeProviderContext;
 import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContext;
@@ -63,6 +64,7 @@ import io.github.flink.gcp.connector.spanner.source.changestream.DataChangeRecor
 import io.github.flink.gcp.connector.spanner.source.changestream.Mod;
 import io.github.flink.gcp.connector.spanner.source.changestream.ModType;
 import io.github.flink.gcp.connector.spanner.source.changestream.ValueCaptureType;
+import io.github.flink.gcp.connector.spanner.source.serializer.SpannerChangeStreamDeserializationSchema;
 import io.github.flink.gcp.connector.spanner.table.sink.RowDataSerializationSchema;
 import io.github.flink.gcp.connector.spanner.table.sink.SpannerDynamicSink;
 import io.github.flink.gcp.connector.spanner.table.source.SpannerChangeStreamDynamicSource;
@@ -109,6 +111,7 @@ class SpannerDynamicTableFactoryTest {
                     Map.entry("scan.change-stream.commit-timestamp-column", "commit_ts"),
                     Map.entry("scan.change-stream.sequence-column", "record_sequence"),
                     Map.entry("scan.change-stream.mod-number-column", "mod_number"),
+                    Map.entry("scan.change-stream.debezium.key-prefix", "pk_"),
                     Map.entry("scan.startup.mode", "latest"),
                     Map.entry("scan.startup.timestamp-millis", "1000"),
                     Map.entry("scan.resume-fallback.mode", "earliest"),
@@ -1153,7 +1156,7 @@ class SpannerDynamicTableFactoryTest {
                                 source(
                                         envelope(Column.physical("key_name", DataTypes.STRING())),
                                         json))
-                .hasStackTraceContaining("Debezium key copy 'key_name' maps to JSON");
+                .hasStackTraceContaining("Debezium key copy of image field 'name' maps to JSON");
         Map<String, String> generated = changeStreamOptions("debezium");
         generated.put("generated-columns", "id");
         assertThatThrownBy(() -> source(envelope(), generated))
@@ -1203,6 +1206,154 @@ class SpannerDynamicTableFactoryTest {
                 .isInstanceOf(SpannerChangeStreamDynamicSource.class);
     }
 
+    private static Map<String, String> keyPrefix(String prefix) {
+        Map<String, String> options = changeStreamOptions("debezium");
+        options.put("scan.change-stream.debezium.key-prefix", prefix);
+        return options;
+    }
+
+    @Test
+    void aConfiguredKeyPrefixChangesOnlyTheNamesOfTheKeyCopies() throws Exception {
+        ResolvedSchema renamed =
+                envelope(
+                        Column.physical("pk_name", DataTypes.STRING()),
+                        Column.physical("pk_id", DataTypes.BIGINT()));
+        ResolvedSchema released =
+                envelope(
+                        Column.physical("key_name", DataTypes.STRING()),
+                        Column.physical("key_id", DataTypes.BIGINT()));
+        for (ModType type : List.of(ModType.INSERT, ModType.UPDATE, ModType.DELETE)) {
+            List<RowData> rows = deserialize(renamed, keyPrefix("pk_"), people(type, true));
+            // after, op, before and the two copies, which a delete takes from its before image.
+            assertThat(rows).hasSize(1);
+            assertThat(rows.get(0).getString(3).toString()).isEqualTo("Ada");
+            assertThat(rows.get(0).getLong(4)).isEqualTo(1L);
+            assertThat(rows)
+                    .isEqualTo(
+                            deserialize(
+                                    released, changeStreamOptions("debezium"), people(type, true)));
+        }
+        var dynamic = (SpannerChangeStreamDynamicSource) source(renamed, keyPrefix("pk_"));
+        assertThat(dynamic.copy()).isEqualTo(dynamic).hasSameHashCodeAs(dynamic);
+        // Copies stay optional whatever the prefix.
+        assertThat(source(envelope(), keyPrefix("pk_")))
+                .isInstanceOf(SpannerChangeStreamDynamicSource.class);
+        assertThatThrownBy(
+                        () ->
+                                deserialize(
+                                        envelope(Column.physical("pk_name", DataTypes.STRING())),
+                                        keyPrefix("pk_"),
+                                        people(ModType.INSERT, true)))
+                .hasMessageContaining("record primary key differs")
+                .hasMessageContaining("the key copies in SQL");
+    }
+
+    @Test
+    void refusesLayoutsThatDoNotFollowTheConfiguredKeyPrefix() {
+        assertThatThrownBy(
+                        () ->
+                                source(
+                                        envelope(Column.physical("key_id", DataTypes.BIGINT())),
+                                        keyPrefix("pk_")))
+                .hasStackTraceContaining("unexpected column 'key_id'")
+                .hasStackTraceContaining(
+                        "and pk_<column>, whose prefix scan.change-stream.debezium.key-prefix"
+                                + " sets");
+        assertThatThrownBy(
+                        () ->
+                                source(
+                                        envelope(Column.physical("pk_id", DataTypes.BIGINT())),
+                                        changeStreamOptions("debezium")))
+                .hasStackTraceContaining("unexpected column 'pk_id'")
+                .hasStackTraceContaining("and key_<column>, whose prefix");
+        for (Column mistyped :
+                List.of(
+                        Column.physical("pk_id", DataTypes.STRING()),
+                        Column.physical("pk_id", DataTypes.BIGINT().notNull()))) {
+            assertThatThrownBy(() -> source(envelope(mistyped), keyPrefix("pk_")))
+                    .hasStackTraceContaining(
+                            "pk_id must copy an image field of the same type and nullability");
+        }
+        for (String blank : List.of("", " ")) {
+            assertThatThrownBy(() -> source(envelope(), keyPrefix(blank)))
+                    .hasStackTraceContaining(
+                            "scan.change-stream.debezium.key-prefix must not be blank");
+        }
+        assertThatThrownBy(() -> source(withPrimaryKey(), keyPrefix("pk_")))
+                .hasStackTraceContaining("optional pk_<column> copies");
+        Map<String, String> generated = keyPrefix("pk_");
+        generated.put("generated-columns", "id");
+        assertThatThrownBy(() -> source(envelope(), generated))
+                .hasStackTraceContaining("Declare pk_<column> copies");
+        DataType notNullId = DataTypes.ROW(DataTypes.FIELD("id", DataTypes.BIGINT().notNull()));
+        assertThatThrownBy(
+                        () ->
+                                source(
+                                        ResolvedSchema.of(
+                                                Column.physical("before", notNullId),
+                                                Column.physical("after", notNullId),
+                                                Column.physical("op", DataTypes.STRING())),
+                                        keyPrefix("pk_")))
+                .hasStackTraceContaining("without a pk_<column> copy")
+                .hasStackTraceContaining("copy every primary-key column as pk_<column>");
+    }
+
+    @Test
+    void refusesAKeyPrefixThatGivesAnEnvelopeColumnASecondMeaning() {
+        // ts_ms would otherwise be filled with the processing time, and never with the key.
+        DataType image =
+                DataTypes.ROW(
+                        DataTypes.FIELD("ms", DataTypes.BIGINT()),
+                        DataTypes.FIELD("name", DataTypes.STRING()));
+        for (DataType declared : List.of(DataTypes.BIGINT(), DataTypes.STRING())) {
+            List<Column> columns =
+                    List.of(
+                            Column.physical("before", image),
+                            Column.physical("after", image),
+                            Column.physical("op", DataTypes.STRING()),
+                            Column.physical("ts_ms", declared));
+            assertThatThrownBy(() -> source(ResolvedSchema.of(columns), keyPrefix("ts_")))
+                    .hasStackTraceContaining(
+                            "scan.change-stream.debezium.key-prefix=ts_ makes column 'ts_ms' both"
+                                    + " the envelope column and the copy of image field 'ms'");
+        }
+        // The required op column is no exception.
+        DataType shortName = DataTypes.ROW(DataTypes.FIELD("p", DataTypes.STRING()));
+        assertThatThrownBy(
+                        () ->
+                                source(
+                                        ResolvedSchema.of(
+                                                Column.physical("before", shortName),
+                                                Column.physical("after", shortName),
+                                                Column.physical("op", DataTypes.STRING())),
+                                        keyPrefix("o")))
+                .hasStackTraceContaining("makes column 'op' both the envelope column");
+        // The same prefix is unambiguous while no declared envelope column names an image field.
+        assertThat(
+                        source(
+                                envelope(
+                                        Column.physical("ts_ms", DataTypes.BIGINT()),
+                                        Column.physical("ts_id", DataTypes.BIGINT())),
+                                keyPrefix("ts_")))
+                .isInstanceOf(SpannerChangeStreamDynamicSource.class);
+    }
+
+    @Test
+    void refusesAKeyPrefixInTheModesWithoutKeyCopies() {
+        for (String mode : List.of("full", "upsert")) {
+            // The released name is refused too: the option is refused for being set.
+            for (String prefix : List.of("pk_", "key_")) {
+                Map<String, String> options = keyPrefix(prefix);
+                options.put("scan.change-stream.changelog-mode", mode);
+                assertThatThrownBy(() -> source(withPrimaryKey(), options))
+                        .hasStackTraceContaining(
+                                "scan.change-stream.debezium.key-prefix is incompatible with"
+                                        + " scan.change-stream.changelog-mode="
+                                        + mode);
+            }
+        }
+    }
+
     @Test
     void namesTheDebeziumOptionAndExplainsHowToReferToImageFields() {
         for (String option :
@@ -1222,48 +1373,68 @@ class SpannerDynamicTableFactoryTest {
         }
     }
 
-    @Test
-    void verifiesTheCompleteKeyCopySetAgainstRecordMetadata() {
-        var dynamic =
-                (ScanTableSource)
-                        source(
-                                envelope(Column.physical("key_name", DataTypes.STRING())),
-                                changeStreamOptions("debezium"));
+    private static List<RowData> deserialize(
+            ResolvedSchema schema, Map<String, String> options, DataChangeRecord change)
+            throws Exception {
         var provider =
                 (SourceProvider)
-                        dynamic.getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE);
+                        ((ScanTableSource) source(schema, options))
+                                .getScanRuntimeProvider(ScanRuntimeProviderContext.INSTANCE);
+        @SuppressWarnings("unchecked")
         var reader =
-                TestSources.changeStreamConfig(runtimeSource(provider.createSource()))
-                        .getDeserializer();
+                (SpannerChangeStreamDeserializationSchema<RowData>)
+                        TestSources.changeStreamConfig(runtimeSource(provider.createSource()))
+                                .getDeserializer();
+        List<RowData> rows = new ArrayList<>();
+        reader.deserialize(change, new ListCollector<>(rows));
+        return rows;
+    }
+
+    /** A change of the row (1, Ada), whose key is {@code id} and, if asked, {@code name}. */
+    private static DataChangeRecord people(ModType type, boolean nameIsKey) {
+        String keys = nameIsKey ? "{\"id\":\"1\",\"name\":\"Ada\"}" : "{\"id\":\"1\"}";
+        String values = nameIsKey ? "{}" : "{\"name\":\"Ada\"}";
+        return DataChangeRecord.builder()
+                .tableName("people")
+                .columnTypes(
+                        List.of(
+                                new DataChangeRecord.ColumnType(
+                                        "id", "{\"code\":\"INT64\"}", true, 1),
+                                new DataChangeRecord.ColumnType(
+                                        "name", "{\"code\":\"STRING\"}", nameIsKey, 2)))
+                .valueCaptureType(ValueCaptureType.NEW_ROW_AND_OLD_VALUES)
+                .modType(type)
+                .mods(
+                        List.of(
+                                new Mod(
+                                        keys,
+                                        type == ModType.DELETE ? null : values,
+                                        type == ModType.INSERT ? null : values)))
+                .recordSequence("01")
+                .serverTransactionId("tx")
+                .commitTimestamp(Instant.EPOCH)
+                .numberOfRecordsInTransaction(1)
+                .numberOfPartitionsInTransaction(1)
+                .transactionTag("")
+                .systemTransaction(false)
+                .lastRecordInTransactionInPartition(true)
+                .build();
+    }
+
+    @Test
+    void verifiesTheCompleteKeyCopySetAgainstRecordMetadata() {
         for (boolean nameIsKey : List.of(true, false)) {
-            DataChangeRecord change =
-                    DataChangeRecord.builder()
-                            .tableName("people")
-                            .columnTypes(
-                                    List.of(
-                                            new DataChangeRecord.ColumnType(
-                                                    "id", "{\"code\":\"INT64\"}", true, 1),
-                                            new DataChangeRecord.ColumnType(
-                                                    "name", "{\"code\":\"STRING\"}", nameIsKey, 2)))
-                            .valueCaptureType(ValueCaptureType.NEW_ROW_AND_OLD_VALUES)
-                            .modType(ModType.INSERT)
-                            .mods(List.of(new Mod("{\"id\":\"1\"}", "{\"name\":\"Ada\"}", null)))
-                            .recordSequence("01")
-                            .serverTransactionId("tx")
-                            .commitTimestamp(Instant.EPOCH)
-                            .numberOfRecordsInTransaction(1)
-                            .numberOfPartitionsInTransaction(1)
-                            .transactionTag("")
-                            .systemTransaction(false)
-                            .lastRecordInTransactionInPartition(true)
-                            .build();
             assertThatThrownBy(
                             () ->
-                                    reader.deserialize(
-                                            change, new ListCollector<>(new ArrayList<>())))
+                                    deserialize(
+                                            envelope(
+                                                    Column.physical(
+                                                            "key_name", DataTypes.STRING())),
+                                            changeStreamOptions("debezium"),
+                                            people(ModType.INSERT, nameIsKey)))
                     .hasNoCause()
                     .hasMessageContaining("record primary key differs")
-                    .hasMessageContaining("key_ copies");
+                    .hasMessageContaining("the key copies in SQL");
         }
     }
 

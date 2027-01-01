@@ -584,10 +584,12 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   type restriction for this mode without the owner; the `full` and `upsert` checks are separate.
 - Validate the named envelope layout before building the watched schema from its nullable,
   identical images. Apply type markers to image fields. Refuse SQL primary keys and the three
-  upsert coordinate options. Check any `key_` copies as a complete set against record metadata,
-  taking their values from the after image or the before image for deletes.
+  upsert coordinate options. Check any key copies as a complete set against record metadata,
+  taking their values from the after image or the before image for deletes. Their prefix is
+  `scan.change-stream.debezium.key-prefix` (default `key_`, #2624): it changes only the copies'
+  names, and the modes without copies refuse the option.
 - A null non-key image field means "not sent", so non-key image fields are always nullable: the SQL
-  layout refuses an image field without a `key_` copy declared NOT NULL and names it, and
+  layout refuses an image field without a key copy declared NOT NULL and names it, and
   `DebeziumEnvelopeFunction` widens the fields outside `primaryKey(...)` itself.
 - Keep the source catalogue in `DebeziumEnvelopeLayout` separate from the readable metadata inventory.
   Preserve Spanner's sequence, the original mod number and checked commit epoch units. Sample the

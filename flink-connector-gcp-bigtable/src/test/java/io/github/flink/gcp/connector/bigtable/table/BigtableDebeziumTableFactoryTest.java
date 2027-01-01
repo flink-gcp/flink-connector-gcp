@@ -215,10 +215,18 @@ class BigtableDebeziumTableFactoryTest {
 
     private static List<RowData> deserialize(
             Map<String, String> options, BigtableChangeStreamMutation mutation) throws Exception {
+        return deserialize(selectedCellSchema(), options, mutation);
+    }
+
+    private static List<RowData> deserialize(
+            ResolvedSchema schema,
+            Map<String, String> options,
+            BigtableChangeStreamMutation mutation)
+            throws Exception {
         @SuppressWarnings("unchecked")
         BigtableChangeStreamDeserializationSchema<RowData> deserializer =
                 (BigtableChangeStreamDeserializationSchema<RowData>)
-                        built(source(selectedCellSchema(), options)).getConfig().getDeserializer();
+                        built(source(schema, options)).getConfig().getDeserializer();
         deserializer.open(null);
         List<RowData> records = new ArrayList<>();
         deserializer.deserialize(mutation, new ListCollector<>(records));
@@ -559,6 +567,156 @@ class BigtableDebeziumTableFactoryTest {
                         Column.physical("after", arrayKey),
                         Column.physical("op", DataTypes.STRING())),
                 "'selected-cell': the row-key field 'ids' cannot be decoded");
+    }
+
+    private static Map<String, String> keyPrefix(String prefix) {
+        Map<String, String> options = selectedCellOptions();
+        options.put("scan.change-stream.debezium.key-prefix", prefix);
+        return options;
+    }
+
+    /** The profile layout without timestamps, with the given columns in front of the images. */
+    private static ResolvedSchema profiles(Column... extra) {
+        List<Column> columns = new ArrayList<>(Arrays.asList(extra));
+        columns.add(Column.physical("before", PROFILE));
+        columns.add(Column.physical("after", PROFILE));
+        columns.add(Column.physical("op", DataTypes.STRING()));
+        return ResolvedSchema.of(columns);
+    }
+
+    @Test
+    void aConfiguredKeyPrefixChangesOnlyTheNameOfTheKeyCopy() throws Exception {
+        ResolvedSchema renamed = profiles(Column.physical("pk_profile_id", DataTypes.STRING()));
+        ResolvedSchema released = profiles(Column.physical("key_profile_id", DataTypes.STRING()));
+        BigtableChangeStreamMutation.DeleteFamilyEntry delete =
+                new BigtableChangeStreamMutation.DeleteFamilyEntry("state");
+        BigtableChangeStreamMutation.SetCellEntry set =
+                new BigtableChangeStreamMutation.SetCellEntry(
+                        "state",
+                        ByteString.copyFromUtf8("current"),
+                        1L,
+                        ByteString.copyFromUtf8("{\"name\":\"Ada\",\"tier\":\"gold\"}"));
+        Map<String, List<BigtableChangeStreamMutation.Entry>> mutations = new HashMap<>();
+        mutations.put("u", Arrays.asList(delete, set));
+        mutations.put("d", Collections.singletonList(delete));
+        for (Map.Entry<String, List<BigtableChangeStreamMutation.Entry>> change :
+                mutations.entrySet()) {
+            BigtableChangeStreamMutation mutation =
+                    new BigtableChangeStreamMutation(
+                            ByteString.copyFromUtf8("row-1"),
+                            BigtableChangeStreamMutation.MutationType.USER,
+                            "cluster-a",
+                            Instant.parse("2026-12-20T00:00:00Z"),
+                            0,
+                            "token",
+                            Instant.parse("2026-12-20T00:00:00Z"),
+                            change.getValue());
+            List<RowData> rows = deserialize(renamed, keyPrefix("pk_"), mutation);
+            assertThat(rows).hasSize(1);
+            assertThat(rows.get(0).getString(0).toString()).isEqualTo("row-1");
+            assertThat(rows.get(0).getString(3).toString()).isEqualTo(change.getKey());
+            assertThat(rows).isEqualTo(deserialize(released, selectedCellOptions(), mutation));
+        }
+        DynamicTableSource source = source(renamed, keyPrefix("pk_"));
+        assertThat(source.copy()).isEqualTo(source).hasSameHashCodeAs(source);
+    }
+
+    @Test
+    void refusesALayoutThatDoesNotFollowTheConfiguredKeyPrefix() {
+        assertRefused(
+                keyPrefix("pk_"),
+                profiles(Column.physical("key_profile_id", DataTypes.STRING())),
+                "unexpected column 'key_profile_id'. Allowed columns are before, after, op, source,"
+                        + " ts_ms, ts_us, ts_ns and one pk_<field>, whose prefix"
+                        + " 'scan.change-stream.debezium.key-prefix' sets");
+        assertRefused(
+                selectedCellOptions(),
+                profiles(Column.physical("pk_profile_id", DataTypes.STRING())),
+                "unexpected column 'pk_profile_id'");
+        assertRefused(
+                keyPrefix("pk_"),
+                profiles(),
+                "declare exactly one pk_<field> column naming the image field");
+        assertRefused(
+                keyPrefix("pk_"),
+                profiles(
+                        Column.physical("pk_profile_id", DataTypes.STRING()),
+                        Column.physical("pk_name", DataTypes.STRING())),
+                "but 2 were declared");
+        for (DataType mistyped : Arrays.asList(DataTypes.INT(), DataTypes.STRING().notNull())) {
+            assertRefused(
+                    keyPrefix("pk_"),
+                    profiles(Column.physical("pk_profile_id", mistyped)),
+                    "'pk_profile_id' must copy the image field 'profile_id' with the same type and"
+                            + " nullability");
+        }
+        for (String blank : Arrays.asList("", " ")) {
+            assertThatThrownBy(() -> source(selectedCellSchema(), keyPrefix(blank)))
+                    .hasStackTraceContaining(
+                            "Option 'scan.change-stream.debezium.key-prefix' must not be blank");
+        }
+    }
+
+    @Test
+    void refusesAKeyPrefixThatGivesAnEnvelopeColumnASecondMeaning() {
+        DataType image =
+                DataTypes.ROW(
+                        DataTypes.FIELD("ms", DataTypes.BIGINT()),
+                        DataTypes.FIELD("id", DataTypes.BIGINT()));
+        for (DataType declared : Arrays.asList(DataTypes.BIGINT(), DataTypes.STRING())) {
+            assertRefused(
+                    keyPrefix("ts_"),
+                    schema(
+                            Column.physical("ts_id", DataTypes.BIGINT()),
+                            Column.physical("before", image),
+                            Column.physical("after", image),
+                            Column.physical("op", DataTypes.STRING()),
+                            Column.physical("ts_ms", declared)),
+                    "'scan.change-stream.debezium.key-prefix' = 'ts_' makes the column 'ts_ms' both"
+                            + " the envelope column and the copy of the image field 'ms'");
+        }
+        // The required op column is no exception.
+        DataType shortName =
+                DataTypes.ROW(
+                        DataTypes.FIELD("p", DataTypes.STRING()),
+                        DataTypes.FIELD("id", DataTypes.STRING()));
+        assertRefused(
+                keyPrefix("o"),
+                schema(
+                        Column.physical("oid", DataTypes.STRING()),
+                        Column.physical("before", shortName),
+                        Column.physical("after", shortName),
+                        Column.physical("op", DataTypes.STRING())),
+                "makes the column 'op' both the envelope column");
+        assertThat(
+                        source(
+                                profiles(
+                                        Column.physical("ts_ms", DataTypes.BIGINT()),
+                                        Column.physical("ts_profile_id", DataTypes.STRING())),
+                                keyPrefix("ts_")))
+                .isInstanceOf(BigtableChangeStreamDynamicSource.class);
+    }
+
+    @Test
+    void refusesAKeyPrefixWhereNoKeyCopyExists() {
+        // The released name is refused too: the option is refused for being set.
+        for (String prefix : Arrays.asList("pk_", "key_")) {
+            Map<String, String> envelopeInput = envelopeOptions();
+            envelopeInput.put("scan.change-stream.debezium.key-prefix", prefix);
+            assertThatThrownBy(() -> source(envelopeSchema(), envelopeInput))
+                    .hasStackTraceContaining(
+                            "Option 'scan.change-stream.debezium.key-prefix' is not valid when"
+                                    + " 'scan.change-stream.debezium.input-mode' = 'envelope'");
+            for (String mode : Arrays.asList("envelope", "selected-cell")) {
+                Map<String, String> options = keyPrefix(prefix);
+                options.remove("scan.change-stream.debezium.input-mode");
+                options.put("scan.change-stream.changelog-mode", mode);
+                assertThatThrownBy(() -> source(selectedCellSchema(), options))
+                        .hasStackTraceContaining(
+                                "Option 'scan.change-stream.debezium.key-prefix' is valid only when"
+                                        + " 'scan.change-stream.changelog-mode' = 'debezium'");
+            }
+        }
     }
 
     @Test

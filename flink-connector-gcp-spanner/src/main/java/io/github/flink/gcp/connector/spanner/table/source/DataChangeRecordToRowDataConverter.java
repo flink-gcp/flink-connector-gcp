@@ -212,7 +212,7 @@ final class DataChangeRecordToRowDataConverter implements Serializable {
             require(
                     actualKey.equals(expectedKey),
                     layout instanceof DebeziumEnvelopeLayout
-                            ? "record primary key differs from the fields selected by key_ copies in SQL or primaryKey(...) in DataStream"
+                            ? "record primary key differs from the fields selected by the key copies in SQL or primaryKey(...) in DataStream"
                             : "record primary key differs from the table DDL");
         }
     }

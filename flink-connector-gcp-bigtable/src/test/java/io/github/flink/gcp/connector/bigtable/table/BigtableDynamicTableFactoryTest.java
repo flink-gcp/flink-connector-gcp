@@ -120,6 +120,7 @@ class BigtableDynamicTableFactoryTest {
             Arrays.asList(
                     Map.entry("scan.change-stream.changelog-mode", "envelope"),
                     Map.entry("scan.change-stream.debezium.input-mode", "envelope"),
+                    Map.entry("scan.change-stream.debezium.key-prefix", "pk_"),
                     Map.entry("scan.startup.mode", "latest"),
                     Map.entry("scan.startup.timestamp-millis", "1000"),
                     Map.entry("scan.resume-fallback.mode", "earliest"),

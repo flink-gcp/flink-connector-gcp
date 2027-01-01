@@ -152,6 +152,7 @@ public class BigtableDynamicTableFactory
                         BigtableConnectorOptions.SCAN_ROW_RANGES,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE,
+                        BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_FAMILY,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_QUALIFIER_BASE64,
                         BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_SOURCE_CLUSTER_ID,
@@ -506,10 +507,15 @@ public class BigtableDynamicTableFactory
                                     ChangeStreamChangelogMode.DEBEZIUM));
                 }
                 checkDebeziumInputOptions(context, input);
+                String keyPrefix =
+                        config.get(BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX);
+                checkNotBlank(
+                        keyPrefix, BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX);
                 DebeziumRowLayout layout =
                         DebeziumRowLayout.of(
                                 input,
                                 (RowType) physicalDataType.getLogicalType(),
+                                keyPrefix,
                                 destination,
                                 appProfileId);
                 source.physicalDataType(physicalDataType).debeziumLayout(layout);
@@ -602,9 +608,9 @@ public class BigtableDynamicTableFactory
     /**
      * Refuses the options a Debezium input does not read. The envelope input decodes no cell, so
      * the selected-cell group, {@code value.format} and {@code decode.trailing-bytes} would
-     * configure nothing. Both inputs carry the commit coordinates in {@code source.ts_ns} and
-     * {@code source.tie_breaker} when the {@code source} column declares them, so the coordinate
-     * columns are refused under either.
+     * configure nothing, and it takes no key copy for a prefix to name. Both inputs carry the
+     * commit coordinates in {@code source.ts_ns} and {@code source.tie_breaker} when the {@code
+     * source} column declares them, so the coordinate columns are refused under either.
      */
     private static void checkDebeziumInputOptions(
             Context context, ChangeStreamDebeziumInputMode input) {
@@ -627,6 +633,20 @@ public class BigtableDynamicTableFactory
         }
         if (input == ChangeStreamDebeziumInputMode.SELECTED_CELL) {
             return;
+        }
+        List<String> keyPrefix =
+                presentOptionKeys(
+                        context,
+                        Collections.singletonList(
+                                BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX));
+        if (!keyPrefix.isEmpty()) {
+            throw new ValidationException(
+                    String.format(
+                            "Option %s is not valid when '%s' = '%s': the envelope input takes no"
+                                    + " key copy. Remove it.",
+                            keyPrefix.get(0),
+                            BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE.key(),
+                            ChangeStreamDebeziumInputMode.ENVELOPE));
         }
         List<ConfigOption<?>> cellOptions = new ArrayList<>(selectedCellOptions());
         cellOptions.add(BigtableConnectorOptions.DECODE_TRAILING_BYTES);
@@ -683,17 +703,18 @@ public class BigtableDynamicTableFactory
     private static void validateChangeStreamChangelogOptions(
             Context context, ChangeStreamChangelogMode changelogMode) {
         if (changelogMode != ChangeStreamChangelogMode.DEBEZIUM) {
-            List<String> input =
+            List<String> debezium =
                     presentOptionKeys(
                             context,
-                            Collections.singletonList(
+                            Arrays.asList(
+                                    BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE,
                                     BigtableConnectorOptions
-                                            .SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE));
-            if (!input.isEmpty()) {
+                                            .SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX));
+            if (!debezium.isEmpty()) {
                 throw new ValidationException(
                         String.format(
                                 "Option %s is valid only when '%s' = '%s'.",
-                                input.get(0),
+                                debezium.get(0),
                                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE.key(),
                                 ChangeStreamChangelogMode.DEBEZIUM));
             }
@@ -889,6 +910,7 @@ public class BigtableDynamicTableFactory
         List<ConfigOption<?>> options = new ArrayList<>();
         options.add(BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE);
         options.add(BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE);
+        options.add(BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX);
         options.addAll(selectedCellOptions());
         options.addAll(
                 Arrays.asList(

@@ -302,7 +302,11 @@ class DebeziumRowDataDeserializationSchemaTest {
                                 .getLogicalType();
         DebeziumRowLayout layout =
                 DebeziumRowLayout.of(
-                        ChangeStreamDebeziumInputMode.SELECTED_CELL, value, TABLE, "profile");
+                        ChangeStreamDebeziumInputMode.SELECTED_CELL,
+                        value,
+                        "key_",
+                        TABLE,
+                        "profile");
         DebeziumRowDataDeserializationSchema schema =
                 new DebeziumRowDataDeserializationSchema(
                         layout,

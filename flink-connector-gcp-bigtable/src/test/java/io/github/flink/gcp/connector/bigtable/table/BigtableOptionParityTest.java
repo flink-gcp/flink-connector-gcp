@@ -340,6 +340,10 @@ class BigtableOptionParityTest {
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_INPUT_MODE.key(),
                 "selects what the table layer builds its Debezium-compatible records from");
         map.put(
+                BigtableConnectorOptions.SCAN_CHANGE_STREAM_DEBEZIUM_KEY_PREFIX.key(),
+                "marks the declared column that copies the row-key field of the Debezium images;"
+                        + " the DataStream counterpart names the field through rowKeyField(...)");
+        map.put(
                 BigtableConnectorOptions.SCAN_CHANGE_STREAM_SELECTED_CELL_FAMILY.key(),
                 "identifies the complete-value cell interpreted by the table layer");
         map.put(

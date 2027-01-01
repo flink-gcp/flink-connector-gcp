@@ -412,11 +412,11 @@ Omit the watermark declaration and use `TIMESTAMP_LTZ(9)` when downstream SQL mu
 The adjacent before and after rows produced for one full-mode update carry the same `mod-number`, so metadata never splits the logical identity of that mod.
 
 Before emitting any part of a record, the source validates watched column names and native types against the image fields in `debezium` mode or the physical columns excluding coordinates in the other modes.
-It also checks primary-key membership in upsert mode and for the `key_` copies in `debezium` mode.
+It also checks primary-key membership in upsert mode and for the key copies in `debezium` mode.
 Extra watched columns are ignored.
 In `full` and `upsert` modes a missing declared column, a type mismatch, an incompatible value-capture mode, or an absent required row value fails deserialization.
 In `debezium` mode every value capture type is accepted, and the other failures apply except where Spanner sends part of a row: the unchanged columns of an update under `OLD_AND_NEW_VALUES` or `NEW_VALUES`, and the before values of a capture type that records no old values, are null in the images, as [images by capture type](#images-by-capture-type) describes.
-Spanner change streams do not watch a generated column outside the primary key, so a change-stream table that lists a column outside its declared key (the `key_` copies in `debezium` mode) in `generated-columns` is refused when it is planned.
+Spanner change streams do not watch a generated column outside the primary key, so a change-stream table that lists a column outside its declared key (the key copies in `debezium` mode) in `generated-columns` is refused when it is planned.
 One declared without the marker fails on the first record in `full` and `upsert` modes, as any missing declared column does, with a message saying the record omits a declared column; in `debezium` mode it fails the first record that lists every watched column, such as an insert or a delete.
 Explicit JSON null becomes SQL null, but in `full` and `upsert` modes an absent JSON member is never substituted with null when a complete row is required.
 A conversion failure identifies the table, commit timestamp, transaction, record sequence, and mod index without including row JSON or credential paths.
@@ -445,16 +445,23 @@ Readable metadata and `SOURCE_WATERMARK()` still work.
 
 | Column | Type and meaning |
 | --- | --- |
-| `before`, `after` | Required identical, nullable `ROW` types. Declare the watched columns in each; every field without a `key_` copy must be nullable. Apply JSON, UUID, PROTO, ENUM and generated-column markers to image names such as `payload`, without a `before.` or `after.` prefix. |
+| `before`, `after` | Required identical, nullable `ROW` types. Declare the watched columns in each; every field without a key copy must be nullable. Apply JSON, UUID, PROTO, ENUM and generated-column markers to image names such as `payload`, without a `before.` or `after.` prefix. |
 | `op` | Required `STRING`. A create (`c`) has only an after image, an update (`u`) has both, and a delete (`d`) has only a before image. The absent image is null. |
 | `source` | Optional `ROW` with any subset of the fields below in any order. |
 | `ts_ms`, `ts_us`, `ts_ns` | Independently optional `BIGINT` fields. One processing instant per record in epoch milliseconds, microseconds and nanoseconds. These can change on replay. |
-| `key_<column>` | Optional copies of **all** primary-key parts. Each must match its image field's type and nullability. The planner checks the image fields and the reader verifies the full key set against each record. |
+| `key_<column>` | Optional copies of **all** primary-key parts, named with the prefix `scan.change-stream.debezium.key-prefix` sets. Each must match its image field's type and nullability. The planner checks the image fields and the reader verifies the full key set against each record. |
 
 The source fills `op`, timestamps, `source` and its fields whenever declared, so each accepts either nullability.
 It copies keys from `after` for creates and updates and from `before` for deletes.
 A key column named `op` becomes `key_op`.
 Kafka strips `key_` from the serialized key and leaves the copies out of the value with `EXCEPT_KEY`.
+
+Set `scan.change-stream.debezium.key-prefix` to name the copies by another convention, and give Kafka's `key.fields-prefix` the same value:
+
+{{< sql-snippet file="flink/SpannerTableReference.sql" tag="change-stream-debezium-key-prefix" >}}
+
+The prefix changes only the names of the copies: the message key is still `{"order_id":42}`, and the images, metadata and message value are the same as with `key_`.
+It may not make a declared envelope column a copy as well: with the prefix `ts_` and an image field `ms`, the planner refuses a declared `ts_ms`.
 
 #### Images by capture type
 
@@ -475,7 +482,7 @@ Every other record lists every watched column and sends every value its capture 
 
 A null field outside the key is therefore not a statement that the column is NULL.
 In a partial image it can mean that the record did not send the value, and the image does not tell that apart from a column the change set to NULL: a `NEW_VALUES` update that sets `a` to NULL and leaves `b` alone gives both fields null in `after`.
-For that reason every image field without a `key_` copy must be nullable, and the planner refuses a table that declares one `NOT NULL`, naming the field.
+For that reason every image field without a key copy must be nullable, and the planner refuses a table that declares one `NOT NULL`, naming the field.
 Declare the consumer's fields nullable too: measured with Flink's decoders, a `NOT NULL` field receives the null silently through `debezium-json` and fails the job through `debezium-avro-confluent`.
 
 The `after` of an update is partial under `OLD_AND_NEW_VALUES` and `NEW_VALUES`.
@@ -583,7 +590,7 @@ The [native Change Streams SQL example]({{< relref "docs/examples/bigquery" >}}#
 | `directed-read` | *unset ⇒ Spanner routes the reads* | `directedReadOptions(...)`: the replicas or regions every read of a bounded scan, `FULL` cache load, Change Streams scan, or lookup goes to, metadata reads included, as `DirectedReadOptions` in protobuf JSON, the form the Spanner JDBC driver's `directed_read` property takes: `{"includeReplicas":{"replicaSelections":[{"location":"us-east1"}]}}`. Rejected at planning when it is not one strict JSON object of that form or selects no replica; a `location` must be a JSON string or `null`, a name may not repeat within an object, and a region the instance configuration does not have is served elsewhere rather than rejected. A sink ignores it. See [Directed reads]({{< relref "docs/connectors/datastream/spanner" >}}#directed-reads) |
 | `json-field-paths` | empty | Semicolon-separated field paths (image fields in `debezium`) whose `STRING` carriers map to Spanner JSON |
 | `uuid-field-paths` | empty | Semicolon-separated field paths (image fields in `debezium`) whose `STRING` carriers map to native Spanner UUID |
-| `generated-columns` | empty | Semicolon-separated top-level fields Spanner generates. Reads return them and writes omit them. In `full` and `upsert` each must belong to the declared primary key. In `debezium` name the image fields and declare `key_` copies for the entire key, including those fields |
+| `generated-columns` | empty | Semicolon-separated top-level fields Spanner generates. Reads return them and writes omit them. In `full` and `upsert` each must belong to the declared primary key. In `debezium` name the image fields and declare key copies for the entire key, including those fields |
 | `dialect` | `GOOGLE_STANDARD_SQL` | Database dialect; use `POSTGRESQL` for PostgreSQL `jsonb` values |
 | `proto-type-names` | empty | Comma-separated `field-path:fully.qualified.Type` entries whose `BYTES` carriers map to Spanner PROTO |
 | `enum-type-names` | empty | Comma-separated `field-path:fully.qualified.Type` entries whose `BIGINT` carriers map to Spanner ENUM |
@@ -593,6 +600,7 @@ The [native Change Streams SQL example]({{< relref "docs/examples/bigquery" >}}#
 | `scan.change-stream.commit-timestamp-column` | *unset ⇒ no such column* | `upsert` change-stream mode only; a non-key `TIMESTAMP_LTZ(9)` physical column the source fills with the record's commit timestamp on every row, a key-only `DELETE` included. See [a delete's own coordinates](#a-deletes-own-coordinates) |
 | `scan.change-stream.sequence-column` | *unset ⇒ no such column* | `upsert` change-stream mode only; a non-key `STRING` physical column the source fills with the record sequence on every row, a key-only `DELETE` included |
 | `scan.change-stream.mod-number-column` | *unset ⇒ no such column* | `upsert` change-stream mode only; a non-key `INT` physical column the source fills with the mod's zero-based position in its record on every row, a key-only `DELETE` included |
+| `scan.change-stream.debezium.key-prefix` | `key_` | `debezium` change-stream mode only; the prefix of the optional top-level copies of the primary-key fields, so `pk_` makes `pk_order_id` the copy of the image field `order_id`. Must not be blank. See [Debezium envelopes](#debezium-envelopes) |
 | `scan.startup.mode` | `latest` | Fresh Change Streams start: `earliest`, `latest`, or `timestamp` |
 | `scan.startup.timestamp-millis` | *unset* | Unix epoch milliseconds required only when startup mode is `timestamp` |
 | `scan.resume-fallback.mode` | *unset ⇒ fail an expired restore* | Position used after discarding an expired restored ledger: `earliest`, `latest`, or `timestamp` |

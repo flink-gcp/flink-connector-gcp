@@ -587,6 +587,11 @@ public class DocumentationSqlPlanTest {
                                 "flink/BigtableTableReference.sql",
                                 "change-stream-debezium-selected-cell")),
                 scenario(
+                        "Bigtable table reference Debezium records with a configured key prefix",
+                        snippet(
+                                "flink/BigtableTableReference.sql",
+                                "change-stream-debezium-key-prefix")),
+                scenario(
                         "Bigtable table reference application watermark fragment",
                         fragment(
                                 "flink/BigtableTableReference.sql",
@@ -714,6 +719,11 @@ public class DocumentationSqlPlanTest {
                 scenario(
                         "Spanner change stream Debezium envelopes to Kafka",
                         snippet("flink/SpannerTableReference.sql", "change-stream-debezium")),
+                scenario(
+                        "Spanner change stream Debezium envelopes with a configured key prefix",
+                        snippet(
+                                "flink/SpannerTableReference.sql",
+                                "change-stream-debezium-key-prefix")),
                 scenario(
                         "Spanner table reference ADD JAR",
                         command(

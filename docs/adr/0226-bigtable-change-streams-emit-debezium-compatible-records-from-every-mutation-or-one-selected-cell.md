@@ -23,9 +23,11 @@ limitations under the License.
   [ADR-0194](0194-change-stream-sources-fill-physical-commit-coordinate-columns.md), whose
   coordinate options are refused under the new mode
 - Date: 2026-12-20 (measured 2026-12-20; garbage collection decided 2026-12-26 after a measurement
-  on 2026-12-24, and measured again on 2026-12-27)
+  on 2026-12-24, and measured again on 2026-12-27; configurable prefix of the SQL key copy
+  2027-01-01)
 - Issues: [#2557](https://github.com/flink-gcp/flink-connector-gcp/issues/2557),
-  [#2620](https://github.com/flink-gcp/flink-connector-gcp/issues/2620)
+  [#2620](https://github.com/flink-gcp/flink-connector-gcp/issues/2620),
+  [#2624](https://github.com/flink-gcp/flink-connector-gcp/issues/2624)
 - Modules: bigtable (`table`, `table.source`, `source`, `source.changestream.debezium`),
   bigquery (`sink.cdc`, `table.sink`), docs-validation
 - Current behavior: `docs/content/docs/connectors/table/bigtable.md` § Debezium records and
@@ -92,7 +94,7 @@ The last subsection records four points the implementing session proposed and th
 - **No message key** (owner, accepting a point Codex and Fable both proposed).
   The envelope output has no automatic message key.
   Two mutations of one row are distinct records, and a row-key key would let a compacted topic or an upsert sink discard the earlier ones.
-  The envelope output also refuses a declared `key_` copy (implementation reading), because Kafka's `key.fields` could otherwise make that copy the message key the owner's point rules out.
+  The envelope output also refuses a declared key copy (implementation reading), because Kafka's `key.fields` could otherwise make that copy the message key the owner's point rules out.
 - **Options** (implementation reading).
   The envelope input decodes no cell, so it refuses the selected-cell options, `value.format` and `decode.trailing-bytes`, as the released `envelope` mode refuses `decode.trailing-bytes`.
 
@@ -107,6 +109,11 @@ The last subsection records four points the implementing session proposed and th
   The row requires exactly one `key_<field>` copy naming the image field that receives the row key.
   The requirement that the copy has the same type and nullability as that field is an implementation reading.
   Kafka's `key.fields` and `key.fields-prefix` can make the copy the message key.
+- **Key prefix** (owner, #2624).
+  1.7.0 released the fixed prefix `key_`.
+  `scan.change-stream.debezium.key-prefix` now sets it, with `key_` as the default, so that a table whose key columns follow another convention needs no view to rename them; [ADR-0221](0221-spanner-change-streams-emit-one-debezium-envelope-per-mod.md) records the same option for Spanner.
+  The envelope input and the other modes refuse the option, because they take no key copy.
+  A prefix under which a declared envelope column also names a copy, such as `ts_` with an image field `ms` and a declared `ts_ms`, is refused (implementation reading): the column has two meanings, and the source could fill only one of them.
 - **Options** (implementation reading).
   The selected-cell input requires the family, Base64 qualifier and source cluster options of ADR-0106 and an insert-only `value.format`.
   It decodes the row key under `decode.trailing-bytes` as the keyed mode does; the last subsection records what the documentation recommends for it.

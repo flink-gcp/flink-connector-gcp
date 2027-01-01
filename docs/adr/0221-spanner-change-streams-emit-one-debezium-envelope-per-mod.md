@@ -18,9 +18,12 @@ limitations under the License.
 
 - Status: Accepted
 - Date: 2026-12-19; revised in place by [#2567](https://github.com/flink-gcp/flink-connector-gcp/issues/2567)
-  (2026-12-20: every value capture type, images by capture type, `debezium` mode name)
+  (2026-12-20: every value capture type, images by capture type, `debezium` mode name) and by
+  [#2624](https://github.com/flink-gcp/flink-connector-gcp/issues/2624) (2027-01-01: configurable
+  prefix of the SQL key copies)
 - Issues: [#2195](https://github.com/flink-gcp/flink-connector-gcp/issues/2195),
-  [#2567](https://github.com/flink-gcp/flink-connector-gcp/issues/2567)
+  [#2567](https://github.com/flink-gcp/flink-connector-gcp/issues/2567),
+  [#2624](https://github.com/flink-gcp/flink-connector-gcp/issues/2624)
 - Modules: spanner, docs-validation
 - Current behavior: `docs/content/docs/connectors/table/spanner.md` § Debezium envelopes and
   § Images by capture type, and `docs/content/docs/connectors/datastream/spanner.md` § Debezium
@@ -96,7 +99,7 @@ Under `NEW_ROW` and `NEW_VALUES`, the non-key fields of every `before` are null,
 
 Every other record lists every watched column and sends every value its capture type includes, so a declared column or value it omits fails the record, as it does in the `full` and `upsert` modes.
 That refusal makes a misspelled column, or one the stream does not watch, fail the first complete record instead of reading as null forever.
-The implementing session chose to verify key membership only when `key_` copies in SQL or `primaryKey(...)` in DataStream name the key.
+The implementing session chose to verify key membership only when key copies in SQL or `primaryKey(...)` in DataStream name the key.
 Then a record that omits a key column fails under every capture type, and the record's key columns must be exactly those.
 Every column a record lists keeps its type check against the declared type.
 This decision leaves the `full` and `upsert` modes, including their capture-type requirements, as ADR-0105 records them.
@@ -108,10 +111,10 @@ The owner therefore chose in #2567, for this connector and for Bigtable's Debezi
 The owner also chose how each API applies the rule: the DataStream builder widens the non-key fields, and planning refuses a SQL table that declares one NOT NULL, with that reason.
 
 `DebeziumEnvelopeFunction.Builder` makes every image field outside `primaryKey(...)` nullable itself, and the key fields keep their declared nullability.
-A SQL table learns the key only from its `key_` copies, so every image field without a copy counts as non-key, and the table factory refuses one declared NOT NULL when the table is planned.
+A SQL table learns the key only from its key copies, so every image field without a copy counts as non-key, and the table factory refuses one declared NOT NULL when the table is planned.
 The implementing session placed that check in the factory and wrote its message.
 The message names the field and says why.
-It also offers the alternative for a primary-key column: copy every primary-key column as `key_<column>`, because the copies must cover the whole key and only records can check that they do.
+It also offers the alternative for a primary-key column: copy every primary-key column under the configured prefix (`key_<column>` by default), because the copies must cover the whole key and only records can check that they do.
 
 ### SQL layout
 
@@ -123,7 +126,12 @@ An optional `source` row selects any subset of a closed catalogue of fields, in 
 `ts_ms`, `ts_us` and `ts_ns` are each an optional `BIGINT` column.
 The source fills `op`, the timestamps and every `source` field on every envelope, so each accepts either nullability.
 
-Optional `key_<column>` copies let a Kafka sink key its records by the primary key; the owner chose the fixed `key_` prefix in #2195.
+Optional `key_<column>` copies let a Kafka sink key its records by the primary key; the owner chose a fixed `key_` prefix in #2195, which 1.7.0 released.
+The owner replaced the fixed prefix in #2624 with the option `scan.change-stream.debezium.key-prefix`, whose default is `key_`, so that a table whose key columns already follow another convention, such as `pk_`, needs no view to rename them.
+Kafka's `key.fields-prefix` cannot do this, because it controls the message key the sink writes, not the columns the source accepts.
+The prefix changes only the copies' names, and the modes without copies refuse the option.
+The implementing session chose in #2624 to refuse a prefix under which a declared envelope column also names a copy, because the column would be filled with the envelope's value and never with the key: with the prefix `ts_` and an image field `ms`, a declared `ts_ms` would carry the processing time.
+An explicit prefix on a table that declares no copies is accepted, because the copies are optional.
 Each copy must match its image field's type and nullability, the copies must cover the whole key, and the reader checks the copied set against each record's key columns.
 The copies take their values from `after` for creates and updates and from `before` for deletes.
 A `debezium` table declares no SQL `PRIMARY KEY`, and the three coordinate options of [ADR-0194](0194-change-stream-sources-fill-physical-commit-coordinate-columns.md) stay exclusive to `upsert`; the implementing session adopted both refusals during #2195.
@@ -224,7 +232,7 @@ The sealed `ChangeStreamRowLayout` hierarchy, `DebeziumEnvelopeLayout` included,
 - **A fixed, exact SQL `source` row.**
   A job that forwards the four ordering coordinates would have to declare the entire catalogue.
 - **Unprefixed key copies.**
-  A key column named `op` would collide with the envelope; Kafka can strip `key_` from the key and leave the copies out of the value.
+  A key column named `op` would collide with the envelope; Kafka can strip the prefix from the key and leave the copies out of the value.
 - **No outer timestamps.**
   Consumers use processing time to measure lag, and SQL can omit each timestamp independently.
 - **A `source` assembled from metadata columns.**
