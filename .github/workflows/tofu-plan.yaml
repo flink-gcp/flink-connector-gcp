@@ -68,7 +68,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: suzuki-shunsuke/tfaction@81c3735929f035f43afc9b8006183e9f5187aaad # v2.4.0
+      - uses: suzuki-shunsuke/tfaction@a6196ea0add9fdc48bbebb5cb11537da5afcd94d # v2.5.0
         with:
           action: hide-comment
           github_token: ${{ github.token }}
@@ -116,13 +116,13 @@ jobs:
       # locally; tfaction bootstraps its internal tools (tfcmt, reviewdog, ...)
       # itself, but not tflint — it runs that as a plain PATH command, so no
       # aqua configuration is needed here.
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install_args: opentofu tflint
 
       - name: Set up tfaction
         id: setup
-        uses: suzuki-shunsuke/tfaction@81c3735929f035f43afc9b8006183e9f5187aaad # v2.4.0
+        uses: suzuki-shunsuke/tfaction@a6196ea0add9fdc48bbebb5cb11537da5afcd94d # v2.5.0
         with:
           action: setup
           github_token: ${{ github.token }}
@@ -142,12 +142,12 @@ jobs:
       # can then show in the plan, and the apply waits for the trial to end.
       - name: Install Kubernetes tools
         if: contains(fromJSON('["opentofu/tier3-bootstrap","opentofu/tier3-operator"]'), matrix.target.working_directory)
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install_args: kubectl uv
       - name: Install Helm
         if: matrix.target.working_directory == 'opentofu/tier3-operator'
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install_args: helm
       - name: Install the GKE credential plugin
@@ -163,7 +163,7 @@ jobs:
           uv run --locked --package flink-tier3 --no-dev flink-tier3 bootstrap --kubeconfig "$RUNNER_TEMP/tier3-kubeconfig" --root "$tier3_root" ci plan
 
       - name: tofu init
-        uses: suzuki-shunsuke/tfaction@81c3735929f035f43afc9b8006183e9f5187aaad # v2.4.0
+        uses: suzuki-shunsuke/tfaction@a6196ea0add9fdc48bbebb5cb11537da5afcd94d # v2.5.0
         with:
           action: terraform-init
           github_token: ${{ github.token }}
@@ -200,7 +200,7 @@ jobs:
       # Without the App token, the next step checks without fixing files.
       - name: tofu test
         if: steps.app-token.outcome == 'success'
-        uses: suzuki-shunsuke/tfaction@81c3735929f035f43afc9b8006183e9f5187aaad # v2.4.0
+        uses: suzuki-shunsuke/tfaction@a6196ea0add9fdc48bbebb5cb11537da5afcd94d # v2.5.0
         with:
           action: test
           github_token: ${{ steps.app-token.outputs.token }}
@@ -222,7 +222,7 @@ jobs:
           if-no-files-found: error
 
       - name: tofu plan
-        uses: suzuki-shunsuke/tfaction@81c3735929f035f43afc9b8006183e9f5187aaad # v2.4.0
+        uses: suzuki-shunsuke/tfaction@a6196ea0add9fdc48bbebb5cb11537da5afcd94d # v2.5.0
         with:
           action: plan
           github_token: ${{ github.token }}
