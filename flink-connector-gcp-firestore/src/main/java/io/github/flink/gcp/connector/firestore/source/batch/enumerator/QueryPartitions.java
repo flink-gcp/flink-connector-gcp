@@ -98,8 +98,9 @@ final class QueryPartitions {
 
     // compareNames, compareSegments, isNumericId, numericId and compareUtf8 are adapted from
     // google-cloud-firestore's BasePath.compareTo and Order.compareUtf8Strings
-    // (https://github.com/googleapis/java-firestore, Copyright 2017 Google LLC, Apache License,
-    // Version 2.0); see the module README and the repository NOTICE.
+    // (https://github.com/googleapis/google-cloud-java/tree/main/java-firestore,
+    // Copyright 2017 Google LLC, Apache License, Version 2.0); see the module README and the
+    // repository NOTICE.
 
     /**
      * Compares two document paths in the order the library sorts partition cursors in.
