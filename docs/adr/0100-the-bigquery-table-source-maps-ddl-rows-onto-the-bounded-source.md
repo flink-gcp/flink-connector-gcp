@@ -23,7 +23,9 @@ limitations under the License.
   [#1840](https://github.com/flink-gcp/flink-connector-gcp/issues/1840) (2026-11-07); full-cache
   lookup recorded in ADR-0209 ([#1848](https://github.com/flink-gcp/flink-connector-gcp/issues/1848),
   2026-11-21); Flink 2.4.0's fix for the type of a projected `NOT NULL` field noted by
-  [#2050](https://github.com/flink-gcp/flink-connector-gcp/issues/2050) (2026-12-26)
+  [#2050](https://github.com/flink-gcp/flink-connector-gcp/issues/2050) (2026-12-26); limit
+  pushdown recorded in
+  [ADR-0229](0229-the-bigquery-scan-bounds-its-read-streams-by-a-pushed-limit.md) (2027-01-01)
 - Issues: [#542](https://github.com/flink-gcp/flink-connector-gcp/issues/542),
   [#566](https://github.com/flink-gcp/flink-connector-gcp/issues/566),
   [#1047](https://github.com/flink-gcp/flink-connector-gcp/issues/1047),

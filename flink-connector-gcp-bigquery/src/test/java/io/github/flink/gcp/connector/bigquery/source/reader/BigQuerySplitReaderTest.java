@@ -37,6 +37,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
@@ -417,6 +418,95 @@ class BigQuerySplitReaderTest {
     }
 
     @Test
+    void stopsAtTheStreamRowLimitInsideABlockAndReleasesTheStream() throws Exception {
+        // Blocks of four and a limit of six: the second block is cut, the third is never asked for.
+        BigQuerySplitReader reader = limitedReader(opener(100, 4), 100, Long.MAX_VALUE, 6);
+        reader.handleSplitsChanges(addition(split(0)));
+
+        RecordsWithSplitIds<GenericRecord> records = reader.fetch();
+
+        assertThat(records.finishedSplits()).containsExactly(STREAM);
+        assertThat(names(collectInto(records)))
+                .containsExactly("row-0", "row-1", "row-2", "row-3", "row-4", "row-5");
+        assertThat(metrics.counter("rowsRead")).isEqualTo(8);
+        assertThat(ScriptedRowStreamOpener.streamCloses(testId())).isEqualTo(1);
+        assertThat(count(reader.fetch())).isZero();
+    }
+
+    @Test
+    void countsTheStreamRowLimitAcrossFetchesAndAWakeUp() throws Exception {
+        BigQuerySplitReader reader = limitedReader(opener(100, 4), 3, Long.MAX_VALUE, 7);
+        reader.handleSplitsChanges(addition(split(0)));
+
+        List<GenericRecord> rows = new ArrayList<>(collectInto(reader.fetch()));
+        reader.wakeUp();
+        List<Integer> batchSizes = new ArrayList<>();
+        drain(reader, rows, batchSizes);
+
+        assertThat(batchSizes).containsExactly(3, 1);
+        // The reopened block ends at the limit, and the one after it is not asked for.
+        assertThat(metrics.counter("rowsRead")).isEqualTo(8);
+        assertThat(names(rows))
+                .containsExactly("row-0", "row-1", "row-2", "row-3", "row-4", "row-5", "row-6");
+        assertThat(ScriptedRowStreamOpener.offsets(testId())).containsExactly(0L, 3L);
+    }
+
+    @Test
+    void countsARowDeferredByTheByteTargetAgainstTheStreamRowLimit() throws Exception {
+        long oneRow = serializedBytes(TestRows.rows(1));
+        BigQuerySplitReader reader = limitedReader(opener(10, 10), 100, oneRow + 1, 2);
+        reader.handleSplitsChanges(addition(split(0)));
+
+        assertThat(names(drain(reader))).containsExactly("row-0", "row-1");
+    }
+
+    @Test
+    void readsOnlyWhatARestoredStreamHasLeftOfItsLimit() throws Exception {
+        BigQuerySplitReader reader = limitedReader(opener(100, 4), 100, Long.MAX_VALUE, 6);
+        reader.handleSplitsChanges(addition(split(4)));
+
+        assertThat(names(drain(reader))).containsExactly("row-4", "row-5");
+        assertThat(ScriptedRowStreamOpener.offsets(testId())).containsExactly(4L);
+    }
+
+    @Test
+    void finishesAStreamRestoredAtItsLimitWithoutOpeningIt() throws Exception {
+        BigQuerySplitReader reader = limitedReader(opener(100, 4), 100, Long.MAX_VALUE, 6);
+        reader.handleSplitsChanges(addition(split(6)));
+
+        RecordsWithSplitIds<GenericRecord> records = reader.fetch();
+
+        assertThat(count(records)).isZero();
+        assertThat(records.finishedSplits()).containsExactly(STREAM);
+        assertThat(ScriptedRowStreamOpener.offsets(testId())).isEmpty();
+    }
+
+    @Test
+    void countsTheStreamRowLimitForEachStreamOnItsOwn() throws Exception {
+        // One subtask reads several streams in turn under a large limit. The first is shorter than
+        // the limit, so a count carried over from it would cut the second early.
+        String other = "projects/p/locations/l/sessions/s/streams/two";
+        BigQuerySplitReader reader =
+                limitedReader(
+                        new ScriptedRowStreamOpener(
+                                testId(),
+                                Map.of(STREAM, new int[] {0, 3}, other, new int[] {100, 50}),
+                                4),
+                        100,
+                        Long.MAX_VALUE,
+                        5);
+        reader.handleSplitsChanges(addition(split(0)));
+        reader.handleSplitsChanges(
+                addition(new ReadStreamSplit(other, 0, TestRows.SCHEMA_JSON, null)));
+
+        assertThat(names(collectInto(reader.fetch()))).containsExactly("row-0", "row-1", "row-2");
+        assertThat(names(collectInto(reader.fetch())))
+                .containsExactly("row-100", "row-101", "row-102", "row-103", "row-104");
+        assertThat(ScriptedRowStreamOpener.opens(testId()))
+                .containsExactly(STREAM + "@0", other + "@0");
+    }
+
+    @Test
     void rejectsASplitsChangeShapeItDoesNotKnow() {
         BigQuerySplitReader reader = reader(opener(2, 2), 10);
 
@@ -582,6 +672,20 @@ class BigQuerySplitReaderTest {
             RowStreamOpener opener, int maxRecordsPerFetch, long maxBytesPerFetch) {
         return new BigQuerySplitReader(
                 opener, maxRecordsPerFetch, maxBytesPerFetch, null, metrics.metrics());
+    }
+
+    private BigQuerySplitReader limitedReader(
+            RowStreamOpener opener,
+            int maxRecordsPerFetch,
+            long maxBytesPerFetch,
+            long streamRowLimit) {
+        return new BigQuerySplitReader(
+                opener,
+                maxRecordsPerFetch,
+                maxBytesPerFetch,
+                streamRowLimit,
+                null,
+                metrics.metrics());
     }
 
     private static RowStreamOpener oneBlockOpener(ReadRowsResponse response) {

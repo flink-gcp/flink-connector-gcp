@@ -18,7 +18,6 @@ package io.github.flink.gcp.connector.bigquery.table.source;
 
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
-import org.apache.flink.api.connector.source.Source;
 import org.apache.flink.configuration.Configuration;
 import org.apache.flink.table.api.ValidationException;
 import org.apache.flink.table.connector.ChangelogMode;
@@ -28,6 +27,7 @@ import org.apache.flink.table.connector.source.LookupTableSource;
 import org.apache.flink.table.connector.source.ScanTableSource;
 import org.apache.flink.table.connector.source.SourceProvider;
 import org.apache.flink.table.connector.source.abilities.SupportsFilterPushDown;
+import org.apache.flink.table.connector.source.abilities.SupportsLimitPushDown;
 import org.apache.flink.table.connector.source.abilities.SupportsProjectionPushDown;
 import org.apache.flink.table.connector.source.lookup.FullCachingLookupProvider;
 import org.apache.flink.table.connector.source.lookup.LookupOptions;
@@ -62,6 +62,11 @@ import java.util.Objects;
  * Flink's full cache, which loads the table through the same read ({@link
  * BigQueryFullCacheInputFormat}).
  *
+ * <p>A limit the planner pushes stops each of the scan's read streams at that many rows ({@code
+ * docs/adr/0229}), and Flink keeps its own limit above the scan. The planner pushes a limit only
+ * onto a scan with no residual predicate above it, and every predicate stays a residual, so a
+ * limited scan carries no pushed filter; a scan that has both drops the limit.
+ *
  * <p>Built through {@link #builder()} rather than a constructor, for the reason its sibling {@link
  * io.github.flink.gcp.connector.bigquery.table.sink.BigQueryDynamicSink the sink} states: the
  * resolved option families and the planner-applied projection would otherwise form a long
@@ -73,7 +78,15 @@ public final class BigQueryDynamicSource
         implements ScanTableSource,
                 LookupTableSource,
                 SupportsProjectionPushDown,
-                SupportsFilterPushDown {
+                SupportsFilterPushDown,
+                SupportsLimitPushDown {
+
+    /**
+     * The largest pushed limit that is read from one stream. Above it the scan keeps the streams it
+     * would otherwise ask for and the limit bounds each: one stream reads serially and must finish
+     * within the session's six hours, which a large limit may not.
+     */
+    private static final long MAX_SINGLE_STREAM_LIMIT = 100_000L;
 
     private final RowType physicalRowType;
     private final DataType physicalDataType;
@@ -106,6 +119,7 @@ public final class BigQueryDynamicSource
     private DataType producedDataType;
     @Nullable private int[][] projectedFields;
     private BigQueryFilterPushDown.State filterState;
+    @Nullable private Long limit;
 
     private BigQueryDynamicSource(Builder builder) {
         this.physicalDataType = builder.physicalDataType;
@@ -139,6 +153,7 @@ public final class BigQueryDynamicSource
         this.lookupConfig = builder.lookupConfig;
         this.projectedFields = builder.projectedFields;
         this.filterState = builder.filterState;
+        this.limit = builder.limit;
     }
 
     /**
@@ -187,14 +202,22 @@ public final class BigQueryDynamicSource
         return filterState.result();
     }
 
+    /** Bounds the scan by the limit, which includes any offset the statement skips. */
+    @Override
+    public void applyLimit(long limit) {
+        this.limit = limit;
+    }
+
     @Override
     public ScanRuntimeProvider getScanRuntimeProvider(ScanContext context) {
-        Source<RowData, ?, ?> source =
-                sourceBuilder(context.createTypeInformation(producedDataType), false).build();
+        BigQueryStorageReadSource<RowData> source =
+                storageReadSource(context.createTypeInformation(producedDataType), false);
         if (lineageTableName != null) {
-            source =
-                    ((BigQueryStorageReadSource<RowData>) source)
-                            .withTableLineage(lineageTableName);
+            source = source.withTableLineage(lineageTableName);
+        }
+        Long scanLimit = scanLimit();
+        if (scanLimit != null) {
+            source = source.withStreamRowLimit(scanLimit);
         }
         return SourceProvider.of(source, parallelism);
     }
@@ -256,9 +279,7 @@ public final class BigQueryDynamicSource
                 "No equality reached the source as a key; a column compared through a cast, such"
                         + " as one cast to another precision, is not a key.");
         BigQueryStorageReadSource<RowData> load =
-                (BigQueryStorageReadSource<RowData>)
-                        sourceBuilder(context.createTypeInformation(producedDataType), true)
-                                .build();
+                storageReadSource(context.createTypeInformation(producedDataType), true);
         return FullCachingLookupProvider.of(
                 InputFormatProvider.of(new BigQueryFullCacheInputFormat(load.getConfig())),
                 lookupConfig.createFullReloadTrigger());
@@ -272,18 +293,20 @@ public final class BigQueryDynamicSource
                     + " differs from SQL's.";
 
     /**
-     * Returns the builder of the read both the scan and a full-cache load run.
+     * Returns the read both the scan and a full-cache load run, without the scan's stream row
+     * limit.
      *
-     * <p>A load differs in two ways. It reads the table as it is, so a snapshot time never reaches
-     * it ({@link #getLookupRuntimeProvider} refuses one). And it asks for one stream, because a
-     * load is one split that reads its streams one after another ({@link
-     * BigQueryFullCacheInputFormat}), which leaves {@code scan.max-stream-count} and {@code
-     * scan.preferred-min-stream-count} to the scan.
+     * <p>A load differs in three ways. It reads the table as it is, so a snapshot time never
+     * reaches it ({@link #getLookupRuntimeProvider} refuses one). It ignores a pushed limit. And it
+     * always asks for one stream, because a load is one split that reads its streams one after
+     * another ({@link BigQueryFullCacheInputFormat}), where the scan asks for one only under a
+     * small limit and otherwise follows {@code scan.max-stream-count} and {@code
+     * scan.preferred-min-stream-count}.
      *
      * @param producedType the type of the rows the read produces
      * @param fullCacheLoad whether the read is a {@code FULL} cache's load rather than the scan
      */
-    private BigQuerySourceBuilder<RowData> sourceBuilder(
+    private BigQueryStorageReadSource<RowData> storageReadSource(
             TypeInformation<RowData> producedType, boolean fullCacheLoad) {
         BigQuerySourceBuilder<RowData> builder =
                 BigQuerySource.<RowData>builder()
@@ -372,7 +395,24 @@ public final class BigQueryDynamicSource
         if (emulatorRestEndpoint != null) {
             builder.emulatorRestEndpoint(emulatorRestEndpoint);
         }
-        return builder;
+        Long scanLimit = scanLimit();
+        if (!fullCacheLoad && scanLimit != null && scanLimit <= MAX_SINGLE_STREAM_LIMIT) {
+            // Refuses the stream counts an unlimited scan would refuse, before they are replaced.
+            builder.build();
+            // The limit bounds each stream, so every further stream would read it again.
+            builder.maxStreamCount(1).preferredMinStreamCount(0);
+        }
+        return (BigQueryStorageReadSource<RowData>) builder.build();
+    }
+
+    /**
+     * Returns the limit the scan's streams stop at, or {@code null} for none. A limit beside a
+     * pushed filter would stop before a row Flink's residual keeps; the planner never pushes both,
+     * and the limit is dropped if it ever did.
+     */
+    @Nullable
+    private Long scanLimit() {
+        return filterState.rowRestriction() == null ? limit : null;
     }
 
     private String combinedRowRestriction(String generated) {
@@ -426,6 +466,7 @@ public final class BigQueryDynamicSource
                 .producedDataType(producedDataType)
                 .projectedFields(projectedFields)
                 .filterState(filterState)
+                .limit(limit)
                 .build();
     }
 
@@ -471,7 +512,8 @@ public final class BigQueryDynamicSource
                 && lookupConfig.equals(that.lookupConfig)
                 && producedDataType.equals(that.producedDataType)
                 && Arrays.deepEquals(projectedFields, that.projectedFields)
-                && filterState.equals(that.filterState);
+                && filterState.equals(that.filterState)
+                && Objects.equals(limit, that.limit);
     }
 
     @Override
@@ -505,7 +547,8 @@ public final class BigQueryDynamicSource
                 lookupConfig,
                 producedDataType,
                 Arrays.deepHashCode(projectedFields),
-                filterState);
+                filterState,
+                limit);
     }
 
     /**
@@ -553,6 +596,7 @@ public final class BigQueryDynamicSource
         @Nullable private DataType producedDataType;
         @Nullable private int[][] projectedFields;
         private BigQueryFilterPushDown.State filterState = BigQueryFilterPushDown.State.empty();
+        @Nullable private Long limit;
 
         private Builder() {}
 
@@ -857,6 +901,12 @@ public final class BigQueryDynamicSource
         /** Restores the applied filters when a source is copied. */
         Builder filterState(BigQueryFilterPushDown.State filterState) {
             this.filterState = filterState;
+            return this;
+        }
+
+        /** Restores the applied limit when a source is copied. */
+        Builder limit(@Nullable Long limit) {
+            this.limit = limit;
             return this;
         }
 

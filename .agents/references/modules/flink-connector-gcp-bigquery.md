@@ -882,6 +882,10 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   `lastInStream` envelope was designed and declined, and a `finished` flag on the split was
   implemented and removed — nothing can set it, since Flink drops a split's state before telling the
   reader it finished.
+- **A pushed `LIMIT` is a per-stream bound held by `BigQueryStorageReadSource`, not by its config**
+  (`docs/adr/0229`). The split's offset is its only state. Keep it off `BigQuerySourceConfig`, which
+  the `FULL` lookup cache loads from, and keep the one-stream read to limits of up to 100,000 rows:
+  a serial read of a large limit can outlive the session.
 - Both stream-count knobs default to `0`. `maxStreamCount` is a cap and **never a floor** — a 6 MB
   table answers with one stream at `maxStreamCount(8)`, measured — so nothing may promise a count.
 - **One emulator endpoint for a `table(...)` source, two for a `query(...)` one** (`docs/adr/0029`,

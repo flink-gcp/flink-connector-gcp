@@ -478,6 +478,28 @@ clause or an `OPTIONS` hint its quotes are doubled:
 For `scan.query`, the configured query text is never rewritten; both explicit and generated
 restrictions apply only when Storage Read reads the materialized result table.
 
+### Limit pushdown
+
+A statement whose `LIMIT` sits directly above the scan, such as `SELECT * FROM t LIMIT 10`, lets the scan stop before the end of the table.
+An `OFFSET` is added to the limit the scan reads, and Flink skips the offset and applies the limit again to what the scan returns.
+Which rows come back is not specified, as in SQL without `ORDER BY`.
+
+Storage Read has no row limit, so the source stops each read stream at the limit itself:
+
+- A limit of up to 100,000 rows, its offset included, is read from one stream. `scan.max-stream-count` and `scan.preferred-min-stream-count` do not apply to it, but a value an unlimited scan would refuse is still refused.
+- A larger limit asks for the streams an unlimited scan would and stops each at the limit. Every stream can read up to the limit, so the scan reads every stream to its end when none holds more rows than that.
+
+BigQuery sends rows in responses of its own size, so even a small limit receives at least one response.
+BigQuery [charges](https://cloud.google.com/bigquery/pricing) for the data read before a stream is cancelled, which can include data it read but did not return.
+
+The limit is pushed only when nothing stands between it and the scan.
+Any `WHERE` predicate stays with Flink, even one that is also pushed as a row restriction, so a filtered statement reads as it would without a limit.
+`ORDER BY`, `GROUP BY` and `DISTINCT` below the limit keep it with Flink too.
+`scan.row-restriction` does not: BigQuery applies it before the source counts a row, so a limited scan of such a table stops at the limit.
+
+For `scan.query`, or a view read through `scan.materialize-views`, the limit bounds only the read of the result.
+The query itself is not rewritten and costs the same.
+
 ## Lookup
 
 A `bigquery` table can be the dimension table of a lookup join (`JOIN dim FOR SYSTEM_TIME AS OF p.proc_time`) only under Flink's full cache, `lookup.cache = 'FULL'`.
@@ -1032,8 +1054,8 @@ or SDK already uses. The full list of defaults is in the
 | `scan.query-opentelemetry-tracing.enabled` | Boolean | `enableQueryOpenTelemetryTracing()`: the client library records [OpenTelemetry spans]({{< relref "docs/connectors/datastream/bigquery" >}}#opentelemetry-tracing) for the REST calls that run `scan.query` or `scan.materialize-views` into the JobManager's global instance, which an OpenTelemetry Java agent attached to the JobManager provides. *Unset ⇒ no spans*. `true` is refused on a direct table read, which makes no REST call, and in `flink-sql-connector-gcp-bigquery`, which relocates the OpenTelemetry API so that no agent can reach the instance its client would record into |
 | `scan.row-restriction` | String | `rowRestriction(...)`; a BigQuery filter expression without the `WHERE` keyword. Combined with a translated SQL predicate using parenthesized `AND` |
 | `scan.snapshot-time` | String | `snapshotTime(...)`; an ISO-8601 instant for a direct table read, incompatible with query or view materialization |
-| `scan.max-stream-count` | Integer | `maxStreamCount(...)` |
-| `scan.preferred-min-stream-count` | Integer | `preferredMinStreamCount(...)` |
+| `scan.max-stream-count` | Integer | `maxStreamCount(...)`; not applied to a scan whose [pushed limit](#limit-pushdown) is read from one stream |
+| `scan.preferred-min-stream-count` | Integer | `preferredMinStreamCount(...)`; not applied to a scan whose [pushed limit](#limit-pushdown) is read from one stream |
 | `scan.max-records-per-fetch` | Integer | `maxRecordsPerFetch(...)` |
 | `scan.max-bytes-per-fetch` | MemorySize | `maxBytesPerFetch(...)` |
 | `scan.retry.max-attempts` | Integer | `retryMaxAttempts(...)` |
