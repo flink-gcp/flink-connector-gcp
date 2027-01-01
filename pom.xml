@@ -223,11 +223,11 @@ limitations under the License.
              on the first test that touches a generated class, which is why no enforcer rule
              guards it. -->
         <protoc.version>4.33.2</protoc.version>
-        <protobuf-maven-plugin.version>5.1.13</protobuf-maven-plugin.version>
+        <protobuf-maven-plugin.version>5.1.14</protobuf-maven-plugin.version>
         <!-- Resolves the licence of every bundled dependency for the shaded modules,
              so scripts/check-notice.py can hold their generated META-INF/NOTICE and the
              sha256-pinned licence texts to it. Not managed by any BOM. -->
-        <license-maven-plugin.version>2.10.1</license-maven-plugin.version>
+        <license-maven-plugin.version>2.11.0</license-maven-plugin.version>
         <!-- Adds the per-major compat source root; see the flink.compat property above. -->
         <build-helper-maven-plugin.version>3.9.0</build-helper-maven-plugin.version>
         <!-- The connector parent's release profile pins 1.4 (2010), which predates both
@@ -253,7 +253,7 @@ limitations under the License.
              provided dependencies of provided dependencies. Through BigQuery's provided Parquet
              and Hadoop dependencies it requested a POM no repository publishes, and a 503 or 429 on that
              request failed the docs builds (#2331). 3.7.0 does not request it (#2340). -->
-        <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
+        <maven-enforcer-plugin.version>3.8.0</maven-enforcer-plugin.version>
 
         <!-- Test execution -->
         <!-- The JUnit tags surefire excludes (issue #245). "gated" is the real-GCP
