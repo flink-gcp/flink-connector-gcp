@@ -86,11 +86,11 @@ jobs:
       # mise.toml's java is Temurin 21, so the payloads build on JDK 21 with
       # maven.compiler.release 17 for the Java 17 image; the verify.yaml lanes
       # test the same applications on JDK 17 (#2132).
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install_args: crane cue java uv
 
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: just
 

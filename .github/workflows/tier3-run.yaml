@@ -140,7 +140,7 @@ jobs:
             echo "::error::rig_sha predates #2226's --bigquery-trial; dispatch from a commit that contains it"
             exit 1
           fi
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           install_args: cue kubectl uv opentofu helm
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
