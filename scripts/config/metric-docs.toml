@@ -14,12 +14,11 @@
 #
 # Which page must document each connector's metrics (scripts/check-metric-docs.py).
 #
-# Five tables, the split option-docs.toml has plus one. The first says *where*
-# a module's metrics are documented; the second names the sources whose
-# templated leaves a using connector's page owes; the third names the sources
-# that register only their callers' names; the last two are the exceptions,
-# pointing in OPPOSITE directions — which is the thing to get right when
-# adding one:
+# The first table says *where* a module's metrics are documented; the second
+# names the sources whose templated leaves a using connector's page owes; the
+# third names the sources that register only their callers' names; the last
+# two are the exceptions, pointing in OPPOSITE directions — which is the thing
+# to get right when adding one:
 #
 #   [[connectors]]  module -> page      what must be documented
 #   [[subgroups]]   a source registering templated subgroup leaves

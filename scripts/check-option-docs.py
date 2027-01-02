@@ -514,8 +514,7 @@ def main() -> int:
 
     # A module that grows options and is never mapped would be checked by
     # nothing, silently — the failure mode a per-module mapping otherwise has,
-    # and the one a new connector walks straight into. Bigtable and Spanner are
-    # the known candidates.
+    # and the one a new connector walks straight into.
     mapped = {entry["module"] for entry in config["builders"]}
     for tree in main_source_trees():
         module = tree.relative_to(ROOT).parts[0]

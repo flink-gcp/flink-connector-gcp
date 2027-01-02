@@ -10,8 +10,8 @@ versions come from `libraries-bom`.
 Before changing behavior, public API, build policy, CI, packaging, licensing, or a connector's
 design, read the matching section of `.agents/references/repository-guide.md`. Before changing a
 connector module, also read its `.agents/references/modules/<module>.md` file and the ADRs it
-names. Those references preserve the detailed constraints formerly loaded into every Claude Code
-session; this file intentionally stays small enough for Codex's project-guidance budget.
+names. Those references hold the detailed constraints; keep this file small enough for Codex's
+project-guidance budget.
 
 Before planning non-trivial repository work, use `$project-memory` to consult the private local
 agent memories when they exist: the Claude Code project memory and the Codex memory store. Read
@@ -143,7 +143,6 @@ green; use the clean-state procedures in that guide for such changes.
   `flink-gcp/flink-gcp-dev-tools` at the `dev_tools_revision` pin in `justfile`; `just
   dev-tools-sync` updates only those paths. Change `central-portal.py` upstream: the next sync
   replaces a committed local edit.
-  The skills retain the original detailed procedures, examples and exceptions.
   Read `.agents/references/repository-guide.md` for this repository's verification commands and
   compatibility requirements; keep those bindings outside the managed skill directories.
 - Use one dedicated worktree per PR under `/tmp/worktrees/flink-connector-gcp/`; never switch the
