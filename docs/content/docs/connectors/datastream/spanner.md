@@ -42,7 +42,8 @@ The sink reads it on each TaskManager when a writer starts.
 The bounded source reads it on the JobManager when a fresh or restored enumerator starts and on each TaskManager when a reader starts.
 The Change Streams source reads it on the JobManager when its coordinator initializes and on each TaskManager when a reader opens.
 Table lookup functions read it on their TaskManager when the synchronous or asynchronous lookup function opens, including lookup providers with a partial cache; a full lookup cache reads it on the TaskManager at the start of every load.
-A deployment must therefore mount the same configured path in every applicable JobManager and TaskManager container.
+A SQL `TRUNCATE TABLE`, `DELETE` or `UPDATE` statement also reads it in the process that submits the statement, such as a SQL client or gateway.
+A deployment must therefore mount the same configured path in every applicable JobManager and TaskManager container, and in that process.
 Restart and restore load the mounted file again instead of retaining credential material in checkpointed state.
 
 `serviceAccountKeyFile(...)` and `emulatorEndpoint(...)` are mutually exclusive because the emulator channel deliberately uses no credentials.
@@ -59,7 +60,7 @@ The setter refuses `http://`, any other scheme, a path, user information, a port
 
 {{< java-snippet file="SpannerConnectorEndpoint.java" tag="spanner-connector-endpoint" >}}
 
-Every client a component opens follows its endpoint: the bounded source's planner on the JobManager and its readers, the Change Streams coordinator and its query readers, the sink's writers, the Table API lookups and full lookup cache, and the catalog's metadata requests, subject to the client-library settings listed below.
+Every client a component opens follows its endpoint: the bounded source's planner on the JobManager and its readers, the Change Streams coordinator and its query readers, the sink's writers, the Table API lookups and full lookup cache, the calls a `TRUNCATE TABLE`, `DELETE` or `UPDATE` statement makes from the submitting process, and the catalog's metadata requests, subject to the client-library settings listed below.
 A regional endpoint serves only an instance in the matching regional instance configuration: Google's page lists the regions that have one, says that an instance in a dual-region or multi-region configuration must be reached through the global endpoint, and that moving the instance to another configuration affects every request sent through the regional endpoint.
 The connector checks the value's form, not whether the endpoint serves the database, so a mismatch fails as the service answers it, on the first call a component makes.
 The endpoint moves the API calls only, not the requests the credentials make to obtain an access token, so a network that admits only the API endpoint must still let those through.
@@ -580,6 +581,7 @@ The exclusion is the change stream's to honour: Spanner applies it only to a cha
 The [Change Streams source](#change-streams-source) logs whether the stream it reads allows the exclusion when it starts.
 
 `transactionTag(String)`, or `sink.transaction-tag`, attaches a tag to the sink's writes.
+A SQL statement that runs as [partitioned DML]({{< relref "docs/connectors/table/spanner" >}}#how-partitioned-dml-deletes-the-rows) sends it as a request tag instead.
 The tag excludes nothing by itself.
 Spanner reports it in each data record, where the Change Streams source exposes it as `DataChangeRecord#getTransactionTag()` (the `transaction-tag` metadata column in the Table API), and in its transaction and lock statistics tables, which is where a write that contends with serving traffic can be traced back to this job.
 The builder refuses a tag that Spanner would otherwise change without an error: one longer than 50 characters, which Spanner truncates, one with a character outside ASCII 32 to 126, which Spanner replaces with an underscore, and one starting with `_`, which Spanner strips ([Spanner's tag limitations](https://cloud.google.com/spanner/docs/introspection/troubleshooting-with-tags#limitations)).

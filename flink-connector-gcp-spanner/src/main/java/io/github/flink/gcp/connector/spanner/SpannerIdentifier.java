@@ -64,10 +64,20 @@ final class SpannerIdentifier {
         if (dialect == Dialect.POSTGRESQL) {
             return BARE_POSTGRESQL.matcher(nativeName).matches()
                     ? nativeName
-                    : '"' + nativeName.replace("\"", "\"\"") + '"';
+                    : quoted(nativeName, dialect);
         }
         return BARE_GOOGLE_SQL.matcher(nativeName).matches()
                 ? nativeName
+                : quoted(nativeName, dialect);
+    }
+
+    /**
+     * Encodes a native name as one quoted component, which a SQL statement accepts whatever the
+     * name is, a reserved word included.
+     */
+    static String quoted(String nativeName, Dialect dialect) {
+        return dialect == Dialect.POSTGRESQL
+                ? '"' + nativeName.replace("\"", "\"\"") + '"'
                 : '`' + nativeName.replace("\\", "\\\\").replace("`", "\\`") + '`';
     }
 

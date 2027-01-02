@@ -25,7 +25,7 @@ limitations under the License.
 # Spanner SQL connector
 
 The `spanner` connector reads bounded Table API and SQL scans, emits Change Streams changelogs that are unbounded unless bounded at a timestamp, serves primary-key lookup joins, and writes rows through `flink-connector-gcp-spanner`.
-It maps onto the [DataStream source and sink]({{< relref "docs/connectors/datastream/spanner" >}}), so partitioning, snapshot, batching, retry, delivery, metrics, and failure behavior remain the same.
+It maps onto the [DataStream source and sink]({{< relref "docs/connectors/datastream/spanner" >}}), so partitioning, snapshot, batching, retry, delivery, metrics, and failure behavior remain the same, except for statements that run as [partitioned DML](#how-partitioned-dml-deletes-the-rows).
 A read-only [catalog](#catalog) resolves tables from each database's `INFORMATION_SCHEMA`, so a statement can use them without a `CREATE TABLE`.
 
 {{< sql-snippet file="flink/SpannerTableReference.sql" tag="overview" >}}
@@ -47,6 +47,7 @@ See [Lineage]({{< relref "docs/connectors/lineage" >}}) for the class loader con
 ## Lineage
 
 A bounded scan and a Table sink report their configured physical table in the `gcp` facet of one logical SQL dataset.
+A statement that runs as [partitioned DML](#how-partitioned-dml-deletes-the-rows) has no job and reports no lineage.
 The SQL catalog identifier remains Flink-owned.
 Index/filter pushdown and deferred scan resolution retain the same table identity without running the resolver during extraction.
 A Table CDC source reports its configured table and the configured Change Stream as provenance in that facet; it does not enumerate every table the stream watches.
@@ -67,7 +68,7 @@ A custom listener must consume the `gcp` facet explicitly; an unmodified OpenLin
 `service-account-key-file` selects one service-account JSON key for the sink, bounded scan, Change Streams scan, and synchronous or asynchronous lookup paths.
 When it and `emulator-endpoint` are absent, every path uses Application Default Credentials.
 The option stores only the path in the job graph and reads the file in each runtime process that creates a Spanner client.
-Sink and lookup jobs need the path on applicable TaskManagers, while bounded and Change Streams scans need it on the JobManager and applicable TaskManagers.
+Sink and lookup jobs need the path on applicable TaskManagers, a [`DELETE`, `UPDATE` or `TRUNCATE TABLE`](#delete-update-and-truncate-table) also needs it in the process that submits the statement, and bounded and Change Streams scans need it on the JobManager and applicable TaskManagers.
 Mount the same configured path in all of those containers, including after a restart or restore.
 The option is mutually exclusive with `emulator-endpoint`; prefer an attached service account or Workload Identity when available.
 `endpoint` sends every path to a regional or Private Service Connect endpoint over TLS with the same credentials, and a catalog's own `endpoint` does the same for its metadata requests and is carried into the tables it resolves; it is mutually exclusive with `emulator-endpoint`, and the statement is refused before either value is parsed ([Regional and private endpoints]({{< relref "docs/connectors/datastream/spanner" >}}#regional-and-private-endpoints)).
@@ -240,7 +241,7 @@ Comparisons with a `NaN` literal remain with Flink.
 Spanner rejects `NaN` in `FLOAT64` / PostgreSQL `FLOAT8` key columns; the emulator accepts these keys, as recorded in the [emulator deviations]({{< relref "docs/connectors/datastream/spanner" >}}#emulator-deviations).
 The PostgreSQL [type contract](https://cloud.google.com/spanner/docs/reference/postgresql/data-types) also states this restriction explicitly.
 Predicates on later key columns, `OR`, `IN`, `<>`, computed expressions, casts that survive planning, field-to-field comparisons, and null literals remain with Flink.
-A literal the connector cannot convert to its key column's Spanner type, such as a non-integral value compared with an `INT64` column or text that is not a canonical UUID, also remains with Flink instead of failing the job during planning.
+A literal the connector cannot convert to its key column's Spanner type, such as a floating-point value compared with an `INT64` or `NUMERIC` column, a non-integral value compared with an `INT64` column, or text that is not a canonical UUID, also remains with Flink instead of failing the job during planning.
 
 Set `scan.index` to read a bounded scan through a named [secondary index](https://cloud.google.com/spanner/docs/secondary-indexes).
 The connector resolves the live index key order, sort direction, state, null filtering, and readable columns from the [GoogleSQL](https://cloud.google.com/spanner/docs/information-schema) or [PostgreSQL](https://cloud.google.com/spanner/docs/information-schema-pg) `INFORMATION_SCHEMA` at the batch transaction's exact snapshot.
@@ -267,9 +268,9 @@ See [Write and key-collision semantics]({{< relref "docs/connectors/delivery-gua
 for the cross-connector distinction between a planner key and a destination write operation.
 
 A declared `PRIMARY KEY` makes the sink an upsert sink.
-`INSERT` and `UPDATE_AFTER` rows use Spanner `insertOrUpdate`, and `DELETE` rows use a key built in the declared column order.
+The `INSERT` and `UPDATE_AFTER` rows of an `INSERT INTO` statement use Spanner `insertOrUpdate`, and `DELETE` rows use a key built in the declared column order.
 The key may be composite, but every member must map to a Spanner key type.
-The sink reads the schema of its own table only, for the [batch limits]({{< relref "docs/connectors/datastream/spanner" >}}#batching) and, with `sink.ordering-mode` set to `per-key`, for the primary key.
+The sink reads the schema of its own table only, for the [batch limits]({{< relref "docs/connectors/datastream/spanner" >}}#batching) and, with `sink.ordering-mode` set to `per-key`, for the primary key; a `DELETE` or an `UPDATE` statement also [reads it while planning](#columns-that-allow-null-in-spanner).
 
 On Flink 2.x a delete may carry the key alone, which is all the sink reads from it.
 On Flink 2.3, two Flink bugs fixed in 2.4.0 affect such a delete, whose non-key columns are null.
@@ -282,9 +283,115 @@ A field listed in `generated-columns` is left out of every mutation, because Spa
 An upsert lets Spanner compute a generated key column from the columns written, but a delete still names the row by the value the row carries, and the planner keys its upserts by it, so that value must equal the one Spanner computes.
 Rows read from the same table carry it; a value a statement invents does not, and a delete keyed by it removes nothing.
 
-Without a primary key, the sink accepts insert-only input and uses Spanner `insert`.
+Without a primary key, an `INSERT INTO` accepts insert-only input and uses Spanner `insert`.
 This preserves duplicate-key errors instead of pretending that an unknown physical key can support upserts or deletes.
 As with other Flink connectors, `PRIMARY KEY ... NOT ENFORCED` describes the contract to the planner; the connector does not verify uniqueness.
+
+### DELETE, UPDATE and TRUNCATE TABLE
+
+The sink also runs Flink's `DELETE`, `UPDATE` and `TRUNCATE TABLE` statements, which Flink supports in batch execution mode only.
+
+{{< sql-snippet file="flink/SpannerTableReference.sql" tag="row-level-statements" >}}
+
+| Statement | What runs | What it writes |
+|---|---|---|
+| `TRUNCATE TABLE t` | One Spanner [partitioned DML](https://cloud.google.com/spanner/docs/dml-partitioned) statement, sent by the process that submits the statement; no Flink job | Deletes every row |
+| `DELETE FROM t`, where [Spanner can select the rows](#when-a-delete-is-partitioned-dml) | The same, with the condition of the statement | Deletes the matching rows |
+| Any other `DELETE FROM t` | A batch job that scans the matching rows | A delete for each row's key |
+| `UPDATE t SET ...` | A batch job that scans the matching rows | Spanner's `update`, with the key and the assigned columns only |
+
+Partitioned DML reads and deletes the rows inside Spanner, while a job transfers every row it changes and writes it back by its key.
+An `UPDATE` is always a job, because Flink does not give the sink the assigned expressions.
+
+#### When a DELETE is partitioned DML
+
+The connector sends a `DELETE` as partitioned DML if both of the following hold, and runs a job otherwise:
+
+- **Condition**: there is no `WHERE` clause, or it consists of these parts joined by `AND`:
+  - `IS NULL` or `IS NOT NULL` on a column;
+  - a `BOOLEAN` column, or `NOT` of one;
+  - a comparison of a column with a constant: `=` and `<>` for `BOOLEAN`, `BIGINT`, `STRING`, `VARCHAR(n)` with a constant of at most `n` characters, `CHAR(n)` with a constant of exactly `n` characters, `DATE` and `TIMESTAMP_LTZ(9)`, and also `<`, `<=`, `>`, `>=` and `BETWEEN` for `BIGINT`, `DATE` and `TIMESTAMP_LTZ(9)`.
+- **Snapshot**: neither the table nor an `OPTIONS` hint of the statement sets `scan.timestamp-bound.read-timestamp` or `scan.timestamp-bound.exact-staleness`, because partitioned DML always deletes the rows that match when it runs.
+
+`OR`, `IN`, a function of a column, a subquery, and a comparison with a column of another type, including one marked as `UUID`, JSON, `PROTO` or `ENUM`, lead to a job.
+So does a comparison of a `BIGINT` column with a constant that has a fraction, or with a floating-point constant such as `1E3`, for which Flink rounds the column.
+A column whose type in Spanner is not the one the Flink table declares and, in the PostgreSQL dialect, a timestamp finer than microseconds have the same effect.
+So do `CURRENT_TIMESTAMP` and a `TIMESTAMP` literal without a time zone, because Flink evaluates both only when the job runs.
+Write a point in time as `CAST(TIMESTAMP '2026-01-01 00:00:00' AS TIMESTAMP_LTZ(9))`, which Flink resolves in the session time zone while planning.
+
+Write a UUID constant in lower case: unless the scan takes over an equality on a primary-key column, Flink compares the constant as a string with the lowercase form that a read returns.
+
+The submitting process logs at `INFO` which way a `DELETE` runs, and why when the connector decides that it is a job.
+Flink itself makes some statements a job without asking the connector, and nothing is logged for them: one with a subquery, one whose condition Flink cannot hand to a connector, such as one with `JSON_VALUE`, and one without a `WHERE` clause on a table that has a computed column.
+`TableEnvironment.explainSql` has no plan to show for a `DELETE` that is partitioned DML and throws an `UnsupportedOperationException`.
+
+#### Columns that allow NULL in Spanner
+
+A `DELETE` or an `UPDATE` is refused while planning if Spanner allows `NULL` in a column that is `NOT NULL` in the Flink table, whether or not a row holds one.
+Flink relies on that declaration.
+It removes a condition such as `tenant IS NOT NULL` on such a column, and it can turn a `NULL` it reads there into another value, such as an empty string, so the statement could change a row that it does not select.
+
+- For a column outside the primary key, declare it as nullable in the Flink table.
+- Flink treats every primary-key column as `NOT NULL`, but a GoogleSQL table allows `NULL` in a key column that it declares without `NOT NULL`.
+  Run the statement in Spanner for such a table; `TRUNCATE TABLE` and queries are not refused, but a query can return a wrong result for a row whose key is `NULL`.
+
+The connector reads the declarations from `INFORMATION_SCHEMA` while planning, so planning a `DELETE` or an `UPDATE`, even with `TableEnvironment.explainSql`, needs access to Spanner from the submitting process and fails without it.
+It uses the credentials of the table, which need the read permissions that [the sink's own schema read]({{< relref "docs/quickstart" >}}#credentials) needs; `roles/spanner.databaseUser` covers them.
+The declarations are the current ones: a scan at a `scan.timestamp-bound.read-timestamp` from before a column became `NOT NULL` can still read a `NULL` in it.
+Only the table that the statement changes is checked.
+Another table that it reads, such as in a subquery, can return a wrong result in the same way as in a query, so declare the nullability of its columns as Spanner does.
+
+#### Requirements of a job
+
+An `UPDATE`, and a `DELETE` that runs as a job, write a row back by its key, so the connector refuses them while planning unless the table declares a `PRIMARY KEY`.
+The key must list Spanner's key columns in Spanner's order, and the connector refuses a declaration that differs.
+A `TIMESTAMP_LTZ` key column must be declared with precision 9, because a [truncated](#type-mapping) key would name a different row, and deleting a key that does not exist succeeds in Spanner without an error.
+For the same reason, a key column declared with a length, such as `VARCHAR(3)`, is refused when `table.exec.sink.type-length-enforcer` is `TRIM_PAD`, which would trim or pad the key.
+
+An `OPTIONS` hint on the changed table applies to the scan only, because Flink does not pass it to the sink.
+A hint that makes the scan read another Spanner table, such as one that sets `table` or `emulator-endpoint`, is therefore refused, also on the same Flink table in a subquery.
+Declare a Flink table for the other Spanner table instead.
+The check needs what the source of the changed table tells the sink.
+Flink keeps one such message for a statement, so a job is also refused if the source of another connector in a subquery sends its own.
+
+`UPDATE` refuses to assign a primary-key column, a column listed in `generated-columns`, or a computed column.
+It also refuses a table whose primary key contains a generated column, because Spanner accepts no value for that column and an update has to carry the whole key.
+
+#### Concurrent changes and repeated runs
+
+This section is about the statements that run as a job; the next one describes partitioned DML.
+
+Such a statement is not a transaction: each scan of the job reads at a snapshot of its own, and the rows are written afterwards.
+A row another writer changes in between is still deleted or updated, even if it no longer matches the condition.
+A row another writer deletes in between makes `UPDATE` fail the job with `NOT_FOUND`, and running the statement again at a snapshot taken after that deletion updates the remaining rows.
+Columns the statement does not assign keep whatever another writer stored in them.
+
+A job that fails leaves the rows it has already written changed.
+Running it again is safe when the condition and the assigned value are deterministic and do not depend on what the statement changes, such as `SET total = 0 WHERE customer = 'Alice'`.
+Otherwise the second run reads what the first one wrote.
+`SET total = total + 1` then applies twice to the rows already written, and `DELETE FROM t WHERE total IN (SELECT MAX(total) FROM t)` deletes the rows with the next-highest total if the first run had already deleted every row with the highest.
+The same happens without a second submission when a restart strategy is configured and the JobManager plans the scan again.
+For such a statement, choose one `scan.timestamp-bound.read-timestamp` before the first run and set it on every Spanner table the statement reads, so that every run reads the same rows; a function such as `CURRENT_TIMESTAMP` still returns a new value in each run:
+
+{{< sql-snippet file="flink/SpannerTableReference.sql" tag="update-read-timestamp" >}}
+
+A run at a fixed timestamp also overwrites or deletes what other writers stored after that timestamp.
+An `UPDATE` fails with `NOT_FOUND` for as long as a row it selects at that timestamp is absent, and any statement fails once the timestamp is older than the database's version retention period.
+
+#### How partitioned DML deletes the rows
+
+Partitioned DML divides the table itself, so the mutation limit of a commit does not bound the number of rows.
+The client waits up to its default of two hours for the statement.
+The statement is atomic for each partition only: a failed or cancelled statement can leave part of the rows deleted, and running it again deletes the rest.
+A row that another writer adds or changes while the statement runs may or may not be deleted if it matches the condition.
+Flink reports no row count, because Spanner returns only a lower bound, which the submitting process logs.
+A table with interleaved child rows deleted by `ON DELETE CASCADE` can still exceed the limit when the children have global indexes; delete the rows of the child tables first.
+
+The statement needs no `PRIMARY KEY`.
+It uses the connection options, `sink.rpc-priority` and `sink.exclude-txn-from-change-streams`, and sends `sink.transaction-tag` as the request tag, not as the transaction tag that change records report.
+The other `sink.*` options describe the writer of a job, so they have no effect here, and the call reports no Flink metrics and no OpenTelemetry spans.
+The submitting process needs network access to Spanner and the credentials, including the file that `service-account-key-file` names.
+The credentials need `spanner.sessions.create`, `spanner.databases.beginPartitionedDmlTransaction` and `spanner.databases.write`, and for a `DELETE` also `spanner.databases.select`; `roles/spanner.databaseUser` covers all of them.
 
 ### Flink 2.3 may demand ON CONFLICT
 
@@ -692,6 +799,11 @@ The [DataStream page]({{< relref "docs/connectors/datastream/spanner" >}}#order-
 The Table connector composes the bounded source, Change Streams source, and sink implementations documented on the
 [DataStream connector page]({{< relref "docs/connectors/datastream/spanner" >}}); its Table-only lookup behavior is documented above.
 That page records the underlying design decisions, emulator deviations, and gated real-GCP coverage.
+
+**A `DELETE` is partitioned DML only where that selects the same rows.**
+[ADR-0231]({{< param BookRepo >}}/blob/main/docs/adr/0231-the-spanner-table-sink-runs-a-delete-as-partitioned-dml-where-it-selects-the-same-rows-and-by-key-otherwise.md)
+records what has to be proved for that, why an `UPDATE` writes by key, and which statements are refused.
+`SpannerRowLevelModificationITCase` runs all three statements against the emulator in both dialects.
 
 **The catalog derives tables and never creates them.** It follows the read-only shape
 [ADR-0168]({{< param BookRepo >}}/blob/main/docs/adr/0168-connector-catalogs-are-read-only-views-of-the-service-schema.md) records for every connector catalog, and

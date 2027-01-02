@@ -26,13 +26,12 @@ import org.apache.flink.table.factories.FactoryUtil;
 
 import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
-import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.spanner.SpannerClients;
 import io.github.flink.gcp.connector.spanner.SpannerCredentials;
 import io.github.flink.gcp.connector.spanner.table.SpannerCatalogOptions;
 import io.github.flink.gcp.connector.spanner.table.SpannerDynamicTableFactory;
+import io.github.flink.gcp.connector.spanner.table.SpannerTableEndpoint;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -109,17 +108,7 @@ public class SpannerCatalogFactory implements CatalogFactory {
         }
         // Parsed last, after every check that refuses an option outright, as the table factory
         // does: a statement told to remove an option is not helped by an answer about its shape.
-        ClientEndpoint clientEndpoint =
-                ClientEndpoint.of(
-                        endpoint == null
-                                ? null
-                                : ServiceEndpoint.parse(
-                                        endpoint, SpannerCatalogOptions.ENDPOINT.key()),
-                        emulatorEndpoint == null
-                                ? null
-                                : EmulatorEndpoint.parse(
-                                        emulatorEndpoint,
-                                        SpannerCatalogOptions.EMULATOR_ENDPOINT.key()));
+        ClientEndpoint clientEndpoint = SpannerTableEndpoint.of(endpoint, emulatorEndpoint);
 
         return new SpannerCatalog(
                 context.getName(),

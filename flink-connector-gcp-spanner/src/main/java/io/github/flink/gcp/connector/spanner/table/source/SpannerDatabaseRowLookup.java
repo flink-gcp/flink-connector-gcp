@@ -32,10 +32,7 @@ import com.google.cloud.spanner.SpannerOptions;
 import com.google.cloud.spanner.Struct;
 import com.google.spanner.v1.DirectedReadOptions;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
-import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
-import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
-import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.spanner.DatabaseDestination;
 import io.github.flink.gcp.connector.spanner.SpannerClientMetrics;
@@ -44,7 +41,7 @@ import io.github.flink.gcp.connector.spanner.SpannerCredentials;
 import io.github.flink.gcp.connector.spanner.SpannerTableName;
 import io.github.flink.gcp.connector.spanner.SpannerTracing;
 import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
-import io.github.flink.gcp.connector.spanner.table.SpannerConnectorOptions;
+import io.github.flink.gcp.connector.spanner.table.SpannerTableEndpoint;
 import io.github.flink.gcp.connector.spanner.table.SpannerTableSchemaConverter;
 import io.opentelemetry.api.OpenTelemetry;
 
@@ -206,22 +203,9 @@ final class SpannerDatabaseRowLookup implements SpannerRowLookup {
      * already happens exactly once.
      */
     private SpannerOptions settings(@Nullable OpenTelemetry openTelemetry) throws Exception {
-        // The table factory refused the pair before parsing either value under its key. A lookup
-        // built here another way parses both first, and ClientEndpoint.of then refuses the pair.
-        ClientEndpoint clientEndpoint =
-                ClientEndpoint.of(
-                        endpoint == null
-                                ? null
-                                : ServiceEndpoint.parse(
-                                        endpoint, SpannerConnectorOptions.ENDPOINT.key()),
-                        emulatorEndpoint == null
-                                ? null
-                                : EmulatorEndpoint.parse(
-                                        emulatorEndpoint,
-                                        SpannerConnectorOptions.EMULATOR_ENDPOINT.key()));
         return SpannerClients.settings(
                 database,
-                clientEndpoint,
+                SpannerTableEndpoint.of(endpoint, emulatorEndpoint),
                 SpannerCredentials.load(serviceAccountKeyFile),
                 clientMetrics,
                 clientMetricsConfig.exportToCloudMonitoring(),

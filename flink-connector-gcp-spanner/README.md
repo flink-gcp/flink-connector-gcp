@@ -18,6 +18,7 @@ Both dialects, GoogleSQL and PostgreSQL.
 | Bounded Change Streams read up to a commit timestamp, DataStream and Table API | Implemented ([#1842](https://github.com/flink-gcp/flink-connector-gcp/issues/1842)) |
 | Debezium-shaped Change Streams envelopes, DataStream and Table API | Implemented ([#2195](https://github.com/flink-gcp/flink-connector-gcp/issues/2195)) |
 | Table API / SQL sink, native type mapping, and DDL factory | Implemented ([#502](https://github.com/flink-gcp/flink-connector-gcp/issues/502)) |
+| SQL `DELETE`, `UPDATE` and `TRUNCATE TABLE` in batch execution | Implemented ([#2007](https://github.com/flink-gcp/flink-connector-gcp/issues/2007)) |
 | Table API / SQL bounded scan and projection | Implemented ([#503](https://github.com/flink-gcp/flink-connector-gcp/issues/503)) |
 | Table API / SQL lookup source | Implemented ([#504](https://github.com/flink-gcp/flink-connector-gcp/issues/504)) |
 | Relocated SQL uber-jar | Implemented ([#505](https://github.com/flink-gcp/flink-connector-gcp/issues/505)) |

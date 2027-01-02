@@ -22,6 +22,7 @@ import org.apache.flink.api.connector.source.Source;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.table.api.ValidationException;
 import org.apache.flink.table.connector.ChangelogMode;
+import org.apache.flink.table.connector.RowLevelModificationScanContext;
 import org.apache.flink.table.connector.source.DynamicTableSource;
 import org.apache.flink.table.connector.source.InputFormatProvider;
 import org.apache.flink.table.connector.source.LookupTableSource;
@@ -29,6 +30,7 @@ import org.apache.flink.table.connector.source.ScanTableSource;
 import org.apache.flink.table.connector.source.SourceProvider;
 import org.apache.flink.table.connector.source.abilities.SupportsFilterPushDown;
 import org.apache.flink.table.connector.source.abilities.SupportsProjectionPushDown;
+import org.apache.flink.table.connector.source.abilities.SupportsRowLevelModificationScan;
 import org.apache.flink.table.connector.source.lookup.AsyncLookupFunctionProvider;
 import org.apache.flink.table.connector.source.lookup.FullCachingLookupProvider;
 import org.apache.flink.table.connector.source.lookup.LookupFunctionProvider;
@@ -61,7 +63,9 @@ import io.github.flink.gcp.connector.spanner.source.SpannerReadOperationResoluti
 import io.github.flink.gcp.connector.spanner.source.SpannerSource;
 import io.github.flink.gcp.connector.spanner.source.SpannerSourceBuilder;
 import io.github.flink.gcp.connector.spanner.source.batch.SpannerBatchReadSource;
+import io.github.flink.gcp.connector.spanner.table.CurrentDeleteScan;
 import io.github.flink.gcp.connector.spanner.table.DirectedReadOptionMapper;
+import io.github.flink.gcp.connector.spanner.table.ScannedTables;
 import io.github.flink.gcp.connector.spanner.table.SpannerClientMetricsConfig;
 import io.github.flink.gcp.connector.spanner.table.SpannerConnectorOptions;
 import io.github.flink.gcp.connector.spanner.table.SpannerLookupConfig;
@@ -87,7 +91,8 @@ public final class SpannerDynamicSource
         implements ScanTableSource,
                 LookupTableSource,
                 SupportsProjectionPushDown,
-                SupportsFilterPushDown {
+                SupportsFilterPushDown,
+                SupportsRowLevelModificationScan {
     private final SpannerTableSchemaConverter schema;
     private final DatabaseDestination database;
     private final SpannerTableName table;
@@ -271,6 +276,25 @@ public final class SpannerDynamicSource
     public SupportsFilterPushDown.Result applyFilters(List<ResolvedExpression> filters) {
         filterState = SpannerFilterPushDown.translate(schema, filters, scanIndex != null);
         return filterState.result();
+    }
+
+    /**
+     * Tells the sink which tables the statement scans. The scan of a {@code DELETE} is also
+     * recorded for the sink, which Flink asks next whether it takes the statement over, except with
+     * a timestamp bound, so that it runs.
+     */
+    @Override
+    @Nullable
+    public RowLevelModificationScanContext applyRowLevelModificationScan(
+            RowLevelModificationType type,
+            @Nullable RowLevelModificationScanContext previousContext) {
+        if (type == RowLevelModificationType.DELETE
+                && timestampBound.getMode() == TimestampBound.Mode.STRONG) {
+            CurrentDeleteScan.record(database, table, emulatorEndpoint);
+        }
+        return lineage == null
+                ? previousContext
+                : ScannedTables.after(previousContext, lineage, emulatorEndpoint);
     }
 
     @Override

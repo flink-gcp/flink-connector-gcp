@@ -39,6 +39,30 @@ LEFT JOIN orders FOR SYSTEM_TIME AS OF e.proc_time AS o
   ON e.order_id = o.order_id AND o.customer = 'Alice';
 -- end::lookup-equality[]
 
+-- tag::row-level-statements[]
+SET 'execution.runtime-mode' = 'batch';
+
+-- Runs as one partitioned DML statement, if Spanner can evaluate the condition.
+DELETE FROM orders
+WHERE updated_at < CAST(TIMESTAMP '2026-01-01 00:00:00' AS TIMESTAMP_LTZ(9));
+
+-- Scans the matching rows, then writes each of them by its key.
+UPDATE orders SET total = 0 WHERE customer = 'Alice';
+
+-- Removes every row with one partitioned DML statement.
+TRUNCATE TABLE orders;
+-- end::row-level-statements[]
+
+-- tag::update-read-timestamp[]
+SET 'execution.runtime-mode' = 'batch';
+
+CREATE TABLE orders_snapshot WITH (
+  'scan.timestamp-bound.read-timestamp' = '2026-12-31T00:00:00Z'
+) LIKE orders;
+
+UPDATE orders_snapshot SET total = total + 1 WHERE customer = 'Alice';
+-- end::update-read-timestamp[]
+
 -- tag::add-jar[]
 ADD JAR '/path/to/flink-sql-connector-gcp-spanner-1.7.0.jar';
 -- end::add-jar[]

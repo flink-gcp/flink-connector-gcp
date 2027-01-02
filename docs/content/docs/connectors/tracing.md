@@ -56,7 +56,7 @@ A BigQuery table has one setting per direction, because its sink and its query r
 | Pub/Sub sink | Each published message, the publish requests, and the creation of a missing topic | TaskManager | |
 | Pub/Sub dead-letter queue | Each published dead letter, and the publish requests | TaskManager | |
 | Cloud Tasks sink | Task creation, and the queue-retention check of `EXACTLY_ONCE` | TaskManager | |
-| Spanner sources and sink | Batch writes, reads, queries including a Change Streams partition's, lookups, and `FULL` cache loads | TaskManager | Read planning and Change Streams coordination on the JobManager, and the calls that partition a `FULL` cache load |
+| Spanner sources and sink | Batch writes, reads, queries including a Change Streams partition's, lookups, and `FULL` cache loads | TaskManager | Read planning and Change Streams coordination on the JobManager, the calls that partition a `FULL` cache load, and the calls a `TRUNCATE TABLE`, `DELETE` or `UPDATE` statement makes from the submitting process |
 | Firestore, Native mode | Batch writes, page reads, lookups, and `FULL` cache loads | TaskManager | Read planning on the JobManager |
 | Firestore, Datastore mode | Commits, id allocations, page reads, lookups, and `FULL` cache loads | TaskManager | Read planning on the JobManager |
 | Bigtable | Nothing | | Every call; its [client-library metrics]({{< relref "docs/connectors/datastream/bigtable" >}}#client-library-metrics) report operations and latencies instead |

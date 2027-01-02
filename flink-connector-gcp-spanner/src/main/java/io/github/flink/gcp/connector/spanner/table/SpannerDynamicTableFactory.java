@@ -22,6 +22,7 @@ import org.apache.flink.configuration.Configuration;
 import org.apache.flink.configuration.FallbackKey;
 import org.apache.flink.configuration.ReadableConfig;
 import org.apache.flink.table.api.ValidationException;
+import org.apache.flink.table.api.config.ExecutionConfigOptions;
 import org.apache.flink.table.connector.sink.DynamicTableSink;
 import org.apache.flink.table.connector.source.DynamicTableSource;
 import org.apache.flink.table.connector.source.lookup.LookupOptions;
@@ -183,6 +184,13 @@ public final class SpannerDynamicTableFactory
                                 config.get(SpannerConnectorOptions.INSTANCE),
                                 config.get(SpannerConnectorOptions.DATABASE)))
                 .table(table.apiName())
+                .dialect(table.dialect())
+                .lengthsEnforced(
+                        context.getConfiguration()
+                                        .get(
+                                                ExecutionConfigOptions
+                                                        .TABLE_EXEC_SINK_TYPE_LENGTH_ENFORCER)
+                                == ExecutionConfigOptions.TypeLengthEnforcer.TRIM_PAD)
                 .writerOptions(WriterOptionsMapper.map(config))
                 .endpoint(config.getOptional(SpannerConnectorOptions.ENDPOINT).orElse(null))
                 .emulatorEndpoint(
@@ -202,6 +210,7 @@ public final class SpannerDynamicTableFactory
 
     @Override
     public DynamicTableSource createDynamicTableSource(Context context) {
+        CurrentDeleteScan.clear();
         FactoryUtil.TableFactoryHelper helper = FactoryUtil.createTableFactoryHelper(this, context);
         rejectBothSpellings(context.getCatalogTable().getOptions());
         helper.validate();

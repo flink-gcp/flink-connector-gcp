@@ -497,6 +497,37 @@ class SpannerFilterPushDownTest {
                 .isNull();
     }
 
+    /** Flink rounds the key to a DOUBLE, so 9999999999999999 is not less than 1E16. */
+    @Test
+    void aFloatingPointLiteralOnAnIntegerKeyRemainsForFlink() {
+        SpannerTableSchemaConverter integerKey = schema(PHYSICAL, 1);
+        ResolvedExpression rounded =
+                call(
+                        BuiltInFunctionDefinitions.LESS_THAN,
+                        field(1),
+                        new ValueLiteralExpression(1e16d));
+
+        SpannerFilterPushDown.State state =
+                SpannerFilterPushDown.translate(
+                        integerKey, Collections.singletonList(rounded), false);
+
+        assertResult(state.result(), Collections.emptyList(), Collections.singletonList(rounded));
+        // The comparison excludes nulls, so a null-filtered index holds every row it selects.
+        ResolvedExpression onIndex =
+                call(
+                        BuiltInFunctionDefinitions.LESS_THAN,
+                        field(2),
+                        new ValueLiteralExpression(1e16d));
+        SpannerFilterPushDown.State throughIndex =
+                SpannerFilterPushDown.translate(SCHEMA, Collections.singletonList(onIndex), true);
+        assertResult(
+                throughIndex.result(),
+                Collections.singletonList(onIndex),
+                Collections.singletonList(onIndex));
+        assertThat(throughIndex.runtime().provesNonNull(2)).isTrue();
+        assertThat(throughIndex.keySet(secondaryKey())).isNull();
+    }
+
     @Test
     void aMalformedUuidLiteralRemainsForFlink() {
         SpannerTableSchemaConverter uuidKey = uuidSchema();

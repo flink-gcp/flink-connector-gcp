@@ -30,6 +30,8 @@ import org.apache.flink.table.functions.ScalarFunction;
 import org.apache.flink.table.operations.ModifyOperation;
 import org.apache.flink.table.operations.Operation;
 import org.apache.flink.table.operations.QueryOperation;
+import org.apache.flink.table.operations.SinkModifyOperation;
+import org.apache.flink.table.operations.TruncateTableOperation;
 import org.apache.flink.table.operations.command.SetOperation;
 import org.apache.flink.types.Row;
 import org.apache.flink.types.RowKind;
@@ -70,6 +72,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class DocumentationSqlPlanTest {
 
     private static final String DOCS_PUBLIC_PROPERTY = "flink.gcp.docs.public";
+
+    /** The table the Spanner reference page's overview region declares. */
+    private static final String SPANNER_ORDERS =
+            "CREATE TABLE orders (order_id BIGINT, customer STRING, total DECIMAL(38, 9), "
+                    + "updated_at TIMESTAMP_LTZ(9), PRIMARY KEY (order_id) NOT ENFORCED) WITH ("
+                    + "'connector' = 'spanner', 'project' = 'my-project', "
+                    + "'instance' = 'my-instance', 'database' = 'orders-db', 'table' = 'orders')";
+
     private static final Pattern START_MARKER = Pattern.compile("^-- tag::([^\\[]+)\\[\\]$");
     private static final Pattern SET_STATEMENT =
             Pattern.compile("(?is)^(?:\\s|--[^\\r\\n]*(?:\\R|$)|/\\*.*?\\*/)*SET\\b");
@@ -717,6 +727,23 @@ public class DocumentationSqlPlanTest {
                         snippet("flink/SpannerTableReference.sql", "overview"),
                         snippet("flink/SpannerTableReference.sql", "lookup-equality")),
                 scenario(
+                        "Spanner table reference row-level statements",
+                        // Flink offers a DELETE to the sink while parsing it. Without the bound,
+                        // the
+                        // sink would then ask Spanner about the table; the missing key file ends
+                        // such a call before a request.
+                        setup(
+                                SPANNER_ORDERS.replace(
+                                        "'table' = 'orders'",
+                                        "'table' = 'orders', "
+                                                + "'service-account-key-file' = '/no/such/key.json', "
+                                                + "'scan.timestamp-bound.exact-staleness' = '1 s'")),
+                        snippet("flink/SpannerTableReference.sql", "row-level-statements")),
+                scenario(
+                        "Spanner table reference update at a fixed read timestamp",
+                        setup(SPANNER_ORDERS),
+                        snippet("flink/SpannerTableReference.sql", "update-read-timestamp")),
+                scenario(
                         "Spanner change stream Debezium envelopes to Kafka",
                         snippet("flink/SpannerTableReference.sql", "change-stream-debezium")),
                 scenario(
@@ -1145,6 +1172,18 @@ public class DocumentationSqlPlanTest {
         for (String statement : splitStatements(sql)) {
             for (Operation operation : table.getParser().parse(statement)) {
                 if (operation.getClass().getSimpleName().equals("AddJarOperation")) {
+                    continue;
+                }
+                // Flink has no plan for a truncation: it runs it against the service from this
+                // process. Parsing it has already resolved the table.
+                if (operation instanceof TruncateTableOperation) {
+                    continue;
+                }
+                // Planning these as a job asks the service how it declares the table. Parsing has
+                // already resolved the table, its columns and the expressions.
+                if (operation instanceof SinkModifyOperation
+                        && (((SinkModifyOperation) operation).isDelete()
+                                || ((SinkModifyOperation) operation).isUpdate())) {
                     continue;
                 }
                 if (operation instanceof SetOperation) {

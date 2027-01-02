@@ -28,8 +28,8 @@ import java.io.IOException;
 
 /**
  * Loads credentials shared by every direction of this connector: the sink writer, the bounded
- * source's planner and readers, the Change Streams coordinator and query clients, and the table
- * lookup path.
+ * source's planner and readers, the Change Streams coordinator and query clients, the table lookup
+ * path, and the calls a SQL statement makes from the submitting process.
  */
 @Internal
 public final class SpannerCredentials {
