@@ -10,7 +10,6 @@ This procedure is restored from [the connector skill at `02c4bd59`](https://gith
 The incidents and measurements below are historical connector evidence, not observations about the consuming project.
 Before using the procedure, read the consuming repository's `AGENTS.md` and the development guidance it names for repository identity, verification commands, supported versions, and authorization boundaries.
 Keep the procedure and its decision conditions shared; bind only those repository-specific inputs locally.
-Current review records described below as PR comments use inline comments on reviewed diff lines, an empty review body, and the GitHub review API `comments` array.
 Existing user authorization remains applicable; the workflow diagram does not request approval again for work already authorized.
 
 Where this sits in the development flow:
@@ -21,11 +20,11 @@ plan → approval → implement → draft PR → self-review → self-review-rou
 ```
 
 The initial trigger is round two finishing or a turn about to call the PR ready. After a narrow
-repair, review `git range-diff <previous-base>..<previous-reviewed-SHA> <current-base>..<sha>` and
-trace only the invariants affected by its changed hunks. A tree diff between rebased head SHAs also
-contains intervening `main` changes and is not the repair. Restart a full-diff review only when the
-repair expands scope or changes a contract beyond the finding. A proven base refresh retains the
-round.
+repair, review the `range-diff` of the same-message copies and the binary files that
+[Run it](#run-it) finds, and trace only the invariants affected by them. A tree diff between rebased
+head SHAs also contains intervening `main` changes and is not the repair. Restart a full-diff review
+only when the repair expands scope or changes a contract beyond the finding. A proven base refresh
+retains the round.
 
 **Both self-review rounds are the same model reviewing its own work.** Subagents widen the reach,
 but each is briefed by the model that wrote the change, from a description that model also wrote.
@@ -73,10 +72,46 @@ stacked one. Substitute both literal full SHAs in the prompt; never pass the mut
 `origin/main` for a stacked PR also makes the reviewer include the parent's work and label it as
 this change's defect.
 
-For a narrow repair after a completed full review, use the same isolation rules but ask for
-`git range-diff <previous-base>..<previous-reviewed-SHA> <current-base>..<sha>`. Keep the previous
-detached review worktree until Ready; if either old object is unavailable, bounded mode refuses and
-the full prompt runs. Require the reviewer to trace each changed hunk into affected callers, tests,
+For a narrow repair after a completed full review, use the same isolation rules but ask for a
+`range-diff` between copies of the two reviewed commits that carry the same placeholder message. A
+`range-diff` of the commits themselves prints the subject, and, when it pairs them, any message
+lines the repair edited, which hands the framing over. Create the copies before launching;
+`git commit-tree` prints each new SHA and moves no branch:
+
+```bash
+git commit-tree '<previous-reviewed-SHA>^{tree}' -p <previous-base> -m review   # <previous-copy>
+git commit-tree '<sha>^{tree}' -p <current-base> -m review                      # <current-copy>
+git range-diff --creation-factor=999 <previous-base>..<previous-copy> <current-base>..<current-copy>
+```
+
+Run the `range-diff` yourself first, then put it in the prompt with the four literal full SHAs. Its
+default creation factor can leave a small commit unpaired, and the output is then one `<` line and
+one `>` line with no hunks, which is not an empty repair. The copies exist only in the local object
+store, so give a reviewer who works in another clone the output instead. In the review record, name
+the reviewed SHAs as HEAD and base; the copies appear only in the invocation.
+
+`range-diff` does not show changed content in a binary file, and can even print `=` for it. Compare
+the binary entries of the two patches, with their blob IDs, in Bash:
+
+```bash
+set -o pipefail
+old_binary=$(git diff-tree -r -p --full-index <previous-base> <previous-reviewed-SHA> |
+  LC_ALL=C awk '/^Binary files/ { print prev; print } { prev = $0 }') || exit 1
+new_binary=$(git diff-tree -r -p --full-index <current-base> <sha> |
+  LC_ALL=C awk '/^Binary files/ { print prev; print } { prev = $0 }') || exit 1
+if [ "$old_binary" != "$new_binary" ]; then
+  printf 'old binary entries:\n%s\nnew binary entries:\n%s\n' "$old_binary" "$new_binary"
+fi
+```
+
+No output means that no binary entry changed. In the prompt, name each file whose entry differs, and
+ask the reviewer to compare its content at the two reviewed SHAs and their bases. Give a reviewer who
+works in another clone those contents.
+
+Keep the previous detached review worktree until Ready; if either old object is unavailable or
+either copy cannot be created, bounded mode refuses and the full prompt runs. Never launch with an
+empty copy SHA: Git reads `<base>..` as `<base>..HEAD`, which is the reviewed commit itself. Require
+the reviewer to trace each changed hunk and each named binary file into affected callers, tests,
 public contracts, and factual claims and report those surfaces. Do not reopen unrelated hunks. If
 that trace shows expanded scope or a broader contract change, stop bounded mode and run the full
 prompt above.
@@ -90,12 +125,15 @@ node "<plugin>/scripts/codex-companion.mjs" status --json     # find the id, and
 node "<plugin>/scripts/codex-companion.mjs" result <job-id>   # the review itself
 ```
 
+The plugin keeps job state per checkout. If the job was launched with `--cwd <path>`, add the same
+option to both commands; without it, `status` lists the jobs of the current checkout only.
+
 A round whose output was never read is not a round. Do not record "it found nothing" from a job you
 did not collect. For another reviewer route, collect its actual result and record the same identity,
 invocation, session/job identifier, duration and clean-head evidence. A running or uncollected review
 is incomplete, not an unavailable-reviewer exception.
 
-Two of those are flags:
+Two of those are flags, and a third applies where the plugin supports it:
 
 - **`--fresh`.** Without it the command asks whether to resume a prior *Codex rescue thread from
   this session*. That is narrower than it sounds, and worth being precise about: `--fresh` isolates
@@ -103,6 +141,9 @@ Two of those are flags:
   `/codex:transfer`, which hands the Claude session over wholesale — if one has been run, this round
   is not independent and saying so is the only honest option.
 - **`--background`.** The command defaults to the foreground and this takes minutes.
+- **`--cwd <path>`**, where the installed plugin's `agents/codex-rescue.md` accepts it. Add it beside
+  `--fresh` so the job runs in the review worktree. Use the `Agent` route for this: the typed command
+  tells the session to add its own directory as `--cwd`, and the last value wins.
 
 The rest is prose, and each sentence is doing work:
 
@@ -117,9 +158,8 @@ The rest is prose, and each sentence is doing work:
   and force-pushed over the branch. **Verify afterwards** rather than trusting: the tree must be as
   you left it.
 - **Name the worktree at the pushed commit.** Squash and push first, and do not edit that tree while
-  the review runs. A detached `git worktree add` at the reviewed commit is safer, and the honest
-  limit is that the command exposes no `--cwd`, so the path in the prose is a request rather than a
-  sandbox boundary.
+  the review runs. A detached `git worktree add` at the reviewed commit is safer. Without
+  `--cwd`, the path in the prose is only a request, and neither form is a sandbox boundary.
 - **The diff, not `git show`.** The commit message carries the same WHAT/WHY as the description —
   `push-pr-branch` requires exactly that — and `git show <sha>` prints it before the first hunk, so
   naming the commit without this line hands the framing over anyway. Found by this round's own
@@ -132,9 +172,8 @@ framing was not handed over, and that reaching for it takes a deliberate step.
 
 **Why `rescue` and not `/codex:review` or `/codex:adversarial-review`**, which are purpose-built for
 this: both carry `disable-model-invocation: true`, so only the user can start them. An obligation on
-every draft PR cannot rest on a command the agent cannot invoke — the same reason [connector ADR-0060](https://github.com/flink-gcp/flink-connector-gcp/blob/02c4bd594d2b774cc24b0c0194c1834dd5032120/docs/adr/0060-self-review-is-two-rounds-and-round-two-audits-the-descriptions-claims.md)
-gives for not resting self-review on `/code-review`. If the user starts one of those instead, that
-satisfies this round; record which was used.
+every draft PR cannot rest on a command the agent cannot invoke. If the user starts
+one of those instead, that satisfies this round; record which was used.
 
 ## What its findings are, and are not
 
@@ -173,13 +212,14 @@ called ready, and you may not edit the reviewed tree while it runs.
 
 ## When no second model is available
 
-Say so in the PR comment, with the reason: unauthenticated, offline, the plugin missing. A step
+Say so in the inline review record, with the reason: unauthenticated, offline, the plugin missing. A step
 skipped in silence reads as a step that passed. The PR may still be called ready; what may not
 happen is the omission going unrecorded.
 
 ## Record it
 
-A PR comment carrying, at minimum:
+Submit one review through the GitHub review API, with an empty body and the record as inline
+comments on reviewed diff lines in the `comments` array. It carries, at minimum:
 
 - **The full reviewed HEAD and base SHAs** — the literal pair resolved before launch and passed to
   the prompt. Verify that the detached worktree still names that HEAD after collecting the review;
@@ -194,7 +234,7 @@ A PR comment carrying, at minimum:
   deferral wearing a disguise, which is `self-review`'s rule and applies here unchanged.
 - **What was repaired here.**
 - **That the PR can still merge**, checked rather than assumed, for the same reason round two checks
-  it: any verification quoted in this comment is measured against a base that may have moved while
+  it: any verification quoted in this record is measured against a base that may have moved while
   the review ran, and this round takes minutes.
 
 If it found nothing, say that. A review that ran and found nothing is evidence, and it is the only
@@ -217,6 +257,6 @@ way a reader can tell it from one that never ran.
 - [ ] If this round caused a narrow repair: affected tests re-run, rounds one and two checked the
       repair delta, and this round reviewed that same delta; a scope-expanding repair restarted the
       full review
-- [ ] A PR comment recording how it was run as well as what it found — including "it found nothing"
+- [ ] An inline review record of how it was run as well as what it found — including "it found nothing"
       or "it could not run"
-- [ ] That PR comment names the full reviewed HEAD and base SHAs
+- [ ] That record names the full reviewed HEAD and base SHAs
