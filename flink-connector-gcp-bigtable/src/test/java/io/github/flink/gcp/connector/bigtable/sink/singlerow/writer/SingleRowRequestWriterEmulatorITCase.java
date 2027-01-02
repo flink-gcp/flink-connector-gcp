@@ -301,7 +301,8 @@ class SingleRowRequestWriterEmulatorITCase extends AbstractBigtableEmulatorITCas
                         null,
                         ClientEndpoint.serviceDefault(),
                         false,
-                        true),
+                        true,
+                        null),
                 new DefaultSingleRowClientFactory(
                         null,
                         options,
@@ -309,6 +310,7 @@ class SingleRowRequestWriterEmulatorITCase extends AbstractBigtableEmulatorITCas
                                 EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")),
                         null,
                         true,
+                        null,
                         null),
                 mailbox,
                 metricGroup);

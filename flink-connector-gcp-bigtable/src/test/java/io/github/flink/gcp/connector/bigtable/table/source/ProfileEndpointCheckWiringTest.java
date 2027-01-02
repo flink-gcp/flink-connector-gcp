@@ -30,6 +30,8 @@ import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -44,8 +46,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The lookup and the FULL cache run the profile check before they open a client, with their own
- * endpoint and profile (#2496). The calls are scripted: the decision is {@code
- * ProfileEndpointChecksTest}'s, and the real calls are the gated suite's.
+ * endpoint and profile (#2496), recording into the OpenTelemetry instance their own client records
+ * into (ADR-0230). The calls are scripted: the decision is {@code ProfileEndpointChecksTest}'s, and
+ * the real calls are the gated suite's.
  */
 class ProfileEndpointCheckWiringTest {
 
@@ -64,14 +67,23 @@ class ProfileEndpointCheckWiringTest {
                                                                     "name", DataTypes.STRING()))))
                                     .getLogicalType());
 
-    /** Answers unavailable, served, unavailable: the refused shape, recording each profile. */
-    private static ProfileEndpointChecks.Probe refusing(List<String> profiles) {
+    private static final OpenTelemetry INSTANCE = OpenTelemetrySdk.builder().build();
+
+    /**
+     * Answers unavailable, served, unavailable: the refused shape, recording each profile and the
+     * instance the calls would record into.
+     */
+    private static ProfileEndpointChecks.ProbeFactory refusing(
+            List<String> profiles, List<OpenTelemetry> instances) {
         Iterator<StatusCode.Code> answers =
                 Arrays.asList(StatusCode.Code.UNAVAILABLE, null, StatusCode.Code.UNAVAILABLE)
                         .iterator();
-        return profile -> {
-            profiles.add(profile);
-            return answers.next();
+        return (target, endpoint, credentials, openTelemetry) -> {
+            instances.add(openTelemetry);
+            return profile -> {
+                profiles.add(profile);
+                return answers.next();
+            };
         };
     }
 
@@ -87,14 +99,17 @@ class ProfileEndpointCheckWiringTest {
                         REGIONAL,
                         null,
                         false,
-                        false);
+                        false,
+                        () -> INSTANCE);
         List<String> profiles = new ArrayList<>();
-        lookup.useProbe(refusing(profiles));
+        List<OpenTelemetry> instances = new ArrayList<>();
+        lookup.useProbes(refusing(profiles, instances));
 
         assertThatThrownBy(() -> lookup.open(new UnregisteredMetricsGroup()))
                 .isInstanceOf(IOException.class)
                 .hasMessageStartingWith("The Bigtable lookup cannot start");
         assertThat(profiles).containsExactly("boost", null, "boost");
+        assertThat(instances).containsExactly(INSTANCE);
         // No client was opened: a read finds the lookup unopened.
         assertThatThrownBy(() -> lookup.read(ByteString.copyFromUtf8("a")))
                 .isInstanceOf(IllegalStateException.class);
@@ -116,13 +131,16 @@ class ProfileEndpointCheckWiringTest {
                         REGIONAL,
                         null,
                         null,
-                        false);
+                        false,
+                        () -> INSTANCE);
         List<String> profiles = new ArrayList<>();
-        format.useProbe(refusing(profiles));
+        List<OpenTelemetry> instances = new ArrayList<>();
+        format.useProbes(refusing(profiles, instances));
 
         assertThatThrownBy(() -> format.open(new GenericInputSplit(0, 1)))
                 .isInstanceOf(IOException.class)
                 .hasMessageStartingWith("The Bigtable FULL lookup cache cannot start");
         assertThat(profiles).containsExactly("boost", null, "boost");
+        assertThat(instances).containsExactly(INSTANCE);
     }
 }

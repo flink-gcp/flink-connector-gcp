@@ -21,6 +21,7 @@ import org.apache.flink.util.Preconditions;
 
 import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.source.readrows.enumerator.RowKeySamplerFactory;
@@ -68,6 +69,7 @@ public final class BigtableSourceConfig<T> implements Serializable {
     private final int maxRowsPerFetch;
     private final long maxBytesPerFetch;
     private final boolean exportClientMetricsToFlink;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     BigtableSourceConfig(
             BigtableReadTarget target,
@@ -80,7 +82,8 @@ public final class BigtableSourceConfig<T> implements Serializable {
             RowStreamOpener opener,
             int maxRowsPerFetch,
             long maxBytesPerFetch,
-            boolean exportClientMetricsToFlink) {
+            boolean exportClientMetricsToFlink,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.target = Preconditions.checkNotNull(target, "target must not be null");
         this.deserializer =
                 Preconditions.checkNotNull(deserializer, "deserializer must not be null");
@@ -103,6 +106,7 @@ public final class BigtableSourceConfig<T> implements Serializable {
                 maxBytesPerFetch > 0, "maxBytesPerFetch must be positive: %s", maxBytesPerFetch);
         this.maxBytesPerFetch = maxBytesPerFetch;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /**
@@ -180,5 +184,14 @@ public final class BigtableSourceConfig<T> implements Serializable {
      */
     public boolean isExportClientMetricsToFlink() {
         return exportClientMetricsToFlink;
+    }
+
+    /**
+     * Returns the supplier of the OpenTelemetry instance the readers' clients record their spans
+     * into, or {@code null} when tracing is off. The enumerator never calls it.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

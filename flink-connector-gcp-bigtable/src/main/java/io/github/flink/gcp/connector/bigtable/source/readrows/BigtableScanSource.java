@@ -40,6 +40,7 @@ import io.github.flink.gcp.connector.base.source.ReaderInitializationContext;
 import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableLineage;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.source.BigtableSourceConfig;
 import io.github.flink.gcp.connector.bigtable.source.readrows.enumerator.BigtableScanSplitEnumerator;
 import io.github.flink.gcp.connector.bigtable.source.readrows.enumerator.RowKeySampler;
@@ -122,6 +123,7 @@ public final class BigtableScanSource<T>
             throws Exception {
         RowStreamOpener opener = config.getOpener();
         opener.useCredentials(dataCredentials());
+        opener.useOpenTelemetry(BigtableTracing.TRACING.resolve(config.getOpenTelemetrySupplier()));
         // Registered as the reader opens, before any reporter reads its group. Not closed: the
         // group ends with the reader (docs/adr/0186).
         ClientMetrics clientMetrics =

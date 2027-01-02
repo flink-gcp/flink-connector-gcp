@@ -1696,7 +1696,7 @@ Their series in Flink are unaffected.
 Off Google Cloud it also removes a stall: when a client closes, the exporter detects the platform by connecting to the metadata server's address with no timeout, and where nothing answers there, a close can wait for the operating system's connect timeout (75 seconds, measured on [#1815]({{< param BookRepo >}}/issues/1815) and again on [#1902]({{< param BookRepo >}}/issues/1902), where a client without the exporter closed in under a millisecond).
 
 **Single-row operations can take another path, where a scan's single-key reads go unreported.**
-The Bigtable client can serve single-row reads, `MutateRow`, `CheckAndMutateRow` and `ReadModifyWriteRow` over a newer, session-based path, which the service enables through the session diversion in its client configuration, for all four at once or per method, and which is off by default.
+The Bigtable client can serve single-row reads, `MutateRow`, `CheckAndMutateRow` and `ReadModifyWriteRow` over a newer, session-based path, which the service enables through the session diversion in its client configuration, for all four at once or per method, and which is off until it does. On 2027-01-02 it had enabled the path for the point reads of the connector's test project.
 A lookup's `ReadRow` can take it, and so can a scan whose only range is one row key (a SQL `WHERE` on one row key), which the client then records as `ReadRow` rather than `ReadRows`.
 So can the conditional writes of the exactly-once committer and the conditional sink, and the calls of the read-modify-write sink, async helpers and SQL functions, which keep their own method names there.
 On that path the client records into the connector's recorder whether or not its built-in exporter is present (`MetricsImpl.newTableTracer`), so the Cloud Monitoring option does not change what reaches Flink.
@@ -1812,11 +1812,54 @@ Flink's `currentEmitEventTimeLag` describes the latest emitted record rather tha
 
 ## OpenTelemetry tracing
 
-The Bigtable connector records no OpenTelemetry spans, and none of its builders or Table options turns them on.
-The Bigtable client has no tracing switch of its own, and the gax tracing factory that the Cloud Tasks and Datastore-mode connectors set on their clients records nothing on the Bigtable data client: the client never gives the factory the context it needs to create a tracer.
-This was reported to the client library as [googleapis/google-cloud-java#15653](https://github.com/googleapis/google-cloud-java/issues/15653), and [ADR-0225]({{< param BookRepo >}}/blob/main/docs/adr/0225-the-bigtable-connector-ships-no-client-tracing-until-a-measured-route-exists-because-its-data-client-drops-the-tracing-factorys-context.md) records why the connector does not work around it in this release.
+The Bigtable data client can record OpenTelemetry spans for the calls the connector makes through it.
+`enableOpenTelemetryTracing()` turns that on for one source, sink or async helper, `'opentelemetry-tracing.enabled' = 'true'` turns it on for every direction a [table]({{< relref "docs/connectors/table/bigtable" >}}#options) is used in, and the [SQL async functions]({{< relref "docs/connectors/table/bigtable-functions" >}}) take the same key among their settings.
+Left unset, the client records no spans.
 
-Per-method operation and attempt counts and latencies are available as [client-library metrics](#client-library-metrics), which a component reports to Flink with `exportClientMetricsToFlink(true)`.
+The spans show when one call ran, how often the client retried it and what error it received.
+For counts and latencies over all calls, use the [client-library metrics](#client-library-metrics) instead; both can be on at once.
+
+### Where the spans go
+
+Without an argument, the client records into the global OpenTelemetry instance of each TaskManager, which an [OpenTelemetry Java agent](https://opentelemetry.io/docs/zero-code/java/agent/) attached to the TaskManager JVMs provides.
+`enableOpenTelemetryTracing(OpenTelemetrySupplier)` records into an instance the job supplies instead.
+The tracing page describes [what either choice requires]({{< relref "docs/connectors/tracing" >}}#where-the-instance-comes-from) of the job, which is the same for every connector.
+
+Each component that owns a data client on the TaskManager calls the supplier once, as it starts: a sink's writer (the committer under `EXACTLY_ONCE`, whose writer opens no data client), an async function, a source reader and a lookup function.
+A `FULL` lookup cache calls it when the lookup opens and once more for each load.
+A component whose instance has a no-op tracer provider fails to start and names the cause.
+
+The calls made on the JobManager are not traced: a scan's `SampleRowKeys` planning, the partition discovery and checks of a Change Streams source, and everything the sources' enumerators do.
+Neither are the Admin API calls, such as those that create a table or read its column families, nor the catalog's.
+A [Pub/Sub dead-letter queue]({{< relref "docs/connectors/datastream/pubsub" >}}#dead-lettering-to-a-pubsub-topic) has a switch of its own.
+
+The SQL connector jar relocates the OpenTelemetry API, so neither an agent nor an SDK outside the jar can reach the instance its client would record into.
+The option and the builder methods are refused there when the job is planned; use the plain `flink-connector-gcp-bigtable` artifact with its dependencies for tracing.
+
+### What the client records
+
+The spans are those of gax, the library beneath the client, whose names and attributes may change with the library.
+For each call gax starts an operation span named `Client Request`, of kind `INTERNAL`, and a child of kind `CLIENT` for each attempt, named `Bigtable/METHOD/attempt`.
+`METHOD` is `MutateRows`, `CheckAndMutateRow`, `ReadModifyWriteRow`, `ReadRows`, `ReadChangeStream`, or `ReadRow` for a point lookup.
+Beside a configured endpoint and application profile, a lookup and a `FULL` cache load also record the `SampleRowKeys` calls of their [profile check](#regional-and-private-endpoints).
+One `MutateRows` span covers a batch, so the spans count calls, not records.
+
+Read them with these limits in mind:
+
+- **Status codes**: a failed attempt's span can carry `UNKNOWN` as its `rpc.response.status_code`, with the code the service returned in the span's status message.
+- **Partial failures**: a `MutateRows` attempt in which the service refused some entries ends without an error. The [failed-mutation policy](#failed-mutation-policy) and the sink's [metrics](#metrics) report those entries.
+- **Trace context**: the client sends no trace context to Bigtable, so a trace ends at the client.
+- **Parent spans**: an operation span is a child of the span current on the thread that sends the call. A batch sent by the client's delay timer has no parent.
+- **Single-row calls on the client's session path**: the service can move point lookups, conditional requests and read-modify-write requests to [a newer path](#client-library-metrics). Point lookups are tested there against the service. The other two are tested offline only, because on 2027-01-02 the service refused them on that path for the connector's test project.
+
+A failure inside the OpenTelemetry instance, such as a `SpanProcessor` that throws, does not reach the Bigtable calls.
+The connector drops it and logs the first one of each client at `WARN`, and spans can then be missing or incomplete.
+An `OutOfMemoryError` or an error fatal to the JVM is dropped too, and each one is logged at `ERROR`.
+An instance that throws when the client asks it for its tracer is the exception: the client is not created, and the component fails.
+Time a processor spends still counts, because it runs on the threads that send and complete the calls.
+
+The sampler of the instance decides which spans are recorded and exported.
+Error messages can name rows and resources, so review what an exporter sends before pointing it at a shared backend.
 
 ## Tuning
 

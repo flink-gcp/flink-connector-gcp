@@ -62,7 +62,7 @@ class AuthorizedViewSinkTest {
                                     .emulatorEndpoint(service.endpointText())
                                     .build();
             MutationBatcherFactory factory =
-                    BigtableMutateRowsSink.batcherFactory(sink.getConfig(), null, null);
+                    BigtableMutateRowsSink.batcherFactory(sink.getConfig(), null, null, null);
             try {
                 MutationBatcher batcher = factory.create(TABLE);
                 try {
@@ -153,6 +153,7 @@ class AuthorizedViewSinkTest {
                 disposition,
                 createOptions,
                 false,
-                false);
+                false,
+                null);
     }
 }

@@ -24,9 +24,11 @@ import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.serializer.BigtableSerializationSchema;
 
@@ -66,6 +68,7 @@ public class BigtableSinkBuilder<T> {
     @Nullable private TableCreateOptions tableCreateOptions;
     private BigtableDeliveryGuarantee deliveryGuarantee = BigtableDeliveryGuarantee.AT_LEAST_ONCE;
     @Nullable private BigtableStagedOptions stagedOptions;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
     private boolean exportClientMetricsToFlink =
             BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_FLINK;
     private boolean exportClientMetricsToCloudMonitoring =
@@ -347,6 +350,46 @@ public class BigtableSinkBuilder<T> {
     }
 
     /**
+     * Enables OpenTelemetry tracing of the Bigtable data client calls, recording into the global
+     * OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public BigtableSinkBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the Bigtable data client calls, recording into the instance
+     * the supplier returns. Optional; when unset the client records no spans.
+     *
+     * <p>The client records a span for each operation and one for each attempt of it, a retry
+     * included. They are the writer's {@code MutateRows} calls, or under {@code EXACTLY_ONCE} the
+     * committer's {@code CheckAndMutateRow} calls, since the staging writer has no data client.
+     * Table creation and the checks through the Admin API are not traced.
+     *
+     * <p>The names and attributes of the spans are the client library's, which can change them in
+     * any release. A failure of the instance, such as an exception a {@code SpanProcessor} throws,
+     * is logged and does not fail the client's calls.
+     *
+     * <p>Each writer, or under {@code EXACTLY_ONCE} each committer, calls the supplier once, on the
+     * TaskManager, and fails to start if the instance it returns has a no-op tracer provider. A
+     * Pub/Sub dead-letter queue set as the {@link #failedMutationHandler(FailureHandler)} does not
+     * follow this setting; it has a switch of its own.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public BigtableSinkBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Sets whether the sink may create the destination table when a mutation finds it — or one of
      * its column families — missing. Defaults to {@link CreateDisposition#CREATE_NEVER}, under
      * which the table and its families must exist.
@@ -388,8 +431,10 @@ public class BigtableSinkBuilder<T> {
      * @return the sink
      * @throws IllegalStateException if the destination, serializer or required staged options were
      *     not set, if the create disposition and the table-creation options disagree, if an
-     *     authorized view was combined with {@code CREATE_IF_NEEDED} or {@code EXACTLY_ONCE}, or if
-     *     a service-account key file was combined with an emulator endpoint
+     *     authorized view was combined with {@code CREATE_IF_NEEDED} or {@code EXACTLY_ONCE}, if a
+     *     service-account key file was combined with an emulator endpoint, or if OpenTelemetry
+     *     tracing is enabled in the SQL connector jar, whose relocated OpenTelemetry API nothing
+     *     outside the jar can supply
      * @throws IllegalArgumentException if the staged configuration is invalid, including a missing
      *     application profile or incompatible creation/failure-handler settings
      */
@@ -436,6 +481,7 @@ public class BigtableSinkBuilder<T> {
                 endpoint,
                 adminEndpoint,
                 emulatorEndpoint);
+        BigtableTracing.TRACING.checkAvailable(openTelemetrySupplier);
         BigtableSinkConfig<T> config =
                 new BigtableSinkConfig<>(
                         destinationResolver,
@@ -450,7 +496,8 @@ public class BigtableSinkBuilder<T> {
                         createDisposition,
                         tableCreateOptions,
                         exportClientMetricsToFlink,
-                        exportClientMetricsToCloudMonitoring);
+                        exportClientMetricsToCloudMonitoring,
+                        openTelemetrySupplier);
         if (deliveryGuarantee == BigtableDeliveryGuarantee.EXACTLY_ONCE) {
             Preconditions.checkState(
                     !writerOptionsExplicit,

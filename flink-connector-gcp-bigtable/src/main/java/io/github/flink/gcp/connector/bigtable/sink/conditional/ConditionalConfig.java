@@ -22,10 +22,13 @@ import org.apache.flink.api.connector.sink2.SinkWriter;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.sink.DestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.RowRequest;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.RowRequestSerializer;
+
+import javax.annotation.Nullable;
 
 import java.io.IOException;
 import java.io.Serializable;
@@ -44,6 +47,7 @@ final class ConditionalConfig<T> implements Serializable {
     final ClientEndpoint endpoint;
     final boolean exportClientMetricsToFlink;
     final boolean exportClientMetricsToCloudMonitoring;
+    @Nullable final OpenTelemetrySupplier openTelemetrySupplier;
 
     ConditionalConfig(
             DestinationResolver<? super T> resolver,
@@ -55,7 +59,8 @@ final class ConditionalConfig<T> implements Serializable {
             String serviceAccountKeyFile,
             ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         Preconditions.checkState(
                 serviceAccountKeyFile == null || !endpoint.isEmulator(),
                 "serviceAccountKeyFile(...) cannot be combined with emulatorEndpoint(...): an"
@@ -74,6 +79,7 @@ final class ConditionalConfig<T> implements Serializable {
         this.endpoint = endpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     RowRequestSerializer<T> sinkSerializer() {

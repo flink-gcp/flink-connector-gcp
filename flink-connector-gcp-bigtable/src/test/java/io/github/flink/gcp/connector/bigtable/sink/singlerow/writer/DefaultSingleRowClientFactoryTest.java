@@ -157,6 +157,7 @@ class DefaultSingleRowClientFactoryTest {
                                 ClientEndpoint.serviceDefault(),
                                 null,
                                 true,
+                                null,
                                 null)
                         .settings(TABLE));
     }
@@ -172,7 +173,8 @@ class DefaultSingleRowClientFactoryTest {
                         ClientEndpoint.serviceDefault(),
                         null,
                         true,
-                        metrics);
+                        metrics,
+                        null);
 
         ClientMetricsSettings.assertRecordsInto(factory.settings(TABLE), metrics);
         // Not its to close: the staged committer shares one set between its factories.
@@ -198,6 +200,7 @@ class DefaultSingleRowClientFactoryTest {
                                 ClientEndpoint.serviceDefault(),
                                 null,
                                 false,
+                                null,
                                 null)
                         .settings(TABLE));
     }
@@ -223,6 +226,7 @@ class DefaultSingleRowClientFactoryTest {
                         ClientEndpoint.serviceDefault(),
                         provider,
                         true,
+                        null,
                         null);
 
         assertThat(factory.settings(TABLE).getStubSettings().getCredentialsProvider())
@@ -363,6 +367,7 @@ class DefaultSingleRowClientFactoryTest {
                                     "credentials attempt " + attempts.incrementAndGet());
                         },
                         true,
+                        null,
                         null);
 
         assertThatThrownBy(() -> factory.create(TABLE))
@@ -449,6 +454,7 @@ class DefaultSingleRowClientFactoryTest {
                         EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint")),
                 null,
                 true,
+                null,
                 null);
     }
 }

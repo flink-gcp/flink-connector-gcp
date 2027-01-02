@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.bigtable.table.source;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.io.GenericInputFormat;
+import org.apache.flink.configuration.Configuration;
 import org.apache.flink.core.io.GenericInputSplit;
 import org.apache.flink.table.data.RowData;
 
@@ -32,15 +33,18 @@ import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TableEndpoints;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -74,8 +78,8 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
     private final List<ByteStringRange> ranges;
     @Nullable private final String appProfileId;
 
-    /** The profile check's calls, which a test scripts; {@code null} sends real ones. */
-    @Nullable private transient ProfileEndpointChecks.Probe probe;
+    /** Creates the profile check's calls, which a test scripts; {@code null} sends real ones. */
+    @Nullable private transient ProfileEndpointChecks.ProbeFactory probes;
 
     @Nullable private final String serviceAccountKeyFile;
     @Nullable private final String endpoint;
@@ -83,6 +87,10 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
     private final RowToRowDataConverter converter;
     @Nullable private final RowStreamOpener rowStreamOpener;
     private final boolean exportClientMetricsToCloudMonitoring;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
+
+    /** The instance this object's clients record spans into; never serialized. */
+    @Nullable private transient OpenTelemetry openTelemetry;
 
     /** The client and its event-loop lease (ADR-0208), from {@link #open} to {@link #close}. */
     @Nullable private transient GrpcEventLoops.LeasedClient<BigtableDataClient> client;
@@ -113,7 +121,8 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
             @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             @Nullable RowStreamOpener rowStreamOpener,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.target = target;
         this.filter = filter;
         this.ranges = ranges;
@@ -126,6 +135,29 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
                         schema, projectedFields, nullStringLiteral, trailingBytes);
         this.rowStreamOpener = rowStreamOpener;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.openTelemetrySupplier = openTelemetrySupplier;
+    }
+
+    /**
+     * Resolves the tracing supplier for this object, as the Datastore mode's load does (ADR-0224).
+     * Flink calls this on the format it plans every load with when the lookup's full cache opens,
+     * before it schedules the first load, and on each copy it deserializes to read a load. So a
+     * no-op instance fails the lookup function's open, rather than the first load, whose failure
+     * Flink records only after lookups may already have read the empty cache (#2225).
+     */
+    @Override
+    public void configure(Configuration parameters) {
+        super.configure(parameters);
+        resolveOpenTelemetry();
+    }
+
+    /** The instance {@link #configure(Configuration)} resolved, resolving it if it was skipped. */
+    @Nullable
+    private OpenTelemetry resolveOpenTelemetry() {
+        if (openTelemetry == null) {
+            openTelemetry = BigtableTracing.TRACING.resolve(openTelemetrySupplier);
+        }
+        return openTelemetry;
     }
 
     Filters.Filter getFilter() {
@@ -158,21 +190,14 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
                 // Loaded once and shared, so the check and the load present the same identity.
                 CredentialsProvider credentials =
                         BigtableCredentials.loadData(serviceAccountKeyFile);
-                if (probe == null) {
-                    ProfileEndpointChecks.checkServed(
-                            "The Bigtable FULL lookup cache",
-                            target,
-                            appProfileId,
-                            dataEndpoint,
-                            () -> credentials);
-                } else {
-                    ProfileEndpointChecks.checkServed(
-                            "The Bigtable FULL lookup cache",
-                            target.toString(),
-                            appProfileId,
-                            dataEndpoint,
-                            probe);
-                }
+                ProfileEndpointChecks.checkServed(
+                        "The Bigtable FULL lookup cache",
+                        target,
+                        appProfileId,
+                        dataEndpoint,
+                        () -> credentials,
+                        resolveOpenTelemetry(),
+                        probes);
                 client = BigtableClients.openData(settingsBuilder(credentials));
             }
             remainingRanges = ranges.iterator();
@@ -187,8 +212,8 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
 
     /** Scripts the profile check's calls, for the module's tests. */
     @VisibleForTesting
-    void useProbe(ProfileEndpointChecks.Probe probe) {
-        this.probe = probe;
+    void useProbes(ProfileEndpointChecks.ProbeFactory probes) {
+        this.probes = probes;
     }
 
     /**
@@ -210,6 +235,7 @@ final class BigtableFullCacheInputFormat extends GenericInputFormat<RowData> {
                         credentials);
         BigtableDataClients.applyClientMetrics(
                 settings, null, exportClientMetricsToCloudMonitoring);
+        BigtableDataClients.applyTracing(settings, resolveOpenTelemetry());
         return settings;
     }
 

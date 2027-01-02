@@ -45,6 +45,7 @@ final class ConditionalFunction<T>
                 config.endpoint,
                 config.exportClientMetricsToFlink,
                 config.exportClientMetricsToCloudMonitoring,
+                config.openTelemetrySupplier,
                 RowOperation.CHECK_AND_MUTATE_ROW);
         this.config = config;
     }

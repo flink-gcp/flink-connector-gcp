@@ -137,7 +137,8 @@ class ConditionalRuntimeTest {
                         null,
                         ClientEndpoint.serviceDefault(),
                         false,
-                        true);
+                        true,
+                        null);
         ConditionalFunction<String> function = open(config);
         try (AutoCloseable closing = function::close) {
             Answer<Tuple2<String, ConditionalResult>> first = new Answer<>();
@@ -205,7 +206,8 @@ class ConditionalRuntimeTest {
                         null,
                         ClientEndpoint.serviceDefault(),
                         false,
-                        true),
+                        true,
+                        null),
                 client,
                 mailbox,
                 metrics);
@@ -245,7 +247,8 @@ class ConditionalRuntimeTest {
                 null,
                 ClientEndpoint.serviceDefault(),
                 false,
-                true);
+                true,
+                null);
     }
 
     private static ConditionalRequest request(String key) {

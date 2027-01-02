@@ -266,7 +266,7 @@ class BigtableMutateRowsSinkTest {
         // Cloud Monitoring export, so the production settings are what a test can read.
         BigtableDataSettings settings =
                 BigtableMutateRowsSink.batcherFactory(
-                                sink.getConfig(), NoCredentialsProvider.create(), metrics)
+                                sink.getConfig(), NoCredentialsProvider.create(), metrics, null)
                         .settings(TABLE);
 
         assertThat(settings.areInternalMetricsEnabled()).isFalse();
@@ -281,6 +281,7 @@ class BigtableMutateRowsSinkTest {
                                                                 .build())
                                                 .getConfig(),
                                         NoCredentialsProvider.create(),
+                                        null,
                                         null)
                                 .settings(TABLE)
                                 .areInternalMetricsEnabled())

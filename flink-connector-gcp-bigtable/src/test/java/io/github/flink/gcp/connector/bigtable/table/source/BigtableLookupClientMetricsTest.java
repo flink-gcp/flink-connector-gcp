@@ -115,7 +115,8 @@ class BigtableLookupClientMetricsTest {
                         null,
                         ENDPOINT,
                         null,
-                        true);
+                        true,
+                        null);
 
         format.open(new GenericInputSplit(0, 1));
         try {
@@ -143,7 +144,8 @@ class BigtableLookupClientMetricsTest {
                         endpoint,
                         null,
                         false,
-                        false);
+                        false,
+                        null);
         BigtableFullCacheInputFormat fullCache =
                 new BigtableFullCacheInputFormat(
                         BigtableReadTarget.table(TABLE, null),
@@ -158,7 +160,8 @@ class BigtableLookupClientMetricsTest {
                         endpoint,
                         null,
                         null,
-                        false);
+                        false,
+                        null);
 
         assertThat(lookup.settings(null).getStubSettings().getEndpoint())
                 .isEqualTo(endpoint + ":443");
@@ -177,7 +180,8 @@ class BigtableLookupClientMetricsTest {
                 null,
                 endpoint,
                 exportToFlink,
-                exportToCloudMonitoring);
+                exportToCloudMonitoring,
+                null);
     }
 
     private static BigtableFullCacheInputFormat fullCache(boolean exportToCloudMonitoring) {
@@ -194,6 +198,7 @@ class BigtableLookupClientMetricsTest {
                 null,
                 null,
                 null,
-                exportToCloudMonitoring);
+                exportToCloudMonitoring,
+                null);
     }
 }

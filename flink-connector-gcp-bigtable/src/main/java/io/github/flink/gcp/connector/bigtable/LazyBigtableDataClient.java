@@ -27,6 +27,7 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -93,6 +94,9 @@ public final class LazyBigtableDataClient implements Serializable {
 
     /** What the owning component registered and pushed in, under the same monitor as above. */
     @Nullable private transient volatile ClientMetrics clientMetrics;
+
+    /** What the owning component resolved and pushed in, under the same monitor as above. */
+    @Nullable private transient volatile OpenTelemetry openTelemetry;
 
     private transient volatile boolean closed;
 
@@ -189,6 +193,7 @@ public final class LazyBigtableDataClient implements Serializable {
                 BigtableDataClients.settings(target, appProfileId, endpoint, credentials);
         BigtableDataClients.applyClientMetrics(
                 settings, clientMetrics, exportClientMetricsToCloudMonitoring);
+        BigtableDataClients.applyTracing(settings, openTelemetry);
         return settings;
     }
 
@@ -220,6 +225,20 @@ public final class LazyBigtableDataClient implements Serializable {
     }
 
     /**
+     * Takes the OpenTelemetry instance the owning component resolved, or {@code null} to record no
+     * spans. The owner supplies it before first use; this holder never closes it.
+     *
+     * @throws IllegalStateException if the holder is already closed
+     */
+    public synchronized void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        Preconditions.checkState(
+                !closed,
+                "The Bigtable %s was closed before its OpenTelemetry instance was supplied.",
+                owner);
+        this.openTelemetry = openTelemetry;
+    }
+
+    /**
      * Closes the client if one was built and releases its event-loop lease, clears credentials, and
      * refuses later use.
      */
@@ -231,6 +250,7 @@ public final class LazyBigtableDataClient implements Serializable {
             client = null;
             credentials = null;
             clientMetrics = null;
+            openTelemetry = null;
         }
         if (toClose != null) {
             toClose.close();

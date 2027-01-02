@@ -305,6 +305,7 @@ class SqlWriteTemplateTest {
         "request-timeout,3 min",
         "client-metrics.export-to-flink,yes",
         "client-metrics.export-to-cloud-monitoring,1",
+        "opentelemetry-tracing.enabled,yes",
         "project,p/i"
     })
     void invalidConfigurationNamesTheSuppliedKey(String key, String value) {
@@ -343,6 +344,15 @@ class SqlWriteTemplateTest {
         SqlWriteTemplate chosen = compile(config, false, DataTypes.BIGINT());
         assertThat(chosen.exportClientMetricsToFlink).isTrue();
         assertThat(chosen.exportClientMetricsToCloudMonitoring).isFalse();
+    }
+
+    @Test
+    void readsTheTracingChoiceOffByDefault() {
+        assertThat(compile(increment(), false, DataTypes.BIGINT()).openTelemetryTracing).isFalse();
+
+        Configuration config = increment();
+        setting(config, "opentelemetry-tracing.enabled", "true");
+        assertThat(compile(config, false, DataTypes.BIGINT()).openTelemetryTracing).isTrue();
     }
 
     @Test

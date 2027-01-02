@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigtable.sink.singlerow.committer;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.connector.sink2.Committer;
 import org.apache.flink.metrics.Counter;
 import org.apache.flink.metrics.MetricGroup;
@@ -83,6 +84,12 @@ public final class BigtableStagedCommitter implements Committer<BigtableCommitta
             Map<String, ColumnFamilyType> expectedFamilies,
             MetricGroup metrics) {
         this(options, tableAdmin, factories, expectedFamilies, metrics, System::nanoTime);
+    }
+
+    /** Returns the client factories, for a test that sees what the sink handed them. */
+    @VisibleForTesting
+    public ClientFactories clientFactories() {
+        return factories;
     }
 
     BigtableStagedCommitter(

@@ -27,6 +27,7 @@ import org.apache.flink.table.runtime.connector.source.ScanRuntimeProviderContex
 import org.apache.flink.table.types.DataType;
 
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
@@ -176,6 +177,26 @@ class BigtableChangeStreamDynamicSourceTest {
                         config.getCoordinatorClientFactory().create()) {
             ClientMetricsSettings.assertExportsNothing(client.dataSettings());
         }
+    }
+
+    @Test
+    void carriesAndComparesTheTracingChoice() {
+        BigtableChangeStreamDynamicSource traced = envelope().openTelemetryTracing(true).build();
+
+        assertThat(traced.copy()).isEqualTo(traced).hasSameHashCodeAs(traced);
+        assertThat(traced).isNotEqualTo(envelope().build());
+        assertThat(tracingOf((BigtableChangeStreamDynamicSource) traced.copy())).isNotNull();
+        assertThat(tracingOf(envelope().build())).isNull();
+    }
+
+    private static OpenTelemetrySupplier tracingOf(BigtableChangeStreamDynamicSource source) {
+        return ((BigtableChangeStreamSource<?>)
+                        ((SourceProvider)
+                                        source.getScanRuntimeProvider(
+                                                ScanRuntimeProviderContext.INSTANCE))
+                                .createSource())
+                .getConfig()
+                .getOpenTelemetrySupplier();
     }
 
     @Test

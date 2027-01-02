@@ -23,6 +23,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -89,6 +90,17 @@ public interface RowStreamOpener extends Serializable, AutoCloseable {
      * @param clientMetrics the client metrics to record into, or {@code null}
      */
     default void useClientMetrics(@Nullable ClientMetrics clientMetrics) {}
+
+    /**
+     * Receives the OpenTelemetry instance the owning reader resolved, before the first {@link
+     * #open}, or {@code null} when tracing is off.
+     *
+     * <p>Defaulted for the reason {@link #useClientMetrics(ClientMetrics)} is: an implementation
+     * that builds no Bigtable client has no call to trace.
+     *
+     * @param openTelemetry the instance to record spans into, or {@code null}
+     */
+    default void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {}
 
     @Override
     void close() throws IOException;

@@ -16,7 +16,9 @@
 
 package io.github.flink.gcp.connector.bigtable.sink.singlerow;
 
+import com.google.api.gax.tracing.BaseApiTracerFactory;
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
+import io.github.flink.gcp.connector.bigtable.SpanRecorder;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableDeliveryGuarantee;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableSink;
@@ -61,9 +63,18 @@ class BigtableStagedSinkEndpointTest {
 
         try (DefaultSingleRowClientFactory committerClients =
                 (DefaultSingleRowClientFactory)
-                        sink.clientFactories(null, null).create("profile")) {
+                        sink.clientFactories(null, null, null).create("profile")) {
             assertThat(committerClients.settings(TABLE).getStubSettings().getEndpoint())
                     .isEqualTo(DATA + ":443");
+        }
+        // The instance the committer resolves reaches the clients of every profile.
+        try (SpanRecorder spans = new SpanRecorder();
+                DefaultSingleRowClientFactory traced =
+                        (DefaultSingleRowClientFactory)
+                                sink.clientFactories(null, null, spans.openTelemetry())
+                                        .create("profile")) {
+            assertThat(traced.settings(TABLE).getStubSettings().getTracerFactory())
+                    .isNotSameAs(BaseApiTracerFactory.getInstance());
         }
         BigtableStagedTableAdmin metadata = sink.tableAdmin(null);
         assertThat(metadata.tableSettings().getEndpoint()).isEqualTo(ADMIN + ":443");

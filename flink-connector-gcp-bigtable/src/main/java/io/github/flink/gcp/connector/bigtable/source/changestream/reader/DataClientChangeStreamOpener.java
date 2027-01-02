@@ -30,6 +30,7 @@ import io.github.flink.gcp.connector.bigtable.LazyBigtableDataClient;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.ChangeStreamPartitionSplit;
 import io.github.flink.gcp.connector.bigtable.source.changestream.ChangeStreamPartitions;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -133,5 +134,10 @@ public final class DataClientChangeStreamOpener implements ChangeStreamOpener {
     @Override
     public void useClientMetrics(@Nullable ClientMetrics clientMetrics) {
         client.useClientMetrics(clientMetrics);
+    }
+
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        client.useOpenTelemetry(openTelemetry);
     }
 }

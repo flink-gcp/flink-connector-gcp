@@ -26,6 +26,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.table.AsyncLookupRetries;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
@@ -60,6 +61,7 @@ public final class BigtableRowDataAsyncLookupFunction extends AsyncLookupFunctio
             @Nullable String emulatorEndpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier,
             int maxRetries) {
         this.lookup =
                 new BigtableRowDataLookup(
@@ -75,7 +77,8 @@ public final class BigtableRowDataAsyncLookupFunction extends AsyncLookupFunctio
                         endpoint,
                         emulatorEndpoint,
                         exportClientMetricsToFlink,
-                        exportClientMetricsToCloudMonitoring);
+                        exportClientMetricsToCloudMonitoring,
+                        openTelemetrySupplier);
         this.maxRetries = maxRetries;
     }
 

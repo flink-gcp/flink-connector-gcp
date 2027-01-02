@@ -21,14 +21,18 @@ import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.DestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.FixedDestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.OrderingMode;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
+
+import javax.annotation.Nullable;
 
 /**
  * Builder for {@link BigtableConditionalAsync}.
@@ -46,6 +50,7 @@ public final class BigtableConditionalAsyncBuilder<T> {
     private String serviceAccountKeyFile;
     private ServiceEndpoint endpoint;
     private EmulatorEndpoint emulatorEndpoint;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
     private boolean exportClientMetricsToFlink =
             BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_FLINK;
     private boolean exportClientMetricsToCloudMonitoring =
@@ -256,11 +261,50 @@ public final class BigtableConditionalAsyncBuilder<T> {
     }
 
     /**
+     * Enables OpenTelemetry tracing of the Bigtable data client calls, recording into the global
+     * OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public BigtableConditionalAsyncBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the Bigtable data client calls, recording into the instance
+     * the supplier returns. Optional; when unset the client records no spans.
+     *
+     * <p>The client records a span for each {@code CheckAndMutateRow} operation and one for its
+     * single attempt.
+     *
+     * <p>The names and attributes of the spans are the client library's, which can change them in
+     * any release. A failure of the instance, such as an exception a {@code SpanProcessor} throws,
+     * is logged and does not fail the client's calls.
+     *
+     * <p>Each function calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public BigtableConditionalAsyncBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Builds the configured async.
      *
      * @return the async
+     * @throws IllegalStateException if OpenTelemetry tracing is enabled in the SQL connector jar,
+     *     whose relocated OpenTelemetry API nothing outside the jar can supply
      */
     public BigtableConditionalAsync<T> build() {
+        BigtableTracing.TRACING.checkAvailable(openTelemetrySupplier);
         return new BigtableConditionalAsync<>(
                 new ConditionalConfig<>(
                         destinationResolver,
@@ -272,6 +316,7 @@ public final class BigtableConditionalAsyncBuilder<T> {
                         serviceAccountKeyFile,
                         BigtableEndpoints.dataOnly(endpoint, emulatorEndpoint),
                         exportClientMetricsToFlink,
-                        exportClientMetricsToCloudMonitoring));
+                        exportClientMetricsToCloudMonitoring,
+                        openTelemetrySupplier));
     }
 }

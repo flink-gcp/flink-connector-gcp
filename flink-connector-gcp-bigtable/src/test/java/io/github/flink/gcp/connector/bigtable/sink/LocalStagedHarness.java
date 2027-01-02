@@ -240,6 +240,7 @@ class LocalStagedHarness implements AutoCloseable {
                 ClientEndpoint.emulator(EmulatorEndpoint.parse(endpoint, "endpoint")),
                 null,
                 true,
+                null,
                 null);
     }
 

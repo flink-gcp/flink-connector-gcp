@@ -26,6 +26,7 @@ import com.google.cloud.bigtable.data.v2.models.Filters;
 import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.protobuf.ByteString;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.CellValueCodec;
@@ -71,7 +72,8 @@ final class BigtableRowDataLookup implements Serializable {
             @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             boolean exportClientMetricsToFlink,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this(
                 schema,
                 projectedFields,
@@ -86,7 +88,8 @@ final class BigtableRowDataLookup implements Serializable {
                         endpoint,
                         emulatorEndpoint,
                         exportClientMetricsToFlink,
-                        exportClientMetricsToCloudMonitoring));
+                        exportClientMetricsToCloudMonitoring,
+                        openTelemetrySupplier));
     }
 
     /** Creates the support around a given seam, which is how the module's tests reach it. */

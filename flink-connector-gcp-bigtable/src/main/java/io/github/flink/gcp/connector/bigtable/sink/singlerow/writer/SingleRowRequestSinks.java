@@ -27,7 +27,9 @@ import io.github.flink.gcp.connector.base.lifecycle.Closers;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -66,6 +68,8 @@ public final class SingleRowRequestSinks {
         // The credential first, so a key file that cannot be read fails with the context untouched.
         CredentialsProvider credentials =
                 BigtableCredentials.loadData(config.getServiceAccountKeyFile());
+        OpenTelemetry openTelemetry =
+                BigtableTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
         // Registered as the writer opens, before any reporter reads its group. Not closed: the
         // group ends with the writer (docs/adr/0186).
         ClientMetrics clientMetrics =
@@ -73,25 +77,28 @@ public final class SingleRowRequestSinks {
                         ? BigtableClientMetrics.register(
                                 context.metricGroup(), operation.getRpcName())
                         : null;
-        return createWriter(config, context, clientFactory(config, credentials, clientMetrics));
+        return createWriter(
+                config, context, clientFactory(config, credentials, clientMetrics, openTelemetry));
     }
 
     /**
      * Builds the production client factory from the sink configuration. Separate so that a test can
-     * see each client-metrics choice reach the client's settings.
+     * see each client-metrics choice and the tracing instance reach the client's settings.
      */
     @VisibleForTesting
     static DefaultSingleRowClientFactory clientFactory(
             SingleRowRequestConfig<?> config,
             @Nullable CredentialsProvider credentials,
-            @Nullable ClientMetrics clientMetrics) {
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry) {
         return new DefaultSingleRowClientFactory(
                 config.getAppProfileId(),
                 config.getRequestOptions(),
                 config.getEndpoint(),
                 credentials,
                 config.isExportClientMetricsToCloudMonitoring(),
-                clientMetrics);
+                clientMetrics,
+                openTelemetry);
     }
 
     /**

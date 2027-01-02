@@ -87,6 +87,8 @@ public final class BigtableChangeStreamDynamicSource
     @Nullable private final Boolean exportClientMetricsToFlink;
 
     @Nullable private final Boolean exportClientMetricsToCloudMonitoring;
+
+    private final boolean openTelemetryTracing;
     @Nullable private final StartPosition startPosition;
     @Nullable private final StartPosition resumeFallback;
     @Nullable private final Instant boundedTimestamp;
@@ -122,6 +124,7 @@ public final class BigtableChangeStreamDynamicSource
         this.adminEndpoint = builder.adminEndpoint;
         this.exportClientMetricsToFlink = builder.exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = builder.exportClientMetricsToCloudMonitoring;
+        this.openTelemetryTracing = builder.openTelemetryTracing;
         this.startPosition = builder.startPosition;
         this.resumeFallback = builder.resumeFallback;
         this.boundedTimestamp = builder.boundedTimestamp;
@@ -319,6 +322,9 @@ public final class BigtableChangeStreamDynamicSource
                 BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING.key(),
                 exportClientMetricsToCloudMonitoring,
                 builder::exportClientMetricsToCloudMonitoring);
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         if (startPosition != null) {
             builder.startPosition(startPosition);
         }
@@ -359,6 +365,7 @@ public final class BigtableChangeStreamDynamicSource
                         .adminEndpoint(adminEndpoint)
                         .exportClientMetricsToFlink(exportClientMetricsToFlink)
                         .exportClientMetricsToCloudMonitoring(exportClientMetricsToCloudMonitoring)
+                        .openTelemetryTracing(openTelemetryTracing)
                         .startPosition(startPosition)
                         .resumeFallback(resumeFallback)
                         .boundedTimestamp(boundedTimestamp)
@@ -411,6 +418,7 @@ public final class BigtableChangeStreamDynamicSource
                 && Objects.equals(
                         exportClientMetricsToCloudMonitoring,
                         that.exportClientMetricsToCloudMonitoring)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(startPosition, that.startPosition)
                 && Objects.equals(resumeFallback, that.resumeFallback)
                 && Objects.equals(boundedTimestamp, that.boundedTimestamp)
@@ -444,6 +452,7 @@ public final class BigtableChangeStreamDynamicSource
                 adminEndpoint,
                 exportClientMetricsToFlink,
                 exportClientMetricsToCloudMonitoring,
+                openTelemetryTracing,
                 startPosition,
                 resumeFallback,
                 boundedTimestamp,
@@ -481,6 +490,7 @@ public final class BigtableChangeStreamDynamicSource
         @Nullable private String adminEndpoint;
         @Nullable private Boolean exportClientMetricsToFlink;
         @Nullable private Boolean exportClientMetricsToCloudMonitoring;
+        private boolean openTelemetryTracing;
         @Nullable private StartPosition startPosition;
         @Nullable private StartPosition resumeFallback;
         @Nullable private Instant boundedTimestamp;
@@ -581,6 +591,17 @@ public final class BigtableChangeStreamDynamicSource
         public Builder exportClientMetricsToCloudMonitoring(
                 @Nullable Boolean exportClientMetricsToCloudMonitoring) {
             this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+            return this;
+        }
+
+        /**
+         * Sets whether the Bigtable clients record OpenTelemetry spans.
+         *
+         * @param openTelemetryTracing whether tracing is on
+         * @return this builder
+         */
+        public Builder openTelemetryTracing(boolean openTelemetryTracing) {
+            this.openTelemetryTracing = openTelemetryTracing;
             return this;
         }
 

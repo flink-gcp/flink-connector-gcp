@@ -50,10 +50,10 @@ class BigtableStagedClientMetricsTest {
 
         DefaultSingleRowClientFactory first =
                 (DefaultSingleRowClientFactory)
-                        sink.clientFactories(null, metrics).create("profile-a");
+                        sink.clientFactories(null, metrics, null).create("profile-a");
         DefaultSingleRowClientFactory second =
                 (DefaultSingleRowClientFactory)
-                        sink.clientFactories(null, metrics).create("profile-b");
+                        sink.clientFactories(null, metrics, null).create("profile-b");
 
         ClientMetricsSettings.assertRecordsOnlyInto(first.settings(TABLE), metrics);
         ClientMetricsSettings.assertRecordsOnlyInto(second.settings(TABLE), metrics);
@@ -70,7 +70,7 @@ class BigtableStagedClientMetricsTest {
     void theFactoriesKeepTheClientsMetricsAsShippedByDefault() throws Exception {
         DefaultSingleRowClientFactory factory =
                 (DefaultSingleRowClientFactory)
-                        sink(true).clientFactories(null, null).create("profile");
+                        sink(true).clientFactories(null, null, null).create("profile");
 
         ClientMetricsSettings.assertAsShipped(factory.settings(TABLE));
         factory.close();

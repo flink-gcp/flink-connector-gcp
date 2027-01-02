@@ -44,6 +44,7 @@ import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableDeliveryGuarantee;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableStagedOptions;
@@ -139,6 +140,7 @@ public class BigtableDynamicTableFactory
                         BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE,
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK,
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING,
+                        BigtableConnectorOptions.OPENTELEMETRY_TRACING_ENABLED,
                         BigtableConnectorOptions.NULL_STRING_LITERAL,
                         BigtableConnectorOptions.DECODE_TRAILING_BYTES,
                         BigtableConnectorOptions.SCAN_MODE,
@@ -249,14 +251,15 @@ public class BigtableDynamicTableFactory
         checkAuthorizedViewWrite(config, writeMode, staged);
         WriteModeOptionChecks.validate(context.getCatalogTable().getOptions(), writeMode, staged);
         BigtableStagedOptions stagedOptions = StagedOptionsMapper.map(config, staged);
-        // After the check that refuses an option outright; see validateEndpoints.
+        // After the checks that refuse an option outright; see validateEndpoints.
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         validateEndpoints(
                 config,
                 WriteModeOptionChecks.usesBatchWriter(writeMode),
                 "a sink with 'sink.write-mode' 'upsert', 'keep-latest' or 'aggregate', which"
                         + " may create or check its table through the Admin API");
         if (writeMode == WriteMode.CONDITIONAL) {
-            return BigtableConditionalDynamicSink.create(context, config);
+            return BigtableConditionalDynamicSink.create(context, config, openTelemetryTracing);
         }
         DataType physicalDataType = context.getPhysicalRowDataType();
         BigtableTableSchema schema =
@@ -284,7 +287,8 @@ public class BigtableDynamicTableFactory
                 config,
                 BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING,
                 sink::exportClientMetricsToCloudMonitoring);
-        return sink.deliveryGuarantee(guarantee)
+        return sink.openTelemetryTracing(openTelemetryTracing)
+                .deliveryGuarantee(guarantee)
                 .stagedOptions(stagedOptions)
                 .lineageTableName(context.getObjectIdentifier().asSummaryString())
                 .schema(schema)
@@ -345,7 +349,8 @@ public class BigtableDynamicTableFactory
             Context context,
             ReadableConfig config,
             DataType physicalDataType,
-            @Nullable DecodingFormat<DeserializationSchema<RowData>> decodingFormat) {
+            @Nullable DecodingFormat<DeserializationSchema<RowData>> decodingFormat,
+            boolean openTelemetryTracing) {
         ChangeStreamChangelogMode changelogMode =
                 config.getOptional(BigtableConnectorOptions.SCAN_CHANGE_STREAM_CHANGELOG_MODE)
                         .orElseThrow(
@@ -437,6 +442,7 @@ public class BigtableDynamicTableFactory
                                                 BigtableConnectorOptions
                                                         .CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING)
                                         .orElse(null))
+                        .openTelemetryTracing(openTelemetryTracing)
                         .startPosition(startPosition)
                         .resumeFallback(resumeFallback)
                         .boundedTimestamp(boundedTimestamp)
@@ -992,7 +998,8 @@ public class BigtableDynamicTableFactory
         validateCredentialsMode(config);
         DataType physicalDataType = context.getPhysicalRowDataType();
         validateSourceModeOptions(context, scanMode);
-        // After the check that refuses an option outright; see validateEndpoints.
+        // After the checks that refuse an option outright; see validateEndpoints.
+        boolean openTelemetryTracing = openTelemetryTracing(config);
         validateEndpoints(
                 config,
                 scanMode == ScanMode.CHANGE_STREAM,
@@ -1000,7 +1007,8 @@ public class BigtableDynamicTableFactory
                         + " stream's retention through the Admin API");
         String materializedViewId = checkReadTarget(config);
         if (scanMode == ScanMode.CHANGE_STREAM) {
-            return createChangeStreamSource(context, config, physicalDataType, decodingFormat);
+            return createChangeStreamSource(
+                    context, config, physicalDataType, decodingFormat, openTelemetryTracing);
         }
         BigtableTableSchema schema =
                 BigtableTableSchema.of((RowType) physicalDataType.getLogicalType());
@@ -1081,10 +1089,30 @@ public class BigtableDynamicTableFactory
                                         BigtableConnectorOptions
                                                 .CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING)
                                 .orElse(null))
+                .openTelemetryTracing(openTelemetryTracing)
                 .parallelism(config.getOptional(FactoryUtil.SOURCE_PARALLELISM).orElse(null))
                 .lookupOptions(BigtableLookupConfig.from(config))
                 .producedDataType(physicalDataType)
                 .build();
+    }
+
+    /**
+     * Reads whether the client's OpenTelemetry tracing is on, refusing it in the SQL connector jar,
+     * where nothing outside the jar can supply the instance the client would record into
+     * (ADR-0214). The builders refuse it too, but under their method's name, and only at
+     * plan-to-runtime translation.
+     */
+    private static boolean openTelemetryTracing(ReadableConfig config) {
+        boolean enabled =
+                config.getOptional(BigtableConnectorOptions.OPENTELEMETRY_TRACING_ENABLED)
+                        .orElse(false);
+        String refusal =
+                BigtableTracing.TRACING.optionRefusal(
+                        enabled, BigtableConnectorOptions.OPENTELEMETRY_TRACING_ENABLED);
+        if (refusal != null) {
+            throw new ValidationException(refusal);
+        }
+        return enabled;
     }
 
     /**

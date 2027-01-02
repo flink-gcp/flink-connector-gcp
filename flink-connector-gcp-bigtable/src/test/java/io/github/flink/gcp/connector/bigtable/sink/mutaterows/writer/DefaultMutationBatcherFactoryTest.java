@@ -254,7 +254,8 @@ class DefaultMutationBatcherFactoryTest {
                 ClientEndpoint.of(null, emulatorEndpoint),
                 null,
                 exportToCloudMonitoring,
-                metrics);
+                metrics,
+                null);
     }
 
     @Test

@@ -19,12 +19,18 @@ package io.github.flink.gcp.connector.bigtable.sink;
 import org.apache.flink.api.connector.sink2.Sink;
 
 import com.google.cloud.bigtable.data.v2.models.RowMutationEntry;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
+import io.github.flink.gcp.connector.bigtable.SpanRecorder;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import javax.annotation.Nullable;
 
 import java.nio.file.Path;
 
@@ -33,7 +39,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Timeout(120)
 class BigtableProductionStagedJobITCase {
+    /** Read by the supplier in the committer, which runs in this JVM. */
+    private static SpanRecorder spans;
+
     @TempDir Path directory;
+
+    private static OpenTelemetry openTelemetry() {
+        return spans.openTelemetry();
+    }
 
     @ParameterizedTest
     @ValueSource(ints = {1, 3})
@@ -65,6 +78,53 @@ class BigtableProductionStagedJobITCase {
                     assertThat(service.probe.deduplicated).isEqualTo(24);
                 }
             }
+        }
+    }
+
+    /**
+     * The committer records its calls inside a job, and a processor that throws as each attempt
+     * starts, which without the isolation fails the call (ADR-0230), fails neither a commit nor the
+     * savepoint that waits for it.
+     */
+    @ParameterizedTest
+    @EnumSource(
+            value = SpanRecorder.Fault.class,
+            names = {"NONE", "ATTEMPT_START"})
+    void theCommitterRecordsItsCallsWhetherOrNotTheInstanceFails(SpanRecorder.Fault fault)
+            throws Exception {
+        try (var recorder = new SpanRecorder(fault);
+                var service = new StagedRpcTestService();
+                var run = ProductionRecoveryJob.newRun(TableDestination.of("p", "i", "t"))) {
+            spans = recorder;
+            try (var job =
+                    new LocalStagedJob(
+                            run,
+                            directory,
+                            true,
+                            false,
+                            2,
+                            24,
+                            LocalStagedJob.HELD_INTERVAL_MILLIS,
+                            true,
+                            null,
+                            false,
+                            sink(run, service, BigtableProductionStagedJobITCase::openTelemetry))) {
+                job.awaitAdmissions(24);
+                assertThat(recorder.started()).as("staging makes no call").isZero();
+                job.savepoint(directory.resolve("stop"), true);
+            }
+
+            assertThat(applied(service)).isEqualTo(24);
+            if (fault == SpanRecorder.Fault.NONE) {
+                recorder.awaitAllEnded();
+                assertThat(recorder.attempts())
+                        .hasSizeGreaterThanOrEqualTo(24)
+                        .containsOnly("Bigtable/CheckAndMutateRow/attempt");
+            } else {
+                assertThat(recorder.thrown()).isGreaterThanOrEqualTo(24);
+            }
+        } finally {
+            spans = null;
         }
     }
 
@@ -151,8 +211,26 @@ class BigtableProductionStagedJobITCase {
             String restore,
             boolean restart)
             throws Exception {
+        return new LocalStagedJob(
+                run,
+                directory,
+                true,
+                false,
+                parallelism,
+                24,
+                interval,
+                true,
+                restore,
+                restart,
+                sink(run, service, null));
+    }
+
+    private static Sink<Long> sink(
+            LocalStagedHarness run,
+            StagedRpcTestService service,
+            @Nullable OpenTelemetrySupplier tracing) {
         String runId = run.id;
-        Sink<Long> sink =
+        BigtableSinkBuilder<Long> builder =
                 BigtableSink.<Long>builder()
                         .table(TableDestination.of("p", "i", "t"))
                         .emulatorEndpoint("127.0.0.1:" + service.server.getPort())
@@ -172,20 +250,11 @@ class BigtableProductionStagedJobITCase {
                                             input.row(),
                                             com.google.cloud.bigtable.data.v2.models.Mutation
                                                     .fromProtoUnsafe(input.mutations()));
-                                })
-                        .build();
-        return new LocalStagedJob(
-                run,
-                directory,
-                true,
-                false,
-                parallelism,
-                24,
-                interval,
-                true,
-                restore,
-                restart,
-                sink);
+                                });
+        if (tracing != null) {
+            builder.enableOpenTelemetryTracing(tracing);
+        }
+        return builder.build();
     }
 
     private static long totalSum(StagedRpcTestService service) {

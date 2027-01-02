@@ -238,6 +238,7 @@ class BigtableRequestFunctionJobITCase extends AbstractBigtableEmulatorITCase {
                             EmulatorEndpoint.parse(emulatorEndpoint, "emulatorEndpoint")),
                     false,
                     true,
+                    null,
                     RowOperation.READ_MODIFY_WRITE_ROW);
             this.table = table;
         }

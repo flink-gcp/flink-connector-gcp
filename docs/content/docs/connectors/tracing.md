@@ -41,9 +41,10 @@ It is turned on for one source, sink or dead-letter queue at a time, and never f
 | [Spanner sources and sink]({{< relref "docs/connectors/datastream/spanner" >}}#opentelemetry-tracing) | `enableOpenTelemetryTracing()` | `opentelemetry-tracing.enabled` |
 | [Firestore source and sink, Native mode]({{< relref "docs/connectors/datastream/firestore" >}}#opentelemetry-tracing) | `enableOpenTelemetryTracing()` | `opentelemetry-tracing.enabled` |
 | [Firestore source and sink, Datastore mode]({{< relref "docs/connectors/datastream/firestore" >}}#opentelemetry-tracing-in-datastore-mode) | `enableOpenTelemetryTracing()` | `opentelemetry-tracing.enabled` |
-| [Bigtable]({{< relref "docs/connectors/datastream/bigtable" >}}#opentelemetry-tracing) | None | None |
+| [Bigtable sources, sinks and async helpers]({{< relref "docs/connectors/datastream/bigtable" >}}#opentelemetry-tracing) | `enableOpenTelemetryTracing()` | `opentelemetry-tracing.enabled` |
 
 A table's `opentelemetry-tracing.enabled` covers every direction the table is used in, its lookup joins included.
+The [Bigtable SQL functions]({{< relref "docs/connectors/table/bigtable-functions" >}}), which have no `WITH` clause, take `opentelemetry-tracing.enabled` among their own settings.
 A BigQuery table has one setting per direction, because its sink and its query run in different Flink processes.
 
 ## Which calls are traced
@@ -59,7 +60,7 @@ A BigQuery table has one setting per direction, because its sink and its query r
 | Spanner sources and sink | Batch writes, reads, queries including a Change Streams partition's, lookups, and `FULL` cache loads | TaskManager | Read planning and Change Streams coordination on the JobManager, and the calls that partition a `FULL` cache load |
 | Firestore, Native mode | Batch writes, page reads, lookups, and `FULL` cache loads | TaskManager | Read planning on the JobManager |
 | Firestore, Datastore mode | Commits, id allocations, page reads, lookups, and `FULL` cache loads | TaskManager | Read planning on the JobManager |
-| Bigtable | Nothing | | Every call; its [client-library metrics]({{< relref "docs/connectors/datastream/bigtable" >}}#client-library-metrics) report operations and latencies instead |
+| Bigtable | Mutation batches, conditional and read-modify-write requests, scans, Change Streams reads, lookups, and `FULL` cache loads | TaskManager | Read planning and Change Streams coordination on the JobManager, and every Admin API call |
 
 The BigQuery, Spanner and Bigtable catalogs are not traced.
 
@@ -67,7 +68,7 @@ The table covers what the connectors' settings turn on.
 The Spanner client library can also export spans to Cloud Trace by itself, from clients the connector does not trace, when the environment sets `SPANNER_ENABLE_BUILTIN_TRACING=true`; the [Spanner page]({{< relref "docs/connectors/datastream/spanner" >}}#the-spans-the-client-records) describes when that applies.
 
 A dead-letter queue has a switch of its own because it can serve the sink of any connector here.
-Turning on the sink's tracing does not trace its dead letters, and a Bigtable sink's dead letters can be traced although its writes cannot.
+Turning on the sink's tracing does not trace its dead letters.
 
 The connectors start no spans of their own; every span these settings turn on comes from a client library.
 An OpenTelemetry Java agent can also instrument the gRPC and HTTP calls beneath the client libraries by itself, which the connectors' settings do not govern.

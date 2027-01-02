@@ -72,7 +72,8 @@ public final class BigtableReadModifyWriteSink<T>
                         config.serviceAccountKeyFile,
                         config.endpoint,
                         config.exportClientMetricsToFlink,
-                        config.exportClientMetricsToCloudMonitoring),
+                        config.exportClientMetricsToCloudMonitoring,
+                        config.openTelemetrySupplier),
                 null);
     }
 

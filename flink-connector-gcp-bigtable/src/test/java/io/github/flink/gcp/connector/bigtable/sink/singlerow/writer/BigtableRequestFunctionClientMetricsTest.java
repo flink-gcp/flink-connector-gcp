@@ -18,8 +18,11 @@ package io.github.flink.gcp.connector.bigtable.sink.singlerow.writer;
 
 import org.apache.flink.metrics.testutils.MetricListener;
 
+import com.google.api.gax.tracing.BaseApiTracerFactory;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.ClientMetricsSettings;
+import io.github.flink.gcp.connector.bigtable.SpanRecorder;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
@@ -27,9 +30,14 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Pins what an async request function registers when it builds its production client factory. */
+/**
+ * Pins what an async request function registers, and which tracing supplier it resolves, when it
+ * builds its production client factory.
+ */
 class BigtableRequestFunctionClientMetricsTest {
 
     private static final TableDestination TABLE = TableDestination.of("p", "i", "orders");
@@ -71,12 +79,48 @@ class BigtableRequestFunctionClientMetricsTest {
         monitoringOnly.close();
     }
 
+    @Test
+    void resolvesTheTracingSupplierOnceAndHandsItsInstanceToTheClient() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        try (SpanRecorder spans = new SpanRecorder()) {
+            Function function =
+                    new Function(
+                            false,
+                            true,
+                            () -> {
+                                calls.incrementAndGet();
+                                return spans.openTelemetry();
+                            });
+
+            DefaultSingleRowClientFactory traced =
+                    function.clientFactory(new MetricListener().getMetricGroup());
+
+            assertThat(calls).hasValue(1);
+            assertThat(traced.settings(TABLE).getStubSettings().getTracerFactory())
+                    .isNotSameAs(BaseApiTracerFactory.getInstance());
+            traced.close();
+        }
+
+        DefaultSingleRowClientFactory untraced =
+                new Function(false, true).clientFactory(new MetricListener().getMetricGroup());
+        assertThat(untraced.settings(TABLE).getStubSettings().getTracerFactory())
+                .isSameAs(BaseApiTracerFactory.getInstance());
+        untraced.close();
+    }
+
     /** The production constructor's subclass; it never handles an input here. */
     private static final class Function extends BigtableRequestFunction<String, Object, String> {
 
         private static final long serialVersionUID = 1L;
 
         private Function(boolean exportToFlink, boolean exportToCloudMonitoring) {
+            this(exportToFlink, exportToCloudMonitoring, null);
+        }
+
+        private Function(
+                boolean exportToFlink,
+                boolean exportToCloudMonitoring,
+                @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
             super(
                     null,
                     null,
@@ -86,6 +130,7 @@ class BigtableRequestFunctionClientMetricsTest {
                     ClientEndpoint.serviceDefault(),
                     exportToFlink,
                     exportToCloudMonitoring,
+                    openTelemetrySupplier,
                     RowOperation.READ_MODIFY_WRITE_ROW);
         }
 

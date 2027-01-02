@@ -39,6 +39,7 @@ import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableWriterOptions;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -116,6 +117,12 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
     @Nullable private transient ClientMetrics clientMetrics;
 
     /**
+     * The instance every client records its OpenTelemetry spans into, or {@code null} when tracing
+     * is off. Transient: the owning component resolves it where it runs.
+     */
+    @Nullable private transient OpenTelemetry openTelemetry;
+
+    /**
      * The clients built so far, one per (project, instance), in creation order so a close reports
      * the first failure of a deterministic sequence.
      *
@@ -149,7 +156,7 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
             BigtableWriterOptions writerOptions,
             ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride) {
-        this(appProfileId, null, writerOptions, endpoint, credentialsOverride, true, null);
+        this(appProfileId, null, writerOptions, endpoint, credentialsOverride, true, null, null);
     }
 
     /**
@@ -168,6 +175,8 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
      *     Monitoring export
      * @param clientMetrics the client metrics every client records into, closed by {@link
      *     #close()}, or {@code null} to export nothing to Flink
+     * @param openTelemetry the instance every client records its OpenTelemetry spans into, or
+     *     {@code null} when tracing is off
      */
     public DefaultMutationBatcherFactory(
             @Nullable String appProfileId,
@@ -176,7 +185,8 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
             ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride,
             boolean exportClientMetricsToCloudMonitoring,
-            @Nullable ClientMetrics clientMetrics) {
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry) {
         this.appProfileId = appProfileId;
         this.authorizedViewId = authorizedViewId;
         this.writerOptions = writerOptions;
@@ -184,6 +194,7 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
         this.credentialsOverride = credentialsOverride;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.clientMetrics = clientMetrics;
+        this.openTelemetry = openTelemetry;
     }
 
     @Override
@@ -398,6 +409,7 @@ public class DefaultMutationBatcherFactory implements MutationBatcherFactory {
         applyBatchThresholds(settings);
         BigtableDataClients.applyClientMetrics(
                 settings, clientMetrics, exportClientMetricsToCloudMonitoring);
+        BigtableDataClients.applyTracing(settings, openTelemetry);
         return settings;
     }
 

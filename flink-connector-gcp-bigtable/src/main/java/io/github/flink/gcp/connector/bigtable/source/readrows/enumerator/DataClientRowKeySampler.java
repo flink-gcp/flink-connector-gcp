@@ -168,7 +168,8 @@ public final class DataClientRowKeySampler implements RowKeySampler {
 
     private BigtableDataSettings.Builder probeSettingsBuilder(
             BigtableReadTarget target, @Nullable String profile) {
-        return ProfileEndpointChecks.probeSettings(target, profile, endpoint, credentials);
+        // Untraced, as every call on the JobManager is.
+        return ProfileEndpointChecks.probeSettings(target, profile, endpoint, credentials, null);
     }
 
     @Override

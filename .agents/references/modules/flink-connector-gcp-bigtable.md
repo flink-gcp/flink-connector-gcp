@@ -440,19 +440,29 @@ or the explicit -1 server-time sentinel. Empty deletion intervals must not becom
   unset one through `BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_*`, which the builders
   start from too. Never write a literal `true`/`false` default for either. The seams' `useClientMetrics` is defaulted, unlike `useCredentials`.
 
-## OpenTelemetry tracing (`docs/adr/0225`, #2459)
+## OpenTelemetry tracing (`docs/adr/0230`, on ADR-0214's supplier and ADR-0224's owners, #2576)
 
-- **No component sets a tracer factory on a data client, and no builder or Table option offers
-  tracing.** The client drops the context gax gives a factory set on `stubSettings()` (ADR-0225
-  § Context; googleapis/google-cloud-java#15653, tracked by #2577), so a plain
-  `OpenTelemetryTracingFactory` records nothing.
-- `BigtableTracingFactoryITCase` holds that premise. When its plain-factory case fails on a
-  `libraries-bom` bump, the client has started recording: supersede ADR-0225 with a new ADR offering
-  an option over the plain factory, checking the session path too, rather than adjusting the test.
-  When a bump removes or changes `ApiTracerContext` or `LibraryMetadata` (both `@InternalApi`), which
-  the test's control case builds, fix or drop that case and note the change on #2576.
-- The hand-built route is #2576's design; never add it as a side change. Never derive `rpc.method`
-  from the client's span name: `ReadRow` names a call on the `ReadRows` RPC.
+- **Set tracing on a data client only through `BigtableDataClients.applyTracing`.** It sets
+  `BigtableTracing.tracerFactory`: gax's `OpenTelemetryTracingFactory`, given the context the client
+  drops (googleapis/google-cloud-java#15653), inside `IsolatedTracerFactory`. Never set a bare
+  factory: the client isolates no tracer, and one that throws as a `MutateRows` attempt starts
+  leaves the batch's futures incomplete for good.
+- `IsolatedTracerFactory` and its tracer declare every method of gax's interfaces.
+  `IsolatedTracerFactoryTest` fails when a `libraries-bom` bump adds one; declare and guard it there.
+- Every TaskManager-side owner of a data client resolves `BigtableTracing.TRACING` once as it
+  starts: `createWriter`, `createCommitter`, `createReader`, a function's or lookup's `open`, and the
+  `FULL` cache format's `configure`. Hand the instance on to the owner's `ProfileEndpointChecks`
+  call too. Never resolve it in an enumerator, a coordinator, an admin client or the catalog.
+- When `BigtableTracingFactoryITCase`'s plain-factory case fails on a bump, the client gives the
+  factory its context: re-examine `BigtableTracing`'s hand-built one on both the classic and the
+  session path (#2577). When `BigtableTracingTest`'s unwrapped control fails, the client may have
+  started to isolate tracers; re-measure every throw point before touching the wrapper.
+- `BigtableTracingRealGcpITCase` forces only a point read onto the client's session path, because the
+  service refused conditional and read-modify-write requests there on 2027-01-02. It logs the path
+  the service chose for the others. When that log shows them on the session path, force them too and
+  drop the "offline only" statements in the DataStream page and ADR-0230.
+- Never derive `rpc.method` from the client's span name: `ReadRow` names a call on the `ReadRows`
+  RPC.
 
 ## Authorized views (`docs/adr/0217`, #1997)
 

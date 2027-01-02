@@ -33,6 +33,7 @@ import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.conditional.ConditionalMutation;
 import io.github.flink.gcp.connector.bigtable.sink.conditional.ConditionalRequest;
@@ -68,6 +69,7 @@ final class SqlWriteTemplate implements Serializable {
     final BigtableRequestOptions options;
     final boolean exportClientMetricsToFlink;
     final boolean exportClientMetricsToCloudMonitoring;
+    final boolean openTelemetryTracing;
     private final CellValueCodec.FieldEncoder keyEncoder;
     private final SqlFilterTemplate predicate;
     private final List<SqlMutationTemplate> then;
@@ -85,6 +87,7 @@ final class SqlWriteTemplate implements Serializable {
             BigtableRequestOptions options,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring,
+            boolean openTelemetryTracing,
             CellValueCodec.FieldEncoder keyEncoder,
             SqlFilterTemplate predicate,
             List<SqlMutationTemplate> then,
@@ -99,6 +102,7 @@ final class SqlWriteTemplate implements Serializable {
         this.options = options;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.openTelemetryTracing = openTelemetryTracing;
         this.keyEncoder = keyEncoder;
         this.predicate = predicate;
         this.then = List.copyOf(then);
@@ -157,6 +161,7 @@ final class SqlWriteTemplate implements Serializable {
         if (serviceEndpoint != null && emulatorEndpoint != null) {
             throw settings.error("endpoint", "cannot be combined with emulator-endpoint");
         }
+        boolean openTelemetryTracing = tracing(settings);
         ClientEndpoint endpoint =
                 ClientEndpoint.of(
                         serviceEndpoint == null
@@ -241,6 +246,7 @@ final class SqlWriteTemplate implements Serializable {
                 options,
                 exportClientMetricsToFlink,
                 exportClientMetricsToCloudMonitoring,
+                openTelemetryTracing,
                 CellValueCodec.encoder(argumentTypes.get(1).getLogicalType()),
                 predicate,
                 then,
@@ -278,6 +284,22 @@ final class SqlWriteTemplate implements Serializable {
                 raw ->
                         Configuration.fromMap(Map.of(property, raw))
                                 .get(ConfigOptions.key(property).booleanType().noDefaultValue()));
+    }
+
+    /**
+     * Reads the tracing setting, refusing it in the SQL connector jar as the table factory does.
+     */
+    private static boolean tracing(SqlSettingMap settings) {
+        String property = "opentelemetry-tracing.enabled";
+        boolean enabled = flag(settings, property, false);
+        String refusal =
+                BigtableTracing.TRACING.optionRefusal(
+                        enabled,
+                        ConfigOptions.key(settings.key(property)).booleanType().noDefaultValue());
+        if (refusal != null) {
+            throw new ValidationException(refusal);
+        }
+        return enabled;
     }
 
     private static List<SqlSettingMap> bounded(SqlSettingMap settings, String property) {

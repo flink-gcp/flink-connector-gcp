@@ -46,6 +46,7 @@ import com.google.cloud.bigtable.data.v2.models.Range.ByteStringRange;
 import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.table.LookupKeyFilter;
 import io.github.flink.gcp.connector.base.table.OptionSetters;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
@@ -123,6 +124,8 @@ public final class BigtableDynamicSource
     @Nullable private final Boolean exportClientMetricsToFlink;
 
     @Nullable private final Boolean exportClientMetricsToCloudMonitoring;
+
+    private final boolean openTelemetryTracing;
     @Nullable private final Integer parallelism;
     private final BigtableLookupConfig lookupOptions;
 
@@ -152,6 +155,7 @@ public final class BigtableDynamicSource
         this.emulatorEndpoint = builder.emulatorEndpoint;
         this.exportClientMetricsToFlink = builder.exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = builder.exportClientMetricsToCloudMonitoring;
+        this.openTelemetryTracing = builder.openTelemetryTracing;
         this.parallelism = builder.parallelism;
         this.lookupOptions =
                 Preconditions.checkNotNull(builder.lookupOptions, "lookupOptions must not be null");
@@ -264,6 +268,9 @@ public final class BigtableDynamicSource
                 BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING.key(),
                 exportClientMetricsToCloudMonitoring,
                 builder::exportClientMetricsToCloudMonitoring);
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         BigtableScanSource<RowData> source = (BigtableScanSource<RowData>) builder.build();
         if (lineageTableName != null) {
             source = source.withTableLineage(lineageTableName);
@@ -296,7 +303,8 @@ public final class BigtableDynamicSource
                                     endpoint,
                                     emulatorEndpoint,
                                     null,
-                                    lookupExportsToCloudMonitoring()),
+                                    lookupExportsToCloudMonitoring(),
+                                    lookupTracing()),
                             1),
                     lookupOptions.createFullReloadTrigger());
         }
@@ -317,6 +325,7 @@ public final class BigtableDynamicSource
                                     emulatorEndpoint,
                                     lookupExportsToFlink(),
                                     lookupExportsToCloudMonitoring(),
+                                    lookupTracing(),
                                     lookupOptions.getMaxRetries()));
             return lookupOptions.getCacheType() == LookupCacheType.PARTIAL
                     ? PartialCachingAsyncLookupProvider.of(
@@ -339,6 +348,7 @@ public final class BigtableDynamicSource
                                 emulatorEndpoint,
                                 lookupExportsToFlink(),
                                 lookupExportsToCloudMonitoring(),
+                                lookupTracing(),
                                 lookupOptions.getMaxRetries()));
         return lookupOptions.getCacheType() == LookupCacheType.PARTIAL
                 ? PartialCachingLookupProvider.of(
@@ -354,6 +364,12 @@ public final class BigtableDynamicSource
         return exportClientMetricsToFlink != null
                 ? exportClientMetricsToFlink
                 : BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_FLINK;
+    }
+
+    /** The tracing choice for a lookup, as its runtime takes it. */
+    @Nullable
+    private OpenTelemetrySupplier lookupTracing() {
+        return openTelemetryTracing ? OpenTelemetrySupplier.global() : null;
     }
 
     /** The Cloud Monitoring choice for a lookup, resolved as {@link #lookupExportsToFlink()} is. */
@@ -491,6 +507,7 @@ public final class BigtableDynamicSource
                 .emulatorEndpoint(emulatorEndpoint)
                 .exportClientMetricsToFlink(exportClientMetricsToFlink)
                 .exportClientMetricsToCloudMonitoring(exportClientMetricsToCloudMonitoring)
+                .openTelemetryTracing(openTelemetryTracing)
                 .parallelism(parallelism)
                 .lookupOptions(lookupOptions)
                 .producedDataType(producedDataType)
@@ -532,6 +549,7 @@ public final class BigtableDynamicSource
                 && Objects.equals(
                         exportClientMetricsToCloudMonitoring,
                         that.exportClientMetricsToCloudMonitoring)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && Objects.equals(parallelism, that.parallelism)
                 && lookupOptions.equals(that.lookupOptions)
                 && producedDataType.equals(that.producedDataType)
@@ -559,6 +577,7 @@ public final class BigtableDynamicSource
                 emulatorEndpoint,
                 exportClientMetricsToFlink,
                 exportClientMetricsToCloudMonitoring,
+                openTelemetryTracing,
                 parallelism,
                 lookupOptions,
                 producedDataType,
@@ -585,6 +604,7 @@ public final class BigtableDynamicSource
         @Nullable private String emulatorEndpoint;
         @Nullable private Boolean exportClientMetricsToFlink;
         @Nullable private Boolean exportClientMetricsToCloudMonitoring;
+        private boolean openTelemetryTracing;
         @Nullable private Integer parallelism;
         private BigtableLookupConfig lookupOptions;
         private DataType producedDataType;
@@ -751,6 +771,17 @@ public final class BigtableDynamicSource
         public Builder exportClientMetricsToCloudMonitoring(
                 @Nullable Boolean exportClientMetricsToCloudMonitoring) {
             this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+            return this;
+        }
+
+        /**
+         * Sets whether the Bigtable clients record OpenTelemetry spans.
+         *
+         * @param openTelemetryTracing whether tracing is on
+         * @return this builder
+         */
+        public Builder openTelemetryTracing(boolean openTelemetryTracing) {
+            this.openTelemetryTracing = openTelemetryTracing;
             return this;
         }
 

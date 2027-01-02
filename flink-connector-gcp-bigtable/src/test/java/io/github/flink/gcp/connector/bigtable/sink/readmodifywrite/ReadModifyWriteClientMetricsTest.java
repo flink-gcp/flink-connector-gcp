@@ -25,11 +25,13 @@ import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.testutils.StubWriterInitContext;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Pins the RPC method the readmodifywrite sink and async helper register, and that the async
@@ -98,6 +100,24 @@ class ReadModifyWriteClientMetricsTest {
                 .isEqualTo(BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_CLOUD_MONITORING);
     }
 
+    @Test
+    void theAsyncHelperResolvesItsTracingSupplierWhenItsFunctionOpens() {
+        // A no-op instance is refused where the supplier is resolved, so the refusal shows that
+        // the builder's supplier reached the function.
+        ReadModifyWriteFunction<String> function =
+                BigtableReadModifyWriteAsync.<String>builder()
+                        .table(TABLE)
+                        .serializer((input, ignored) -> null)
+                        .emulatorEndpoint(ENDPOINT)
+                        .enableOpenTelemetryTracing(OpenTelemetry::noop)
+                        .build()
+                        .function();
+
+        assertThatThrownBy(() -> function.openWithMetrics(new MetricListener().getMetricGroup()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("no-op tracer provider");
+    }
+
     private static boolean registeredByFunction(
             boolean exportToFlink, boolean exportToCloudMonitoring) throws Exception {
         MetricListener listener = new MetricListener();
@@ -117,7 +137,8 @@ class ReadModifyWriteClientMetricsTest {
                                 null,
                                 ClientEndpoint.emulator(ENDPOINT),
                                 exportToFlink,
-                                exportToCloudMonitoring));
+                                exportToCloudMonitoring,
+                                null));
         function.openWithMetrics(listener.getMetricGroup());
         function.close();
         return listener.getCounter("rpcMethod", "ReadModifyWriteRow", "operations").isPresent();

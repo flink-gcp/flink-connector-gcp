@@ -95,8 +95,8 @@ limitations under the License.
         <dependency>
             <!-- base.metrics's OpenTelemetry API, which base declares optional so that only an
                  adopting connector carries it (ADR-0186), and the type BigtableDataClients hands to
-                 the client's metrics provider. Version managed by the root opentelemetry-bom import;
-                 the client brings it already. -->
+                 the client's metrics provider and its tracer factory (ADR-0230). Version managed by
+                 the root opentelemetry-bom import; the client brings it already. -->
             <groupId>io.opentelemetry</groupId>
             <artifactId>opentelemetry-api</artifactId>
         </dependency>

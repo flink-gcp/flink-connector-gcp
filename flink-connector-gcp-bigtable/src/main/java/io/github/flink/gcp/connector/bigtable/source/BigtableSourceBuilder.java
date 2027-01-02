@@ -28,10 +28,12 @@ import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.BigtableTargets;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.readrows.BigtableScanEnumeratorState;
@@ -81,6 +83,7 @@ public class BigtableSourceBuilder<T> {
     private @Nullable RowStreamOpener opener;
     private int maxRowsPerFetch = DEFAULT_MAX_ROWS_PER_FETCH;
     private long maxBytesPerFetch = DEFAULT_MAX_BYTES_PER_FETCH;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
     private boolean exportClientMetricsToFlink =
             BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_FLINK;
     private boolean exportClientMetricsToCloudMonitoring =
@@ -405,6 +408,44 @@ public class BigtableSourceBuilder<T> {
     }
 
     /**
+     * Enables OpenTelemetry tracing of the readers' Bigtable data client calls, recording into the
+     * global OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public BigtableSourceBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the readers' Bigtable data client calls, recording into the
+     * instance the supplier returns. Optional; when unset the client records no spans.
+     *
+     * <p>The client records a span for each operation and one for each attempt of it, a retry
+     * included, for every {@code ReadRows} stream a reader opens. Planning is not traced: the
+     * enumerator samples row keys on the JobManager, where the instance the job configures for its
+     * TaskManagers need not exist.
+     *
+     * <p>The names and attributes of the spans are the client library's, which can change them in
+     * any release. A failure of the instance, such as an exception a {@code SpanProcessor} throws,
+     * is logged and does not fail the client's calls.
+     *
+     * <p>Each reader calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider. The enumerator never calls it.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public BigtableSourceBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
+        return this;
+    }
+
+    /**
      * Replaces the factory the source mints the enumerator's sampler from. For tests that must not
      * reach a service.
      */
@@ -466,8 +507,9 @@ public class BigtableSourceBuilder<T> {
      * Builds the source.
      *
      * @return the source
-     * @throws IllegalStateException if a required option was not set, or if a materialized view was
-     *     set beside a table or an authorized view
+     * @throws IllegalStateException if a required option was not set, if a materialized view was
+     *     set beside a table or an authorized view, or if OpenTelemetry tracing is enabled in the
+     *     SQL connector jar, whose relocated OpenTelemetry API nothing outside the jar can supply
      * @throws IllegalArgumentException if a configured range is empty, or if the filter is larger
      *     than the service accepts
      */
@@ -499,6 +541,7 @@ public class BigtableSourceBuilder<T> {
                         + " the two settings.");
         ClientEndpoint dataEndpoint = BigtableEndpoints.dataOnly(endpoint, emulatorEndpoint);
         checkFilterFits(target);
+        BigtableTracing.TRACING.checkAvailable(openTelemetrySupplier);
         return new BigtableScanSource<>(
                 new BigtableSourceConfig<>(
                         target,
@@ -518,7 +561,8 @@ public class BigtableSourceBuilder<T> {
                                         exportClientMetricsToCloudMonitoring),
                         maxRowsPerFetch,
                         maxBytesPerFetch,
-                        exportClientMetricsToFlink));
+                        exportClientMetricsToFlink,
+                        openTelemetrySupplier));
     }
 
     /**
