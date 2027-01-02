@@ -144,6 +144,40 @@ class BigQuerySourceReaderTest {
     }
 
     @Test
+    void aRestoredReaderEmitsOnlyWhatIsLeftOfTheStreamRowLimit() throws Exception {
+        // The checkpointed offset is the whole of the limit's state.
+        TestReaderMetrics metrics = new TestReaderMetrics();
+        CollectingReaderOutput<String> first = new CollectingReaderOutput<>();
+        List<ReadStreamSplit> checkpoint;
+        try (BigQuerySourceReader<String> reader =
+                reader(new FakeSourceReaderContext(metrics.metricGroup()), metrics, 7)) {
+            reader.addSplits(Collections.singletonList(split(0)));
+            reader.start();
+            pollUntil(reader, first, 4);
+            checkpoint = reader.snapshotState(1L);
+        }
+
+        TestReaderMetrics restoredMetrics = new TestReaderMetrics();
+        FakeSourceReaderContext context =
+                new FakeSourceReaderContext(restoredMetrics.metricGroup());
+        CollectingReaderOutput<String> second = new CollectingReaderOutput<>();
+        try (BigQuerySourceReader<String> restored = reader(context, restoredMetrics, 7)) {
+            restored.addSplits(checkpoint);
+            restored.start();
+            Awaits.await(
+                    "the restored split to finish",
+                    TIMEOUT,
+                    () -> {
+                        poll(restored, second);
+                        return context.splitRequests() >= 1;
+                    });
+        }
+
+        assertThat(first.records()).containsExactly("row-0", "row-1", "row-2", "row-3");
+        assertThat(second.records()).containsExactly("row-4", "row-5", "row-6");
+    }
+
+    @Test
     void closesTheOpenerOnceAfterItsSplitReaderIsDown() throws Exception {
         // A split has to have been read, or no split reader is ever built and this would pass even
         // if the split reader closed the opener it shares with the others.
@@ -166,10 +200,17 @@ class BigQuerySourceReaderTest {
 
     private BigQuerySourceReader<String> reader(
             FakeSourceReaderContext context, TestReaderMetrics metrics) {
+        return reader(context, metrics, BigQuerySplitReader.NO_STREAM_ROW_LIMIT);
+    }
+
+    private BigQuerySourceReader<String> reader(
+            FakeSourceReaderContext context, TestReaderMetrics metrics, long streamRowLimit) {
         ScriptedRowStreamOpener opener =
                 ScriptedRowStreamOpener.singleStream(openerId, STREAM, ROW_COUNT, 3);
         Supplier<SplitReader<GenericRecord, ReadStreamSplit>> splitReaderSupplier =
-                () -> new BigQuerySplitReader(opener, 2, Long.MAX_VALUE, null, metrics.metrics());
+                () ->
+                        new BigQuerySplitReader(
+                                opener, 2, Long.MAX_VALUE, streamRowLimit, null, metrics.metrics());
         return new BigQuerySourceReader<>(
                 splitReaderSupplier,
                 new BigQueryRecordEmitter<>(nameDeserializer(), metrics.metrics()),

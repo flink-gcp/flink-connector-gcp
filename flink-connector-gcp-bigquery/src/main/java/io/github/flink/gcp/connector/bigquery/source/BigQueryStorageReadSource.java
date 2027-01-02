@@ -17,6 +17,7 @@
 package io.github.flink.gcp.connector.bigquery.source;
 
 import org.apache.flink.annotation.Internal;
+import org.apache.flink.annotation.VisibleForTesting;
 import org.apache.flink.api.common.serialization.DeserializationSchema;
 import org.apache.flink.api.common.typeinfo.TypeInformation;
 import org.apache.flink.api.connector.source.Boundedness;
@@ -31,6 +32,7 @@ import org.apache.flink.core.io.SimpleVersionedSerializer;
 import org.apache.flink.metrics.MetricGroup;
 import org.apache.flink.streaming.api.lineage.LineageVertexProvider;
 import org.apache.flink.streaming.api.lineage.SourceLineageVertex;
+import org.apache.flink.util.Preconditions;
 import org.apache.flink.util.UserCodeClassLoader;
 
 import io.github.flink.gcp.connector.base.lifecycle.Closers;
@@ -76,6 +78,7 @@ public class BigQueryStorageReadSource<T>
 
     private final BigQuerySourceConfig<T> config;
     private final LineageMetadata lineage;
+    private final long streamRowLimit;
 
     /**
      * Creates the source.
@@ -83,18 +86,47 @@ public class BigQueryStorageReadSource<T>
      * @param config the source configuration
      */
     public BigQueryStorageReadSource(BigQuerySourceConfig<T> config) {
-        this(config, null);
+        this(config, LineageMetadata.of(null), BigQuerySplitReader.NO_STREAM_ROW_LIMIT);
     }
 
     private BigQueryStorageReadSource(
-            BigQuerySourceConfig<T> config, @Nullable String lineageTableName) {
+            BigQuerySourceConfig<T> config, LineageMetadata lineage, long streamRowLimit) {
         this.config = config;
-        this.lineage = LineageMetadata.of(lineageTableName);
+        this.lineage = lineage;
+        this.streamRowLimit = streamRowLimit;
     }
 
     /** Returns a copy carrying the SQL catalog identity for the internal Table adapter. */
     public BigQueryStorageReadSource<T> withTableLineage(String logicalName) {
-        return new BigQueryStorageReadSource<>(config, Objects.requireNonNull(logicalName));
+        return new BigQueryStorageReadSource<>(
+                config, LineageMetadata.of(Objects.requireNonNull(logicalName)), streamRowLimit);
+    }
+
+    /**
+     * Returns a copy whose readers stop each read stream after the given number of rows, for a
+     * limit the {@code bigquery} table's planner pushes.
+     *
+     * <p>It bounds a stream, not the source: a Storage Read session has no row limit, so the caller
+     * caps the stream count where it wants one bound over the whole read. It is held here rather
+     * than on the {@link #getConfig() configuration} so that a full cache's load, which is built
+     * from the configuration, cannot receive one.
+     *
+     * @param rows the most rows to read from one stream
+     * @return the limited copy
+     */
+    public BigQueryStorageReadSource<T> withStreamRowLimit(long rows) {
+        Preconditions.checkArgument(rows >= 0, "rows must not be negative: %s", rows);
+        return new BigQueryStorageReadSource<>(config, lineage, rows);
+    }
+
+    /**
+     * Returns the most rows a reader takes from one stream.
+     *
+     * @return the limit, or {@link BigQuerySplitReader#NO_STREAM_ROW_LIMIT}
+     */
+    @VisibleForTesting
+    public long getStreamRowLimit() {
+        return streamRowLimit;
     }
 
     @Override
@@ -136,6 +168,7 @@ public class BigQueryStorageReadSource<T>
                                 opener,
                                 config.getMaxRecordsPerFetch(),
                                 config.getMaxBytesPerFetch(),
+                                streamRowLimit,
                                 deserializer.getReaderSchema(),
                                 metrics);
         return new BigQuerySourceReader<>(

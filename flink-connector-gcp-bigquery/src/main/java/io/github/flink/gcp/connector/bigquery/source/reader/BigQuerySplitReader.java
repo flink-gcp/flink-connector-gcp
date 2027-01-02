@@ -54,15 +54,23 @@ import java.util.Deque;
  * <p>Only one stream is open at a time. The enumerator hands out one split per request, so a second
  * one only arrives after this reader reported the first finished; a queue is kept regardless,
  * because a {@code SplitReader} may be handed several at once.
+ *
+ * <p>A reader given a stream row limit finishes each stream once that many of its rows are handed
+ * over, and releases the call without reading the rest. The stream's offset is the count, so a
+ * restored stream reads only what remains of the limit.
  */
 @Internal
 public class BigQuerySplitReader implements SplitReader<GenericRecord, ReadStreamSplit> {
+
+    /** The stream row limit of a reader that reads every stream to its end. */
+    public static final long NO_STREAM_ROW_LIMIT = Long.MAX_VALUE;
 
     private static final Logger LOG = LoggerFactory.getLogger(BigQuerySplitReader.class);
 
     private final RowStreamOpener opener;
     private final int maxRecordsPerFetch;
     private final long maxBytesPerFetch;
+    private final long streamRowLimit;
     private final BigQuerySourceReaderMetrics metrics;
     @Nullable private final Schema readerSchema;
 
@@ -77,7 +85,7 @@ public class BigQuerySplitReader implements SplitReader<GenericRecord, ReadStrea
     @Nullable private volatile ActiveStream active;
 
     /**
-     * Creates the split reader.
+     * Creates a split reader that reads every stream to its end.
      *
      * @param opener opens the {@code ReadRows} calls; shared with this subtask's other split
      *     readers and closed by the source reader, not here
@@ -92,6 +100,34 @@ public class BigQuerySplitReader implements SplitReader<GenericRecord, ReadStrea
             long maxBytesPerFetch,
             @Nullable Schema readerSchema,
             BigQuerySourceReaderMetrics metrics) {
+        this(
+                opener,
+                maxRecordsPerFetch,
+                maxBytesPerFetch,
+                NO_STREAM_ROW_LIMIT,
+                readerSchema,
+                metrics);
+    }
+
+    /**
+     * Creates the split reader.
+     *
+     * @param opener opens the {@code ReadRows} calls; shared with this subtask's other split
+     *     readers and closed by the source reader, not here
+     * @param maxRecordsPerFetch the most rows one fetch hands to the task thread
+     * @param maxBytesPerFetch the target serialized Avro bytes one fetch hands to the task thread
+     * @param streamRowLimit the most rows handed over from one stream, counted from the stream's
+     *     first row, or {@link #NO_STREAM_ROW_LIMIT}
+     * @param readerSchema the schema rows are decoded into, or {@code null} for the session's own
+     * @param metrics the reader's metrics
+     */
+    public BigQuerySplitReader(
+            RowStreamOpener opener,
+            int maxRecordsPerFetch,
+            long maxBytesPerFetch,
+            long streamRowLimit,
+            @Nullable Schema readerSchema,
+            BigQuerySourceReaderMetrics metrics) {
         Preconditions.checkArgument(
                 maxRecordsPerFetch > 0,
                 "maxRecordsPerFetch must be positive: %s",
@@ -101,6 +137,7 @@ public class BigQuerySplitReader implements SplitReader<GenericRecord, ReadStrea
         this.opener = Preconditions.checkNotNull(opener, "opener must not be null");
         this.maxRecordsPerFetch = maxRecordsPerFetch;
         this.maxBytesPerFetch = maxBytesPerFetch;
+        this.streamRowLimit = streamRowLimit;
         this.readerSchema = readerSchema;
         this.metrics = Preconditions.checkNotNull(metrics, "metrics must not be null");
     }
@@ -113,6 +150,12 @@ public class BigQuerySplitReader implements SplitReader<GenericRecord, ReadStrea
         }
         ActiveStream stream = active;
         if (stream == null) {
+            return batch.build();
+        }
+        if (stream.deliveredOffset >= streamRowLimit) {
+            // A checkpoint can land between the limit's last row and the split's end: nothing is
+            // left to read, so the stream is not opened.
+            finish(batch, stream);
             return batch.build();
         }
         if (stream.needsReopen()) {
@@ -129,7 +172,9 @@ public class BigQuerySplitReader implements SplitReader<GenericRecord, ReadStrea
             stream.pendingRowBytes = 0;
             stream.deliveredOffset++;
         }
-        while (emitted < maxRecordsPerFetch && emittedBytes < maxBytesPerFetch) {
+        while (emitted < maxRecordsPerFetch
+                && emittedBytes < maxBytesPerFetch
+                && stream.deliveredOffset < streamRowLimit) {
             if (!stream.cursor.hasNext()) {
                 ReadRowsResponse response;
                 try {
@@ -166,6 +211,9 @@ public class BigQuerySplitReader implements SplitReader<GenericRecord, ReadStrea
             emitted++;
             emittedBytes += rowBytes;
             stream.deliveredOffset++;
+        }
+        if (stream.deliveredOffset >= streamRowLimit) {
+            finish(batch, stream);
         }
         return batch.build();
     }
@@ -207,9 +255,9 @@ public class BigQuerySplitReader implements SplitReader<GenericRecord, ReadStrea
     /**
      * Makes the next queued split active.
      *
-     * <p>A split restored at exactly its stream's row count is opened like any other: BigQuery
-     * answers with an empty stream and no error (measured 2026-08-09), which the fetch loop reports
-     * as a finished split.
+     * <p>A split restored at exactly its stream's row count, and below the stream row limit, is
+     * opened like any other: BigQuery answers with an empty stream and no error (measured
+     * 2026-08-09), which the fetch loop reports as a finished split.
      */
     private void takeNextSplit() {
         ReadStreamSplit split = queued.poll();
@@ -219,7 +267,7 @@ public class BigQuerySplitReader implements SplitReader<GenericRecord, ReadStrea
     /** Reports the active stream finished and releases it. */
     private void finish(RecordsBySplits.Builder<GenericRecord> batch, ActiveStream stream) {
         LOG.info(
-                "Read stream {} ended after {} row(s) handed over by this reader.",
+                "Finished read stream {} at offset {}.",
                 stream.split.getStreamName(),
                 stream.deliveredOffset);
         batch.addFinishedSplit(stream.split.getStreamName());

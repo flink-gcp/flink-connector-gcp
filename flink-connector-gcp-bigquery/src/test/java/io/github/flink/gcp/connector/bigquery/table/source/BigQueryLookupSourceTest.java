@@ -189,6 +189,22 @@ class BigQueryLookupSourceTest {
     }
 
     @Test
+    void aFullCacheLoadIsUnaffectedByALimitOnTheSameSource() {
+        // A load is made of its configuration alone, so equal configurations are equal loads.
+        BigQueryDynamicSource unlimited = source(builder -> builder.maxStreamCount(7));
+        BigQueryDynamicSource limited = source(builder -> builder.maxStreamCount(7));
+        limited.applyLimit(5);
+        assertThat(scanConfig(limited).getMaxStreamCount()).as("the limit took").isEqualTo(1);
+
+        BigQuerySourceConfig<RowData> load =
+                loadConfig(limited.getLookupRuntimeProvider(context(new int[] {0})));
+
+        assertThat(load)
+                .usingRecursiveComparison()
+                .isEqualTo(loadConfig(unlimited.getLookupRuntimeProvider(context(new int[] {0}))));
+    }
+
+    @Test
     void everyCacheTypeButFullIsRefused() {
         for (LookupCacheType type :
                 new LookupCacheType[] {LookupCacheType.NONE, LookupCacheType.PARTIAL}) {

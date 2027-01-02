@@ -149,6 +149,20 @@ class BigQueryDynamicSourceTest {
     }
 
     @Test
+    void comparesTheAppliedLimit() {
+        BigQueryDynamicSource first = source();
+        first.applyLimit(5);
+        BigQueryDynamicSource sameAgain = source();
+        sameAgain.applyLimit(5);
+        BigQueryDynamicSource otherLimit = source();
+        otherLimit.applyLimit(6);
+
+        assertThat(first).isEqualTo(sameAgain).isNotEqualTo(source());
+        assertThat(first.hashCode()).isEqualTo(sameAgain.hashCode());
+        assertThat(otherLimit).as("limit").isNotEqualTo(first);
+    }
+
+    @Test
     void aCopyOfAFullySpecifiedSourceRepeatsEveryFieldOfIt() throws Exception {
         // The guard ADR-0032 records the sink needing when it took a builder: a dropped positional
         // argument does not compile, a dropped builder call does. Reflection rather than a list of
@@ -196,11 +210,12 @@ class BigQueryDynamicSourceTest {
         return args.build();
     }
 
-    /** The same source with the two planner-applied fields set, which no builder value reaches. */
+    /** The same source with the planner-applied state set, which no builder value reaches. */
     private static BigQueryDynamicSource plannerApplied(BigQueryDynamicSource source) {
         source.applyProjection(
                 new int[][] {{0}}, DataTypes.ROW(DataTypes.FIELD("id", DataTypes.BIGINT())));
         applyIdEquals(source, BigDecimal.ONE);
+        source.applyLimit(5);
         return source;
     }
 

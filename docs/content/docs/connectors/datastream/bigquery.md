@@ -4059,7 +4059,7 @@ that loses and regains leadership, starts the counters again from zero.
 | Metric | Type | Meaning |
 |---|---|---|
 | `numRecordsIn` | counter (Flink standard) | records handed downstream. With a zero-to-many deserializer this may be less than, equal to, or greater than `rowsRead` |
-| `rowsRead` | counter | rows decoded from the response blocks this subtask received |
+| `rowsRead` | counter | rows in the response blocks this subtask received |
 | `bytesRead` | counter | their serialized bytes as they arrived on the wire. Not the billed quantity — BigQuery charges for bytes *scanned from storage*, which a client cannot see — but it is what says whether a job is moving what you expected |
 | `recordsSkipped` | counter | input rows whose deserializer call returned successfully without emitting output — neither emitted nor failed |
 | `readRetries` | counter | attempts at a read stream the client library started again after the previous one failed with any of the statuses it retries. Rising while the job still progresses is a stream that keeps dropping and resuming — see [Read failures and retries](#read-failures-and-retries) |
