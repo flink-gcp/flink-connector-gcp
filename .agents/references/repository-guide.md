@@ -547,22 +547,17 @@ without mise activated. Add a command here rather than to a workflow `run:` bloc
   findings *and the deferrals, with their reasons* as inline review comments, using an empty review
   body and a comments array; recording is not routing, which the bullet below governs.
   **How the round is run is `.agents/skills/self-review/`**, and round two is `.agents/skills/self-review-round-two/` — the two skills carry the lenses, the
-  verify-before-acting rule and the recording format, so neither round depends on a command Claude
-  cannot start:
+  verify-before-acting rule and the recording format, so neither round depends on a built-in
+  command:
   - Freeze each round's initial review inventory before its lenses run: changed surfaces and the
     behavior, test, public-contract, and factual-claim invariants they owe. Every round records which
     entries it covered. Only after that round finishes its full pass may a narrow fix-up review the
-    `range-diff` between its previous and current base-to-head patch series and affected entries.
+    repair delta, computed with the commands in that round's skill, and the affected entries.
     Record both base and head SHAs and verify that both previous objects remain available. The
     independent round retains its detached reviewed worktree through Ready. Restart the full
     inventory when the fix expands scope or changes a contract beyond the finding.
-  - **`/code-review` and its alias `/review` are user-invocable only.** Both are marked
-    `disable-model-invocation`, which is the documented design and not a local setting: they
-    cannot be scheduled either, and a scheduled task naming one reads it as plain text. Ask the
-    user to run `/code-review` when the built-in's second opinion is wanted; never wait for it in
-    place of the skills. (Before Claude Code v2.1.223 `/review` was a separate command that ran a
-    single-pass, read-only review of a GitHub pull request, and this rule described it as one
-    Claude could start — hence the correction.)
+  - **Claude Code's built-in `/code-review` replaces neither round.** It can give a second opinion
+    when the user asks for one; never wait for it in place of the skills.
   - The lenses stay *distinct* — correctness and concurrency, public API and simplification, test
     quality and flakiness — because one pass asked for "a review" returns much less than three
     asked for different things. Run them as parallel subagents where the session permits the Agent
