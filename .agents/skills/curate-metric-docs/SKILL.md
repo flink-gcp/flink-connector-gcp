@@ -16,12 +16,12 @@ registration site, or a DataStream page's metrics section. It is offline and tak
 
 ## The config file, in one paragraph
 
-`scripts/config/metric-docs.toml` has five tables and they do different jobs:
+The tables in `scripts/config/metric-docs.toml` do different jobs:
 
 | Table | Direction | Answers |
 |---|---|---|
 | `[[connectors]]` | module → page | Which DataStream page must document this module's metrics |
-| `[[subgroups]]` | source file | Which `base.metrics` sources register templated subgroup leaves (`errorClass.CODE.errors`) on a connector's behalf |
+| `[[subgroups]]` | source file | Which sources register templated subgroup leaves (`errorClass.CODE.errors`): the `base.metrics` ones that do so on a connector's behalf, and a connector's own client-metrics class |
 | `[[registrars]]` | source file | Which base sources register only the names their callers pass in (`EnumeratorMetrics`); the caller's `metrics.counter(<Product>MetricNames.X)` is the registration the inventory rule reads |
 | `[exempt]` | **source side** | A registered name that deliberately has *no* row. Keyed `Class.name` (`BigQueryMetricNames.inFlightAppends`, `ErrorClassCounters.errors`) |
 | `[extra]` | **page side** | A row that exists and has *no* registration behind it. Keyed by the name as the table writes it |
@@ -97,14 +97,15 @@ exists to catch.
 
 ## Failure: "`x` takes Flink's `num` prefix"
 
-Rename the metric. The convention (`flink-connector-gcp-base/CLAUDE.md`, #280): a counter names
-the event (`tablesCreated`), a gauge names the state (`openDestinations`), and the `num` prefix
-belongs to Flink's standard names alone. Only the prefix is checked mechanically — whether the
-name is an event or a state needs English morphology and stays with review.
+Rename the metric. The convention (`.agents/references/modules/flink-connector-gcp-base.md`,
+ADR-0038): a counter names the event (`tablesCreated`), a gauge names the state
+(`openDestinations`), and the `num` prefix belongs to Flink's standard names alone. Only the prefix
+is checked mechanically — whether the name is an event or a state needs English morphology and
+stays with review.
 
 ## Failure: "uses `ErrorClassCounters` but no `Metric`-headed table documents `errorClass.….errors`"
 
-The module wires a `base.metrics` subgroup registrar, so its page owes the templated row: the
+The module registers a templated subgroup leaf, so its page owes the templated row: the
 group segment, an all-caps placeholder for the runtime value, and the leaf —
 `` `errorClass.CODE.errors` ``, `` `destination.TABLE.recordsSend` ``. Pick the placeholder for
 what the value is (`CODE`, `TABLE`, `TOPIC`, `QUEUE`) and say in the Meaning cell what it stands
@@ -114,8 +115,8 @@ row outlived it.
 
 ## Failure: "registers metrics but no `[[connectors]]` entry maps it"
 
-A module grew metrics and nothing checks them — the case the next connector (Spanner, issue #36)
-walks into. Not an allowlist decision:
+A module grew metrics and nothing checks them, as happens when a connector is added. Not an
+allowlist decision:
 
 1. Give the connector's DataStream page a `## Metrics` section with a `| Metric | Type | Meaning |`
    table, in the register the existing pages set.

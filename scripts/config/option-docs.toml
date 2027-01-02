@@ -14,15 +14,16 @@
 #
 # Which page must document each connector's options (scripts/check-option-docs.py).
 #
-# Four tables, doing two different jobs. The first two say *where* each surface
-# is documented; the last two are the exceptions, and they point in OPPOSITE
-# directions — which is the thing to get right when adding one:
+# The first two tables say *where* each surface is documented. [exempt] and
+# [extra] are the exceptions, and they point in OPPOSITE directions — which is
+# the thing to get right when adding one. [value_builders] is on neither side:
 #
 #   [[builders]]        module     -> page   what must be documented
 #     its `sources`     class      -> that page, for a builder the globs miss
 #   [[config_options]]  ConfigOption class -> page
 #   [exempt]            source side         a setter that exists with no row
 #   [extra]             page side           a row that exists with no setter
+#   [value_builders]    neither side        a public builder that builds a value
 #
 # So: the check failed naming a `Class.setter`? That is coverage, and [exempt]
 # is the escape. It failed naming a page and a line? That is staleness, and
@@ -37,8 +38,7 @@
 # added to a module is then required to appear in that module's reference page
 # from the moment it exists. Listing classes here instead would let a new one
 # through silently, which is the rot this check is for. A module with options
-# and no entry here fails for the same reason — see the next connector, since
-# Bigtable and Spanner both arrive as new modules.
+# and no entry here fails for the same reason.
 #
 # `sources` is the one exception, and it does not reopen that hole. A public
 # builder need not be named for the options it takes — `PubSubDeadLetterQueue`
@@ -166,15 +166,15 @@ page = "docs/content/docs/connectors/table/datastore.md"
 # a row nothing declares is usually a rename that needs correcting or a
 # leftover that needs deleting, and only rarely a genuine outside declaration.
 #
-# All three are Flink's own, from FactoryUtil rather than from
-# PubSubConnectorOptions, and the page says so in its opening paragraph. They
-# belong in its tables all the same: a reader writing DDL needs every key the
-# connector accepts, not only the ones this project happens to declare.
+# Flink's own FactoryUtil and LookupOptions keys belong in the tables all the
+# same: a reader writing DDL needs every key the connector accepts, not only the
+# ones this project happens to declare. A value that a builder factory method
+# requires, rather than a setter, is here too.
 [extra]
 "changeTypeProvider" = "Required by CdcOptions.builder(...), not declared as a setter."
 "format" = "Declared by Flink's FactoryUtil; the connector requires it but does not define it."
-"scan.parallelism" = "As format above."
-"sink.parallelism" = "As format above."
+"scan.parallelism" = "Declared by Flink's FactoryUtil; the connector accepts it but does not define it."
+"sink.parallelism" = "Declared by Flink's FactoryUtil; the connector accepts it but does not define it."
 "lookup.cache" = "Declared by Flink's LookupOptions and imported unchanged by the table factories."
 "lookup.max-retries" = "As lookup.cache above."
 "lookup.partial-cache.expire-after-access" = "As lookup.cache above."

@@ -20,7 +20,7 @@ rejection names the key the caller typed rather than the setter it reaches (ADR-
 
 ## The config file, in one paragraph
 
-`scripts/config/option-docs.toml` has four tables and they do different jobs:
+The tables in `scripts/config/option-docs.toml` do different jobs:
 
 | Table | Direction | Answers |
 |---|---|---|
@@ -42,7 +42,7 @@ whole-class guard below, which names a file rather than a setter or a row.
 All three are dictionaries of `key = "reason"`. The reason is read by the next person deciding
 whether the entry still applies, so it says *why this is not a row*, not *what the option is*.
 
-**An entry that never fires is itself a failure**, the rule `check-flink-api-tiers.toml` applies to
+**An entry that never fires is itself a failure**, the rule `flink-api-tiers.toml` applies to
 its allowlist. So an entry is never a safe way to quieten something: if the check passes without
 it, it has to go. That holds for all three tables — a `[value_builders]` entry on a class that is
 `@Internal` anyway forgives nothing, and fails.
@@ -94,17 +94,17 @@ The docs are ahead of, or behind, the source. Decide which:
   undocumented, so both halves of a rename appear together; fix them together.
 - **The setter was removed** → remove the row, and check the connector page's prose for sentences
   that referred to it.
-- **It is real but declared elsewhere** → `[extra]`, with a reason naming *who* declares it. The
-  three entries today are Flink's own `FactoryUtil` keys (`format`, `scan.parallelism`,
-  `sink.parallelism`), which the SQL page carries because a reader writing DDL needs every key the
-  connector accepts, not only the ones this project defines.
+- **It is real but declared elsewhere** → `[extra]`, with a reason naming *who* declares it. Flink's
+  own `FactoryUtil` and `LookupOptions` keys are there because a reader writing DDL needs every key
+  the connector accepts, not only the ones this project defines. A value that a builder factory
+  method requires, rather than a setter, is there too.
 
 `[extra]` is the last resort of the three. A row nothing declares is usually a typo or a leftover.
 
 ## Failure: "`<module>` declares options but no `[[builders]]` entry maps it"
 
-A connector module grew options and nothing is checking them — the case Bigtable (issue #33) and
-Spanner (issue #36) will hit. This is not an allowlist decision:
+A connector module grew options and nothing is checking them, as happens when a connector is
+added. This is not an allowlist decision:
 
 1. Create `docs/content/docs/reference/<connector>.md`, front matter `title` / `type: docs` /
    `weight` matching the connector's weight under `connectors/datastream/`, plus the plain

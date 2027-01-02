@@ -168,23 +168,19 @@ noted as such on issue #103."""
 
 # ---------------------------------------------------------------------------
 # @Experimental — no guarantee even across patch releases. The commit-topology entries
-# are one coherent surface, carried by two deliberate,
-# documented design decisions in the BigQuery sink: the FILE_LOADS pre-commit
-# topology (issue #14) and the buffered-stream exactly-once sink's identity
-# pre-commit topology used as a validation hook (issue #30). Both are
-# recorded in the BigQuery detailed agent guidance and the BigQuery docs
-# page.
+# are one coherent surface; the SupportsPreCommitTopology reason names the sinks
+# that rest on it and what each one uses it for.
 # ---------------------------------------------------------------------------
 
 [experimental."org.apache.flink.streaming.api.connector.sink2.SupportsPreCommitTopology"]
 reason = """
-Implemented by both BigQuery 2PC sinks: FILE_LOADS aggregates per-subtask
-pending files into load jobs before the committer (issue #14, FileSink's
-compactor precedent), and the buffered-stream exactly-once sink uses the
-identity topology as its validation hook (issue #30). CloudTasksStagedCreateTaskSink
-uses the same identity validation hook to reject unsupported runtime/checkpoint settings
-(issue #1243, ADR-0158); if this hook moves, adapt the cross-version sink surface
-before admitting checkpointed creation."""
+Implemented by four sinks. BigQueryFileLoadsSink validates the execution settings,
+stamps checkpoint ids in streaming, and routes every subtask's committables to one
+committer subtask, which groups the files into load jobs (issue #69, ADR-0018). The
+others return the stream unchanged and use the hook to reject unsupported runtime and
+checkpoint settings: BigQueryBufferedStreamSink (ADR-0022), CloudTasksStagedCreateTaskSink
+(ADR-0158) and BigtableStagedSink (ADR-0163). If this hook moves, adapt the cross-version
+sink surface for all four."""
 
 [experimental."org.apache.flink.streaming.api.connector.sink2.CommittableMessage"]
 reason = "Carrier type of the SupportsPreCommitTopology contract; same exposure."

@@ -111,9 +111,9 @@ A new licence name reached the bundle. In order:
 
 Do not curate, do not add a template paragraph, do not weaken the gate. This
 project is Apache-2.0 with no usage restrictions, and the standing decision
-(recorded in the root `CLAUDE.md`, Licensing) is that such a dependency is
-normally rejected outright — usually by excluding or replacing whatever pulled
-it in. Present the user with what pulled the dependency in
+(recorded in `.agents/references/repository-guide.md`, Licensing and
+provenance) is that such a dependency is normally rejected outright — usually by
+excluding or replacing whatever pulled it in. Present the user with what pulled the dependency in
 (`./mvnw dependency:tree -Dincludes=<ga>`) and the options; only a user decision
 changes the gate, and the gate has no exemption list to add to.
 

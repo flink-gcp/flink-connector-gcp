@@ -37,10 +37,9 @@ Work down this ladder and stop at the first rung that holds.
 
 Different from `@Internal`: an `@Experimental` dependency is usually a *design
 decision* (a whole topology or feature resting on an unguaranteed surface),
-not a utility choice. The two existing exposures — the FILE_LOADS pre-commit
-topology (issue #14) and the buffered-stream exactly-once sink's identity
-pre-commit topology used as a validation hook (issue #30) — were each decided
-and documented deliberately. A new one gets the same treatment: **take it to
+not a utility choice. Each existing `[experimental]` entry in
+`scripts/config/flink-api-tiers.toml` was decided and documented deliberately, and
+its reason says what rests on it. A new one gets the same treatment: **take it to
 the user as a design discussion first**, and only then record the entries,
 each reason pointing at the issue where it was decided. Do not allowlist your
 way past this rung.
