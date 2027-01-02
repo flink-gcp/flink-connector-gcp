@@ -90,7 +90,8 @@ class MaterializedViewLookupWireTest {
                             null,
                             service.endpointText(),
                             false,
-                            false);
+                            false,
+                            null);
             lookup.open(new UnregisteredMetricsGroup());
             try {
                 assertThat(lookup.read(ByteString.copyFromUtf8("k"))).isNull();
@@ -119,7 +120,8 @@ class MaterializedViewLookupWireTest {
                             null,
                             service.endpointText(),
                             null,
-                            false);
+                            false,
+                            null);
             format.open(new GenericInputSplit(0, 1));
             try {
                 assertThat(format.reachedEnd()).isTrue();

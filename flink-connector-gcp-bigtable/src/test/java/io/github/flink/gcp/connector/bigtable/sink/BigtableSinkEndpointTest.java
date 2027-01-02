@@ -83,7 +83,7 @@ class BigtableSinkEndpointTest {
                         .getConfig();
         TableDestination table = TableDestination.of("p", "i", "t");
 
-        try (var batchers = BigtableMutateRowsSink.batcherFactory(config, null, null)) {
+        try (var batchers = BigtableMutateRowsSink.batcherFactory(config, null, null, null)) {
             assertThat(batchers.settings(table).getStubSettings().getEndpoint())
                     .isEqualTo(DATA + ":443");
         }

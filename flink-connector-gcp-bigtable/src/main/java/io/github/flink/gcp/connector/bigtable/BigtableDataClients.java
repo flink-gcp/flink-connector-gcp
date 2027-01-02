@@ -26,6 +26,7 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -220,6 +221,22 @@ public final class BigtableDataClients {
         }
         if (!exportToCloudMonitoring) {
             settings.disableInternalMetrics();
+        }
+    }
+
+    /**
+     * Makes the client record OpenTelemetry spans into the given instance, or leaves it recording
+     * none (ADR-0230). It is independent of the client metrics: the data client keeps its metrics
+     * recorders beside the tracer factory set here.
+     *
+     * @param settings the settings to apply it to
+     * @param openTelemetry the instance the owning component resolved on its TaskManager, or {@code
+     *     null} when tracing is off
+     */
+    public static void applyTracing(
+            BigtableDataSettings.Builder settings, @Nullable OpenTelemetry openTelemetry) {
+        if (openTelemetry != null) {
+            settings.stubSettings().setTracerFactory(BigtableTracing.tracerFactory(openTelemetry));
         }
     }
 }

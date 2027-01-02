@@ -20,6 +20,7 @@ import org.apache.flink.annotation.Internal;
 import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.source.StartPosition;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutationFilter;
 import io.github.flink.gcp.connector.bigtable.source.changestream.enumerator.ChangeStreamCoordinatorClientFactory;
@@ -71,6 +72,7 @@ public final class BigtableChangeStreamSourceConfig<T> implements Serializable {
     private final boolean exportClientMetricsToFlink;
     private final Duration firstCheckpointTimeout;
     private final PartitionHandoff partitionHandoff;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     BigtableChangeStreamSourceConfig(
             TableDestination table,
@@ -87,7 +89,8 @@ public final class BigtableChangeStreamSourceConfig<T> implements Serializable {
             ChangeStreamCoordinatorClientFactory coordinatorClientFactory,
             boolean exportClientMetricsToFlink,
             Duration firstCheckpointTimeout,
-            PartitionHandoff partitionHandoff) {
+            PartitionHandoff partitionHandoff,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.table = Preconditions.checkNotNull(table, "table must not be null");
         this.deserializer =
                 Preconditions.checkNotNull(deserializer, "deserializer must not be null");
@@ -117,6 +120,7 @@ public final class BigtableChangeStreamSourceConfig<T> implements Serializable {
                         firstCheckpointTimeout, "firstCheckpointTimeout must not be null");
         this.partitionHandoff =
                 Preconditions.checkNotNull(partitionHandoff, "partitionHandoff must not be null");
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /**
@@ -212,5 +216,14 @@ public final class BigtableChangeStreamSourceConfig<T> implements Serializable {
      */
     public boolean isExportClientMetricsToFlink() {
         return exportClientMetricsToFlink;
+    }
+
+    /**
+     * Returns the supplier of the OpenTelemetry instance the readers' clients record their spans
+     * into, or {@code null} when tracing is off. The enumerator never calls it.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

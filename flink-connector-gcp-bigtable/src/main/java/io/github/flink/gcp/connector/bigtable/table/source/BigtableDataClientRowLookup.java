@@ -32,14 +32,17 @@ import com.google.protobuf.ByteString;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.GrpcEventLoops;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.ProfileEndpointChecks;
 import io.github.flink.gcp.connector.bigtable.RowRanges;
 import io.github.flink.gcp.connector.bigtable.table.TableEndpoints;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -70,9 +73,10 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
     @Nullable private final String emulatorEndpoint;
     private final boolean exportClientMetricsToFlink;
     private final boolean exportClientMetricsToCloudMonitoring;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
-    /** The profile check's calls, which a test scripts; {@code null} sends real ones. */
-    @Nullable private transient ProfileEndpointChecks.Probe probe;
+    /** Creates the profile check's calls, which a test scripts; {@code null} sends real ones. */
+    @Nullable private transient ProfileEndpointChecks.ProbeFactory probes;
 
     /** The client and its event-loop lease (ADR-0208), from {@link #open} to {@link #close}. */
     @Nullable private transient GrpcEventLoops.LeasedClient<BigtableDataClient> client;
@@ -86,7 +90,8 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
             @Nullable String endpoint,
             @Nullable String emulatorEndpoint,
             boolean exportClientMetricsToFlink,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.target = target;
         this.filter = filter;
         this.ranges = ranges;
@@ -96,16 +101,18 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
         this.emulatorEndpoint = emulatorEndpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Scripts the profile check's calls, for the module's tests. */
     @VisibleForTesting
-    void useProbe(ProfileEndpointChecks.Probe probe) {
-        this.probe = probe;
+    void useProbes(ProfileEndpointChecks.ProbeFactory probes) {
+        this.probes = probes;
     }
 
     @Override
     public void open(MetricGroup metricGroup) throws Exception {
+        OpenTelemetry openTelemetry = BigtableTracing.TRACING.resolve(openTelemetrySupplier);
         ClientMetrics clientMetrics =
                 exportClientMetricsToFlink
                         ? BigtableClientMetrics.register(metricGroup, READ_ROW)
@@ -115,14 +122,17 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
         ClientEndpoint dataEndpoint = TableEndpoints.data(endpoint, emulatorEndpoint);
         // Loaded once and shared, so the check and the reads present the same identity (ADR-0086).
         CredentialsProvider credentials = BigtableCredentials.loadData(serviceAccountKeyFile);
-        if (probe == null) {
-            ProfileEndpointChecks.checkServed(
-                    "The Bigtable lookup", target, appProfileId, dataEndpoint, () -> credentials);
-        } else {
-            ProfileEndpointChecks.checkServed(
-                    "The Bigtable lookup", target.toString(), appProfileId, dataEndpoint, probe);
-        }
-        client = BigtableClients.openData(settingsBuilder(clientMetrics, credentials));
+        ProfileEndpointChecks.checkServed(
+                "The Bigtable lookup",
+                target,
+                appProfileId,
+                dataEndpoint,
+                () -> credentials,
+                openTelemetry,
+                probes);
+        client =
+                BigtableClients.openData(
+                        settingsBuilder(clientMetrics, credentials, openTelemetry));
     }
 
     /**
@@ -131,12 +141,17 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
      */
     @VisibleForTesting
     BigtableDataSettings settings(@Nullable ClientMetrics clientMetrics) throws IOException {
-        return settingsBuilder(clientMetrics, BigtableCredentials.loadData(serviceAccountKeyFile))
+        return settingsBuilder(
+                        clientMetrics,
+                        BigtableCredentials.loadData(serviceAccountKeyFile),
+                        BigtableTracing.TRACING.resolve(openTelemetrySupplier))
                 .build();
     }
 
     private BigtableDataSettings.Builder settingsBuilder(
-            @Nullable ClientMetrics clientMetrics, @Nullable CredentialsProvider credentials) {
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable CredentialsProvider credentials,
+            @Nullable OpenTelemetry openTelemetry) {
         BigtableDataSettings.Builder settings =
                 BigtableDataClients.settings(
                         target,
@@ -145,6 +160,7 @@ final class BigtableDataClientRowLookup implements BigtableRowLookup {
                         credentials);
         BigtableDataClients.applyClientMetrics(
                 settings, clientMetrics, exportClientMetricsToCloudMonitoring);
+        BigtableDataClients.applyTracing(settings, openTelemetry);
         return settings;
     }
 

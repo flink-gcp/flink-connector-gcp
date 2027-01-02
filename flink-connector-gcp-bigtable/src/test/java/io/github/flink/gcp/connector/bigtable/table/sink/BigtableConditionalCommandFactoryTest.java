@@ -65,6 +65,28 @@ class BigtableConditionalCommandFactoryTest {
 
         assertThat(config.isExportClientMetricsToFlink()).isTrue();
         assertThat(config.isExportClientMetricsToCloudMonitoring()).isFalse();
+        assertThat(config.getOpenTelemetrySupplier()).as("tracing is off by default").isNull();
+    }
+
+    @Test
+    void carriesTheTracingChoiceToTheConditionalSink() {
+        Map<String, String> options = options();
+        options.put("opentelemetry-tracing.enabled", "true");
+        DynamicTableSink sink = FactoryMocks.createTableSink(SCHEMA, options);
+
+        // The planner copies a sink, so the copy is what has to carry it.
+        SingleRowRequestConfig<?> config =
+                ((BigtableConditionalSink<?>)
+                                ((SinkV2Provider)
+                                                sink.copy()
+                                                        .getSinkRuntimeProvider(
+                                                                new SinkRuntimeProviderContext(
+                                                                        false)))
+                                        .createSink())
+                        .getConfig();
+
+        assertThat(config.getOpenTelemetrySupplier()).isNotNull();
+        assertThat(sink).isNotEqualTo(FactoryMocks.createTableSink(SCHEMA, options()));
     }
 
     @Test

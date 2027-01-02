@@ -69,6 +69,7 @@ import io.github.flink.gcp.connector.bigtable.source.readrows.reader.DataClientR
 import io.github.flink.gcp.connector.bigtable.table.BigtableLookupConfig;
 import io.github.flink.gcp.connector.bigtable.table.BigtableTableSchema;
 import io.github.flink.gcp.connector.bigtable.table.TrailingBytes;
+import io.opentelemetry.api.GlobalOpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
@@ -82,6 +83,7 @@ import java.util.stream.Collectors;
 
 import static com.google.cloud.bigtable.data.v2.models.Filters.FILTERS;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -1085,6 +1087,69 @@ class BigtableDynamicSourceTest {
         assertThat(chosen)
                 .isNotEqualTo(minimal().exportClientMetricsToCloudMonitoring(false).build())
                 .isNotEqualTo(minimal().exportClientMetricsToFlink(true).build());
+    }
+
+    @Test
+    void carriesTheTracingChoiceToTheScanAndEveryLookup() throws Exception {
+        BigtableDynamicSource traced = minimal().openTelemetryTracing(true).build();
+
+        assertThat(traced.copy()).isEqualTo(traced).hasSameHashCodeAs(traced);
+        assertThat(traced).isNotEqualTo(minimal().build());
+        assertThat(configOf((BigtableDynamicSource) traced.copy()).getOpenTelemetrySupplier())
+                .isNotNull();
+        assertThat(configOf(minimal().build()).getOpenTelemetrySupplier()).isNull();
+
+        // A lookup resolves the supplier when it opens, and the global instance of a process that
+        // registered none is refused there, so the refusal shows the choice arrived.
+        GlobalOpenTelemetry.resetForTest();
+        for (String[] mode :
+                new String[][] {
+                    {},
+                    {"lookup.async", "true"},
+                    {"lookup.cache", "full", "lookup.full-cache.periodic-reload.interval", "1 min"}
+                }) {
+            assertThatThrownBy(() -> openLookup(true, mode))
+                    .as(Arrays.toString(mode))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("no-op tracer provider");
+            assertThatCode(() -> openLookup(false, mode))
+                    .as(Arrays.toString(mode))
+                    .doesNotThrowAnyException();
+        }
+    }
+
+    private static void openLookup(boolean tracing, String... options) throws Exception {
+        LookupRuntimeProvider provider =
+                lookupProvider(
+                        minimal()
+                                .openTelemetryTracing(tracing)
+                                .lookupOptions(lookupOptions(options))
+                                .build(),
+                        0);
+        if (provider instanceof FullCachingLookupProvider) {
+            ((BigtableFullCacheInputFormat)
+                            ((InputFormatProvider)
+                                            ((FullCachingLookupProvider) provider)
+                                                    .getScanRuntimeProvider())
+                                    .createInputFormat())
+                    .configure(new Configuration());
+            return;
+        }
+        BigtableRowDataLookup support =
+                provider instanceof AsyncLookupFunctionProvider
+                        ? ((BigtableRowDataAsyncLookupFunction)
+                                        ((AsyncLookupFunctionProvider) provider)
+                                                .createAsyncLookupFunction())
+                                .support()
+                        : ((BigtableRowDataLookupFunction)
+                                        ((LookupFunctionProvider) provider).createLookupFunction())
+                                .support();
+        BigtableDataClientRowLookup lookup = pointLookupOf(support);
+        try {
+            lookup.open(new MetricListener().getMetricGroup());
+        } finally {
+            lookup.close();
+        }
     }
 
     @Test

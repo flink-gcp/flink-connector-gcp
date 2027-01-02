@@ -418,6 +418,56 @@ class BigtableDynamicTableFactoryTest {
     }
 
     @Test
+    void carriesTheTracingChoiceToEverySinkPathAndOffByDefault() {
+        // An increment needs 64-bit cells, which SCHEMA's q1 is not.
+        ResolvedSchema counters =
+                ResolvedSchema.of(
+                        Column.physical("rowkey", DataTypes.STRING()),
+                        Column.physical(
+                                "cf1", DataTypes.ROW(DataTypes.FIELD("n", DataTypes.BIGINT()))));
+        for (String choice : List.of("unset", "false", "true")) {
+            boolean on = choice.equals("true");
+            Map<String, String> mutateRows = traced(minimalOptions(), choice);
+            assertThat(built(SCHEMA, mutateRows).getConfig().getOpenTelemetrySupplier() != null)
+                    .as("MutateRows, %s", choice)
+                    .isEqualTo(on);
+            BigtableStagedSink<?> staged =
+                    (BigtableStagedSink<?>) runtimeSink(sink(traced(stagedOptions(), choice)));
+            assertThat(staged.getConfig().getOpenTelemetrySupplier() != null)
+                    .as("staged, %s", choice)
+                    .isEqualTo(on);
+            for (String mode : List.of("increment", "insert-if-absent")) {
+                Map<String, String> requests = traced(minimalOptions(), choice);
+                requests.put("sink.write-mode", mode);
+                Sink<?> runtime =
+                        runtimeSink(sink(mode.equals("increment") ? counters : SCHEMA, requests));
+                SingleRowRequestConfig<?> config =
+                        runtime instanceof BigtableReadModifyWriteSink
+                                ? ((BigtableReadModifyWriteSink<?>) runtime).getConfig()
+                                : ((BigtableConditionalSink<?>) runtime).getConfig();
+                assertThat(config.getOpenTelemetrySupplier() != null)
+                        .as("%s, %s", mode, choice)
+                        .isEqualTo(on);
+            }
+        }
+        DynamicTableSink on = sink(traced(minimalOptions(), "true"));
+        assertThat(on.copy()).isEqualTo(on).hasSameHashCodeAs(on);
+        assertThat(on).isNotEqualTo(sink(minimalOptions()));
+    }
+
+    private static Map<String, String> traced(Map<String, String> options, String choice) {
+        if (!choice.equals("unset")) {
+            options.put("opentelemetry-tracing.enabled", choice);
+        }
+        return options;
+    }
+
+    private static Sink<?> runtimeSink(DynamicTableSink sink) {
+        return ((SinkV2Provider) sink.getSinkRuntimeProvider(new SinkRuntimeProviderContext(false)))
+                .createSink();
+    }
+
+    @Test
     void leavesTheClientMetricsAtTheBuildersDefaults() {
         // ADR-0139: an unset option calls no setter, so the builder's default applies, whatever
         // it is; the table layer keeps no copy of it.
@@ -1192,6 +1242,17 @@ class BigtableDynamicTableFactoryTest {
                 .isInstanceOf(BigtableDynamicSource.class)
                 .extracting(DynamicTableSource::asSummaryString)
                 .isEqualTo("Bigtable table source");
+    }
+
+    @Test
+    void carriesTheTracingChoiceToEverySourcePath() {
+        // BigtableDynamicSourceTest and BigtableChangeStreamDynamicSourceTest follow the choice
+        // from here to the runtime sources and the lookups.
+        assertThat(source(traced(minimalOptions(), "false"))).isEqualTo(source(minimalOptions()));
+        assertThat(source(traced(minimalOptions(), "true"))).isNotEqualTo(source(minimalOptions()));
+        assertThat(source(CHANGE_STREAM_SCHEMA, traced(minimalChangeStreamOptions(), "true")))
+                .isEqualTo(expectedEnvelopeSource().openTelemetryTracing(true).build())
+                .isNotEqualTo(source(CHANGE_STREAM_SCHEMA, minimalChangeStreamOptions()));
     }
 
     @Test

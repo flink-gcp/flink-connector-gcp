@@ -174,7 +174,8 @@ class ConditionalCommandRuntimeTest {
                             config.getServiceAccountKeyFile(),
                             config.getEndpoint(),
                             false,
-                            true);
+                            true,
+                            null);
         }
         return new SingleRowRequestWriter<>(config, client, mailbox, metrics);
     }

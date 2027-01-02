@@ -412,6 +412,7 @@ class BigtableAuthorizedViewRealGcpITCase extends AbstractBigtableRealGcpITCase 
                         ClientEndpoint.serviceDefault(),
                         viewOnly,
                         false,
+                        null,
                         null);
         try {
             MutationBatcher batcher = factory.create(writeTable);
@@ -469,6 +470,7 @@ class BigtableAuthorizedViewRealGcpITCase extends AbstractBigtableRealGcpITCase 
                         ClientEndpoint.serviceDefault(),
                         viewOnly,
                         false,
+                        null,
                         null);
         private final SingleRowClient client;
 

@@ -73,6 +73,7 @@ class BigtableRuntimeCredentialsTest {
                         null,
                         false,
                         true,
+                        null,
                         0);
 
         assertSanitized(() -> function.open(new FunctionContext(null)));
@@ -95,6 +96,7 @@ class BigtableRuntimeCredentialsTest {
                         null,
                         false,
                         true,
+                        null,
                         0);
 
         assertSanitized(() -> function.open(new FunctionContext(null)));
@@ -116,7 +118,8 @@ class BigtableRuntimeCredentialsTest {
                         null,
                         null,
                         null,
-                        true);
+                        true,
+                        null);
 
         assertSanitized(() -> input.open(new GenericInputSplit(0, 1)));
     }
@@ -142,6 +145,7 @@ class BigtableRuntimeCredentialsTest {
                         "localhost",
                         false,
                         true,
+                        null,
                         0);
 
         assertThatThrownBy(() -> function.open(new FunctionContext(null)))
@@ -165,7 +169,8 @@ class BigtableRuntimeCredentialsTest {
                         null,
                         "localhost",
                         null,
-                        true);
+                        true,
+                        null);
 
         assertThatThrownBy(() -> input.open(new GenericInputSplit(0, 1)))
                 .isInstanceOf(IllegalArgumentException.class)

@@ -80,7 +80,8 @@ class BigtableFullCacheInputFormatITCase extends AbstractBigtableEmulatorITCase 
                         null,
                         emulatorEndpoint(),
                         null,
-                        false);
+                        false,
+                        null);
 
         Duration took;
         // A lease of the test's own keeps the group up across the timed close, so the time is the

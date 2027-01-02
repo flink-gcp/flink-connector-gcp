@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.bigtable.table.function;
 import org.apache.flink.annotation.Internal;
 import org.apache.flink.table.data.GenericRowData;
 
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.BigtableRequestFunction;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.RowRequest;
@@ -39,6 +40,7 @@ final class SqlWriteRuntime extends BigtableRequestFunction<GenericRowData, Obje
                 template.endpoint,
                 template.exportClientMetricsToFlink,
                 template.exportClientMetricsToCloudMonitoring,
+                template.openTelemetryTracing ? OpenTelemetrySupplier.global() : null,
                 template.operation());
         this.template = template;
     }

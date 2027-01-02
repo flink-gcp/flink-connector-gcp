@@ -207,7 +207,8 @@ class BigtableLookupCacheTest {
                                     GrpcEventLoops.inInterruptibleReleases();
                             return Collections.emptyIterator();
                         },
-                        true);
+                        true,
+                        null);
 
         inputFormat.open(new GenericInputSplit(0, 1));
         inputFormat.close();
@@ -241,7 +242,8 @@ class BigtableLookupCacheTest {
                         null,
                         null,
                         rowStreams,
-                        true);
+                        true,
+                        null);
         ScriptedCacheLoader loader = new ScriptedCacheLoader(inputFormat);
         ControllableReloadTrigger trigger = new ControllableReloadTrigger();
         LookupFullCache cache = new LookupFullCache(loader, trigger);

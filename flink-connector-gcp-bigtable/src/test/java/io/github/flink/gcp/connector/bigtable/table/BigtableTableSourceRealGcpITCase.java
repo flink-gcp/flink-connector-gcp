@@ -183,7 +183,9 @@ class BigtableTableSourceRealGcpITCase extends AbstractBigtableRealGcpITCase {
                                         ClientEndpoint.service(
                                                 ServiceEndpoint.parse(
                                                         REGIONAL_DATA_ENDPOINT, "endpoint")),
-                                        () -> null))
+                                        () -> null,
+                                        null,
+                                        null))
                 .hasMessageContaining(
                         "answered application profile 'lookup-data-boost' UNAVAILABLE twice");
     }

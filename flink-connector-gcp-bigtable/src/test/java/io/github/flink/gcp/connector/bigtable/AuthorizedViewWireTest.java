@@ -95,6 +95,7 @@ class AuthorizedViewWireTest {
                             ClientEndpoint.emulator(service.endpoint()),
                             null,
                             false,
+                            null,
                             null);
             try {
                 SingleRowClient client = factory.create(TABLE);
@@ -232,6 +233,7 @@ class AuthorizedViewWireTest {
                             ClientEndpoint.emulator(service.endpoint()),
                             null,
                             false,
+                            null,
                             null);
             try {
                 MutationBatcher batcher = factory.create(TABLE);

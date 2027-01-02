@@ -34,6 +34,7 @@ import io.github.flink.gcp.connector.bigtable.BigtableClients;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -92,6 +93,12 @@ public class DefaultSingleRowClientFactory implements SingleRowClientFactory {
     @Nullable private transient ClientMetrics clientMetrics;
 
     /**
+     * The instance every client records its OpenTelemetry spans into, or {@code null} when tracing
+     * is off. Transient: the owning component resolves it where it runs.
+     */
+    @Nullable private transient OpenTelemetry openTelemetry;
+
+    /**
      * The clients built so far, one per (project, instance), in creation order so a close reports
      * the first failure of a deterministic sequence. Transient and lazily created: the factory is
      * serialized into the job graph, and a client is runtime state each subtask builds for itself.
@@ -116,6 +123,8 @@ public class DefaultSingleRowClientFactory implements SingleRowClientFactory {
      *     Monitoring export
      * @param clientMetrics the client metrics every client records into, which the caller owns, or
      *     {@code null} to export nothing to Flink
+     * @param openTelemetry the instance every client records its OpenTelemetry spans into, or
+     *     {@code null} when tracing is off
      */
     public DefaultSingleRowClientFactory(
             @Nullable String appProfileId,
@@ -123,13 +132,15 @@ public class DefaultSingleRowClientFactory implements SingleRowClientFactory {
             ClientEndpoint endpoint,
             @Nullable CredentialsProvider credentialsOverride,
             boolean exportClientMetricsToCloudMonitoring,
-            @Nullable ClientMetrics clientMetrics) {
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry) {
         this.appProfileId = appProfileId;
         this.options = options;
         this.endpoint = endpoint;
         this.credentialsOverride = credentialsOverride;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
         this.clientMetrics = clientMetrics;
+        this.openTelemetry = openTelemetry;
     }
 
     @Override
@@ -266,6 +277,7 @@ public class DefaultSingleRowClientFactory implements SingleRowClientFactory {
                 .setSimpleTimeoutNoRetriesDuration(requestTimeout);
         BigtableDataClients.applyClientMetrics(
                 settings, clientMetrics, exportClientMetricsToCloudMonitoring);
+        BigtableDataClients.applyTracing(settings, openTelemetry);
         return settings;
     }
 

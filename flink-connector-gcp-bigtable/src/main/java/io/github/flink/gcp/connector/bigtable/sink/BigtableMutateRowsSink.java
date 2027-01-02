@@ -34,12 +34,14 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableLineage;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.BigtableWriter;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.DefaultMutationBatcherFactory;
 import io.github.flink.gcp.connector.bigtable.sink.mutaterows.writer.MutationBatcherFactory;
 import io.github.flink.gcp.connector.bigtable.sink.tables.BigtableTableAdmin;
 import io.github.flink.gcp.connector.bigtable.sink.tables.TableAdmin;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -128,6 +130,8 @@ public class BigtableMutateRowsSink<T> implements CrossVersionSink<T>, LineageVe
     public SinkWriter<T> createWriter(WriterInitContext context) throws IOException {
         CredentialsProvider credentials =
                 BigtableCredentials.loadDataAndTableAdmin(config.getServiceAccountKeyFile());
+        OpenTelemetry openTelemetry =
+                BigtableTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
         // Registered here, as the writer opens and before any reporter reads its group. The
         // factory owns the client metrics from now on and closes them after its clients, on every
         // path that
@@ -137,7 +141,9 @@ public class BigtableMutateRowsSink<T> implements CrossVersionSink<T>, LineageVe
                         ? BigtableClientMetrics.register(context.metricGroup(), MUTATE_ROWS)
                         : null;
         return createWriter(
-                context, batcherFactory(config, credentials, clientMetrics), credentials);
+                context,
+                batcherFactory(config, credentials, clientMetrics, openTelemetry),
+                credentials);
     }
 
     /**
@@ -149,7 +155,8 @@ public class BigtableMutateRowsSink<T> implements CrossVersionSink<T>, LineageVe
     static DefaultMutationBatcherFactory batcherFactory(
             BigtableSinkConfig<?> config,
             @Nullable CredentialsProvider credentials,
-            @Nullable ClientMetrics clientMetrics) {
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry) {
         return new DefaultMutationBatcherFactory(
                 config.getAppProfileId(),
                 config.getAuthorizedViewId(),
@@ -157,7 +164,8 @@ public class BigtableMutateRowsSink<T> implements CrossVersionSink<T>, LineageVe
                 config.getDataEndpoint(),
                 credentials,
                 config.isExportClientMetricsToCloudMonitoring(),
-                clientMetrics);
+                clientMetrics,
+                openTelemetry);
     }
 
     /**

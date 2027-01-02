@@ -40,6 +40,7 @@ import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableLineage;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamEnumeratorState;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamEnumeratorStateSerializer;
 import io.github.flink.gcp.connector.bigtable.source.changestream.ChangeStreamPartitionSplit;
@@ -143,6 +144,9 @@ public final class BigtableChangeStreamSource<T>
                 BigtableCredentials.loadDataAndTableAdmin(config.getServiceAccountKeyFile());
         config.getOpener().useCredentials(credentials);
         config.getRestoreResolver().useCredentials(credentials);
+        config.getOpener()
+                .useOpenTelemetry(
+                        BigtableTracing.TRACING.resolve(config.getOpenTelemetrySupplier()));
         // Registered as the reader opens, before any reporter reads its group. Not closed: the
         // group ends with the reader (docs/adr/0186).
         ClientMetrics clientMetrics =

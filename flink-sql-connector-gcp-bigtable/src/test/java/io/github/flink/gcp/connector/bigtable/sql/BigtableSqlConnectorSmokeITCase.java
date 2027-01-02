@@ -19,6 +19,7 @@ package io.github.flink.gcp.connector.bigtable.sql;
 import org.apache.flink.table.api.EnvironmentSettings;
 import org.apache.flink.table.api.TableEnvironment;
 import org.apache.flink.util.CloseableIterator;
+import org.apache.flink.util.ExceptionUtils;
 
 import com.google.bigtable.admin.v2.ColumnFamily;
 import com.google.bigtable.admin.v2.CreateTableRequest;
@@ -29,10 +30,22 @@ import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.models.Query;
 import com.google.cloud.bigtable.data.v2.models.Row;
 import com.google.cloud.bigtable.data.v2.models.TableId;
+import io.github.flink.gcp.connector.bigtable.TableDestination;
+import io.github.flink.gcp.connector.bigtable.sink.BigtableSink;
+import io.github.flink.gcp.connector.bigtable.sink.conditional.BigtableConditionalAsync;
+import io.github.flink.gcp.connector.bigtable.sink.conditional.BigtableConditionalSink;
+import io.github.flink.gcp.connector.bigtable.sink.readmodifywrite.BigtableReadModifyWriteAsync;
+import io.github.flink.gcp.connector.bigtable.sink.readmodifywrite.BigtableReadModifyWriteSink;
+import io.github.flink.gcp.connector.bigtable.sink.serializer.BigtableSerializationSchema;
+import io.github.flink.gcp.connector.bigtable.source.BigtableChangeStreamSource;
+import io.github.flink.gcp.connector.bigtable.source.BigtableSource;
+import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableChangeStreamDeserializationSchema;
+import io.github.flink.gcp.connector.bigtable.source.serializer.BigtableRowDeserializationSchema;
 import io.github.flink.gcp.connector.testutils.bigtable.BigtableEmulatorContainers;
 import io.github.flink.gcp.connector.testutils.bigtable.BigtableTestClients;
 import io.github.flink.gcp.connector.testutils.sql.AbstractSqlConnectorSmokeITCase;
 import io.github.flink.gcp.connector.testutils.sql.ShadedJar;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -42,11 +55,14 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -191,6 +207,19 @@ class BigtableSqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
             assertThat(cells[0].getField(4)).isEqualTo(1L);
             assertThat(rows.hasNext()).isFalse();
         }
+        env.getConfig().set(base + "opentelemetry-tracing.enabled", "true");
+        // As for a table, the refusal comes before the endpoint's grammar.
+        String endpoint =
+                env.getConfig().getConfiguration().getString(base + "emulator-endpoint", "");
+        env.getConfig().set(base + "emulator-endpoint", "no-port");
+        assertThatThrownBy(
+                        () ->
+                                env.executeSql(
+                                                "SELECT BigtableReadModifyWriteFunction('smoke', 'key', CAST(1 AS BIGINT))")
+                                        .collect())
+                .hasStackTraceContaining(
+                        "cannot be used with the flink-sql-connector-gcp-bigtable jar.");
+        env.getConfig().set(base + "emulator-endpoint", endpoint);
         // A separate profile makes each function's settings independently applicable.
         for (String property : List.of("project", "instance", "table", "emulator-endpoint")) {
             env.getConfig()
@@ -206,6 +235,134 @@ class BigtableSqlConnectorSmokeITCase extends AbstractSqlConnectorSmokeITCase {
             assertThat(rows.hasNext()).isFalse();
         }
         assertThat(dataClient.readRow(TableId.of(table), "key")).isNull();
+    }
+
+    /**
+     * The jar relocates the OpenTelemetry API, so nothing outside it can supply the instance the
+     * client would record into, and the option is refused when the job is planned, in either
+     * direction, rather than accepted and left producing nothing. Only this jar can show it: the
+     * check reads the relocated class name, which the connector module's own tests never see.
+     */
+    @Test
+    void openTelemetryTracingIsRefusedWhenTheJobIsPlanned() {
+        TableEnvironment tEnv = TableEnvironment.create(EnvironmentSettings.inBatchMode());
+        String refusal =
+                "Option 'opentelemetry-tracing.enabled' = 'true' cannot be used with the"
+                        + " flink-sql-connector-gcp-bigtable jar.";
+        // The refusal removes an option outright, so it comes before the endpoint's grammar.
+        for (String endpoint : List.of("localhost:1", "no-port")) {
+            String table = endpoint.equals("no-port") ? "malformed" : "traced";
+            tEnv.executeSql(
+                    "CREATE TABLE "
+                            + table
+                            + " (rowkey STRING, cf1 ROW<name STRING>,"
+                            + " PRIMARY KEY (rowkey) NOT ENFORCED) WITH (\n"
+                            + "  'connector' = 'bigtable',\n"
+                            + ("  'project' = '" + PROJECT + "',\n")
+                            + ("  'instance' = '" + INSTANCE + "',\n")
+                            + "  'table' = 'traced',\n"
+                            + ("  'emulator-endpoint' = '" + endpoint + "',\n")
+                            + "  'opentelemetry-tracing.enabled' = 'true'\n"
+                            + ")");
+            for (String statement :
+                    List.of(
+                            "INSERT INTO " + table + " VALUES ('a', ROW('b'))",
+                            "SELECT rowkey FROM " + table)) {
+                assertThatThrownBy(() -> tEnv.executeSql(statement).collect())
+                        .as(statement)
+                        .hasStackTraceContaining(refusal)
+                        .satisfies(
+                                e ->
+                                        assertThat(ExceptionUtils.stringifyException(e))
+                                                .doesNotContain("emulator-endpoint must be"));
+            }
+        }
+    }
+
+    /**
+     * A DataStream job built against this jar meets the same refusal from each builder. The
+     * connector's own packages are not relocated, so the builders are reachable here without naming
+     * an OpenTelemetry type. A schema names relocated client-library types, so a proxy stands in
+     * for it.
+     */
+    @Test
+    void openTelemetryTracingIsRefusedByEveryBuilder() {
+        TableDestination table = TableDestination.of(PROJECT, INSTANCE, "traced");
+        Map<String, ThrowingCallable> builds = new LinkedHashMap<>();
+        builds.put(
+                "sink",
+                () ->
+                        BigtableSink.<String>builder()
+                                .table(table)
+                                .serializer(unused(BigtableSerializationSchema.class))
+                                .enableOpenTelemetryTracing()
+                                .build());
+        builds.put(
+                "scan",
+                () ->
+                        BigtableSource.<String>builder()
+                                .table(table)
+                                .deserializer(unused(BigtableRowDeserializationSchema.class))
+                                .enableOpenTelemetryTracing()
+                                .build());
+        builds.put(
+                "change stream",
+                () ->
+                        BigtableChangeStreamSource.<String>builder()
+                                .table(table)
+                                .appProfileId("profile")
+                                .deserializer(
+                                        unused(BigtableChangeStreamDeserializationSchema.class))
+                                .enableOpenTelemetryTracing()
+                                .build());
+        builds.put(
+                "conditional sink",
+                () ->
+                        BigtableConditionalSink.<String>builder()
+                                .enableOpenTelemetryTracing()
+                                .build());
+        builds.put(
+                "conditional async",
+                () ->
+                        BigtableConditionalAsync.<String>builder()
+                                .enableOpenTelemetryTracing()
+                                .build());
+        builds.put(
+                "read-modify-write sink",
+                () ->
+                        BigtableReadModifyWriteSink.<String>builder()
+                                .enableOpenTelemetryTracing()
+                                .build());
+        builds.put(
+                "read-modify-write async",
+                () ->
+                        BigtableReadModifyWriteAsync.<String>builder()
+                                .enableOpenTelemetryTracing()
+                                .build());
+
+        builds.forEach(
+                (name, build) ->
+                        assertThatThrownBy(build)
+                                .as(name)
+                                .isInstanceOf(IllegalStateException.class)
+                                .hasMessageStartingWith(
+                                        "enableOpenTelemetryTracing(...) cannot be used with the"
+                                                + " flink-sql-connector-gcp-bigtable jar."));
+    }
+
+    /** A schema no record reaches; asked to adapt itself to a source, it returns itself. */
+    @SuppressWarnings("unchecked")
+    private static <S> S unused(Class<?> schema) {
+        return (S)
+                Proxy.newProxyInstance(
+                        schema.getClassLoader(),
+                        new Class<?>[] {schema},
+                        (proxy, method, arguments) -> {
+                            if (method.getName().equals("forSource")) {
+                                return proxy;
+                            }
+                            throw new AssertionError(method.getName());
+                        });
     }
 
     @Test

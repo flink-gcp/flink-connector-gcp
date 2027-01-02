@@ -65,7 +65,9 @@ public final class BigtableConditionalDynamicSink implements DynamicTableSink {
 
     /** Validates the physical command schema and compiles its DDL before runtime translation. */
     public static BigtableConditionalDynamicSink create(
-            DynamicTableFactory.Context context, ReadableConfig config) {
+            DynamicTableFactory.Context context,
+            ReadableConfig config,
+            boolean openTelemetryTracing) {
         if (context.getPrimaryKeyIndexes().length > 0) {
             throw new ValidationException(
                     "Bigtable 'sink.write-mode' = 'conditional' must not declare a PRIMARY KEY.");
@@ -107,6 +109,9 @@ public final class BigtableConditionalDynamicSink implements DynamicTableSink {
                 config,
                 BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING,
                 builder::exportClientMetricsToCloudMonitoring);
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         // The admin endpoint is not passed: a conditional write opens no Admin API client.
         OptionSetters.apply(config, BigtableConnectorOptions.ENDPOINT, builder::endpoint);
         config.getOptional(BigtableConnectorOptions.EMULATOR_ENDPOINT)

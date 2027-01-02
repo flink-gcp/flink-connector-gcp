@@ -23,6 +23,8 @@ import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
+import io.opentelemetry.api.OpenTelemetry;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nullable;
@@ -129,14 +131,16 @@ class ProfileEndpointChecksTest {
     }
 
     @Test
-    void theProbesClientSamplesOnceWithinABoundAndExportsNothing() {
+    void theProbesClientSamplesOnceWithinABoundAndExportsOnlyItsSpans() {
         NoCredentialsProvider credentials = NoCredentialsProvider.create();
+        OpenTelemetry openTelemetry = OpenTelemetrySdk.builder().build();
         BigtableDataSettings settings =
                 ProfileEndpointChecks.probeSettings(
                                 BigtableReadTarget.table(TableDestination.of("p", "i", "t"), null),
                                 "boost",
                                 REGIONAL,
-                                credentials)
+                                credentials,
+                                openTelemetry)
                         .build();
 
         assertThat(settings.getAppProfileId()).isEqualTo("boost");
@@ -150,6 +154,8 @@ class ProfileEndpointChecksTest {
         assertThat(retry.getTotalTimeoutDuration()).isEqualTo(Duration.ofSeconds(30));
         assertThat(retry.getMaxRpcTimeoutDuration()).isEqualTo(Duration.ofSeconds(30));
         ClientMetricsSettings.assertExportsNothing(settings);
+        assertThat(settings.getStubSettings().getTracerFactory())
+                .isInstanceOf(IsolatedTracerFactory.class);
     }
 
     @Test
@@ -211,7 +217,9 @@ class ProfileEndpointChecksTest {
                 ClientEndpoint.serviceDefault(),
                 () -> {
                     throw new AssertionError("credentials loaded");
-                });
+                },
+                null,
+                null);
         ProfileEndpointChecks.checkServed(
                 "The Bigtable lookup",
                 BigtableReadTarget.table(TableDestination.of("p", "i", "t"), null),
@@ -219,6 +227,8 @@ class ProfileEndpointChecksTest {
                 REGIONAL,
                 () -> {
                     throw new AssertionError("credentials loaded");
-                });
+                },
+                null,
+                null);
     }
 }

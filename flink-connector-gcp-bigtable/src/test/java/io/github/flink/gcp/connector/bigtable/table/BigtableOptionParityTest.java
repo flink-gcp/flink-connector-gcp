@@ -113,6 +113,9 @@ class BigtableOptionParityTest {
         map.put(
                 "exportClientMetricsToCloudMonitoring",
                 BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING);
+        map.put(
+                "enableOpenTelemetryTracing",
+                BigtableConnectorOptions.OPENTELEMETRY_TRACING_ENABLED);
         return Collections.unmodifiableMap(map);
     }
 
@@ -173,6 +176,9 @@ class BigtableOptionParityTest {
         map.put(
                 "exportClientMetricsToCloudMonitoring",
                 BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING);
+        map.put(
+                "enableOpenTelemetryTracing",
+                BigtableConnectorOptions.OPENTELEMETRY_TRACING_ENABLED);
         return Collections.unmodifiableMap(map);
     }
 
@@ -220,6 +226,9 @@ class BigtableOptionParityTest {
         map.put(
                 "exportClientMetricsToCloudMonitoring",
                 BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING);
+        map.put(
+                "enableOpenTelemetryTracing",
+                BigtableConnectorOptions.OPENTELEMETRY_TRACING_ENABLED);
         return Collections.unmodifiableMap(map);
     }
 
@@ -530,7 +539,7 @@ class BigtableOptionParityTest {
     }
 
     @Test
-    void sourceModesShareExactlyTableProfileCredentialsEndpointAndClientMetrics() {
+    void sourceModesShareExactlyTableProfileCredentialsEndpointClientMetricsAndTracing() {
         Set<String> bounded =
                 SOURCE_BUILDER.values().stream().map(ConfigOption::key).collect(Collectors.toSet());
         Set<String> shared =
@@ -546,11 +555,12 @@ class BigtableOptionParityTest {
                         BigtableConnectorOptions.SERVICE_ACCOUNT_KEY_FILE.key(),
                         BigtableConnectorOptions.ENDPOINT.key(),
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK.key(),
-                        BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING.key());
+                        BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING.key(),
+                        BigtableConnectorOptions.OPENTELEMETRY_TRACING_ENABLED.key());
     }
 
     @Test
-    void theDirectionsShareExactlyDestinationConnectionAndClientMetrics() {
+    void theDirectionsShareExactlyDestinationConnectionClientMetricsAndTracing() {
         // These shared keys feed a setter on each direction's builder, and nothing else may:
         // a sink.* key reaching the source builder — or the reverse — is a wiring slip.
         Set<String> sinkKeys = new HashSet<>();
@@ -570,7 +580,8 @@ class BigtableOptionParityTest {
                         BigtableConnectorOptions.ENDPOINT.key(),
                         BigtableConnectorOptions.EMULATOR_ENDPOINT.key(),
                         BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_FLINK.key(),
-                        BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING.key());
+                        BigtableConnectorOptions.CLIENT_METRICS_EXPORT_TO_CLOUD_MONITORING.key(),
+                        BigtableConnectorOptions.OPENTELEMETRY_TRACING_ENABLED.key());
     }
 
     @Test

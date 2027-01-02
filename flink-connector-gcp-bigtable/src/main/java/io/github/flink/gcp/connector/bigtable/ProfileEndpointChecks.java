@@ -25,6 +25,7 @@ import com.google.api.gax.rpc.StatusCode;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.PerCallClientRunner;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -86,6 +87,26 @@ public final class ProfileEndpointChecks {
         StatusCode.Code sampleOnce(@Nullable String appProfileId) throws IOException;
     }
 
+    /** Creates the probe a lookup's or a FULL cache's check sends its calls through. */
+    @FunctionalInterface
+    public interface ProbeFactory {
+
+        /**
+         * Creates the probe.
+         *
+         * @param target what to sample
+         * @param endpoint the Data API endpoint
+         * @param credentials the credentials, or {@code null} for application-default credentials
+         * @param openTelemetry the instance the calls record spans into, or {@code null} for none
+         * @return the probe
+         */
+        Probe create(
+                BigtableReadTarget target,
+                ClientEndpoint endpoint,
+                @Nullable CredentialsProvider credentials,
+                @Nullable OpenTelemetry openTelemetry);
+    }
+
     /**
      * Returns whether the check runs at all for the given endpoint and profile.
      *
@@ -107,6 +128,10 @@ public final class ProfileEndpointChecks {
      * @param endpoint its Data API endpoint
      * @param credentials loads its credentials, or supplies {@code null} for application-default
      *     credentials; called only where the check applies
+     * @param openTelemetry the instance the component's own client records its OpenTelemetry spans
+     *     into, for these calls to record into as well, or {@code null} when tracing is off
+     * @param probes creates the probe, which the module's tests script, or {@code null} to send
+     *     real calls
      * @throws IOException if the profile is not served, or a call cannot be made
      */
     public static void checkServed(
@@ -114,18 +139,29 @@ public final class ProfileEndpointChecks {
             BigtableReadTarget target,
             @Nullable String appProfileId,
             ClientEndpoint endpoint,
-            SupplierWithException<CredentialsProvider, IOException> credentials)
+            SupplierWithException<CredentialsProvider, IOException> credentials,
+            @Nullable OpenTelemetry openTelemetry,
+            @Nullable ProbeFactory probes)
             throws IOException {
         if (!applies(endpoint, appProfileId)) {
             return;
         }
-        CredentialsProvider loaded = credentials.get();
+        ProbeFactory factory = probes == null ? ProfileEndpointChecks::clientProbe : probes;
         checkServed(
                 component,
                 target.toString(),
                 appProfileId,
                 endpoint,
-                profile -> sampleOnce(target, profile, endpoint, loaded));
+                factory.create(target, endpoint, credentials.get(), openTelemetry));
+    }
+
+    /** Sends each call on a client of its own. */
+    private static Probe clientProbe(
+            BigtableReadTarget target,
+            ClientEndpoint endpoint,
+            @Nullable CredentialsProvider credentials,
+            @Nullable OpenTelemetry openTelemetry) {
+        return profile -> sampleOnce(target, profile, endpoint, credentials, openTelemetry);
     }
 
     /**
@@ -177,13 +213,15 @@ public final class ProfileEndpointChecks {
      * @param appProfileId the profile, or {@code null} for the instance's default
      * @param endpoint the Data API endpoint
      * @param credentials the credentials, or {@code null} for application-default credentials
+     * @param openTelemetry the instance the client records spans into, or {@code null} for none
      * @return the settings
      */
     public static BigtableDataSettings.Builder probeSettings(
             BigtableReadTarget target,
             @Nullable String appProfileId,
             ClientEndpoint endpoint,
-            @Nullable CredentialsProvider credentials) {
+            @Nullable CredentialsProvider credentials,
+            @Nullable OpenTelemetry openTelemetry) {
         BigtableDataSettings.Builder settings =
                 BigtableDataClients.settings(target, appProfileId, endpoint, credentials);
         settings.stubSettings()
@@ -202,6 +240,7 @@ public final class ProfileEndpointChecks {
                                 .build());
         // No built-in export to Cloud Monitoring for a client that lives for one call.
         BigtableDataClients.applyClientMetrics(settings, null, false);
+        BigtableDataClients.applyTracing(settings, openTelemetry);
         return settings;
     }
 
@@ -210,7 +249,8 @@ public final class ProfileEndpointChecks {
             BigtableReadTarget target,
             @Nullable String appProfileId,
             ClientEndpoint endpoint,
-            @Nullable CredentialsProvider credentials)
+            @Nullable CredentialsProvider credentials,
+            @Nullable OpenTelemetry openTelemetry)
             throws IOException {
         // On a runner of its own, as the scan's sampler sends these calls: it waits
         // interruptibly, restores an interrupt between closing the client and releasing its
@@ -218,7 +258,7 @@ public final class ProfileEndpointChecks {
         PerCallClientRunner runner = new PerCallClientRunner("Bigtable profile check");
         try {
             runner.call(
-                    () -> probeSettings(target, appProfileId, endpoint, credentials),
+                    () -> probeSettings(target, appProfileId, endpoint, credentials, openTelemetry),
                     BigtableClients::openData,
                     client -> client.sampleRowKeysAsync(target.toTargetId()));
             return null;

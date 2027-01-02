@@ -43,6 +43,7 @@ import io.github.flink.gcp.connector.base.options.ResourceNames;
 import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
 import io.github.flink.gcp.connector.bigtable.BigtableLineage;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableSinkConfig;
 import io.github.flink.gcp.connector.bigtable.sink.BigtableStagedOptions;
 import io.github.flink.gcp.connector.bigtable.sink.ColumnFamilyType;
@@ -54,6 +55,7 @@ import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.BigtableStag
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.writer.DefaultSingleRowClientFactory;
 import io.github.flink.gcp.connector.bigtable.sink.tables.BigtableStagedTableAdmin;
 import io.github.flink.gcp.connector.bigtable.sink.tables.StagedTableAdmin;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -165,6 +167,8 @@ public final class BigtableStagedSink<T>
         validate();
         CredentialsProvider credentials =
                 BigtableCredentials.loadAll(config.getServiceAccountKeyFile());
+        OpenTelemetry openTelemetry =
+                BigtableTracing.TRACING.resolve(config.getOpenTelemetrySupplier());
         // One set for the committer, registered as it opens, and shared by the client factories it
         // mints per application profile; a set per factory would collide on the committer's group.
         // Not closed: the group ends with the committer (docs/adr/0186).
@@ -176,7 +180,9 @@ public final class BigtableStagedSink<T>
                                 RowOperation.CHECK_AND_MUTATE_ROW.getRpcName())
                         : null;
         return createCommitter(
-                context, tableAdmin(credentials), clientFactories(credentials, clientMetrics));
+                context,
+                tableAdmin(credentials),
+                clientFactories(credentials, clientMetrics, openTelemetry));
     }
 
     /**
@@ -190,12 +196,14 @@ public final class BigtableStagedSink<T>
 
     /**
      * The committer's production client factories, one per application profile, every one recording
-     * into the same client metrics. Separate so that a test can see the sharing and both
-     * client-metrics choices reach each factory's settings.
+     * into the same client metrics and OpenTelemetry instance. Separate so that a test can see the
+     * sharing and both client-metrics choices reach each factory's settings.
      */
     @VisibleForTesting
     BigtableStagedCommitter.ClientFactories clientFactories(
-            @Nullable CredentialsProvider credentials, @Nullable ClientMetrics clientMetrics) {
+            @Nullable CredentialsProvider credentials,
+            @Nullable ClientMetrics clientMetrics,
+            @Nullable OpenTelemetry openTelemetry) {
         return profile ->
                 new DefaultSingleRowClientFactory(
                         profile,
@@ -203,7 +211,8 @@ public final class BigtableStagedSink<T>
                         config.getDataEndpoint(),
                         credentials,
                         config.isExportClientMetricsToCloudMonitoring(),
-                        clientMetrics);
+                        clientMetrics,
+                        openTelemetry);
     }
 
     /** Creates the same committer with observable metadata and client transports for tests. */

@@ -21,6 +21,7 @@ import org.apache.flink.util.Preconditions;
 
 import io.github.flink.gcp.connector.base.failure.FailureHandler;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.sink.DestinationResolver;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.FailedRequest;
@@ -50,6 +51,7 @@ public final class SingleRowRequestConfig<T> implements Serializable {
     private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToFlink;
     private final boolean exportClientMetricsToCloudMonitoring;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     /**
      * Creates the configuration.
@@ -68,6 +70,8 @@ public final class SingleRowRequestConfig<T> implements Serializable {
      *     Flink's metric system
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
+     * @param openTelemetrySupplier supplies the instance the client records its OpenTelemetry spans
+     *     into, or {@code null} when tracing is off
      */
     public SingleRowRequestConfig(
             DestinationResolver<? super T> destinationResolver,
@@ -79,7 +83,8 @@ public final class SingleRowRequestConfig<T> implements Serializable {
             @Nullable String serviceAccountKeyFile,
             ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
-            boolean exportClientMetricsToCloudMonitoring) {
+            boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier) {
         this.destinationResolver =
                 Preconditions.checkNotNull(
                         destinationResolver, "destinationResolver must not be null");
@@ -95,6 +100,7 @@ public final class SingleRowRequestConfig<T> implements Serializable {
         this.endpoint = Preconditions.checkNotNull(endpoint, "endpoint must not be null");
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.openTelemetrySupplier = openTelemetrySupplier;
     }
 
     /** Returns the resolver naming the table each record is sent to. */
@@ -153,5 +159,14 @@ public final class SingleRowRequestConfig<T> implements Serializable {
     /** Returns whether the client keeps its built-in Cloud Monitoring export. */
     public boolean isExportClientMetricsToCloudMonitoring() {
         return exportClientMetricsToCloudMonitoring;
+    }
+
+    /**
+     * Returns the supplier of the OpenTelemetry instance the writer's clients record their spans
+     * into, or {@code null} when tracing is off.
+     */
+    @Nullable
+    public OpenTelemetrySupplier getOpenTelemetrySupplier() {
+        return openTelemetrySupplier;
     }
 }

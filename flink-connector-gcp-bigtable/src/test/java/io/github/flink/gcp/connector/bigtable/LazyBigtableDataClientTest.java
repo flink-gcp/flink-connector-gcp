@@ -17,6 +17,8 @@
 package io.github.flink.gcp.connector.bigtable;
 
 import com.google.api.gax.core.NoCredentialsProvider;
+import com.google.api.gax.tracing.ApiTracerFactory;
+import com.google.api.gax.tracing.BaseApiTracerFactory;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.models.TableId;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
@@ -275,6 +277,28 @@ class LazyBigtableDataClientTest {
                 .hasMessage(
                         "The Bigtable test holder was closed before client metrics were"
                                 + " supplied.");
+    }
+
+    @Test
+    void tracesIntoTheInstanceItIsHandedUntilItCloses() throws Exception {
+        LazyBigtableDataClient holder = productionHolder(true);
+        ApiTracerFactory untraced = holder.settings(TABLE).getStubSettings().getTracerFactory();
+        assertThat(untraced).isSameAs(BaseApiTracerFactory.getInstance());
+        try (SpanRecorder spans = new SpanRecorder()) {
+            holder.useOpenTelemetry(spans.openTelemetry());
+            assertThat(holder.settings(TABLE).getStubSettings().getTracerFactory())
+                    .isNotSameAs(untraced);
+
+            holder.close();
+
+            assertThat(holder.settings(TABLE).getStubSettings().getTracerFactory())
+                    .isSameAs(untraced);
+            assertThatThrownBy(() -> holder.useOpenTelemetry(spans.openTelemetry()))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage(
+                            "The Bigtable test holder was closed before its OpenTelemetry"
+                                    + " instance was supplied.");
+        }
     }
 
     /**

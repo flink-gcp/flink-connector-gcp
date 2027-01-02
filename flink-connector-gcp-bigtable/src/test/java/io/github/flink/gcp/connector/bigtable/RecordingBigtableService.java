@@ -21,24 +21,38 @@ import com.google.bigtable.v2.CheckAndMutateRowRequest;
 import com.google.bigtable.v2.CheckAndMutateRowResponse;
 import com.google.bigtable.v2.MutateRowsRequest;
 import com.google.bigtable.v2.MutateRowsResponse;
+import com.google.bigtable.v2.ReadChangeStreamRequest;
+import com.google.bigtable.v2.ReadChangeStreamResponse;
 import com.google.bigtable.v2.ReadModifyWriteRowRequest;
 import com.google.bigtable.v2.ReadModifyWriteRowResponse;
 import com.google.bigtable.v2.ReadRowsRequest;
 import com.google.bigtable.v2.ReadRowsResponse;
 import com.google.bigtable.v2.Row;
+import com.google.bigtable.v2.RowRange;
 import com.google.bigtable.v2.SampleRowKeysRequest;
 import com.google.bigtable.v2.SampleRowKeysResponse;
+import com.google.bigtable.v2.StreamContinuationToken;
+import com.google.bigtable.v2.StreamPartition;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Message;
+import com.google.protobuf.Timestamp;
 import com.google.rpc.Code;
 import com.google.rpc.Status;
 import io.github.flink.gcp.connector.base.rpc.EmulatorEndpoint;
+import io.grpc.Metadata;
 import io.grpc.Server;
+import io.grpc.ServerCall;
+import io.grpc.ServerCallHandler;
+import io.grpc.ServerInterceptor;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.StreamObserver;
 
 import java.net.InetSocketAddress;
 import java.util.List;
+import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 
@@ -57,6 +71,8 @@ import java.util.concurrent.TimeUnit;
 public final class RecordingBigtableService implements AutoCloseable {
 
     private final List<Message> requests = new CopyOnWriteArrayList<>();
+    private final Set<String> headers = ConcurrentHashMap.newKeySet();
+    private final Queue<io.grpc.Status> failures = new ConcurrentLinkedQueue<>();
     private final Server server;
 
     public RecordingBigtableService() throws Exception {
@@ -64,6 +80,7 @@ public final class RecordingBigtableService implements AutoCloseable {
         server =
                 NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", 0))
                         .addService(new Service())
+                        .intercept(new HeaderRecorder())
                         .build()
                         .start();
     }
@@ -88,6 +105,16 @@ public final class RecordingBigtableService implements AutoCloseable {
         return requests.stream().filter(type::isInstance).map(type::cast).toList();
     }
 
+    /** Returns the name of every metadata header any request has carried so far. */
+    public Set<String> headers() {
+        return Set.copyOf(headers);
+    }
+
+    /** Fails the next request that names one target, whatever its method, with the given status. */
+    public void failNext(io.grpc.Status status) {
+        failures.add(status);
+    }
+
     @Override
     public void close() throws Exception {
         server.shutdownNow();
@@ -96,9 +123,22 @@ public final class RecordingBigtableService implements AutoCloseable {
         }
     }
 
+    private final class HeaderRecorder implements ServerInterceptor {
+
+        @Override
+        public <Q, A> ServerCall.Listener<Q> interceptCall(
+                ServerCall<Q, A> call, Metadata metadata, ServerCallHandler<Q, A> next) {
+            headers.addAll(metadata.keys());
+            return next.startCall(call, metadata);
+        }
+    }
+
     private final class Service extends BigtableGrpc.BigtableImplBase {
 
-        /** Refuses a request that does not name exactly one target, as the service does. */
+        /**
+         * Refuses a request that does not name exactly one target, as the service does, and answers
+         * one a test asked to {@link #failNext(io.grpc.Status) fail}.
+         */
         private boolean namesOneTarget(String table, String view, StreamObserver<?> response) {
             return namesOneTarget(table, view, "", response);
         }
@@ -114,6 +154,11 @@ public final class RecordingBigtableService implements AutoCloseable {
                         io.grpc.Status.INVALID_ARGUMENT
                                 .withDescription("expected exactly one of table and view names")
                                 .asRuntimeException());
+                return false;
+            }
+            io.grpc.Status failure = failures.poll();
+            if (failure != null) {
+                response.onError(failure.asRuntimeException());
                 return false;
             }
             return true;
@@ -197,6 +242,32 @@ public final class RecordingBigtableService implements AutoCloseable {
                             .setRow(Row.newBuilder().setKey(request.getRowKey()))
                             .build());
             response.onCompleted();
+        }
+
+        /** Answers one heartbeat and leaves the stream open, as a quiet partition does. */
+        @Override
+        public void readChangeStream(
+                ReadChangeStreamRequest request,
+                StreamObserver<ReadChangeStreamResponse> response) {
+            requests.add(request);
+            if (!namesOneTarget(request.getTableName(), "", response)) {
+                return;
+            }
+            response.onNext(
+                    ReadChangeStreamResponse.newBuilder()
+                            .setHeartbeat(
+                                    ReadChangeStreamResponse.Heartbeat.newBuilder()
+                                            .setContinuationToken(
+                                                    StreamContinuationToken.newBuilder()
+                                                            .setToken("token")
+                                                            .setPartition(
+                                                                    StreamPartition.newBuilder()
+                                                                            .setRowRange(
+                                                                                    RowRange
+                                                                                            .getDefaultInstance())))
+                                            .setEstimatedLowWatermark(
+                                                    Timestamp.newBuilder().setSeconds(1)))
+                            .build());
         }
     }
 }

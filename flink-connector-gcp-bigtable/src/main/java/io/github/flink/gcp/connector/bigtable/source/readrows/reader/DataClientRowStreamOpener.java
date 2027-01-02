@@ -30,6 +30,7 @@ import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.bigtable.BigtableReadTarget;
 import io.github.flink.gcp.connector.bigtable.LazyBigtableDataClient;
+import io.opentelemetry.api.OpenTelemetry;
 
 import javax.annotation.Nullable;
 
@@ -125,6 +126,11 @@ public final class DataClientRowStreamOpener implements RowStreamOpener {
     @Override
     public void useClientMetrics(@Nullable ClientMetrics clientMetrics) {
         client.useClientMetrics(clientMetrics);
+    }
+
+    @Override
+    public void useOpenTelemetry(@Nullable OpenTelemetry openTelemetry) {
+        client.useOpenTelemetry(openTelemetry);
     }
 
     /**

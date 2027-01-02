@@ -39,6 +39,7 @@ import io.github.flink.gcp.connector.bigtable.source.readrows.enumerator.RowKeyS
 import io.github.flink.gcp.connector.bigtable.source.readrows.enumerator.RowKeySamplerFactory;
 import io.github.flink.gcp.connector.bigtable.source.readrows.reader.RowStream;
 import io.github.flink.gcp.connector.bigtable.source.readrows.reader.RowStreamOpener;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -134,9 +135,12 @@ class BigtableSourceLineageTest {
 
     private static final class FakeAccess
             implements RowStreamOpener, ChangeStreamOpener, ChangeStreamRestoreResolver {
-        // Both seams default this; a class implementing both must pick one.
+        // Both seams default these two; a class implementing both must pick one of each.
         @Override
         public void useClientMetrics(ClientMetrics clientMetrics) {}
+
+        @Override
+        public void useOpenTelemetry(OpenTelemetry openTelemetry) {}
 
         @Override
         public RowStream open(

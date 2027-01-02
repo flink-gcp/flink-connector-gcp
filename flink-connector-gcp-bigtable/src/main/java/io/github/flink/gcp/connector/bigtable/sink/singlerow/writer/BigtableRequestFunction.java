@@ -31,11 +31,14 @@ import com.google.api.core.ApiFutures;
 import com.google.api.gax.core.CredentialsProvider;
 import io.github.flink.gcp.connector.base.metrics.ClientMetrics;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableClientMetrics;
 import io.github.flink.gcp.connector.bigtable.BigtableCredentials;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.BigtableRequestOptions;
 import io.github.flink.gcp.connector.bigtable.sink.singlerow.RowOperation;
+import io.opentelemetry.api.OpenTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -125,6 +128,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
     private final ClientEndpoint endpoint;
     private final boolean exportClientMetricsToFlink;
     private final boolean exportClientMetricsToCloudMonitoring;
+    @Nullable private final OpenTelemetrySupplier openTelemetrySupplier;
 
     /**
      * The one RPC the requests call, whose client metrics are registered on open; {@code null} only
@@ -177,6 +181,8 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
      *     through Flink's metric system
      * @param exportClientMetricsToCloudMonitoring whether the client keeps its built-in Cloud
      *     Monitoring export
+     * @param openTelemetrySupplier supplies the instance the client records its OpenTelemetry spans
+     *     into, or {@code null} when tracing is off
      * @param operation the one RPC the requests call
      */
     protected BigtableRequestFunction(
@@ -187,6 +193,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
             ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier,
             RowOperation operation) {
         this(
                 appProfileId,
@@ -196,6 +203,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
                 endpoint,
                 exportClientMetricsToFlink,
                 exportClientMetricsToCloudMonitoring,
+                openTelemetrySupplier,
                 Preconditions.checkNotNull(operation, "operation must not be null"),
                 null);
     }
@@ -221,6 +229,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
                 null,
                 false,
                 true,
+                null,
                 null,
                 Preconditions.checkNotNull(clientFactory));
     }
@@ -253,6 +262,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
             ClientEndpoint endpoint,
             boolean exportClientMetricsToFlink,
             boolean exportClientMetricsToCloudMonitoring,
+            @Nullable OpenTelemetrySupplier openTelemetrySupplier,
             @Nullable RowOperation operation,
             @Nullable SingleRowClientFactory injectedFactory) {
         this.appProfileId = appProfileId;
@@ -262,6 +272,7 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
         this.endpoint = endpoint;
         this.exportClientMetricsToFlink = exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        this.openTelemetrySupplier = openTelemetrySupplier;
         this.operation = operation;
         this.injectedFactory = injectedFactory;
     }
@@ -334,12 +345,13 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
 
     /**
      * Builds the production client factory, registering the client metrics on the given group first
-     * when they are exported to Flink. They are not closed: the group ends with the operator or the
-     * SQL function ({@code docs/adr/0186}).
+     * when they are exported to Flink, and resolving the tracing supplier. The client metrics are
+     * not closed: the group ends with the operator or the SQL function ({@code docs/adr/0186}).
      */
     @VisibleForTesting
     DefaultSingleRowClientFactory clientFactory(MetricGroup metricGroup) throws IOException {
         CredentialsProvider credentials = BigtableCredentials.loadData(serviceAccountKeyFile);
+        OpenTelemetry openTelemetry = BigtableTracing.TRACING.resolve(openTelemetrySupplier);
         ClientMetrics clientMetrics =
                 exportClientMetricsToFlink
                         ? BigtableClientMetrics.register(
@@ -352,7 +364,8 @@ public abstract class BigtableRequestFunction<IN, R, OUT> extends RichAsyncFunct
                 endpoint,
                 credentials,
                 exportClientMetricsToCloudMonitoring,
-                clientMetrics);
+                clientMetrics,
+                openTelemetry);
     }
 
     @Override

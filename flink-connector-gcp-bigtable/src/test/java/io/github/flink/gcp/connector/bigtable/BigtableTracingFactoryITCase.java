@@ -16,9 +16,6 @@
 
 package io.github.flink.gcp.connector.bigtable;
 
-import com.google.api.gax.rpc.LibraryMetadata;
-import com.google.api.gax.tracing.ApiTracerContext;
-import com.google.api.gax.tracing.ApiTracerFactory;
 import com.google.api.gax.tracing.OpenTelemetryTracingFactory;
 import com.google.cloud.bigtable.data.v2.BigtableDataClient;
 import com.google.cloud.bigtable.data.v2.BigtableDataSettings;
@@ -39,7 +36,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.function.Function;
+import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -48,17 +45,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * What the data client records from gax's tracing factory, against the emulator: the fact behind
- * the connector offering no tracing option (ADR-0225, googleapis/google-cloud-java#15653).
+ * {@link BigtableTracing} giving the factory its context by hand (ADR-0230,
+ * googleapis/google-cloud-java#15653).
  *
  * <p>The first case fails when a client release starts recording spans from a factory set the
- * documented way, which is the signal to re-examine that record. The second gives the same factory
- * its context by hand and shows spans, so the first case's zero is not an exporter that sees
- * nothing.
+ * documented way, which is the signal that the connector need no longer build the context. The
+ * second sets tracing as the connector does and fails when that route stops recording; its spans
+ * also show that the first case's zero is not an exporter that sees nothing.
  */
 class BigtableTracingFactoryITCase extends AbstractBigtableEmulatorITCase {
-
-    /** The artifact the generated Bigtable stub settings declare as their library metadata. */
-    private static final String ARTIFACT = "com.google.cloud:google-cloud-bigtable";
 
     /** The attempt spans of the two calls each case makes. */
     private static final List<String> ATTEMPTS =
@@ -70,29 +65,27 @@ class BigtableTracingFactoryITCase extends AbstractBigtableEmulatorITCase {
         // spans, which end before its stream completes.
         List<SpanData> spans =
                 spansOfOneWriteAndOneScan(
-                        "tracing-plain", OpenTelemetryTracingFactory::new, finished -> true);
+                        "tracing-plain",
+                        (settings, openTelemetry) ->
+                                settings.stubSettings()
+                                        .setTracerFactory(
+                                                new OpenTelemetryTracingFactory(openTelemetry)),
+                        finished -> true);
 
         assertThat(spans)
                 .as(
-                        "the client now records spans from a plain tracing factory: supersede"
-                                + " ADR-0225 (googleapis/google-cloud-java#15653, #2576, #2577)")
+                        "the client now records spans from a plain tracing factory: reconsider the"
+                                + " context BigtableTracing builds"
+                                + " (ADR-0230, googleapis/google-cloud-java#15653, #2577)")
                 .isEmpty();
     }
 
     @Test
-    void theSameFactoryGivenItsContextByHandRecordsSpans() throws Exception {
+    void tracingSetAsTheConnectorSetsItRecordsSpans() throws Exception {
         List<SpanData> spans =
                 spansOfOneWriteAndOneScan(
-                        "tracing-contextualized",
-                        openTelemetry ->
-                                new OpenTelemetryTracingFactory(openTelemetry)
-                                        .withContext(
-                                                ApiTracerContext.newBuilder()
-                                                        .setLibraryMetadata(
-                                                                LibraryMetadata.newBuilder()
-                                                                        .setArtifactName(ARTIFACT)
-                                                                        .build())
-                                                        .build()),
+                        "tracing-connector",
+                        BigtableDataClients::applyTracing,
                         finished -> attemptNames(finished).containsAll(ATTEMPTS));
 
         // A transparent retry would add an attempt span, so the names are asserted, not a count.
@@ -107,9 +100,9 @@ class BigtableTracingFactoryITCase extends AbstractBigtableEmulatorITCase {
     }
 
     /**
-     * Opens a data client through the connector's own settings and client factory, with the given
-     * tracing factory on its stub settings, and returns the spans one {@code MutateRow} and one
-     * {@code ReadRows} finish, once {@code settled} accepts them.
+     * Opens a data client through the connector's own settings and client factory, with tracing set
+     * on them as given, and returns the spans one {@code MutateRow} and one {@code ReadRows}
+     * finish, once {@code settled} accepts them.
      *
      * <p>The wait is there because the client completes a write's future when the response arrives,
      * before the attempt ends and its tracer is told, so the call can return before its spans
@@ -117,7 +110,7 @@ class BigtableTracingFactoryITCase extends AbstractBigtableEmulatorITCase {
      */
     private static List<SpanData> spansOfOneWriteAndOneScan(
             String tableId,
-            Function<OpenTelemetry, ApiTracerFactory> tracerFactory,
+            BiConsumer<BigtableDataSettings.Builder, OpenTelemetry> tracing,
             Predicate<List<SpanData>> settled)
             throws Exception {
         TableDestination table = createTable(tableId);
@@ -136,7 +129,7 @@ class BigtableTracingFactoryITCase extends AbstractBigtableEmulatorITCase {
                             ClientEndpoint.emulator(
                                     EmulatorEndpoint.parse(emulatorEndpoint(), "emulatorEndpoint")),
                             null);
-            settings.stubSettings().setTracerFactory(tracerFactory.apply(openTelemetry));
+            tracing.accept(settings, openTelemetry);
             TableId id = TableId.of(table.getTable());
             try (GrpcEventLoops.LeasedClient<BigtableDataClient> leased =
                     BigtableClients.openData(settings)) {

@@ -94,7 +94,8 @@ class SingleRowRequestSinksTest {
                         null,
                         ClientEndpoint.serviceDefault(),
                         false,
-                        true);
+                        true,
+                        null);
 
         assertThatThrownBy(
                         () ->
@@ -194,7 +195,8 @@ class SingleRowRequestSinksTest {
                         "/missing/mounted-bigtable-key.json",
                         ClientEndpoint.serviceDefault(),
                         false,
-                        true);
+                        true,
+                        null);
 
         // The credential is loaded before the factory and before anything is opened, so a
         // missing key file fails with nothing to release and the context is never touched.
@@ -246,12 +248,12 @@ class SingleRowRequestSinksTest {
 
         ClientMetricsSettings.assertRecordsInto(
                 SingleRowRequestSinks.clientFactory(
-                                productionConfig(metricsConfig(true, true)), null, metrics)
+                                productionConfig(metricsConfig(true, true)), null, metrics, null)
                         .settings(TABLE),
                 metrics);
         ClientMetricsSettings.assertExportsNothing(
                 SingleRowRequestSinks.clientFactory(
-                                productionConfig(metricsConfig(false, false)), null, null)
+                                productionConfig(metricsConfig(false, false)), null, null, null)
                         .settings(TABLE));
     }
 
@@ -268,7 +270,8 @@ class SingleRowRequestSinksTest {
                 null,
                 ClientEndpoint.serviceDefault(),
                 config.isExportClientMetricsToFlink(),
-                config.isExportClientMetricsToCloudMonitoring());
+                config.isExportClientMetricsToCloudMonitoring(),
+                null);
     }
 
     private static SingleRowRequestConfig<String> metricsConfig(
@@ -283,7 +286,8 @@ class SingleRowRequestSinksTest {
                 null,
                 ClientEndpoint.emulator(EmulatorEndpoint.parse("localhost:1", "emulatorEndpoint")),
                 exportToFlink,
-                exportToCloudMonitoring);
+                exportToCloudMonitoring,
+                null);
     }
 
     private static SingleRowRequestConfig<String> config(
@@ -299,7 +303,8 @@ class SingleRowRequestSinksTest {
                 null,
                 ClientEndpoint.serviceDefault(),
                 false,
-                true);
+                true,
+                null);
     }
 
     /** Forges what a hand-edited or version-skewed serialized form could carry past the builder. */

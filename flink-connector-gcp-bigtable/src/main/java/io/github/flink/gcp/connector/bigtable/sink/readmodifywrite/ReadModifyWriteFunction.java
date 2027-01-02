@@ -46,6 +46,7 @@ final class ReadModifyWriteFunction<T>
                 config.endpoint,
                 config.exportClientMetricsToFlink,
                 config.exportClientMetricsToCloudMonitoring,
+                config.openTelemetrySupplier,
                 RowOperation.READ_MODIFY_WRITE_ROW);
         this.config = config;
     }

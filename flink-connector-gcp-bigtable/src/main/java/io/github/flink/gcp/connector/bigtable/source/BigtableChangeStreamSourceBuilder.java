@@ -24,8 +24,10 @@ import io.github.flink.gcp.connector.base.options.OptionChecks;
 import io.github.flink.gcp.connector.base.rpc.ClientEndpoint;
 import io.github.flink.gcp.connector.base.rpc.ServiceEndpoint;
 import io.github.flink.gcp.connector.base.source.StartPosition;
+import io.github.flink.gcp.connector.base.tracing.OpenTelemetrySupplier;
 import io.github.flink.gcp.connector.bigtable.BigtableDataClients;
 import io.github.flink.gcp.connector.bigtable.BigtableEndpoints;
+import io.github.flink.gcp.connector.bigtable.BigtableTracing;
 import io.github.flink.gcp.connector.bigtable.TableDestination;
 import io.github.flink.gcp.connector.bigtable.source.changestream.BigtableChangeStreamMutationFilter;
 import io.github.flink.gcp.connector.bigtable.source.changestream.debezium.DebeziumMutationDeserializationSchema;
@@ -86,6 +88,7 @@ public final class BigtableChangeStreamSourceBuilder<T> {
     @Nullable private ChangeStreamOpener opener;
     @Nullable private ChangeStreamRestoreResolver restoreResolver;
     @Nullable private ChangeStreamCoordinatorClientFactory coordinatorClientFactory;
+    @Nullable private OpenTelemetrySupplier openTelemetrySupplier;
     private boolean exportClientMetricsToFlink =
             BigtableDataClients.DEFAULT_EXPORT_CLIENT_METRICS_TO_FLINK;
     private boolean exportClientMetricsToCloudMonitoring =
@@ -252,6 +255,45 @@ public final class BigtableChangeStreamSourceBuilder<T> {
     public BigtableChangeStreamSourceBuilder<T> exportClientMetricsToCloudMonitoring(
             boolean exportClientMetricsToCloudMonitoring) {
         this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+        return this;
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the readers' Bigtable data client calls, recording into the
+     * global OpenTelemetry instance of each TaskManager; see {@link
+     * #enableOpenTelemetryTracing(OpenTelemetrySupplier)}.
+     *
+     * @return this builder
+     */
+    public BigtableChangeStreamSourceBuilder<T> enableOpenTelemetryTracing() {
+        return enableOpenTelemetryTracing(OpenTelemetrySupplier.global());
+    }
+
+    /**
+     * Enables OpenTelemetry tracing of the readers' Bigtable data client calls, recording into the
+     * instance the supplier returns. Optional; when unset the client records no spans.
+     *
+     * <p>The client records a span for each operation and one for each attempt of it, a retry
+     * included, for every {@code ReadChangeStream} stream a reader opens; a span ends when its
+     * stream does. Partition discovery is not traced: the enumerator runs on the JobManager, where
+     * the instance the job configures for its TaskManagers need not exist. Admin API calls are not
+     * traced either.
+     *
+     * <p>The names and attributes of the spans are the client library's, which can change them in
+     * any release. A failure of the instance, such as an exception a {@code SpanProcessor} throws,
+     * is logged and does not fail the client's calls.
+     *
+     * <p>Each reader calls the supplier once, on the TaskManager, and fails to start if the
+     * instance it returns has a no-op tracer provider. The enumerator never calls it.
+     *
+     * @param openTelemetrySupplier supplies the instance the client records into
+     * @return this builder
+     */
+    public BigtableChangeStreamSourceBuilder<T> enableOpenTelemetryTracing(
+            OpenTelemetrySupplier openTelemetrySupplier) {
+        this.openTelemetrySupplier =
+                Preconditions.checkNotNull(
+                        openTelemetrySupplier, "openTelemetrySupplier must not be null");
         return this;
     }
 
@@ -479,8 +521,10 @@ public final class BigtableChangeStreamSourceBuilder<T> {
      *
      * @return the source
      * @throws IllegalStateException if a required option was not set, if both sides of a mutually
-     *     exclusive filter pair were set, or if the deserializer refuses this source, as a {@link
-     *     DebeziumSelectedCellDeserializationSchema} refuses entry filters
+     *     exclusive filter pair were set, if the deserializer refuses this source, as a {@link
+     *     DebeziumSelectedCellDeserializationSchema} refuses entry filters, or if OpenTelemetry
+     *     tracing is enabled in the SQL connector jar, whose relocated OpenTelemetry API nothing
+     *     outside the jar can supply
      */
     public BigtableChangeStreamSource<T> build() {
         Preconditions.checkState(table != null, "A table is required: set table(...).");
@@ -513,6 +557,7 @@ public final class BigtableChangeStreamSourceBuilder<T> {
                 null);
         ClientEndpoint dataEndpoint = ClientEndpoint.of(endpoint, null);
         ClientEndpoint adminClientEndpoint = ClientEndpoint.of(adminEndpoint, null);
+        BigtableTracing.TRACING.checkAvailable(openTelemetrySupplier);
         return new BigtableChangeStreamSource<>(
                 new BigtableChangeStreamSourceConfig<>(
                         table,
@@ -549,7 +594,8 @@ public final class BigtableChangeStreamSourceBuilder<T> {
                                         serviceAccountKeyFile),
                         exportClientMetricsToFlink,
                         firstCheckpointTimeout,
-                        partitionHandoff));
+                        partitionHandoff,
+                        openTelemetrySupplier));
     }
 
     private static List<Pattern> compilePatterns(Collection<String> patterns, String option) {

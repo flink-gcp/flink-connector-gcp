@@ -313,6 +313,7 @@ class BigtableStagedSinkRealGcpITCase extends AbstractBigtableRealGcpITCase {
                         ClientEndpoint.serviceDefault(),
                         null,
                         true,
+                        null,
                         null)) {
             LOG.info("Native data client at {}: creating", java.time.Instant.now());
             var client = factory.create(absent);

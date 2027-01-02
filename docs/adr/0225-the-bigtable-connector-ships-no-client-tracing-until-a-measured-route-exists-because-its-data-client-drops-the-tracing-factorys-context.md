@@ -16,7 +16,7 @@ limitations under the License.
 
 # ADR-0225: The Bigtable connector ships no client tracing until a measured route exists, because its data client drops the tracing factory's context
 
-- Status: Accepted
+- Status: Superseded by [ADR-0230](0230-the-bigtable-connector-gives-gaxs-tracing-factory-its-context-and-keeps-its-failures-from-the-data-client.md)
 - Date: 2026-12-20
 - Issues: [#2459], [#2453], [#2576], [#2577]
 - Modules: bigtable

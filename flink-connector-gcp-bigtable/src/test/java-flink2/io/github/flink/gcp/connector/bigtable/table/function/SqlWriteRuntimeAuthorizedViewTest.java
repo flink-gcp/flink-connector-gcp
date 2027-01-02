@@ -88,7 +88,7 @@ class SqlWriteRuntimeAuthorizedViewTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T> ResultFuture<T> resultFuture(CompletableFuture<Collection<Object>> answer) {
+    static <T> ResultFuture<T> resultFuture(CompletableFuture<Collection<Object>> answer) {
         return (ResultFuture<T>)
                 Proxy.newProxyInstance(
                         ResultFuture.class.getClassLoader(),

@@ -57,7 +57,8 @@ class BigtableLookupClientMetricsITCase extends AbstractBigtableEmulatorITCase {
                         null,
                         emulatorEndpoint(),
                         true,
-                        true);
+                        true,
+                        null);
 
         try (LogCapture capture = LogCapture.of(ClientMetrics.class)) {
             lookup.open(listener.getMetricGroup());

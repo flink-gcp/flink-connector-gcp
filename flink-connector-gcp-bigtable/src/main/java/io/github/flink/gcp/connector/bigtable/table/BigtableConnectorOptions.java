@@ -299,6 +299,26 @@ public final class BigtableConnectorOptions {
                                     + " lookups build, except the source enumerators' clients,"
                                     + " which never export.");
 
+    /**
+     * Whether the Bigtable data client records OpenTelemetry spans for the calls the scan and
+     * Change Streams readers, a lookup, and the sink's writers or committers make, into the global
+     * OpenTelemetry instance of each TaskManager, such as an OpenTelemetry Java agent's. Calls made
+     * on the JobManager and through the Admin API are not traced. Not available in the
+     * flink-sql-connector-gcp-bigtable jar.
+     */
+    public static final ConfigOption<Boolean> OPENTELEMETRY_TRACING_ENABLED =
+            ConfigOptions.key("opentelemetry-tracing.enabled")
+                    .booleanType()
+                    .noDefaultValue()
+                    .withDescription(
+                            "Whether the Bigtable data client records OpenTelemetry spans for the"
+                                    + " calls the scan and Change Streams readers, a lookup, and"
+                                    + " the sink's writers or committers make, into the global"
+                                    + " OpenTelemetry instance of each TaskManager, such as an"
+                                    + " OpenTelemetry Java agent's. Calls made on the JobManager"
+                                    + " and through the Admin API are not traced. Not available in"
+                                    + " the flink-sql-connector-gcp-bigtable jar.");
+
     // ------------------------------------------------------------------------
     //  Cell encoding
     // ------------------------------------------------------------------------

@@ -114,6 +114,8 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
 
     @Nullable private final Boolean exportClientMetricsToCloudMonitoring;
 
+    private final boolean openTelemetryTracing;
+
     /** Metadata keys the planner selected, in {@link WritableMetadata#listAll()} order. */
     private List<String> metadataKeys;
 
@@ -150,6 +152,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         this.truncateCellTimestampToMillis = builder.truncateCellTimestampToMillis;
         this.exportClientMetricsToFlink = builder.exportClientMetricsToFlink;
         this.exportClientMetricsToCloudMonitoring = builder.exportClientMetricsToCloudMonitoring;
+        this.openTelemetryTracing = builder.openTelemetryTracing;
         this.mapFamilyUpdateMode =
                 Preconditions.checkNotNull(
                         builder.mapFamilyUpdateMode, "mapFamilyUpdateMode must not be null");
@@ -261,6 +264,9 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
             applyClientMetrics(
                     requests::exportClientMetricsToFlink,
                     requests::exportClientMetricsToCloudMonitoring);
+            if (openTelemetryTracing) {
+                requests.enableOpenTelemetryTracing();
+            }
             BigtableReadModifyWriteSink<RowData> sink = requests.build();
             return SinkV2Provider.of(
                     lineageTableName == null ? sink : sink.withTableLineage(lineageTableName),
@@ -301,6 +307,9 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
             applyClientMetrics(
                     conditional::exportClientMetricsToFlink,
                     conditional::exportClientMetricsToCloudMonitoring);
+            if (openTelemetryTracing) {
+                conditional.enableOpenTelemetryTracing();
+            }
             BigtableConditionalSink<RowData> sink = conditional.build();
             return SinkV2Provider.of(
                     lineageTableName == null ? sink : sink.withTableLineage(lineageTableName),
@@ -329,6 +338,9 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         }
         applyClientMetrics(
                 builder::exportClientMetricsToFlink, builder::exportClientMetricsToCloudMonitoring);
+        if (openTelemetryTracing) {
+            builder.enableOpenTelemetryTracing();
+        }
         if (appProfileId != null) {
             builder.appProfileId(appProfileId);
         }
@@ -423,6 +435,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 .mapFamilyUpdateMode(mapFamilyUpdateMode)
                 .exportClientMetricsToFlink(exportClientMetricsToFlink)
                 .exportClientMetricsToCloudMonitoring(exportClientMetricsToCloudMonitoring)
+                .openTelemetryTracing(openTelemetryTracing)
                 .metadataKeys(metadataKeys)
                 .build();
     }
@@ -469,6 +482,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 && Objects.equals(
                         exportClientMetricsToCloudMonitoring,
                         that.exportClientMetricsToCloudMonitoring)
+                && openTelemetryTracing == that.openTelemetryTracing
                 && metadataKeys.equals(that.metadataKeys);
     }
 
@@ -501,6 +515,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
                 mapFamilyUpdateMode,
                 exportClientMetricsToFlink,
                 exportClientMetricsToCloudMonitoring,
+                openTelemetryTracing,
                 metadataKeys);
     }
 
@@ -533,6 +548,7 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         private MapFamilyUpdateMode mapFamilyUpdateMode = MapFamilyUpdateMode.MERGE;
         @Nullable private Boolean exportClientMetricsToFlink;
         @Nullable private Boolean exportClientMetricsToCloudMonitoring;
+        private boolean openTelemetryTracing;
         private List<String> metadataKeys = Collections.emptyList();
 
         @Nullable private String lineageTableName;
@@ -693,6 +709,17 @@ public final class BigtableDynamicSink implements DynamicTableSink, SupportsWrit
         public Builder exportClientMetricsToCloudMonitoring(
                 @Nullable Boolean exportClientMetricsToCloudMonitoring) {
             this.exportClientMetricsToCloudMonitoring = exportClientMetricsToCloudMonitoring;
+            return this;
+        }
+
+        /**
+         * Sets whether the Bigtable clients record OpenTelemetry spans.
+         *
+         * @param openTelemetryTracing whether tracing is on
+         * @return this builder
+         */
+        public Builder openTelemetryTracing(boolean openTelemetryTracing) {
+            this.openTelemetryTracing = openTelemetryTracing;
             return this;
         }
 

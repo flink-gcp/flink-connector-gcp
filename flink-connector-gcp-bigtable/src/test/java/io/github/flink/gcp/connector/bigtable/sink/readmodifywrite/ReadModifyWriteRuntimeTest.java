@@ -157,7 +157,8 @@ class ReadModifyWriteRuntimeTest {
                         null,
                         ClientEndpoint.serviceDefault(),
                         false,
-                        true);
+                        true,
+                        null);
         ReadModifyWriteFunction<String> function = open(config);
         try (AutoCloseable closing = function::close) {
             Answer<Tuple2<String, ReadModifyWriteResult>> first = new Answer<>();
@@ -273,7 +274,8 @@ class ReadModifyWriteRuntimeTest {
                         null,
                         ClientEndpoint.serviceDefault(),
                         false,
-                        true),
+                        true,
+                        null),
                 client,
                 mailbox,
                 writerMetrics);
@@ -313,7 +315,8 @@ class ReadModifyWriteRuntimeTest {
                 null,
                 ClientEndpoint.serviceDefault(),
                 false,
-                true);
+                true,
+                null);
     }
 
     private static ReadModifyWriteRequest request(String key) {
