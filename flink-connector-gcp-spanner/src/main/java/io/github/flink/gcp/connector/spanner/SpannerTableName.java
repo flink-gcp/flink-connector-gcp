@@ -119,6 +119,17 @@ public final class SpannerTableName implements Serializable {
         return apiName;
     }
 
+    /** Returns the quoted name a SQL statement in the table's dialect refers to the table by. */
+    public String sqlName() {
+        String name = SpannerIdentifier.quoted(table, dialect);
+        return schema.isEmpty() ? name : SpannerIdentifier.quoted(schema, dialect) + "." + name;
+    }
+
+    /** Returns the quoted name a SQL statement in the given dialect refers to a column by. */
+    public static String sqlColumnName(String column, Dialect dialect) {
+        return SpannerIdentifier.quoted(column, dialect);
+    }
+
     /** Returns the schema spelling exposed by {@code INFORMATION_SCHEMA}. */
     public String schema() {
         return schema;

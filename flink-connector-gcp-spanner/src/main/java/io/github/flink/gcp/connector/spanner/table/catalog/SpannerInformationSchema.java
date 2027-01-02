@@ -25,14 +25,15 @@ import com.google.cloud.spanner.Statement;
  * The {@code INFORMATION_SCHEMA} statements the catalog runs, one per dialect behind a {@code
  * switch}, as {@code SpannerTableReadResolver.metadataQuery} does: the two dialects differ in
  * column-name case, parameter syntax and name comparison, so a shared template would hide which
- * spelling each one sends.
+ * spelling each one sends. The table sink also reads the columns of its table with {@code
+ * columnsOf}.
  *
  * <p>Both list base tables only: views, which the table source cannot read through its read API,
  * and the system schemas are left out. A GoogleSQL name is compared case-insensitively and a
  * PostgreSQL one exactly, the rule {@code SpannerTableName.catalogKey} also applies.
  */
 @Internal
-final class SpannerInformationSchema {
+public final class SpannerInformationSchema {
 
     private SpannerInformationSchema() {}
 
@@ -62,7 +63,7 @@ final class SpannerInformationSchema {
      * each column's name, {@code SPANNER_TYPE}, nullability, whether Spanner generates it, whether
      * it is hidden, its position in the primary key, and whether a generated column is stored.
      */
-    static Statement columnsOf(Dialect dialect, String schema, String table) {
+    public static Statement columnsOf(Dialect dialect, String schema, String table) {
         switch (dialect) {
             case GOOGLE_STANDARD_SQL:
                 return Statement.newBuilder(

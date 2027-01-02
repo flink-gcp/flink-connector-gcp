@@ -532,6 +532,22 @@ declined alternatives — is the named ADR under `docs/adr/` or the docs page.
   and `com.google.cloud.Date` — internal calls, tier-irrelevant under `docs/adr/0141`; reread
   them on a BOM bump.
 
+- Row-level statements (`docs/adr/0231`): send the rows of a `DELETE` or an `UPDATE` through
+  `RowLevelSerializationSchema`, never `RowDataSerializationSchema`; they hold the primary key and
+  then the assigned columns, not the table's layout. Keep an update Spanner's `update`. Keep the
+  planning-time refusals of a key that does not read back unchanged and of a table where Spanner
+  allows `NULL` in a declared `NOT NULL` column: Flink drops a condition on such a column, and its
+  generated code replaces the `NULL` with a default value, which can be another row's key.
+- Accept a `DELETE` in `applyDeleteFilters` only with a recorded scan without a timestamp bound
+  (`CurrentDeleteScan`), because Flink does not tell the sink about a hint, and a condition that
+  `SpannerDeleteCondition` translates whole, with the compared columns of the declared types. Add a
+  form to `SpannerDeleteCondition` only together with its row in
+  `aPushedDownConditionSelectsTheRowsAScanDoes`, which compares it with Flink's own evaluation.
+  Compare the changed table by its Flink identifier (`ScannedTables`), never by scan order: Flink
+  can convert the scan of a subquery first.
+- `SpannerPartitionedDelete` runs in the submitting process. A new `SpannerWriterOptions` field that
+  describes how a write is made, rather than how the writer batches, belongs in its
+  `updateOptions` too.
 - Asynchronous lookup retries use `base.table.AsyncLookupRetries` (ADR-0039); keep the read,
   row conversion and failure classifier here, and the stack-safety and late-callback tests in base.
 - Require every primary-key equality and preserve declaration order for the point read. A key

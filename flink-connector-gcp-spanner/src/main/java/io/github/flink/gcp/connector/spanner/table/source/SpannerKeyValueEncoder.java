@@ -21,6 +21,7 @@ import org.apache.flink.table.data.DecimalData;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.data.TimestampData;
 import org.apache.flink.table.expressions.ValueLiteralExpression;
+import org.apache.flink.table.types.logical.LogicalTypeFamily;
 
 import com.google.cloud.ByteArray;
 import com.google.cloud.Date;
@@ -56,13 +57,18 @@ final class SpannerKeyValueEncoder {
                 case BOOL:
                     return value(literal, Boolean.class);
                 case INT64:
+                    if (isApproximate(literal)) {
+                        return Optional.empty();
+                    }
                     return literal.getValueAs(BigDecimal.class)
                             .map(BigDecimal::longValueExact)
                             .map(value -> (Object) value);
                 case FLOAT64:
                     return value(literal, Double.class);
                 case NUMERIC:
-                    return value(literal, BigDecimal.class);
+                    return isApproximate(literal)
+                            ? Optional.empty()
+                            : value(literal, BigDecimal.class);
                 case STRING:
                     return value(literal, String.class);
                 case UUID:
@@ -95,6 +101,13 @@ final class SpannerKeyValueEncoder {
         } catch (ArithmeticException | IllegalArgumentException e) {
             return Optional.empty();
         }
+    }
+
+    /** Flink compares such a literal with the key rounded to a {@code DOUBLE}. */
+    private static boolean isApproximate(ValueLiteralExpression literal) {
+        return literal.getOutputDataType()
+                .getLogicalType()
+                .is(LogicalTypeFamily.APPROXIMATE_NUMERIC);
     }
 
     private static Object internalValue(Object value, Type spannerType, String columnName) {

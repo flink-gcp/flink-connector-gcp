@@ -210,6 +210,11 @@ final class SpannerFilterPushDown {
                 || (encoded.get() instanceof Double && Double.isNaN((Double) encoded.get()))
                 || (encoded.get() instanceof UUID && normalized != Comparison.EQUALS)) {
             parent.unsupported = true;
+            if (!encoded.isPresent() && !literal.isNull()) {
+                // Flink evaluates the comparison, which still excludes nulls.
+                nonNullFields.add(fieldIndex);
+                parent.nonNullFields.add(fieldIndex);
+            }
             return nextId;
         }
         if (encoded.get() instanceof Timestamp) {

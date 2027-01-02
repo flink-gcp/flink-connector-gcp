@@ -49,6 +49,11 @@ public final class SpannerTableLineage implements Serializable {
         this.resources = List.copyOf(resources);
     }
 
+    /** Returns whether both belong to one Flink table, whose options a hint can change. */
+    boolean hasLogicalNameOf(SpannerTableLineage other) {
+        return logicalName.equals(other.logicalName);
+    }
+
     /** Captures only resource options, before pushdown or runtime client creation. */
     public static SpannerTableLineage from(String logicalName, ReadableConfig config) {
         String project = config.get(SpannerConnectorOptions.PROJECT);

@@ -32,7 +32,8 @@ import java.util.Objects;
  * carries the two settings apart. A connector whose clients reach more than one API, such as
  * BigQuery's Storage API, REST API and Cloud Storage clients, makes one such choice per API. The
  * table layer carries the two option strings, as it carried the emulator endpoint alone, into the
- * builder it assembles or into a lookup, which makes the choice when it opens.
+ * builder it assembles, or into a lookup or a statement the table layer runs itself, which makes
+ * the choice when it opens its client.
  */
 @Internal
 public final class ClientEndpoint implements Serializable {
