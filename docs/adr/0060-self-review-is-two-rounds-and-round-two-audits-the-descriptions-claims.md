@@ -91,9 +91,9 @@ the commit message.
   not routing, which ADR-0061 governs.
 - **The rounds are carried by two shared skills installed in this project**,
   `.agents/skills/self-review/` and `.agents/skills/self-review-round-two/`, rather than by a built-in
-  command. Claude Code's `/code-review` — and `/review`, an alias of it since v2.1.223 — is marked
-  `disable-model-invocation` by design, so it cannot be started on Claude's behalf or scheduled;
-  a decision this repository requires on *every* draft PR cannot rest on a command only the user
-  can type. The built-in remains worth asking the user for as a second opinion, and the skills
-  carry what it does not know: these lenses, the verify-before-acting rule, the mutation-batch
-  re-run and the recording format.
+  command. When this was decided, only the user could start Claude Code's `/code-review`, and a
+  decision this repository requires on *every* draft PR could not rest on that. Claude Code 2.1.358
+  also offered the command to the model (observed in one session, 2027-01-02), which does not change
+  the decision: the skills carry what the built-in does not know — these lenses, the
+  verify-before-acting rule, the mutation-batch re-run and the recording format — and they also serve
+  Codex sessions.

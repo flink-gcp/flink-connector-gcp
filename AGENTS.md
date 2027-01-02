@@ -163,18 +163,17 @@ green; use the clean-state procedures in that guide for such changes.
   `$self-review-round-two` when its trigger applies. Record findings and reasoned deferrals as
   inline review comments with an empty review body. Each round's first full review freezes its
   changed surfaces and invariants and records which it covered. Only after that round has completed
-  its full pass may a narrow fix-up review
-  `git range-diff previous-base..previous-reviewed-SHA current-base..HEAD` and the affected
-  invariants; a tree diff between rebased head SHAs is not the repair delta. Restart the full pass
-  when the fix expands scope or changes a contract beyond the finding. Record full base and head
-  SHAs and verify that both previous objects remain available before bounded review; the independent
-  round retains its previous detached review worktree until Ready.
+  its full pass may a narrow fix-up review only the repair delta and the affected invariants.
+  Compute the delta with the commands in that round's skill. Restart the full pass when the fix
+  expands scope or changes a contract beyond the finding. Record full base and head SHAs and verify
+  that both previous objects remain available before bounded review; the independent round retains
+  its previous detached review worktree until Ready.
 - Then run `$independent-review` before calling the PR ready. A second model — not the one that
-  wrote the change — reviews the initial full diff, and a narrow repair through the same
-  `range-diff`. Give it no pull-request number, tell it to write nothing, and tell it
-  not to read the PR or the agent memories
-  (ADR-0130). Its findings are hypotheses, a defect it finds that predates the change is routed by
-  the user, and a round that could not run is recorded rather than skipped in silence.
+  wrote the change — reviews the initial full diff, and a narrow repair through the comparison in
+  that skill, not the self-review one. Give it no pull-request number, tell it to write nothing, and
+  tell it not to read the PR or the agent memories (ADR-0130). Its findings are hypotheses, a defect
+  it finds that predates the change is routed by the user, and a round that could not run is
+  recorded rather than skipped in silence.
 - A dev-tools update PR that `flink-gcp-bot` opened from `dev-tools/update` and that holds only the
   bot's commit needs `$self-review-round-two` and current aggregate `CI passed` before Ready: its
   shared diff already passed every review round in flink-gcp-dev-tools, so round one and the
