@@ -10,7 +10,6 @@ This procedure is restored from [the connector skill at `02c4bd59`](https://gith
 The incidents and measurements below are historical connector evidence, not observations about the consuming project.
 Before using the procedure, read the consuming repository's `AGENTS.md` and the development guidance it names for repository identity, verification commands, supported versions, and authorization boundaries.
 Keep the procedure and its decision conditions shared; bind only those repository-specific inputs locally.
-Current review records described below as PR comments use inline comments on reviewed diff lines, an empty review body, and the GitHub review API `comments` array.
 
 The operation this repository asks for on every PR — one commit, squashed, force-pushed — has a
 failure mode that nothing downstream reports. This skill is the procedure that avoids it.
@@ -130,11 +129,11 @@ genuinely removes and the commit message says so.
 ## Conflict-only refresh fast path
 
 Use this only to absorb a moved `main`, with no authored fix-up. The latest round-one, round-two,
-and independent-review comments must name the same full HEAD SHA. If any record is missing or names
+and independent-review records must name the same full HEAD SHA. If any record is missing or names
 a different HEAD SHA, use the ordinary procedure and review loop.
 
-Compare those three comments manually, then paste their agreed HEAD SHA — not the recorded base —
-into `reviewed_head`; the block cannot read PR comments. These are Bash blocks: from fish, enter
+Compare those three records manually, then paste their agreed HEAD SHA — not the recorded base —
+into `reviewed_head`; the block cannot read review comments. These are Bash blocks: from fish, enter
 `bash` first. Fetch once, then copy the four full SHAs printed below into the PR refresh note as
 literal `<old-head>`, `<old-base>`, `<new-base>`, and `<pushed-head>` values. Do not use mutable
 remote-tracking names in later comparisons:
@@ -155,7 +154,7 @@ printf 'old-head=%s\nold-base=%s\nnew-base=%s\npushed-head=%s\n' \
 ```
 
 The block verifies that status is empty and `<old-head>`, `<pushed-head>`, and the manually agreed
-`reviewed_head` are identical. The preceding manual comparison establishes the three-comment
+`reviewed_head` are identical. The preceding manual comparison establishes the three-record
 precondition.
 
 Use only those literal SHAs to inspect the upstream delta and rebase:
@@ -171,7 +170,15 @@ If rebase stops, run `git diff --name-only --diff-filter=U` before resolving and
 After the rebase, compare the complete patch and path inventory without carrying shell state:
 
 ```bash
-git range-diff <old-base>..<old-head> <new-base>..HEAD || exit 1
+git range-diff --creation-factor=999 <old-base>..<old-head> <new-base>..HEAD || exit 1
+set -o pipefail
+old_binary=$(git diff-tree -r -p --full-index <old-base> <old-head> |
+  LC_ALL=C awk '/^Binary files/ { print prev; print } { prev = $0 }') || exit 1
+new_binary=$(git diff-tree -r -p --full-index <new-base> HEAD |
+  LC_ALL=C awk '/^Binary files/ { print prev; print } { prev = $0 }') || exit 1
+if [ "$old_binary" != "$new_binary" ]; then
+  printf 'old binary entries:\n%s\nnew binary entries:\n%s\n' "$old_binary" "$new_binary"
+fi
 old_paths=$(git diff --name-only <old-base>..<old-head>) || exit 1
 new_paths=$(git diff --name-only <new-base>..HEAD) || exit 1
 if [ "$old_paths" != "$new_paths" ]; then
@@ -181,7 +188,16 @@ fi
 git diff --diff-filter=D --name-only <new-base>..HEAD || exit 1
 ```
 
-For each recorded conflict path, repeat `git range-diff` with `-- <path>` and fail if it cannot run.
+`--creation-factor=999` keeps the one squashed commit on each side paired. With the default, a small
+commit whose conflict resolution changed it can appear as a `<` line and a `>` line with no hunks, at
+exit 0.
+
+`range-diff` does not show changed content in a binary file, and can even print `=` for it. The
+block therefore compares the binary entries of the two patches with their blob IDs, in Bash. If it
+prints the old and new entries, the patch changed: treat the resolution as an authored fix-up.
+
+For each recorded conflict path, repeat the same `git range-diff` with `-- <path>` and fail if it
+cannot run.
 Inspect any upstream commit that touches a PR-owned path or a source on which its behavior, tests,
 public contracts, or factual claims depend.
 
@@ -261,8 +277,9 @@ branch is named after the one it saves, because this repository runs one worktre
 fixed `backup` cannot be forced while it is checked out in another.
 
 If the corrupted commit was already pushed, this is still the fix — force-push the rebuilt branch
-and say plainly in a PR comment what was reverted and restored, because a reviewer who read the
-earlier diff read a wrong one.
+and say plainly what was reverted and restored, because a reviewer who read the earlier diff read a
+wrong one. Submit that note as a review through the GitHub review API, with an empty body and an
+inline comment in the `comments` array.
 
 ## Why this is a skill and not a checker
 

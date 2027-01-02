@@ -10,7 +10,6 @@ This procedure is restored from [the connector skill at `02c4bd59`](https://gith
 The incidents and measurements below are historical connector evidence, not observations about the consuming project.
 Before using the procedure, read the consuming repository's `AGENTS.md` and the development guidance it names for repository identity, verification commands, supported versions, and authorization boundaries.
 Keep the procedure and its decision conditions shared; bind only those repository-specific inputs locally.
-Current review records described below as PR comments use inline comments on reviewed diff lines, an empty review body, and the GitHub review API `comments` array.
 Existing user authorization remains applicable; the workflow diagram does not request approval again for work already authorized.
 
 Where this sits in the development flow:
@@ -27,9 +26,27 @@ draft/undraft cycle through the same workflow.
 
 A base-only rebase proven unchanged by `push-pr-branch` keeps this round's result. Only after this
 round has completed its own initial full claim audit may a narrow repair compare patch series with
-`git range-diff <previous-base>..<previous-reviewed-SHA> <current-base>..HEAD`; a round-one repair
-made before that audit does not narrow round two. Do not use a tree diff between rebased head SHAs.
-Restart the full claim audit when the repair expands scope or changes a contract beyond the finding.
+`git range-diff --creation-factor=999 <previous-base>..<previous-reviewed-SHA> <current-base>..HEAD`;
+a round-one repair made before that audit does not narrow round two. Keep the option: without it, a
+repaired small commit can show no hunks. Do not use a tree diff between rebased head SHAs. Restart
+the full claim audit when the repair expands scope or changes a contract beyond the finding.
+
+`range-diff` does not show changed content in a binary file, and can even print `=` for it. Compare
+the binary entries of the two patches, with their blob IDs, in Bash:
+
+```bash
+set -o pipefail
+old_binary=$(git diff-tree -r -p --full-index <previous-base> <previous-reviewed-SHA> |
+  LC_ALL=C awk '/^Binary files/ { print prev; print } { prev = $0 }') || exit 1
+new_binary=$(git diff-tree -r -p --full-index <current-base> HEAD |
+  LC_ALL=C awk '/^Binary files/ { print prev; print } { prev = $0 }') || exit 1
+if [ "$old_binary" != "$new_binary" ]; then
+  printf 'old binary entries:\n%s\nnew binary entries:\n%s\n' "$old_binary" "$new_binary"
+fi
+```
+
+No output means that no binary entry changed. Each file whose entry differs is part of the repair, so
+recheck the claims about it.
 
 **Round one asked whether the code does what the description says. Round two asks whether the
 description is true.** That is a different question, and it is the reason the rounds are not
@@ -50,8 +67,8 @@ and the behavior, test, public-contract, and factual-claim invariants they owe. 
 the round checks. Resolve the current merge base against the pull request's actual base branch once
 and use its literal full SHA throughout the round: `origin/main` for an ordinary pull request and
 the parent branch for a stacked one. Do not leave either mutable ref in review commands. A bounded
-repair starts from the prior inventory and adds every entry touched by the `range-diff`; verify its
-previous objects with `git cat-file -e <previous-base>^{commit}` and
+repair starts from the prior inventory and adds every entry touched by the `range-diff` or the
+binary comparison; verify its previous objects with `git cat-file -e <previous-base>^{commit}` and
 `git cat-file -e <previous-reviewed-SHA>^{commit}`, and run the full audit if either is unavailable.
 
 Before looking at any code, list every factual assertion the change makes, from all five places it
@@ -98,7 +115,7 @@ a framework or runtime, check every supported version required by the consuming 
 
 **And a measurement you are about to record has a base.** "21 checks pass" is true when written and
 stops being true when `main` moves under it, without anything in the diff changing and without any
-lens here pointing at it. Before writing a verification result into a PR comment, ask GitHub whether
+lens here pointing at it. Before writing a verification result into a review record, ask GitHub whether
 the PR can still merge:
 
 ```bash
@@ -134,11 +151,12 @@ small change, steps 1 and 4 alone still apply: list the claims, grep the page.
 
 ## Record it
 
-A second PR comment: the full reviewed HEAD and base SHAs, the inventory entries and claims checked,
-which were false and what replaced them, the measurements paid, and the deferrals with their
-reasons. For a fix-up, name the previous reviewed HEAD and base and why the bounded `range-diff`
-did or did not expand the claim inventory. If round two changed the design, say so in the
-description too.
+Submit a second review through the GitHub review API, with an empty body and the record as inline
+comments on reviewed diff lines in the `comments` array. It carries the full reviewed HEAD and base
+SHAs, the inventory entries and claims checked, which were false and what replaced them, the
+measurements paid, and the deferrals with their reasons. For a fix-up, name the previous reviewed
+HEAD and base and why the bounded `range-diff` did or did not expand the claim inventory. If round
+two changed the design, say so in the description too.
 
 Routing stays the user's ([connector ADR-0061](https://github.com/flink-gcp/flink-connector-gcp/blob/02c4bd594d2b774cc24b0c0194c1834dd5032120/docs/adr/0061-a-finding-outside-the-issue-is-routed-by-the-user-with-drop-as-a-real-outcome.md)): fold in, file, or drop, and never `gh issue create` on
 your own initiative.
@@ -154,6 +172,6 @@ actually performed. Record it as not applicable only when no batch is required o
 - [ ] Deferred measurements paid
 - [ ] The whole page grepped for the changed term, not just the edited paragraph
 - [ ] Mutation batch re-run if this round changed code
-- [ ] A PR comment recording the round
-- [ ] That PR comment names the full reviewed HEAD and base SHAs
+- [ ] An inline review record of the round
+- [ ] That record names the full reviewed HEAD and base SHAs
 - [ ] `independent-review` run next, and only then is the PR ready
